@@ -46,7 +46,9 @@ local FONTS = places({ "largeTitle", "title", "heading", "body", "callout", "foo
 local ALIGNS = places({
 	"center", "top", "bottom", "leading", "trailing", "topLeading", "topTrailing", "bottomLeading", "bottomTrailing",
 })
-local KEYBOARDS = places({ "default", "number" })
+local KEYBOARDS = places({ "default", "number", "digits", "phone", "email", "address" })
+local SUBMITS = places({ "return", "done", "go", "next", "search", "send" })
+local CAPITALS = places({ "never", "words", "sentences", "always" })
 local COLORS = places({
 	"text", "secondary", "tertiary", "accent", "danger", "warning", "success", "surface", "background",
 	"separator", "placeholder", "white", "black", "clear",
@@ -346,6 +348,8 @@ local writers: { [string]: (any) -> number? } = {
 		writeByte(if value.hidden then 1 else 0)
 		return 1
 	end,
+	snaps = choice(52, { free = 0, pages = 1, views = 2 }, "snapping"),
+	pinned = switch(53),
 	underline = switch(44),
 	strikethrough = switch(45),
 	lineSpacing = measure(46),
@@ -849,6 +853,8 @@ local function writePlain(made: any, scope: Scope, path: string): number
 		writeByte(if made.secure then 1 else 0)
 		writeByte(if made.multiline then 1 else 0)
 		writeByte(KEYBOARDS[made.board] or error(`there is no keyboard '{made.board}'`, 0))
+		writeByte(SUBMITS[made.submitLabel] or error(`there is no submit label '{made.submitLabel}'`, 0))
+		writeByte(CAPITALS[made.capitals] or error(`there are no capitals '{made.capitals}'`, 0))
 	end
 	writeStyle(made, entry)
 	local children = reserve(4)

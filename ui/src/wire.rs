@@ -12,8 +12,9 @@ use crate::motion::{Curve, Pose, Timing, Transition};
 use crate::paint::{Gradient, Spread};
 use crate::screen::{Event, Press};
 use crate::view::{
-    Align, Aspect, Axis, Border, Columns, Cut, Field, Fit, Font, Jump, JumpTo, Key, Keyboard, Kind,
-    Layer, Letters, Meaning, Role, Shadow, Shown, Style, TouchUse, View, Weight, Writing,
+    Align, Aspect, Axis, Border, Capitals, Columns, Cut, Field, Fit, Font, Jump, JumpTo, Key,
+    Keyboard, Kind, Layer, Letters, Meaning, Role, Shadow, Shown, Snap, Stick, Style, Submit,
+    TouchUse, View, Weight, Writing,
 };
 
 const DEEPEST_VIEW: usize = 64;
@@ -258,7 +259,9 @@ impl Reader<'_> {
                 placeholder: self.text()?,
                 secure: self.choice(0, &[false, true])?,
                 multiline: self.choice(0, &[false, true])?,
-                keyboard: self.choice(0, &[Keyboard::Letters, Keyboard::Number])?,
+                keyboard: self.choice(0, &KEYBOARDS)?,
+                submit: self.choice(0, &SUBMITS)?,
+                capitals: self.choice(0, &CAPITALS)?,
             }),
             8 => {
                 let name = self.text()?;
@@ -352,6 +355,10 @@ impl Reader<'_> {
             34 => style.theme = Some(self.choice(property, &[Theme::Light, Theme::Dark])?),
             35 => style.tint = Some(self.color(property)?),
             36..=43 => self.placing(property, style)?,
+            52 => {
+                style.snap = self.choice(property, &[Snap::Free, Snap::Pages, Snap::Views])?;
+            }
+            53 => style.stick = self.choice(property, &[Stick::Moves, Stick::Stays])?,
             44..=51 => self.writing(property, &mut style.writing)?,
             28 => style.order = Some(self.whole()?),
             24 => {
@@ -556,6 +563,31 @@ impl Reader<'_> {
         })
     }
 }
+
+const KEYBOARDS: [Keyboard; 6] = [
+    Keyboard::Letters,
+    Keyboard::Number,
+    Keyboard::Digits,
+    Keyboard::Phone,
+    Keyboard::Email,
+    Keyboard::Address,
+];
+
+const SUBMITS: [Submit; 6] = [
+    Submit::Return,
+    Submit::Done,
+    Submit::Go,
+    Submit::Next,
+    Submit::Search,
+    Submit::Send,
+];
+
+const CAPITALS: [Capitals; 4] = [
+    Capitals::Never,
+    Capitals::Words,
+    Capitals::Sentences,
+    Capitals::Always,
+];
 
 const ROLES: [Role; 9] = [
     Role::Plain,

@@ -60,6 +60,45 @@ pub enum Keyboard {
     #[default]
     Letters,
     Number,
+    Digits,
+    Phone,
+    Email,
+    Address,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Submit {
+    #[default]
+    Return,
+    Done,
+    Go,
+    Next,
+    Search,
+    Send,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Capitals {
+    #[default]
+    Never,
+    Words,
+    Sentences,
+    Always,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Snap {
+    #[default]
+    Free,
+    Pages,
+    Views,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stick {
+    #[default]
+    Moves,
+    Stays,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -69,6 +108,8 @@ pub struct Field {
     pub secure: bool,
     pub multiline: bool,
     pub keyboard: Keyboard,
+    pub submit: Submit,
+    pub capitals: Capitals,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -134,6 +175,8 @@ pub struct Style {
     pub focus: Option<bool>,
     pub meaning: Option<Box<Meaning>>,
     pub writing: Writing,
+    pub snap: Snap,
+    pub stick: Stick,
     pub turn: f32,
     pub theme: Option<Theme>,
     pub tint: Option<Color>,
@@ -386,6 +429,8 @@ impl Style {
         focus: None,
         meaning: None,
         writing: Writing::PLAIN,
+        snap: Snap::Free,
+        stick: Stick::Moves,
         turn: 0.0,
         theme: None,
         tint: None,

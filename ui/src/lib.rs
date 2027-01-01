@@ -36,7 +36,7 @@ pub use picture::{Picture, PictureError};
 pub use screen::{Event, Press, Screen, Touch};
 pub use spoken::Spoken;
 pub use view::{
-    Align, Axis, Border, Field, Font, Key, Keyboard, Kind, Limits, Role, Style, TouchUse, View,
-    Weight,
+    Align, Axis, Border, Capitals, Field, Font, Key, Keyboard, Kind, Limits, Role, Style, Submit,
+    TouchUse, View, Weight,
 };
 pub use wire::{WireError, decode, encode};

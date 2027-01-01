@@ -16,7 +16,7 @@ use crate::spoken::{Speech, finish};
 use crate::text::{TextBlock, Typesetter, Typography, Words};
 use crate::view::{
     Align, Aspect, Axis, Columns, Cut, Field, Fit, Font, Key, Kind, Layer, Letters, Limits, Shadow,
-    Shown, Style, TouchUse, View, Weight, Writing,
+    Shown, Stick, Style, TouchUse, View, Weight, Writing,
 };
 
 const ENDLESS: f32 = 1_000_000_000.0;
@@ -350,6 +350,17 @@ impl<'a> Runs<'a> {
         Words {
             text: &self.text,
             weights: &self.weights,
+        }
+    }
+}
+
+fn hold(view: &View, axis: Axis, sizes: &[Size], starts: &mut [f32]) {
+    let mut next = f32::MAX;
+    for ((child, &size), start) in view.children.iter().zip(sizes).zip(starts).rev() {
+        if child.style.stick == Stick::Stays {
+            let natural = *start;
+            *start = natural.max(0.0).min((next - axis.main(size)).max(natural));
+            next = natural;
         }
     }
 }
@@ -1162,8 +1173,22 @@ impl Layout<'_> {
             origin: scrolled_origin(room.area.origin, axis, moved),
             ..room
         };
+        let gap = view.style.gap;
+        let mut starts = Vec::with_capacity(sizes.len());
+        for (child, &size) in view.children.iter().zip(&sizes) {
+            starts.push(along);
+            if child.kind != Kind::Offstage {
+                along += axis.main(size) + gap;
+            }
+        }
+        hold(view, axis, &sizes, &mut starts);
         let mut areas = Vec::new();
-        for (slot, (child, &size)) in view.children.iter().zip(&sizes).enumerate() {
+        for (slot, (child, (&size, &along))) in view
+            .children
+            .iter()
+            .zip(sizes.iter().zip(&starts))
+            .enumerate()
+        {
             if child.kind == Kind::Offstage {
                 self.place(child, slot, room, scene);
                 continue;
@@ -1178,9 +1203,11 @@ impl Layout<'_> {
             if self.may_show(child, area, &room) {
                 areas.push(((slot, area), child));
             }
-            along += axis.main(size) + view.style.gap;
         }
-        for ((slot, area), child) in by_depth(areas) {
+        let (held, moving): (Vec<_>, Vec<_>) = by_depth(areas)
+            .into_iter()
+            .partition(|(_, child)| child.style.stick == Stick::Stays);
+        for ((slot, area), child) in moving.into_iter().chain(held) {
             self.place(child, slot, Place { area, ..room }, scene);
         }
     }

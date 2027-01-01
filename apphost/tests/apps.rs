@@ -1331,3 +1331,150 @@ fn mixed_text_looks_right() {
     assert_eq!(app.take_log(), "terms\n");
     assert!(find(&app, "Read the terms, then pay $20 $15. Prices can change at any time, so look again tomorrow.").key.is_none());
 }
+
+fn flick(app: &mut App, from: Point, to: Point) {
+    app.touch(Touch::Down(from)).expect("down");
+    for step in 1..=4_u8 {
+        let share = f32::from(step) / 4.0;
+        app.advance(10).expect("time");
+        app.touch(Touch::Move(Point {
+            x: (to.x - from.x).mul_add(share, from.x),
+            y: (to.y - from.y).mul_add(share, from.y),
+        }))
+        .expect("move");
+    }
+    app.touch(Touch::Up(to)).expect("up");
+    app.advance(3000).expect("rest");
+}
+
+const fn at(x: f32, y: f32) -> Point {
+    Point { x, y }
+}
+
+#[test]
+fn pages_turn_one_at_a_time() {
+    let mut app = screen(
+        "local page = ui.state(1)
+            return function()
+                local pages = {}
+                for index = 1, 4 do
+                    pages[index] = ui.Text(`Page number {index}`):onTap(function() page.value = 4 end)
+                end
+                return ui.Pages(page, pages):onChange(page.value, print)
+            end",
+    );
+    app.take_log();
+    flick(&mut app, at(300.0, 300.0), at(60.0, 300.0));
+    assert_eq!(app.take_log(), "2\n");
+    flick(&mut app, at(200.0, 300.0), at(190.0, 300.0));
+    assert_eq!(app.take_log(), "");
+    flick(&mut app, at(60.0, 300.0), at(300.0, 300.0));
+    assert_eq!(app.take_log(), "1\n");
+    tap(&mut app, at(180.0, 384.0));
+    app.advance(3000).expect("glide");
+    assert_eq!(app.take_log(), "4\n");
+    looks_like(&app, "pages", 0x178E_A8E6_58E0_E0CF);
+}
+
+#[test]
+fn headers_stay_and_rows_snap() {
+    let mut app = screen(
+        "return function()
+            local rows = {}
+            for group = 1, 6 do
+                rows[#rows + 1] = ui.Text(`Group {group}`):frame({ maxWidth = math.huge, minHeight = 40 })
+                    :background('surface'):pinned()
+                for index = 1, 5 do
+                    rows[#rows + 1] = ui.Text(`Row {group}.{index}`):height(60)
+                end
+            end
+            return ui.Scroll('vertical', rows):snaps('views'):onScroll(function(place) print(place.offset) end)
+        end",
+    );
+    app.take_log();
+    flick(&mut app, at(180.0, 500.0), at(180.0, 290.0));
+    let log = app.take_log();
+    let last: f32 = log.lines().last().expect("offset").parse().expect("number");
+    let starts = (0..36).scan(0.0_f32, |along, row| {
+        let start = *along;
+        *along += if row % 6 == 0 { 40.0 } else { 60.0 };
+        Some(start)
+    });
+    assert!(
+        starts.into_iter().any(|start| (start - last).abs() < 0.1),
+        "{last}"
+    );
+    looks_like(&app, "pinned", 0xC9A7_8E2D_9327_B63B);
+}
+
+#[test]
+fn sheets_follow_the_finger() {
+    let mut app = screen(
+        "local open, locked = ui.state(true), ui.state(false)
+            return function()
+                return ui.Text('Behind'):onChange(open.value, print):sheet(open, function()
+                    return ui.Text('Inside'):onResize(function(area) print(area.y // 1) end)
+                        :onTap(function() locked.value = true end)
+                end, { sizes = { 'medium', 'large' }, locked = locked.value })
+            end",
+    );
+    app.advance(1000).expect("open");
+    app.take_log();
+    flick(&mut app, at(180.0, 600.0), at(180.0, 350.0));
+    assert!(app.take_log().ends_with("80\n"));
+    flick(&mut app, at(180.0, 300.0), at(180.0, 500.0));
+    assert!(app.take_log().ends_with("416\n"));
+    tap(&mut app, at(180.0, 425.0));
+    flick(&mut app, at(180.0, 450.0), at(180.0, 790.0));
+    assert!(!app.take_log().contains("false"));
+}
+
+#[test]
+fn flicking_a_sheet_down_closes_it() {
+    let mut app = screen(
+        "local open = ui.state(true)
+            return function()
+                return ui.Text('Behind'):onChange(open.value, print):sheet(open, function()
+                    return ui.Text('Inside'):height(300)
+                end)
+            end",
+    );
+    app.advance(1000).expect("open");
+    flick(&mut app, at(180.0, 600.0), at(180.0, 620.0));
+    assert_eq!(app.take_log(), "");
+    flick(&mut app, at(180.0, 600.0), at(180.0, 780.0));
+    assert_eq!(app.take_log(), "false\n");
+}
+
+#[test]
+fn keyboards_fit_what_is_typed() {
+    let mut app = screen(
+        "local mail, note, phone = ui.state(''), ui.state(''), ui.state('')
+            local function seen(value) return function(now) print(now) end end
+            return function()
+                local wide = { maxWidth = math.huge }
+                return ui.Column {
+                    ui.TextField('Mail', mail):keyboard('email'):submitLabel('next'):frame(wide):height(40),
+                    ui.TextField('Note', note):capitals('sentences'):submitLabel('done'):frame(wide):height(40),
+                    ui.TextField('Phone', phone):keyboard('phone'):frame(wide):height(40),
+                    ui.Text(note.value),
+                }:frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+            end",
+    );
+    tap(&mut app, at(180.0, 20.0));
+    looks_like(&app, "keyboard-email", 0x0A24_9B87_957A_88F3);
+    tap(&mut app, at(180.0, 100.0));
+    looks_like(&app, "keyboard-phone", 0xADAE_989B_7C3D_BA55);
+    tap(&mut app, at(180.0, 60.0));
+    for key in [
+        at(20.0, 622.0),
+        at(54.0, 622.0),
+        at(267.0, 772.0),
+        at(180.0, 772.0),
+        at(20.0, 622.0),
+    ] {
+        tap(&mut app, key);
+    }
+    assert_eq!(find(&app, "Note").value, "Qw. Q");
+    looks_like(&app, "keyboard-sentences", 0x39B8_0D9F_3B39_AFC3);
+}

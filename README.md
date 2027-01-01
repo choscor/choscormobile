@@ -157,6 +157,11 @@ Built-in controls describe themselves to a screen reader, and `:describe` change
 Add `--speak` to print what a screen reader would read. `ui.copy`, `ui.openLink`, `ui.share`,
 `ui.announce` and `ui.buzz` ask the phone for something. The simulator only prints these.
 
+`ui.Pages` turns pages sideways, `:snaps` makes any scroll view stop at pages or views, and
+`:pinned` keeps a header at the top of one. A sheet follows the finger, closes when it is
+pulled down, and can rest at several `sizes`. `:keyboard`, `:submitLabel` and `:capitals` fit
+the keyboard to a text field.
+
 Any action can pause with `ui.wait(seconds)` without stopping the screen. `:task` runs an
 action for as long as its view is there, and `:refreshable` runs one when a list is pulled
 down.

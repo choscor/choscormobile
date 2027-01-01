@@ -13,7 +13,7 @@ use crate::picture::Picture;
 use crate::scene::{Scene, Target, Use};
 use crate::spoken::{Speech, Spoken};
 use crate::text::Typesetter;
-use crate::view::{Axis, Field, Jump, JumpTo, Key, Kind, TouchUse, View};
+use crate::view::{Axis, Field, Jump, JumpTo, Key, Kind, Snap, TouchUse, View};
 use crate::wire::FIRST_SYSTEM_KEY;
 
 const SLOP: f32 = 8.0;
@@ -27,6 +27,7 @@ const GLIDE_TIME: u32 = 350;
 const SMALLEST_TEXT: f32 = 0.5;
 const LARGEST_TEXT: f32 = 4.0;
 const SLOWDOWN: f32 = 0.997;
+const COAST_REACH: f32 = 330.0;
 const SLOWEST: f32 = 0.02;
 const LONGEST_STEP: u32 = 64;
 const STALE_MOVE: u32 = 60;
@@ -566,6 +567,43 @@ impl Screen {
         jumped
     }
 
+    fn snap(&self, key: Key, speed: f32) -> Option<f32> {
+        let target = self.scene.target(key)?;
+        let Use::Scroll { axis, furthest, .. } = target.wants else {
+            return None;
+        };
+        let (snap, gap) = find_snap(&self.view, key)?;
+        let now = self.scrolled.get(&key).copied().unwrap_or(0.0);
+        let heading = now + speed * COAST_REACH;
+        let viewport = axis.along(Point {
+            x: target.area.size.width,
+            y: target.area.size.height,
+        });
+        let to = match snap {
+            Snap::Free => return None,
+            Snap::Pages => {
+                let step = speed * COAST_REACH / viewport.max(1.0);
+                let page = now / viewport.max(1.0);
+                let step = step.clamp(-0.5, 0.5);
+                crate::num::to_f32(round(page + step)) * viewport
+            }
+            Snap::Views => {
+                let layout = self.layout();
+                let rows = layout.rows(&self.view, key, target.area.size);
+                let mut start = 0.0;
+                let mut best = 0.0_f32;
+                for (_, size) in rows {
+                    if (start - heading).abs() < (best - heading).abs() {
+                        best = start;
+                    }
+                    start += size + gap;
+                }
+                best
+            }
+        };
+        Some(to.clamp(0.0, furthest))
+    }
+
     fn glide(&mut self, milliseconds: u32) -> bool {
         let Some(mut glide) = self.glide else {
             return false;
@@ -812,11 +850,19 @@ impl Screen {
                 if pull <= -REFRESH_PULL {
                     events.push(Event::Refresh(key));
                 }
-            } else if is_recent && self.speed.abs() > SLOWEST {
-                self.coast = Some(Coast {
-                    key,
-                    speed: self.speed,
-                });
+            } else {
+                let speed = if is_recent { self.speed } else { 0.0 };
+                if let Some(to) = self.snap(key, speed) {
+                    let from = self.scrolled.get(&key).copied().unwrap_or(0.0);
+                    self.glide = Some(Glide {
+                        key,
+                        from,
+                        to,
+                        elapsed: 0,
+                    });
+                } else if speed.abs() > SLOWEST {
+                    self.coast = Some(Coast { key, speed });
+                }
             }
             return;
         }
@@ -870,9 +916,8 @@ impl Screen {
         }
         self.blur(events);
         events.push(Event::Focus(key, true));
-        let kind =
-            find_field(&mut self.view, key).map_or_else(Default::default, |field| field.keyboard);
-        self.board = Some(Board::new(kind));
+        self.board = find_field(&mut self.view, key)
+            .map(|field| Board::new(field, field.text.get(..caret).unwrap_or_default()));
         self.focus = Some(Focus { key, caret });
         if let Some(target) = self.scene.target(key).copied() {
             self.reveal(&target);
@@ -975,6 +1020,10 @@ impl Screen {
             return;
         }
         field.text.replace_range(start..caret, typed);
+        if let Some(board) = &mut self.board {
+            let end = start + typed.len();
+            board.follow(field.text.get(..end).unwrap_or_default());
+        }
         events.push(Event::Text(key, field.text.clone()));
         self.focus = Some(Focus {
             key,
@@ -1117,6 +1166,13 @@ fn collect_jumps(view: &View, jumps: &mut Vec<(Key, Axis, Jump)>) {
     for child in view.parts() {
         collect_jumps(child, jumps);
     }
+}
+
+fn find_snap(view: &View, key: Key) -> Option<(Snap, f32)> {
+    if view.style.key == Some(key) {
+        return Some((view.style.snap, view.style.gap));
+    }
+    view.parts().find_map(|child| find_snap(child, key))
 }
 
 fn collect_wishes(view: &View, wishes: &mut BTreeMap<Key, bool>) {

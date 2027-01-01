@@ -347,6 +347,8 @@ local TextField = component(function(props)
 		field.secure = props.secure
 		field.multiline = props.multiline
 		field.board = view.use(controls.keyboardKey)
+		field.submitLabel = view.use(controls.submitLabelKey)
+		field.capitals = view.use(controls.capitalsKey)
 		field
 			:onText(function(words)
 				value.value = words
@@ -373,10 +375,20 @@ local TextField = component(function(props)
 end, { focusing = true })
 
 controls.keyboardKey = view.key("keyboard", "default")
+controls.submitLabelKey = view.key("submit label", "return")
+controls.capitalsKey = view.key("capitals", "never")
 controls.submitKey = view.key("submit", function() end)
 
 function modifiers.keyboard(self, kind)
 	return self:provide(controls.keyboardKey, kind)
+end
+
+function modifiers.submitLabel(self, name)
+	return self:provide(controls.submitLabelKey, name)
+end
+
+function modifiers.capitals(self, name)
+	return self:provide(controls.capitalsKey, name)
 end
 
 function modifiers.focused(self, state, value)
@@ -833,6 +845,68 @@ function controls.Tabs(chosen: any, tabs: { any }): any
 	return Tabs({ chosen = chosen, tabs = tabs })
 end
 
+local pagesKey, PagesStyle = styled("pages", function(parts)
+	local dots = {}
+	for index = 1, parts.count do
+		dots[index] = stack({}):width(8):height(8):corner(4):background("text"):opacity(if index == parts.current then 1 else FADED)
+	end
+	return column({ parts.content, row(dots):gap(8):height(32):describe({ label = `Page {parts.current} of {parts.count}` }) })
+end)
+controls.PagesStyle = PagesStyle
+
+local Pages = component(function(props)
+	local scroller = controls.scroller()
+	local known = props.current.value
+	local heading: number? = nil
+	return function()
+		local current, pages = props.current, props.pages
+		local function content(size: any): any
+			local shown = {}
+			for index, page in pages do
+				shown[index] = stack({ page }):width(size.width):height(size.height)
+			end
+			return controls
+				.Scroll("horizontal", shown)
+				:frame(WHOLE)
+				:snaps("pages")
+				:scroller(scroller)
+				:onScroll(function(place)
+					local page = math.clamp(math.round(place.offset / size.width) + 1, 1, #pages)
+					if heading and page ~= heading then
+						return
+					end
+					heading = nil
+					if page ~= known then
+						known = page
+						current.value = page
+					end
+				end)
+				:onAppear(function()
+					if known ~= 1 then
+						scroller:scrollToOffset((known - 1) * size.width)
+					end
+				end)
+				:onChange(current.value, function(page)
+					if page ~= known then
+						known, heading = page, page
+						motion.animate("default", function()
+							scroller:scrollToOffset(((page :: number) - 1) * size.width)
+						end)
+					end
+				end)
+		end
+		return view.use(pagesKey)({
+			content = controls.Measured(content):grow(),
+			count = #pages,
+			current = current.value,
+		})
+	end
+end)
+
+function controls.Pages(current: any, pages: { any }): any
+	return Pages({ current = current, pages = pages })
+end
+
 local Navigation = component(function(props)
 	return function()
 		local path = props.path
@@ -901,15 +975,21 @@ end)
 view.Overlay = Overlay
 
 local sheetKey, SheetStyle = styled("sheet", function(parts)
+	local panel = stack({ parts.content })
+		:frame(FILL)
+		:background("background")
+		:padding(16)
+		:transition("bottom")
+		:blocks()
+		:offset(0, parts.pulled)
+		:onTap(function() end)
+		:onDrag(parts.drag, "vertical")
+	if parts.height then
+		panel:height(parts.height):align("top")
+	end
 	return stack({
 		stack({}):frame(WHOLE):background(DIM):onTap(parts.close):transition("fade"),
-		stack({ parts.content })
-			:frame(FILL)
-			:background("background")
-			:padding(16)
-			:transition("bottom")
-			:blocks()
-			:onTap(function() end),
+		panel,
 	})
 		:frame(WHOLE)
 		:align("bottom")
@@ -928,9 +1008,63 @@ local alertKey, AlertStyle = styled("alert", function(parts)
 end)
 controls.AlertStyle = AlertStyle
 
+local SHEET_SIZES: { [string]: number } = { small = 0.25, medium = 0.5, large = 0.92 }
+
+local function sheetHeight(size: any): number
+	local share = if type(size) == "number" then size else SHEET_SIZES[size]
+	if not share then
+		error(`there is no sheet size '{size}'`, 0)
+	end
+	return if share <= 1 then share * env.values.height else share
+end
+
 local Sheet = component(function(props)
+	local pulled = reactive.state(0)
+	local place = reactive.state(1)
 	return function()
-		return view.use(sheetKey)({ content = props.content(), close = props.close })
+		local options = props.options
+		local heights = {}
+		for index, size in options.sizes or {} do
+			heights[index] = sheetHeight(size)
+		end
+		table.sort(heights)
+		local resting = heights[place.value]
+		local shift = pulled.value
+		local function drag(moved: any, ended: boolean)
+			local by = moved.moved.y
+			if not ended then
+				local least = if resting then resting - heights[#heights] else 0
+				pulled.value = math.max(by, least)
+				return
+			end
+			local heading = by + moved.speed.y * 0.15
+			motion.animate("snappy", function()
+				pulled.value = 0
+				if not resting then
+					if heading > moved.size.height * 0.4 and not options.locked then
+						props.close()
+					end
+					return
+				end
+				local wanted = resting - heading
+				if place.value == 1 and wanted < heights[1] * 0.6 and not options.locked then
+					props.close()
+					return
+				end
+				for index, height in heights do
+					if math.abs(height - wanted) < math.abs(heights[place.value] - wanted) then
+						place.value = index
+					end
+				end
+			end)
+		end
+		return view.use(sheetKey)({
+			content = props.content(),
+			close = if options.locked then function() end else props.close,
+			pulled = math.max(shift, 0),
+			height = if resting then resting - math.min(shift, 0) else nil,
+			drag = drag,
+		})
 	end
 end)
 
@@ -960,11 +1094,11 @@ local Alert = component(function(props)
 	end
 end)
 
-function modifiers.sheet(self, shown, content)
+function modifiers.sheet(self, shown, content, options)
 	return self:present(Overlay({
 		shown = shown,
 		draw = function(close)
-			return Sheet({ content = content, close = close })
+			return Sheet({ content = content, close = close, options = options or {} })
 		end,
 	}))
 end

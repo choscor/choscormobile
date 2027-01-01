@@ -115,7 +115,11 @@ export type View = {
 	truncate: (self: View, "start" | "middle" | "end") -> View,
 	textCase: (self: View, "normal" | "upper" | "lower") -> View,
 	textAlign: (self: View, "leading" | "center" | "trailing") -> View,
-	keyboard: (self: View, "default" | "number") -> View,
+	keyboard: (self: View, "default" | "number" | "digits" | "phone" | "email" | "address") -> View,
+	submitLabel: (self: View, "return" | "done" | "go" | "next" | "search" | "send") -> View,
+	capitals: (self: View, "never" | "words" | "sentences" | "always") -> View,
+	snaps: (self: View, "free" | "pages" | "views") -> View,
+	pinned: (self: View, boolean?) -> View,
 	onSubmit: (self: View, () -> ()) -> View,
 	disabled: (self: View, boolean?) -> View,
 	style: (self: View, Style) -> View,
@@ -151,7 +155,7 @@ export type View = {
 	onDisappear: (self: View, () -> ()) -> View,
 	onChange: <T>(self: View, T, (T) -> ()) -> View,
 	toolbar: (self: View, { ToolbarItem }) -> View,
-	sheet: (self: View, State<boolean>, () -> View) -> View,
+	sheet: (self: View, State<boolean>, () -> View, SheetOptions?) -> View,
 	cover: (self: View, State<boolean>, () -> View) -> View,
 	choices: (self: View, State<boolean>, { title: string?, message: string?, actions: { Action }, cancel: (string | boolean)? }) -> View,
 	contextMenu: (self: View, { Action }) -> View,
@@ -175,7 +179,15 @@ export type SearchParts = { field: View, empty: boolean, clear: () -> () }
 export type SwipeActionParts = { label: View, icon: View | false, role: Role }
 export type TabParts = { label: View, icon: View, badge: (string | number | false), chosen: boolean, choose: () -> () }
 export type TabsParts = { tabs: { TabParts }, content: View }
-export type SheetParts = { content: View, close: () -> () }
+export type SheetOptions = { sizes: { "small" | "medium" | "large" | number }?, locked: boolean? }
+export type SheetParts = {
+	content: View,
+	close: () -> (),
+	pulled: number,
+	height: number?,
+	drag: (Drag, ended: boolean) -> (),
+}
+export type PagesParts = { content: View, count: number, current: number }
 export type AlertParts = { title: View, message: View?, actions: { View } }
 
 export type MenuParts = { items: { View }, anchor: Rect, close: () -> () }
@@ -250,6 +262,7 @@ type Ui = {
 	radialGradient: ({ read Color | { read at: number, read color: Color } }, radius: number, center: Place?) -> Gradient,
 	angularGradient: ({ read Color | { read at: number, read color: Color } }, start: number?, center: Place?) -> Gradient,
 	Tabs: <T>(State<T>, { Tab<T> }) -> View,
+	Pages: (State<number>, { View }) -> View,
 	List: <T>({ read T }, key: (T) -> string | number, row: (T) -> View) -> View,
 	Section: ({ title: string?, footer: string? }, { Child }) -> View,
 	Form: ({ Child }) -> View,
@@ -291,6 +304,7 @@ type Ui = {
 	SearchStyle: ((SearchParts) -> View) -> Style,
 	SwipeActionStyle: ((SwipeActionParts) -> View) -> Style,
 	TabsStyle: ((TabsParts) -> View) -> Style,
+	PagesStyle: ((PagesParts) -> View) -> Style,
 	SheetStyle: ((SheetParts) -> View) -> Style,
 	AlertStyle: ((AlertParts) -> View) -> Style,
 	MenuStyle: ((MenuParts) -> View) -> Style,

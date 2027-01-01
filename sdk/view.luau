@@ -299,6 +299,8 @@ end
 setter("scale", "number")
 setter("rotation", "number")
 setter("hidden", "boolean", true)
+setter("snaps", "string")
+setter("pinned", "boolean", true)
 setter("underline", "boolean", true)
 setter("strikethrough", "boolean", true)
 setter("evenDigits", "boolean", true)
