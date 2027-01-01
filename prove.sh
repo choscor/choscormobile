@@ -35,7 +35,7 @@ every_cover_is_reached() {
 }
 
 [ -x "$VERUS" ] || install_verus
-"$VERUS" --triggers-mode silent proofs/messaging.rs
+"$VERUS" --no-cheating --triggers-mode silent proofs/messaging.rs
 
 [[ "$(cargo +stable kani --version 2>/dev/null)" =~ (^|[[:space:]])"$KANI_VERSION"([[:space:]]|$) ]] || install_kani
 cargo +stable kani -p choscormobile-kcore --output-format terse -j "$(getconf _NPROCESSORS_ONLN)" | tee "$LOG"

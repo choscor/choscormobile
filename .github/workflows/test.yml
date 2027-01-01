@@ -19,14 +19,11 @@ env:
   EVERYTHING: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
 jobs:
-  checks:
+  linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 40
     outputs:
-      boot: ${{ steps.changed.outputs.boot }}
       setup: ${{ steps.changed.outputs.setup }}
-      apps: ${{ steps.changed.outputs.apps }}
-      logic: ${{ steps.changed.outputs.logic }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -48,23 +45,27 @@ jobs:
       - run: ./check.sh
       - if: steps.changed.outputs.checker == 'true'
         run: ./check.sh planted
-
-  boot:
-    needs: checks
-    if: needs.checks.outputs.boot == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - if: steps.changed.outputs.boot == 'true'
+        run: ./sim.sh test --yes
+      - if: steps.changed.outputs.boot == 'true'
+        run: ./sim.sh measure
+      - if: steps.changed.outputs.apps == 'true'
+        run: cargo test --locked --target host-tuple --package choscormobile-app --package choscormobile-apphost --package choscormobile-clib --package choscormobile-luau --package choscormobile-ui
+      - if: steps.changed.outputs.apps == 'true'
+        run: cargo build --release --locked --target aarch64-unknown-none --package choscormobile-app
+      - if: steps.changed.outputs.logic == 'true'
+        run: cargo test --release --locked -p choscormobile-kcore --target x86_64-unknown-linux-gnu
+      - if: steps.changed.outputs.logic == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          persist-credentials: false
-          submodules: true
-      - run: ./sim.sh test --yes
-      - run: ./sim.sh measure
+          path: target/proof-tools
+          key: proof-tools-${{ hashFiles('prove.sh') }}
+      - if: steps.changed.outputs.logic == 'true'
+        run: ./prove.sh
 
   boot-macos:
-    needs: checks
-    if: needs.checks.outputs.setup == 'true'
+    needs: linux
+    if: needs.linux.outputs.setup == 'true'
     runs-on: macos-15
     timeout-minutes: 20
     steps:
@@ -76,53 +77,14 @@ jobs:
       - run: ./sim.sh test --yes
       - run: ./sim.sh measure
 
-  apps:
-    needs: checks
-    if: needs.checks.outputs.apps == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          submodules: true
-      - run: cargo test --locked --target host-tuple --package choscormobile-app --package choscormobile-apphost --package choscormobile-clib --package choscormobile-luau --package choscormobile-ui
-      - run: cargo build --release --locked --target aarch64-unknown-none --package choscormobile-app
-
-  logic:
-    needs: checks
-    if: needs.checks.outputs.logic == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          submodules: true
-      - run: cargo test --release --locked -p choscormobile-kcore --target x86_64-unknown-linux-gnu
-
-  proofs:
-    needs: checks
-    if: needs.checks.outputs.logic == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          submodules: true
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: target/proof-tools
-          key: proof-tools-${{ hashFiles('prove.sh') }}
-      - run: ./prove.sh
-
   gate:
-    needs: [checks, boot, boot-macos, apps, logic, proofs]
+    needs: [linux, boot-macos]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     env:
-      FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.checks.result != 'success' }}
+      LINUX: ${{ needs.linux.result }}
+      MACOS: ${{ needs.boot-macos.result }}
+      EXPECTED_MACOS: ${{ needs.linux.outputs.setup == 'true' && 'success' || 'skipped' }}
     steps:
-      - run: test "$FAILED" = false
+      - run: test "$LINUX" = success && test "$MACOS" = "$EXPECTED_MACOS"
