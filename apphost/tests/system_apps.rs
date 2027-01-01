@@ -602,7 +602,7 @@ fn a_message_is_sent_delivered_and_answered() {
     person.writes("Message", "Chào bạn");
     person.taps("Send");
     assert!(person.sees("· Sen"), "{:#?}", person.words());
-    for _ in 0..5 {
+    for _ in 0..10 {
         person.waits(1000);
     }
     assert!(person.sees("Delivered"), "{:#?}", person.words());

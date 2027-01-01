@@ -152,7 +152,7 @@ export type Phone = {
 export type Files = {
 	read save: (name: string, data: string) -> boolean,
 	read read: (name: string) -> string?,
-	read picture: (name: string) -> string?,
+	read picture: (name: string, side: number?) -> string?,
 	read delete: (name: string) -> boolean,
 	read list: () -> { { name: string, bytes: number } },
 }

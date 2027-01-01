@@ -148,8 +148,11 @@ function files.read(name: string): string?
 	return found and found[1]
 end
 
-function files.picture(name: string): string?
-	local found = fileRequest("file picture", name)
+function files.picture(name: string, side: number?): string?
+	if side ~= nil and not (type(side) == "number" and side >= 1 and side <= 8192) then
+		error("the side of a picture is a number of pixels from 1 to 8192", 2)
+	end
+	local found = fileRequest("file picture", name, side and string.format("%d", side))
 	return found and found[1]
 end
 

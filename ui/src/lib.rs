@@ -42,7 +42,7 @@ pub use icon::Icon;
 pub use keyboard::Press as KeyPress;
 pub use motion::{Curve, Pose, Timing, Transition};
 pub use paint::{Gradient, Spread};
-pub use picture::{Picture, PictureError};
+pub use picture::{Picture, PictureError, PictureLimits};
 pub use screen::{Clip, Event, Pace, Press, Screen, Touch};
 pub use spoken::Spoken;
 pub use view::{

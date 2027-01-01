@@ -20,6 +20,8 @@ local WORDS = {
 		silence = "Stop",
 		app = "An app",
 		ringing = "%s: time is up",
+		text = "1 new text",
+		texts = "%d new texts",
 		lock = "Lock the phone",
 		delete = "Delete the last digit",
 		new = "Choose a passcode with 6 or more digits",
@@ -60,6 +62,8 @@ local WORDS = {
 		silence = "Tắt",
 		app = "Một ứng dụng",
 		ringing = "%s: đã đến giờ",
+		text = "1 tin nhắn mới",
+		texts = "%d tin nhắn mới",
 		lock = "Khóa điện thoại",
 		delete = "Xóa số cuối",
 		new = "Chọn mật mã có ít nhất 6 chữ số",
@@ -160,7 +164,12 @@ local function alarmed(id: number): string
 	return if app then nameOf(app) else word("app")
 end
 
-local function bar(name: string?, rings: { number }): ui.View
+local function counted(texts: { count: number }): string
+	return if texts.count == 1 then word("text") else string.format(word("texts"), texts.count)
+end
+
+local function bar(name: string?, place: home.Place): ui.View
+	local rings, texts = place.rings, place.texts
 	return ui.Row {
 		ui.Text(name or ""):lineLimit(1),
 		ui.Spacer(),
@@ -168,6 +177,8 @@ local function bar(name: string?, rings: { number }): ui.View
 			:font(16)
 			:padding({ trailing = 6 })
 			:describe({ label = string.format(word("ringing"), alarmed(rings[1])) }) or false,
+		name and texts and ui.Icon("message"):font(16):padding({ trailing = 6 }):describe({ label = counted(texts) })
+			or false,
 		name and ui.Text(clock(now.value)):evenDigits() or false,
 	}
 		:font(BAR_TEXT)
@@ -230,6 +241,32 @@ local function ringing(place: home.Place): ui.View | false
 		:padding(12)
 		:background("background")
 		:corner(18)
+		:transition("fade")
+end
+
+local function arrived(place: home.Place): ui.View | false
+	local texts = place.texts
+	local app = texts and appWith(texts.app)
+	if not (texts and app) then
+		return false
+	end
+	local shown = ui.Row {
+		tile(app, 36),
+		ui.Text(counted(texts)):bold():lineLimit(1):frame({ maxWidth = math.huge, align = "leading" }),
+	}
+		:gap(12)
+		:color("text")
+		:padding(12)
+		:background("background")
+		:corner(18)
+	if place.view == "lock" then
+		return shown:transition("fade")
+	end
+	return ui.Button(shown, function()
+		home.open(app.id)
+	end)
+		:style(Launcher)
+		:describe({ label = counted(texts) })
 		:transition("fade")
 end
 
@@ -328,11 +365,14 @@ local function watchdog(): ui.View
 		:describe(HIDDEN)
 end
 
+local ROW, ROW_GAP, MOST_ROWS = 82, 20, 3
+
 local function launchers(place: home.Place): ui.View
 	local found: { ui.Child } = {}
 	for _, app in home.apps() do
 		table.insert(found, launcher(app):id(app.id))
 	end
+	local rows = math.clamp(math.ceil(#found / 4), 1, MOST_ROWS)
 	return ui.Column {
 		ui.Row {
 			today(),
@@ -344,9 +384,12 @@ local function launchers(place: home.Place): ui.View
 			:padding({ top = 28 }),
 		ui.Spacer(),
 		ringing(place),
+		arrived(place),
 		troubled(place),
 		asked(),
-		if #found > 12 then ui.Scroll("vertical", { ui.Grid(4, found):gap(20) }):height(280) else ui.Grid(4, found):gap(20),
+		ui.Scroll("vertical", { ui.Grid(4, found):gap(ROW_GAP) })
+			:frame({ minHeight = ROW, maxHeight = rows * (ROW + ROW_GAP) - ROW_GAP })
+			:layoutPriority(1),
 	}
 		:gap(24)
 		:padding({
@@ -453,11 +496,12 @@ local function dots(): ui.View
 end
 
 local function locked(place: home.Place): ui.View
-	local rings = ringing(place)
+	local rings, texts = ringing(place), arrived(place)
 	return ui.Column {
 		ui.Text(clock(now.value)):font(56):evenDigits(),
 		ui.Spacer(),
 		if rings then rings:width(300) else false,
+		if texts then texts:width(300) else false,
 		ui.Text(prompt(place)):font("footnote"):textAlign("center"):frame({ maxWidth = 280, minHeight = 40 }),
 		dots(),
 		keypad(place),
@@ -523,7 +567,7 @@ return function()
 			if place.view == "switcher" then switcher(place) else false,
 			if place.view == "lock" then locked(place) else false,
 			ui.Column {
-				bar(if app and asker then string.format(word("picking"), nameOf(app), nameOf(asker)) elseif app then nameOf(app) elseif place.view == "switcher" then word("running") else nil, place.rings),
+				bar(if app and asker then string.format(word("picking"), nameOf(app), nameOf(asker)) elseif app then nameOf(app) elseif place.view == "switcher" then word("running") else nil, place),
 				ui.Spacer(),
 				strip(),
 			}:color(if app then "text" else INK),
