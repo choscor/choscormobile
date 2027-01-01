@@ -2,6 +2,7 @@
 
 extern crate alloc;
 
+use alloc::borrow::ToOwned as _;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
@@ -15,6 +16,10 @@ use choscormobile_ui::{
     Canvas, Clip, Comfort, Event, Insets, Key, KeyPress, Language, Picture, PictureError,
     PixelRect, Screen, Size, Spoken, Theme, Touch, WireError,
 };
+
+mod hand;
+
+pub use hand::{Contact, Hand};
 
 const LIMITS: Limits = Limits {
     memory: 64 << 20,
@@ -69,6 +74,35 @@ pub struct Program {
     pub pictures: Vec<(String, Vec<u8>)>,
     pub saved: Saved,
     pub clock: Clock,
+    pub seed: u32,
+}
+
+const CODE: &str = "code:";
+const PICTURE: &str = "picture:";
+
+impl Program {
+    #[must_use]
+    pub fn pack(&self) -> Vec<u8> {
+        let code = self.modules.iter().map(|part| (CODE, part));
+        let pictures = self.pictures.iter().map(|part| (PICTURE, part));
+        let parts = code.chain(pictures);
+        let parts = parts.map(|(kind, (name, bytes))| (format!("{kind}{name}"), bytes.clone()));
+        pack(&parts.collect())
+    }
+
+    #[must_use]
+    pub fn unpack(bytes: &[u8]) -> Option<Self> {
+        let mut program = Self::default();
+        for (name, bytes) in unpack_all(bytes)? {
+            if let Some(name) = name.strip_prefix(CODE) {
+                program.modules.push((name.to_owned(), bytes));
+            } else {
+                let name = name.strip_prefix(PICTURE)?;
+                program.pictures.push((name.to_owned(), bytes));
+            }
+        }
+        Some(program)
+    }
 }
 
 pub type Saved = BTreeMap<String, Vec<u8>>;
@@ -208,6 +242,7 @@ impl App {
         };
         let saved = pack(&app.saved);
         app.run("restore", &saved)?;
+        app.run("seed", &program.seed.to_le_bytes())?;
         app.surround()?;
         app.run("start", names.as_bytes())?;
         app.settle()?;

@@ -1196,6 +1196,11 @@ function runtime.restore(text: string): string
 	return answer("")
 end
 
+function runtime.seed(bytes: string): string
+	math.randomseed(buffer.readi32(buffer.fromstring(bytes), 0))
+	return answer("")
+end
+
 function runtime.surround(text: string): string
 	env.update(text)
 	return frame()

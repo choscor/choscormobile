@@ -1,22 +1,28 @@
 use std::env;
 use std::error::Error;
 use std::fs;
+use std::hash::{BuildHasher as _, RandomState};
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use choscormobile_apphost::app::{App, Clock, open, pack, unpack_all};
+use choscormobile_apphost::app::{App, Clock, KIT, build, open, pack, unpack_all};
 use choscormobile_apphost::device::{Alone, Device};
 use choscormobile_apphost::folder;
 use choscormobile_apphost::phone::{Installed, Look, Phone};
 use choscormobile_apphost::png;
+use choscormobile_apphost::ppm;
 use choscormobile_apphost::server::Server;
 use choscormobile_ui::{Language, Point, Role, Screen, Size, Spoken, Theme, Touch};
 
 const SIZE: Size = Size {
     width: 360.0,
     height: 800.0,
+};
+const SIMULATED_SIZE: Size = Size {
+    width: 360.0,
+    height: 640.0,
 };
 const SETTLED: u32 = 5000;
 const SCALE: f32 = 2.0;
@@ -40,12 +46,14 @@ running, and pull it sideways for the app before this one.
 
   --vietnamese         use Vietnamese instead of English
   --dark               use the dark colors
+  --simulated          use the screen of the simulated phone, 360 by 640 pixels
   --port NUMBER        use this port instead of a free one
   --tap X,Y            tap here first; can be repeated
   --speak              print what a screen reader would read, and stop
+  --pack FILE          save the app in the form that the phone runs, and stop
   --keep FILE          keep what the app saves in this file between runs
   --after MILLISECONDS wait this long after the last tap, to see an animation
-  --picture FILE.png   save a picture and stop, without a browser";
+  --picture FILE       save a .png or .ppm picture and stop, without a browser";
 
 struct Options {
     app: String,
@@ -58,6 +66,18 @@ struct Options {
     is_phone: bool,
     language: Language,
     speaks: bool,
+    pack: Option<String>,
+    is_simulated: bool,
+}
+
+impl Options {
+    const fn size_and_scale(&self) -> (Size, f32) {
+        if self.is_simulated {
+            (SIMULATED_SIZE, 1.0)
+        } else {
+            (SIZE, SCALE)
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -80,6 +100,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     let mut bundle = folder::read(Path::new(&options.app))
         .map_err(|error| format!("{}: {error}", options.app))?;
+    if let Some(file) = &options.pack {
+        fs::write(file, build(&bundle, &KIT)?.pack())?;
+        return Ok(());
+    }
     if let Some(file) = options
         .keep
         .as_ref()
@@ -88,8 +112,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         bundle.saved = unpack_all(&fs::read(file)?)
             .ok_or_else(|| format!("{file} does not hold saved values"))?;
     }
+    bundle.seed = u32::try_from(RandomState::new().hash_one(0) >> 32)?;
     bundle.clock = now()?;
-    let mut app = open(&bundle, Screen::new(SIZE, SCALE, options.theme))?;
+    let (size, scale) = options.size_and_scale();
+    let mut app = open(&bundle, Screen::new(size, scale, options.theme))?;
     app.set_language(options.language)?;
     let mut copied = String::new();
     let file = options.keep.clone();
@@ -128,9 +154,10 @@ fn phone(options: &Options) -> Result<Phone, Box<dyn Error>> {
             })
         })
         .collect::<io::Result<_>>()?;
+    let (size, scale) = options.size_and_scale();
     let look = Look {
-        size: SIZE,
-        scale: SCALE,
+        size,
+        scale,
         theme: options.theme,
         language: options.language,
     };
@@ -153,7 +180,9 @@ fn show(device: &mut impl Device, options: &Options) -> Result<(), Box<dyn Error
     prepare(device, options)?;
     if let Some(picture) = &options.picture {
         device.take_damage();
-        fs::write(picture, png::encode(device.canvas()))?;
+        let is_plain = Path::new(picture).extension() == Some("ppm".as_ref());
+        let encode = if is_plain { ppm::encode } else { png::encode };
+        fs::write(picture, encode(device.canvas()))?;
         println!("Saved {picture}");
         return Ok(());
     }
@@ -213,6 +242,8 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
         is_phone: false,
         language: Language::English,
         speaks: false,
+        pack: None,
+        is_simulated: false,
     };
     while let Some(word) = words.next() {
         let mut value = || words.next().ok_or_else(|| format!("{word} needs a value"));
@@ -221,10 +252,12 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
             "--phone" => options.is_phone = true,
             "--vietnamese" => options.language = Language::Vietnamese,
             "--dark" => options.theme = Theme::Dark,
+            "--simulated" => options.is_simulated = true,
             "--port" => options.port = value()?.parse()?,
             "--tap" => options.taps.push(point(&value()?)?),
             "--after" => options.after = value()?.parse()?,
             "--speak" => options.speaks = true,
+            "--pack" => options.pack = Some(value()?),
             "--keep" => options.keep = Some(value()?),
             "--picture" => options.picture = Some(value()?),
             _ if word.starts_with('-') => return Err(format!("unknown option {word}").into()),

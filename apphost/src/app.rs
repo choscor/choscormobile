@@ -12,6 +12,7 @@ pub struct Bundle {
     pub pictures: Vec<(String, Vec<u8>)>,
     pub saved: Saved,
     pub clock: Clock,
+    pub seed: u32,
 }
 
 pub fn start(source: &str, screen: Screen) -> Result<App, AppError> {
@@ -42,5 +43,6 @@ pub fn build(bundle: &Bundle, kit: &[(&str, &str)]) -> Result<Program, AppError>
         pictures: bundle.pictures.clone(),
         saved: bundle.saved.clone(),
         clock: bundle.clock,
+        seed: bundle.seed,
     })
 }

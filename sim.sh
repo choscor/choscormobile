@@ -13,11 +13,18 @@ DIRTY_RAM_MIB=96
 RAM_MIB=512
 INSTRUCTIONS_RUN=target/instructions-run.log
 SCREENSHOT=target/screen.ppm
+APP_PICTURE=target/app.ppm
+EXPECTED_APP_PICTURE=target/app-expected.ppm
+APP=apps/counter.luau
+BUTTON=180,345
+APP_TAPS=3
 RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
 BOOT_TIMEOUT_SECONDS=30
 LATEST_WAKE_INSTRUCTIONS=10100000
 SECONDS_BETWEEN_TOUCHES=0.02
+SECONDS_BETWEEN_TAPS=0.1
+SECONDS_TO_SETTLE=1
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
 
@@ -27,6 +34,7 @@ Usage: ./sim.sh [command] [--yes]
 
   run     Install what is missing, build, and boot in the emulator (default)
   test    The same, but fail unless the system reports a good boot
+  app     Boot with an app on the screen, tap it, and check the picture
   measure Report the kernel's size and boot speed
   setup   Only install what is missing
 
@@ -72,6 +80,25 @@ install_linker() {
     bash -c "$cmd"
 }
 
+install_clang() {
+    local cmd sudo=''
+    [ "$(id -u)" = 0 ] || sudo='sudo '
+    if [ "$(uname -s)" = Darwin ]; then die 'run xcode-select --install, then run this again.'
+    elif have apt-get; then cmd="${sudo}apt-get update && ${sudo}apt-get install -y --no-install-recommends clang g++"
+    elif have dnf; then cmd="${sudo}dnf install -y clang gcc-c++"
+    elif have pacman; then cmd="${sudo}pacman -S --needed --noconfirm clang gcc"
+    else die 'install clang++ and a C++ compiler (c++) yourself, then run this again.'
+    fi
+    confirm 'The C++ compiler that builds the app engine' "$cmd"
+    bash -c "$cmd"
+}
+
+get_app_engine() {
+    [ -e third_party/luau/VM ] || git submodule update --init --depth 1
+    { have clang++ && have c++; } || install_clang
+    { have clang++ && have c++; } || die 'a C++ compiler was installed but clang++ and c++ are not on your PATH.'
+}
+
 install_rustup() {
     local cmd="curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none"
     have curl || die 'install curl, then run this again.'
@@ -108,6 +135,15 @@ build() {
     rustup run "$RUST_VERSION" cargo build --release --locked
     remove_zero_fill_from_image
     create_dirty_ram
+}
+
+build_with_app() {
+    say 'Building with an app'
+    get_app_engine
+    rustup run "$RUST_VERSION" cargo build --release --locked --features app
+    remove_zero_fill_from_image
+    create_dirty_ram
+    rustup run "$RUST_VERSION" cargo build --quiet --locked --target host-tuple --package choscormobile-apphost
 }
 
 remove_zero_fill_from_image() {
@@ -162,13 +198,13 @@ stale_translations_are_cleared() {
 }
 
 finger() {
-    local slot=$1 state=$2 identity=$3 position=$4
+    local slot=$1 state=$2 identity=$3 x=$4 y=${5:-$4}
     printf '{"type":"mtt","data":{"type":"%s","slot":%d,"tracking-id":%d,"axis":"x","value":0}},' \
         "$state" "$slot" "$identity"
     printf '{"type":"mtt","data":{"type":"data","slot":%d,"tracking-id":%d,"axis":"x","value":%d}},' \
-        "$slot" "$identity" "$position"
+        "$slot" "$identity" "$x"
     printf '{"type":"mtt","data":{"type":"data","slot":%d,"tracking-id":%d,"axis":"y","value":%d}}' \
-        "$slot" "$identity" "$position"
+        "$slot" "$identity" "$y"
 }
 
 touch_screen() {
@@ -223,6 +259,37 @@ screen_shows_the_drawing() {
     colors=$(tail -c $((360 * 640 * 3)) "$SCREENSHOT" | od -An -v -tx1 | tr -d ' \n' | fold -w 6 |
         uniq -c | awk '{ print $1, $2 }' | sort | uniq -c | awk '{ print $1, $2, $3 }' | LC_ALL=C sort | xargs)
     [ "$colors" = "$expected" ]
+}
+
+use_app() {
+    local log=$1 x=$((${BUTTON%,*} * 32768 / 360)) y=$((${BUTTON#*,} * 32768 / 640)) tap
+    echo '{"execute":"qmp_capabilities"}'
+    wait_for_line 'the app is open\|the app stopped\|PANIC' "$log"
+    for tap in $(seq "$APP_TAPS"); do
+        touch_screen "$(finger 0 begin "$tap" "$x" "$y")"
+        sleep "$SECONDS_BETWEEN_TAPS"
+        lift_finger 0
+        sleep "$SECONDS_BETWEEN_TAPS"
+    done
+    sleep "$SECONDS_TO_SETTLE"
+    printf '{"execute":"screendump","arguments":{"filename":"%s"}}\n' "$APP_PICTURE"
+    echo '{"execute":"quit"}'
+}
+
+app_test() {
+    local log=target/app-test.log taps=()
+    : >"$log"
+    rm -f "$APP_PICTURE" "$EXPECTED_APP_PICTURE"
+    use_app "$log" | (emulate -device virtio-multitouch-device -monitor none \
+        -qmp stdio -serial "file:$log") >target/app-test-control.log
+    cat "$log"
+    for _ in $(seq "$APP_TAPS"); do taps+=(--tap "$BUTTON"); done
+    rustup run "$RUST_VERSION" cargo run --quiet --locked --target host-tuple \
+        --package choscormobile-apphost -- "$APP" --simulated "${taps[@]}" --picture "$EXPECTED_APP_PICTURE"
+    grep 'the app is open' "$log" >/dev/null || die 'the app did not open'
+    cmp "$APP_PICTURE" "$EXPECTED_APP_PICTURE" ||
+        die "the phone and this computer draw the app differently, see $APP_PICTURE and $EXPECTED_APP_PICTURE"
+    say "App test passed: after $APP_TAPS taps, the screen matches the picture drawn on this computer"
 }
 
 random_sample() { grep -a 'random sample' "$1" || die "no random sample in $1"; }
@@ -399,7 +466,7 @@ for arg in "$@"; do
     case $arg in
         --yes) ASSUME_YES=1 ;;
         -h | --help | help) usage; exit ;;
-        run | test | measure | setup) [ -z "$COMMAND" ] || die 'give one command'; COMMAND=$arg ;;
+        run | test | app | measure | setup) [ -z "$COMMAND" ] || die 'give one command'; COMMAND=$arg ;;
         *) usage >&2; exit 2 ;;
     esac
 done
@@ -407,7 +474,8 @@ done
 setup
 case ${COMMAND:-run} in
     setup) say 'Everything is installed. Start with ./sim.sh' ;;
-    test) build; boot_test ;;
+    test) build; boot_test; build_with_app; app_test ;;
+    app) build_with_app; app_test ;;
     measure) build; measure ;;
     run) build; say 'Booting (Ctrl-C stops it)'; emulate -monitor none -serial stdio ;;
 esac

@@ -11,6 +11,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "choscormobile-appbox"
+version = "0.0.0"
+dependencies = [
+ "choscormobile-app",
+ "choscormobile-ui",
+ "choscormobile-user",
+]
+
+[[package]]
 name = "choscormobile-apphost"
 version = "0.0.0"
 dependencies = [

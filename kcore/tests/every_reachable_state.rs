@@ -78,17 +78,17 @@ fn successors(before: &SmallSystem) -> Vec<SmallSystem> {
         let message = Message([1, 0, 0, 0]);
         for slot in 0..=SLOTS as u64 {
             let mut after = running.clone();
-            after.call(process, slot, message);
+            after.call(process, slot, message.into());
             found.push(after);
             let mut after = running.clone();
             after.receive(process, slot);
             found.push(after);
             let mut after = running.clone();
-            after.reply_and_receive(process, slot, message);
+            after.reply_and_receive(process, slot, message.into());
             found.push(after);
         }
         let mut after = running.clone();
-        after.reply(process, message);
+        after.reply(process, message.into());
         found.push(after);
         found.push(running);
     }

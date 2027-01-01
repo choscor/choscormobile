@@ -38,8 +38,8 @@ ChoscorMobile runs in a simulator. It has never run on a real phone, and it has 
 Bluetooth yet. Apps run on a computer for now, because the kernel can't host them yet.
 
 Every boot test starts hostile processes that try to read or change memory that isn't theirs, and
-fails if one succeeds. Proofs cover the design of the messaging rules, and the code for page
-tables and memory ownership within fixed limits. The assembly and unsafe Rust are tested but not
+fails if one succeeds. Proofs cover the messaging rules and the code that
+carries them out, and the code for page tables and memory ownership within fixed limits. The assembly and unsafe Rust are tested but not
 proved. [CONTRIBUTING.md](CONTRIBUTING.md#tested-and-proved) lists what each proof leaves out.
 
 If you find a bug, please [open an issue](https://github.com/choscor/choscormobile/issues). We
