@@ -18,7 +18,9 @@ pub use about::About;
 pub use choscormobile_signature::{MAKER_BYTES, Maker, SECRET_BYTES, Secret};
 pub use icons::ICONS;
 pub use signed::{Distrust, SIGNED_BYTES, Signed, sign};
-pub use widget::{Control, Extent, Face, MOST_WIDGET_SET_BYTES, Moment, Widget};
+pub use widget::{
+    Control, Extent, Face, LiveCard, MOST_LIVE_BYTES, MOST_WIDGET_SET_BYTES, Moment, Widget,
+};
 
 pub type Saved = BTreeMap<String, Vec<u8>>;
 

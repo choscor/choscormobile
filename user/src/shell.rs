@@ -50,6 +50,8 @@ pub const ASK_TO_REMOVE: u64 = 35;
 pub const PLACE_WIDGET: u64 = 36;
 pub const TAKE_WIDGET: u64 = 37;
 pub const OPEN_WIDGET: u64 = 38;
+pub const HIDE_LIVE: u64 = 39;
+pub const LIVE: &[u8] = b"live";
 pub const WIDGETS: &[u8] = b"widgets";
 pub const GIVES_FILE: u64 = 1;
 pub const KEEPS_FILE: u64 = 2;
@@ -65,6 +67,7 @@ pub const NO_APP: u64 = u64::MAX;
 
 const ABOUT_APPS: u64 = 2;
 const NEW_WIDGETS: u64 = 3;
+const NEW_LIVE: u64 = 4;
 const NOTHING: u64 = 0;
 const PAUSE: u64 = 5;
 const RESUME: u64 = 6;
@@ -90,6 +93,7 @@ const ORDER_RENEW: u64 = 11;
 const ORDER_KEEP_SETTINGS: u64 = 12;
 const ORDER_PLACE_WIDGET: u64 = 13;
 const ORDER_TAKE_WIDGET: u64 = 14;
+const ORDER_HIDE_LIVE: u64 = 15;
 const NEEDS_PACKAGE: u64 = 1 << 32;
 const OUTCOMES: [Outcome; 5] = [
     Outcome::Missing,
@@ -320,6 +324,7 @@ pub enum Order {
     Remove(u32),
     PlaceWidget { app: u32, index: u64, extent: u64 },
     TakeWidget(u32),
+    HideLive(u32),
     Copy { from: u32, to: u32, is_offer: bool },
 }
 
@@ -350,6 +355,7 @@ impl Order {
             Some(Self::PlaceWidget { app, index, extent }) => {
                 with(ORDER_PLACE_WIDGET, [app.into(), index, extent])
             }
+            Some(Self::HideLive(app)) => with(ORDER_HIDE_LIVE, [app.into(), 0, 0]),
             Some(Self::TakeWidget(number)) => with(ORDER_TAKE_WIDGET, [number.into(), 0, 0]),
             Some(Self::Copy { from, to, is_offer }) => {
                 with(ORDER_COPY, [from.into(), to.into(), is_offer.into()])
@@ -381,6 +387,7 @@ impl Order {
                 index: second,
                 extent: third,
             }),
+            ORDER_HIDE_LIVE => u32::try_from(first).ok().map(Self::HideLive),
             ORDER_TAKE_WIDGET => u32::try_from(first).ok().map(Self::TakeWidget),
             ORDER_COPY => Some(Self::Copy {
                 from: u32::try_from(first).ok()?,
@@ -438,16 +445,17 @@ pub fn read_about_apps(keeper: Slot, ticket: Ticket, take: impl FnMut(&[u8])) {
     read_with(keeper, |offset| [ticket.0, ABOUT_APPS, offset, 0], take);
 }
 
-pub fn tell_about_widgets(keeper: Slot, ticket: Ticket) {
-    call(keeper, Message([ticket.0, NEW_WIDGETS, 0, 0]));
+pub fn tell_about_widgets(keeper: Slot, ticket: Ticket, are_live: bool) {
+    let kind = if are_live { NEW_LIVE } else { NEW_WIDGETS };
+    call(keeper, Message([ticket.0, kind, 0, 0]));
 }
 
-pub const fn has_new_widgets(message: [u64; 4]) -> Option<Ticket> {
+pub const fn has_new_widgets(message: [u64; 4]) -> Option<(Ticket, bool)> {
     let [ticket, kind, ..] = message;
-    if kind == NEW_WIDGETS {
-        Some(Ticket(ticket))
-    } else {
-        None
+    match kind {
+        NEW_WIDGETS => Some((Ticket(ticket), false)),
+        NEW_LIVE => Some((Ticket(ticket), true)),
+        _ => None,
     }
 }
 

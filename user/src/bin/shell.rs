@@ -17,7 +17,7 @@ use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
 use choscormobile_user::shell::{
     APPS, ASK_TO_REMOVE, BAR, CANCEL_ALARM, CANT_OPEN, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE,
     COPIED, DARK_BARS, DECLINE, DISMISS, DREW, END_PICK, Event, GIVE, GIVES_FILE, GO_HOME, Grant,
-    INSTALL, KEEP_PASSCODE, KEEPER, KEEPS_FILE, KNOWN_SETTINGS, LAUNCH, LISTED, LOCK,
+    HIDE_LIVE, INSTALL, KEEP_PASSCODE, KEEPER, KEEPS_FILE, KNOWN_SETTINGS, LAUNCH, LISTED, LOCK,
     LONGEST_PICKED, MAKE_ROOM, NEXT, NEXT_ORDER, OPEN_WIDGET, Order, PICK, PICKING, PLACE_WIDGET,
     Passcode, READ_OFFERED, READ_PICKED, READ_PLACE, READ_SETTINGS, READY, REMOVE, REPORT,
     SET_ALARM, SILENCE, STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, TAKE_WIDGET, TEXTS, Ticket,
@@ -618,7 +618,7 @@ impl System {
             INSTALL | DECLINE | REMOVE => {
                 self.change_apps(kind, u32::try_from(words[0]).map(AppId).ok())
             }
-            PLACE_WIDGET | TAKE_WIDGET | OPEN_WIDGET => self.use_widgets(kind, words),
+            PLACE_WIDGET | TAKE_WIDGET | OPEN_WIDGET | HIDE_LIVE => self.use_widgets(kind, words),
             _ => return None,
         })
     }
@@ -674,6 +674,10 @@ impl System {
         let surface = Surface::App(AppSlot(slot));
         if kind == READY {
             self.send(surface, Event::Storage(ticket));
+            let is_quiet = self.alarms.ringing().next().is_none();
+            self.change(|shell, effects| {
+                shell.go_back(AppSlot(slot), is_quiet, |effect| effects.push(effect));
+            });
         } else if kind == CANT_OPEN {
             stop(process(surface));
             self.forget_store(slot);
@@ -839,14 +843,14 @@ impl System {
         if self.orders.change.is_some() {
             return false;
         }
-        self.orders.change = Some(if kind == PLACE_WIDGET {
-            Order::PlaceWidget {
+        self.orders.change = Some(match kind {
+            PLACE_WIDGET => Order::PlaceWidget {
                 app: number,
                 index,
                 extent,
-            }
-        } else {
-            Order::TakeWidget(number)
+            },
+            TAKE_WIDGET => Order::TakeWidget(number),
+            _ => Order::HideLive(number),
         });
         notify(KEEPER_ENDPOINT);
         true

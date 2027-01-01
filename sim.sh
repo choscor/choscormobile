@@ -54,12 +54,18 @@ SECONDS_LOUD=4
 SECONDS_MUTED=15
 LONGEST_MESSAGE_SOUNDS=4
 BYTES_ABOVE_RINGING=$((15 + 360 * 150 * 3))
+BYTES_BELOW_CARD=$((15 + 360 * 240 * 3))
 SECOND_APP=137,340
 BUTTON=138,353
 HOME_STRIP=180,630
 LOCK_BUTTON=316,85
 CALENDAR_APP=53,442
 OTHER_PAGE=180,607
+SETTINGS_APP=53,544
+DARK_COLORS=180,236
+VIETNAMESE=255,160
+CHANGED_SETTINGS_PICTURE=target/settings.ppm
+CHANGED_HOME_PICTURE=target/settings-home.ppm
 ADD_WIDGET=330,60
 SMALL_WIDGET=110,168
 FIRST_WIDGET=100,170
@@ -153,7 +159,7 @@ SECONDS_STILL_LIT=20
 BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
-PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test intruder_test hoarder_test speaker_test)
+PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test settings_test intruder_test hoarder_test speaker_test)
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
 KEEPS_DISK=0
@@ -1033,6 +1039,51 @@ meet_intruders() {
     echo '{"execute":"quit"}'
 }
 
+change_settings() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    choose_passcode
+    tap "$SETTINGS_APP"
+    wait_for_line 'app 9 is open\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$DARK_COLORS"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$VIETNAMESE"
+    shows "$CHANGED_SETTINGS_PICTURE"
+    tap "$HOME_STRIP"
+    shows "$CHANGED_HOME_PICTURE" "$BYTES_ABOVE_ICONS"
+    echo '{"execute":"quit"}'
+}
+
+find_settings_again() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    enter "${PASSCODE[@]}"
+    shows "$CHANGED_HOME_PICTURE" "$BYTES_ABOVE_ICONS"
+    tap "$SETTINGS_APP"
+    shows "$CHANGED_SETTINGS_PICTURE"
+    echo '{"execute":"quit"}'
+}
+
+settings_test() {
+    local log=target/settings-test.log second_log=target/settings-after-restart.log taps=() key
+    draw_expected
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}" "$SETTINGS_APP" "$DARK_COLORS" "$VIETNAMESE"; do
+        taps+=(--tap "$key")
+    done
+    draw_here "$CHANGED_SETTINGS_PICTURE" "${taps[@]}"
+    draw_here "$CHANGED_HOME_PICTURE" "${taps[@]}" --tap "$HOME_STRIP"
+    ! cmp -s -i "$BYTES_ABOVE_ICONS" "$CHANGED_HOME_PICTURE" "$HOME_PICTURE" || die 'the settings changed nothing on this computer'
+    create_disk
+    KEEPS_DISK=1
+    run_phone "$log" change_settings
+    run_phone "$second_log" find_settings_again
+    KEEPS_DISK=0
+    ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped' "$log" "$second_log" ||
+        die "the settings went wrong, see $log, $second_log and $INSTALL_PICTURE"
+    say 'Settings test passed: dark colors and Vietnamese changed Settings and the home screen at once, and were there after a restart'
+}
+
 place_widget() {
     local log=$1 touches=0
     wait_for_phone "$log"
@@ -1105,7 +1156,8 @@ set_timer_and_lock() {
         sleep "$SECONDS_TO_SETTLE"
         tap "$key"
     done
-    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_RINGING"
+    shows "$LOCKED_PICTURE" "$BYTES_BELOW_CARD"
+    ! cmp -s -i "$BYTES_ABOVE_RINGING" "$INSTALL_PICTURE" "$LOCKED_PICTURE" || echo 'never saw the card of the timer' >>"$log"
     sleep "$SECONDS_BEFORE_ALARM"
     shows "$BLACK_PICTURE" "$BYTES_OF_HEADER"
     shows "$RINGING_PICTURE" "$BYTES_ABOVE_RINGING"
@@ -1114,13 +1166,13 @@ set_timer_and_lock() {
     sleep "$SECONDS_MUTED"
     shows "$RINGING_PICTURE" "$BYTES_ABOVE_RINGING"
     tap "$STOP_ALARM"
-    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_RINGING"
+    shows "$LOCKED_PICTURE" "$BYTES_BELOW_CARD"
     echo '{"execute":"quit"}'
 }
 
 alarm_test() {
     ring_on_phone target/alarm-test.log speaker
-    say 'Alarm test passed: a timer of one minute left the locked phone dark for its first 45 seconds, then lit the lock screen and was heard until the button muted it, stayed on the screen, and was stopped there'
+    say 'Alarm test passed: a timer of one minute showed a card on the lock screen, left the locked phone dark for its first 45 seconds, then lit the lock screen and was heard until the button muted it, stayed on the screen, and was stopped there'
 }
 
 speaker_test() {
@@ -1193,7 +1245,7 @@ use_dark_phone() {
     done
     wait_for_lock "$DARK_PICTURE" "$LOCKED_PICTURE"
     enter "${PASSCODE[@]}"
-    wait_for_home "$DARK_PICTURE"
+    wait_for_picture "$DARK_PICTURE" "$NEW_APP_PICTURE"
     sleep "$SECONDS_STILL_LIT"
     take_picture "$STILL_LIT_PICTURE"
     wait_for_picture "$DARK_PICTURE" "$BLACK_PICTURE" "$BYTES_OF_HEADER"
@@ -1218,10 +1270,10 @@ dark_test() {
         has_only_lit_part_of "$picture" "$LOCKED_PICTURE" ||
             die "the screen showed something other than the lock while it lit up, see $picture"
     done
-    cmp -i "$BYTES_ABOVE_ICONS" "$STILL_LIT_PICTURE" "$HOME_PICTURE" ||
-        die "the phone did not open, or went dark too soon, see $STILL_LIT_PICTURE"
+    cmp -i "$BYTES_ABOVE_APP" "$STILL_LIT_PICTURE" "$NEW_APP_PICTURE" ||
+        die "the phone did not go back to its app, or went dark too soon, see $STILL_LIT_PICTURE"
     cmp "$DARK_PICTURE" "$BLACK_PICTURE" || die 'the screen stayed lit although nobody touched it'
-    say "Dark screen test passed: the button and waiting both turn the screen off and lock the phone, a touch in the dark does nothing, the button lights up only the lock, and programs entered the kernel $entries times in $IDLE_SECONDS dark seconds"
+    say "Dark screen test passed: the button and waiting both turn the screen off and lock the phone, a touch in the dark does nothing, the button lights up only the lock, the passcode leads back to the app that was open, and programs entered the kernel $entries times in $IDLE_SECONDS dark seconds"
 }
 
 intruder_test() {

@@ -7,7 +7,7 @@ local ui = require("@choscormobile/ui")
 
 local TINT: ui.Color = { light = "#2F6F8C", dark = "#7CC4E0" }
 
-local function card(title: string, icon: string, read: () -> string?)
+local function card(title: string, icon: string, read: () -> string?, ends: (() -> number)?)
 	ui.liveCard(icon, {
 		title = title,
 		views = function(part)
@@ -15,7 +15,7 @@ local function card(title: string, icon: string, read: () -> string?)
 			if not text then
 				return nil
 			end
-			return ui.Row({
+			local shown = ui.Row({
 				ui.Icon(icon):color(TINT),
 				if part == "expanded" then ui.Text(title):bold() else false,
 				ui.Spacer(),
@@ -23,6 +23,8 @@ local function card(title: string, icon: string, read: () -> string?)
 			})
 				:gap(8)
 				:padding(if part == "expanded" then 14 else 8)
+			local last = if ends then ends() else 0
+			return if last > 0 then { view = shown, ends = last } else shown
 		end,
 	})
 end
@@ -87,7 +89,7 @@ return function()
 	local tab = ui.saved("tab", "clock")
 	local stopwatch = newStopwatch()
 	local countdown = timer()
-	card(say({ en = "Timer", vi = "Hẹn giờ" }), "timer", countdown.status)
+	card(say({ en = "Timer", vi = "Hẹn giờ" }), "timer", countdown.status, function() return countdown.ends.value end)
 	card(say({ en = "Stopwatch", vi = "Bấm giờ" }), "stopwatch", stopwatch.status)
 
 	return function()

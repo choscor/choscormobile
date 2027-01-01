@@ -186,7 +186,7 @@ function widgets.control(name: string)
 	end
 end
 
-local function minuteOf(at: any): number
+local function minuteOf(at: any, isEnd: boolean?): number
 	local seconds = at or 0
 	if type(at) == "table" then
 		seconds = dates.between(EPOCH, at) - env.clock.zone * 60
@@ -194,10 +194,10 @@ local function minuteOf(at: any): number
 	if type(seconds) ~= "number" or seconds ~= seconds then
 		error("a widget's entry starts at a date or a number of seconds", 0)
 	end
-	return math.clamp(seconds // 60, 0, LATEST_MINUTE)
+	return math.clamp(if isEnd then math.ceil(seconds / 60) else seconds // 60, 0, LATEST_MINUTE)
 end
 
-local function readEntries(given: any): { Entry }
+local function readEntries(given: any, set: Set): { Entry }
 	if not given then
 		return {}
 	end
@@ -206,6 +206,12 @@ local function readEntries(given: any): { Entry }
 	end
 	if rawget(given, "kind") then
 		return { { minute = 0, link = "", view = given } }
+	end
+	if set == live then
+		if type(given.view) ~= "table" or not rawget(given.view, "kind") then
+			error("a live card's 'views' must return a view, or a 'view' with the time it 'ends'", 0)
+		end
+		return { { minute = minuteOf(given.ends, true), link = "", view = given.view } }
 	end
 	local byMinute: { [number]: Entry } = {}
 	for _, entry in given do
@@ -235,7 +241,7 @@ local function pack(widget: Widget, describe: (Widget) -> { any }, write: (Widge
 	local faces = describe(widget)
 	for index, size in widget.sizes do
 		local parts: { string } = {}
-		for _, entry in readEntries(faces[index]) do
+		for _, entry in readEntries(faces[index], widget.set) do
 			local part = string.pack("<I4s4s4", entry.minute, entry.link, write(widget, entry.view))
 			if #parts >= widget.set.entries or #part > left then
 				print(`the widget '{widget.name}' is too large, so its last entries are left out`)

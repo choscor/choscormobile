@@ -6,21 +6,23 @@ use choscormobile_app::{
     App, AppError, Clock, Contact, Extent, Files, Hand, LONGEST_FILE_NAME, Package, Program,
     Request, Saved, Widget, pack, unpack_all,
 };
+use choscormobile_catalog::Live;
 use choscormobile_ui::{Insets, PixelRect, Point, Screen, Size, Theme};
 use choscormobile_user::clock::{VIETNAM_ZONE_MINUTES, ticks, ticks_per_second, ticks_to_ns};
 use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{Slot, random_words, receive, receive_until, unix_time_ns};
 use choscormobile_user::layout::{
-    BOARD_BYTES, FACES_BYTES, LIST_BYTES, MOST_PACKAGE_BYTES, PACKAGE, PAGE_SIZE, STORE_WINDOW,
+    BOARD_BYTES, FACES_BYTES, FOR_HOME_BYTES, LIST_BYTES, LIVE_BYTES, MOST_PACKAGE_BYTES, PACKAGE,
+    PAGE_SIZE, STORE_WINDOW,
 };
 use choscormobile_user::screen::{HEIGHT, Rectangle, SCALE_PERCENT, WIDTH};
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
     ASK_TO_REMOVE, BAR, CANCEL_ALARM, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE, DARK_BARS, DECLINE,
-    DISMISS, Event, FILE, GIVEN, GIVES_FILE, GO_HOME, INSTALL, KEEP_PASSCODE, KEEPS_FILE, LAUNCH,
-    LOCK, LONGEST_PICKED, MAKE_ROOM, NO_APP, OPEN_WIDGET, PICK, PICKING, PLACE_WIDGET, REMOVE,
-    SET_ALARM, SILENCE, STORE_CLOSED, STRIP, ShellService, TAKE_WIDGET, TAKEN, Ticket, WIDGETS,
-    claim_store, read_about_apps, tell_about_widgets,
+    DISMISS, Event, FILE, GIVEN, GIVES_FILE, GO_HOME, HIDE_LIVE, INSTALL, KEEP_PASSCODE,
+    KEEPS_FILE, LAUNCH, LIVE, LOCK, LONGEST_PICKED, MAKE_ROOM, NO_APP, OPEN_WIDGET, PICK, PICKING,
+    PLACE_WIDGET, REMOVE, SET_ALARM, SILENCE, STORE_CLOSED, STRIP, ShellService, TAKE_WIDGET,
+    TAKEN, Ticket, WIDGETS, claim_store, read_about_apps, tell_about_widgets,
 };
 use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
@@ -74,7 +76,7 @@ struct Running {
     about_texts: Vec<Request>,
     texts: Option<TextService>,
     ticket: Option<Ticket>,
-    new_widgets: Option<Vec<u8>>,
+    new_widgets: [Option<Vec<u8>>; 2],
     opened_widget: Option<(u64, u64)>,
     store: Option<StoreService>,
     unsaved_since: Option<u64>,
@@ -110,7 +112,7 @@ fn main(argument: u64) {
                 about_texts: Vec::new(),
                 texts: opened.texts.filter(|_| !is_picking),
                 ticket: opened.ticket,
-                new_widgets: None,
+                new_widgets: [None, None],
                 opened_widget: opened.widget,
                 store: opened.store,
                 unsaved_since: None,
@@ -362,8 +364,10 @@ impl Running {
                 self.about_texts.push(request);
                 continue;
             }
-            if request.kind == "widgets" {
-                self.new_widgets = (!self.is_picking).then_some(request.data);
+            if matches!(request.kind.as_str(), "widgets" | "live") {
+                let are_live = request.kind == "live";
+                self.new_widgets[usize::from(are_live)] =
+                    (!self.is_picking).then_some(request.data);
                 continue;
             }
             if request.is_about_settings() {
@@ -383,7 +387,8 @@ impl Running {
             }
         }
         self.open_widget()?;
-        self.hand_over_widgets();
+        self.hand_over_widgets(false);
+        self.hand_over_widgets(true);
         let is_answered = self.use_files()? | self.use_texts()? | has_answered;
         let saves_in = self.keep_saved();
         let waits = match self.app.next_change() {
@@ -421,16 +426,31 @@ impl Running {
         }
     }
 
-    fn hand_over_widgets(&mut self) {
+    fn hand_over_widgets(&mut self, are_live: bool) {
         let (Some(store), Some(ticket)) = (self.store.as_mut(), self.ticket) else {
             return;
         };
-        let Some(widgets) = self.new_widgets.take() else {
+        let waiting = &mut self.new_widgets[usize::from(are_live)];
+        let Some(widgets) = waiting.take() else {
             return;
         };
-        let is_known = read_whole(store, WIDGETS).is_ok_and(|known| known == widgets);
-        if is_known || store.save(WIDGETS, &widgets).is_ok() {
-            tell_about_widgets(KEEPER, ticket);
+        let name = if are_live { LIVE } else { WIDGETS };
+        let is_known = read_whole(store, name).is_ok_and(|known| known == widgets);
+        let saved = if is_known {
+            Ok(())
+        } else {
+            store.save(name, &widgets)
+        };
+        match saved {
+            Ok(()) => tell_about_widgets(KEEPER, ticket, are_live),
+            Err(Answer::Locked | Answer::DiskFailed | Answer::NoReply) => {
+                *waiting = Some(widgets);
+                self.store = None;
+                self.shell.ask(STORE_CLOSED, NO_APP);
+            }
+            Err(problem) => {
+                let _ = writeln!(self.console, "the widgets were not saved: {problem:?}");
+            }
         }
     }
 
@@ -581,6 +601,7 @@ impl Running {
             "place widget" => Some(PLACE_WIDGET),
             "take widget" => Some(TAKE_WIDGET),
             "open widget" => Some(OPEN_WIDGET),
+            "hide live" => Some(HIDE_LIVE),
             _ => None,
         };
         if let Some(kind) = about_widgets {
@@ -668,7 +689,10 @@ impl Running {
                 let board = handed_over_at(LIST_BYTES, BOARD_BYTES - PAGE_SIZE);
                 let faces = handed_over_at(LIST_BYTES + BOARD_BYTES, FACES_BYTES - PAGE_SIZE);
                 self.app.show_widgets(&faces);
-                self.app.tell("widgets", &String::from_utf8_lossy(&board))
+                self.app.tell("widgets", &String::from_utf8_lossy(&board))?;
+                let live = handed_over_at(FOR_HOME_BYTES - LIVE_BYTES, LIVE_BYTES - PAGE_SIZE);
+                let live = Live::unpack(&live).unwrap_or_default();
+                self.app.show_cards(live.cards())
             }
             Event::Picked => {
                 let mut picked = Vec::new();

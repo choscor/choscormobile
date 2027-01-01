@@ -12,7 +12,7 @@ use core::ops::BitOr;
 use core::time::Duration;
 
 use choscormobile_luau::{Engine, Limits};
-use choscormobile_package::{split_sized, unpack};
+use choscormobile_package::{LiveCard, split_sized, unpack};
 use choscormobile_shell::Preferences;
 use choscormobile_ui::{
     Canvas, Clip, Comfort, Event, Insets, Key, KeyPress, Language, Picture, PictureError,
@@ -200,6 +200,7 @@ pub struct App {
     settings: BTreeSet<Setting>,
     preferences: Option<Preferences>,
     shown: Vec<shown::Shown>,
+    cards: Vec<LiveCard>,
     clock: Clock,
     saved: Saved,
     has_saved: bool,
@@ -277,6 +278,7 @@ impl App {
             settings: BTreeSet::new(),
             preferences: None,
             shown: Vec::new(),
+            cards: Vec::new(),
             clock: program.clock,
             saved: program.saved.clone(),
             has_saved: false,
@@ -339,6 +341,7 @@ impl App {
         self.clock = clock;
         self.follow_the_sun();
         self.turn_widgets();
+        self.end_cards()?;
         self.surround()
     }
 
@@ -682,6 +685,7 @@ impl App {
             self.surround()?;
         }
         self.turn_widgets();
+        self.end_cards()?;
         self.settle()
     }
 

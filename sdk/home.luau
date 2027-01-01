@@ -18,6 +18,7 @@ export type Size = "small" | "medium" | "large"
 export type Placed = { number: number, app: number, index: number?, size: Size }
 export type Known = { app: number, index: number, title: string, sizes: { Size } }
 export type Board = { placed: { Placed }, known: { Known } }
+export type Live = { app: number, index: number, title: string, sizes: { "compact" | "expanded" } }
 export type Place = {
 	view: "home" | "switcher" | "app" | "lock",
 	lock: ("wait" | "new" | "renew" | "closed" | "checking" | "failed")?,
@@ -67,6 +68,20 @@ end
 
 function home.place(): Place
 	return place.value
+end
+
+local live: reactive.State<{ Live }> = reactive.state({} :: { Live })
+
+function home.live(): { Live }
+	return live.value
+end
+
+function home.LiveCard(card: Live, size: "compact" | "expanded"): view.View
+	return home.Widget(`{card.app} {card.index} {size}`)
+end
+
+function home.hideLive(app: number)
+	system.ask("hide live", tostring(app))
 end
 
 function home.board(): Board
@@ -170,6 +185,20 @@ local function readPlace(text: string): Place
 	return found
 end
 
+local function readLive(text: string): { Live }
+	local found: any = {}
+	for line in string.gmatch(text, "[^\n]+") do
+		local app, index, title, sizes = table.unpack(string.split(line, "\t"))
+		table.insert(found, {
+			app = tonumber(app) or 0,
+			index = tonumber(index) or 0,
+			title = title,
+			sizes = string.split(sizes, ","),
+		})
+	end
+	return found
+end
+
 local function readBoard(text: string): Board
 	local found: any = { placed = {}, known = {} }
 	for line in string.gmatch(text, "[^\n]+") do
@@ -200,6 +229,8 @@ function home.update(name: string, text: string)
 		place.value = readPlace(text)
 	elseif name == "widgets" then
 		board.value = readBoard(text)
+	elseif name == "live" then
+		live.value = readLive(text)
 	end
 end
 
