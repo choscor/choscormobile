@@ -2,7 +2,8 @@
 #![no_main]
 
 use choscormobile_settings::Settings;
-use choscormobile_startup::{BYTES_BEFORE_SYSTEM, MAKER_BYTES, Maker, Refusal, trusted};
+use choscormobile_startup::counter::{OneWayBits, least_age, raise};
+use choscormobile_startup::{BYTES_BEFORE_SYSTEM, MAKER_BYTES, Maker, Refusal, System, trusted};
 use core::alloc::{GlobalAlloc, Layout};
 use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
@@ -22,6 +23,35 @@ const SYSTEM_FILE: &[u8] = b"opt/choscormobile/system";
 const TRUSTED_MAKER: &[u8; MAKER_BYTES] = include_bytes!(concat!(env!("OUT_DIR"), "/maker"));
 const EL2: u64 = 2 << 2;
 const PSCI_SYSTEM_OFF: u64 = 0x8400_0008;
+
+const COUNTER: usize = 0x0400_0000;
+const PROGRAM_WORD: u32 = 0x0040_0040;
+const READ_WORDS: u32 = 0x00FF_00FF;
+const IS_DONE: u32 = 0x0080_0080;
+
+struct Flash;
+
+impl Flash {
+    const fn word(number: usize) -> *mut u32 {
+        ptr::with_exposed_provenance_mut(COUNTER + number * size_of::<u32>())
+    }
+}
+
+impl OneWayBits for Flash {
+    fn read(&self, word: usize) -> u32 {
+        unsafe { Self::word(word).read_volatile() }
+    }
+
+    fn clear(&mut self, word: usize, kept: u32) {
+        let place = Self::word(word);
+        unsafe {
+            place.write_volatile(PROGRAM_WORD);
+            place.write_volatile(kept);
+            while place.read_volatile() & IS_DONE != IS_DONE {}
+            place.write_volatile(READ_WORDS);
+        }
+    }
+}
 
 struct NoHeap;
 
@@ -46,6 +76,10 @@ extern "C" fn choose_system() {
         Err(Problem::Refused(Refusal::Changed)) => {
             refuse("the system was changed, or someone else signed it")
         }
+        Err(Problem::Refused(Refusal::Outdated)) => {
+            refuse("the system is older than one that ran here")
+        }
+        Err(Problem::CounterFull) => refuse("the counter can't hold the age of the system"),
     }
 }
 
@@ -53,9 +87,10 @@ enum Problem {
     Missing,
     TooLarge,
     Refused(Refusal),
+    CounterFull,
 }
 
-fn load() -> Result<&'static [u8], Problem> {
+fn load() -> Result<System<'static>, Problem> {
     let registers = ptr::with_exposed_provenance_mut(SETTINGS);
     let settings = unsafe { Settings::new(registers, |pointer| pointer as u64) };
     let file = settings.find(SYSTEM_FILE).ok_or(Problem::Missing)?;
@@ -67,7 +102,13 @@ fn load() -> Result<&'static [u8], Problem> {
         file.read_into(IMAGE_START as u64);
         slice::from_raw_parts(ptr::with_exposed_provenance(IMAGE_START), size)
     };
-    trusted(image, &Maker::from_bytes(TRUSTED_MAKER)).map_err(Problem::Refused)
+    let maker = Maker::from_bytes(TRUSTED_MAKER);
+    let system = trusted(image, &maker, least_age(&Flash)).map_err(Problem::Refused)?;
+    if raise(&mut Flash, system.age) {
+        Ok(system)
+    } else {
+        Err(Problem::CounterFull)
+    }
 }
 
 fn say(text: &str) {

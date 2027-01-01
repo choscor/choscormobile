@@ -539,7 +539,15 @@ off.
 - The signature is the same kind that apps have, for a different purpose, so neither counts as the other.
 - This is groundwork for secure boot, not secure boot. Nothing checks the loader itself. On a phone, its
   chip has to do that, and not every phone lets us put our own key there.
-- An older system with a good signature still starts. Refusing it needs a counter in hardware.
+- Each system carries a number, its age, that the signature covers. The loader refuses a system that is
+  older than the newest one that ran, so nobody can bring back an old fault by starting an old system.
+  Raise `SYSTEM_AGE` in `sim.sh` by one when older systems must no longer start.
+- The newest age is kept in the emulator's flash memory, which stands in for the one-way fuses or the
+  protected counter of a phone. The loader only ever clears bits there, up to 2,048 in all, so a power cut
+  can't lower the age. The kernel gives no process access to it. Whoever can change
+  `target/counter` can still lower it. Deleting that file starts again from zero.
+- The age counts from the first start, before the new system has shown that it works. An update that can be undone
+  needs that step later.
 - What the loader leaves out of the check: the files that the emulator hands to the kernel, and the
   device tree, which describes the hardware.
 
@@ -696,7 +704,7 @@ tools:
 |---|---|---|
 | Boot test | `./sim.sh test` | The real kernel in the emulator: messages, a file handed over at boot, one that is too large, refused requests, attacks, quotas, passing rights, shared memory, a picture on the screen, two fingers on the touch screen, the power button, the notes of both sounds as the device plays them, a disk, stopping a busy process, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
 | Fixed permissions | `./check.sh`, and every build of the kernel | The list of processes compiled into each kernel, so the build fails when it breaks a rule. No two apps share memory, call each other or look the same to a service, and no app holds a device or can stop a process or turn the phone off. Nobody receives another's messages, sees shared memory that wasn't cleared at boot, or can change where a device writes, and everything that is guaranteed fits the memory together. It covers the rights that processes start with, not those that a service gives out later |
-| Signed system | `cargo test --release -p choscormobile-startup --target <your computer>`, and `./sim.sh boot` | A change in any tried byte, another signer, and a file that is too short or too long are refused. In the emulator, six wrong systems don't start, and the right one does in every other test. It is tested, not proved |
+| Signed system | `cargo test --release -p choscormobile-startup --target <your computer>`, and `./sim.sh boot` | A change in any tried byte, another signer, and a file that is too short or too long are refused, and so is an older system. The counter reaches every age, never goes back, and a cut at any write leaves an age between the old and the new one. In the emulator, eight wrong systems don't start, and the right one does in every other test. It is tested, not proved |
 | Random attacks | `./sim.sh storm`, 40 boots every night and 1 for each change to what boots | Six programs make random kernel calls, with random rights, addresses and deadlines, while a watcher stops and restarts them, 5,000 rounds for each boot, once on one core and once on four. The kernel is built with its own checks on, so after every call it tests all its messaging rules, and that stopped programs keep no memory or deadline. `STORM_SEED` repeats the same random choices, but the timing can differ slightly, and on four cores it always differs. That an urgent program never waits for a whole turn is checked on one core only, because on four the emulator's own threads wait for this computer |
 | Long use | `./sim.sh long`, for three hours every night | The whole phone in the emulator, used again and again: six apps open, a seventh stops at once, and the button turns the screen off and on. Every screen has to appear, the first app has to count every tap, and no part of the phone may keep more rights, get more than 10% slower, or take more than 10% and two pages more memory in the second half than in the first. A slower leak goes unnoticed. The kernel is built with a counter that prints this at each press of the button. It installs one app once, and doesn't restart the phone |
 | App test | `./sim.sh app`, and at the end of `./sim.sh test` | The home screen, the shell, the store and two apps as separate processes of the real kernel in the emulator: the first app keeps its state while the other is open and while the phone is locked. After a restart a wrong passcode opens nothing, and with the right one the app finds what it saved. After 5 wrong ones, a restart doesn't end the wait, so even the right passcode opens nothing. Below the clock the phone's screen has exactly the same pixels as the picture drawn on this computer |
