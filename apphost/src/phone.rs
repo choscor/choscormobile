@@ -1,8 +1,9 @@
 use core::mem::take;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt::{Arguments, Write as _};
 use std::io;
 
+use choscormobile_catalog::{Catalog, Offer};
 use choscormobile_shell::{
     AppId, Area, Attempt, Edges, Effect, Guard, Outcome, Phase, Report, Request, Shell, Slot,
     Surface, Touch as FingerTouch, is_passcode,
@@ -11,18 +12,13 @@ use choscormobile_ui::{
     Canvas, Insets, KeyPress, Language, PixelRect, Point, Screen, Size, Theme, Touch,
 };
 
-use crate::app::{About, App, AppError, Bundle, Clock, HOME_KIT, KIT, Program, build};
+use crate::app::{App, AppError, Bundle, Clock, HOME_KIT, KIT, Package, Program, build};
 use crate::device::Device;
 
 pub const SLOTS: usize = 6;
 const BAR: f32 = 32.0;
 const STRIP: f32 = 24.0;
 const LONGEST_CATCH_UP: u32 = 61_000;
-
-pub struct Installed {
-    pub about: About,
-    pub bundle: Bundle,
-}
 
 #[derive(Clone, Copy)]
 pub struct Look {
@@ -35,7 +31,9 @@ pub struct Look {
 pub struct Phone {
     shell: Shell<SLOTS>,
     look: Look,
-    installed: Vec<(Installed, Program)>,
+    catalog: Catalog,
+    programs: BTreeMap<u32, Program>,
+    delivered: Option<(Program, Offer)>,
     home_program: Program,
     home: Option<Host>,
     slots: [Option<Host>; SLOTS],
@@ -96,7 +94,7 @@ impl Hand {
 impl Phone {
     pub fn start(
         home: &Bundle,
-        installed: Vec<Installed>,
+        built_in: &[Bundle],
         look: Look,
         clock: Clock,
     ) -> Result<Self, AppError> {
@@ -109,18 +107,18 @@ impl Phone {
             pixels(STRIP, look.scale),
         );
         let kit: Vec<_> = [HOME_KIT].into_iter().chain(KIT).collect();
-        let installed = installed
-            .into_iter()
-            .map(|app| {
-                let program = build(&app.bundle, &KIT)?;
-                Ok((app, program))
-            })
-            .collect::<Result<Vec<_>, AppError>>()?;
-        let count = u8::try_from(installed.len()).unwrap_or(u8::MAX);
+        let about = built_in.iter().filter_map(|app| app.about.as_ref());
+        let catalog = Catalog::new(about.map(Into::into).collect());
+        let programs = (0..)
+            .zip(built_in)
+            .map(|(number, app)| Ok((number, build(app, &KIT)?)))
+            .collect::<Result<_, AppError>>()?;
         let mut phone = Self {
-            shell: Shell::new(edges, count),
+            shell: Shell::new(edges),
             look,
-            installed,
+            catalog,
+            programs,
+            delivered: None,
             home_program: build(home, &kit)?,
             home: None,
             slots: [const { None }; SLOTS],
@@ -180,8 +178,61 @@ impl Phone {
         });
         let mut app = App::open(&program, screen)?;
         app.set_language(self.look.language)?;
-        app.tell("apps", &list(self.installed.iter().map(|(app, _)| app)))?;
+        app.tell("apps", &self.list())?;
         Ok(Host::new(app))
+    }
+
+    pub fn deliver(&mut self, package: &[u8]) -> Result<(), AppError> {
+        let mut program = Program::system(&KIT)?;
+        let mut offer = match Package::unpack(package) {
+            Some(whole) => {
+                program.add(&whole)?;
+                Offer::read(package)
+            }
+            None => Offer::damaged(),
+        };
+        if offer.refusal.is_none() {
+            offer.refusal = self.catalog.check(&offer.app).err();
+        }
+        self.delivered = Some((program, offer));
+        self.show_apps();
+        Ok(())
+    }
+
+    fn list(&self) -> String {
+        let offer = self.delivered.as_ref().map(|(_, offer)| offer);
+        self.catalog.describe(offer)
+    }
+
+    fn show_apps(&mut self) {
+        let list = self.list();
+        let effects = self.ask(Surface::Home, |host| host.app.tell("apps", &list));
+        self.carry_out(effects);
+    }
+
+    fn change_apps(&mut self, kind: &str, app: Option<AppId>) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        match (kind, app) {
+            ("install", _) => {
+                if let Some((program, offer)) = self.delivered.take()
+                    && let Ok(number) = self.catalog.install(offer.app)
+                {
+                    self.programs.insert(number, program);
+                }
+            }
+            ("decline", _) => self.delivered = None,
+            (_, Some(app)) => {
+                let close = Request::Close(app);
+                self.shell
+                    .request(Surface::Home, close, |effect| effects.push(effect));
+                if self.catalog.remove(app.0) {
+                    self.programs.remove(&app.0);
+                }
+            }
+            _ => {}
+        }
+        self.show_apps();
+        effects
     }
 
     fn open_app(&self, id: AppId) -> Result<Host, AppError> {
@@ -190,8 +241,7 @@ impl Phone {
             width: size.width,
             height: size.height - BAR - STRIP,
         };
-        let (_, program) = &self.installed[usize::from(id.0)];
-        let mut program = program.clone();
+        let mut program = self.programs.get(&id.0).cloned().unwrap_or_default();
         program.clock = self.clock;
         let mut app = App::open(&program, Screen::new(size, scale, self.look.theme))?;
         app.set_language(self.look.language)?;
@@ -244,8 +294,9 @@ impl Phone {
         self.log.push_str(&log);
         if let (Surface::App(slot), Some(saved)) = (surface, saved)
             && let Some(id) = self.shell.app_in(slot)
+            && let Some(program) = self.programs.get_mut(&id.0)
         {
-            self.installed[usize::from(id.0)].1.saved = saved;
+            program.saved = saved;
         }
         if !damage.is_empty() {
             let changed = Area {
@@ -266,8 +317,9 @@ impl Phone {
     fn respond(&mut self, surface: Surface, kind: &str, text: &str) -> Vec<Effect> {
         let mut effects = Vec::new();
         let app = text.parse().map(AppId).ok();
+        let is_installed = app.is_some_and(|app| self.programs.contains_key(&app.0));
         let wanted = match kind {
-            "launch" => app.map(Request::Open),
+            "launch" if is_installed => app.map(Request::Open),
             "close" => app.map(Request::Close),
             "home" => Some(Request::GoHome),
             "dismiss" => Some(Request::Dismiss),
@@ -280,6 +332,12 @@ impl Phone {
             if !is_allowed {
                 self.note(format_args!("{surface:?} may not ask for {wanted:?}"));
             }
+        } else if matches!(kind, "install" | "decline" | "remove")
+            && surface == Surface::Home
+            && self.shell.in_front() == surface
+            && !self.shell.is_locked()
+        {
+            effects = self.change_apps(kind, app);
         } else if surface == Surface::Home && matches!(kind, "lock" | "unlock") {
             let push = |effect| effects.push(effect);
             if kind == "lock" {
@@ -563,15 +621,4 @@ fn pixels(length: f32, scale: f32) -> i32 {
     #[expect(clippy::cast_possible_truncation)]
     let pixels = (length * scale).round() as i32;
     pixels
-}
-
-pub fn list<'a>(installed: impl Iterator<Item = &'a Installed>) -> String {
-    let lines: Vec<String> = installed
-        .enumerate()
-        .map(|(id, app)| {
-            let (icon, color, name) = (app.about.icon(), app.about.color(), app.about.name());
-            format!("{id}\t{icon}\t{color}\t{name}")
-        })
-        .collect();
-    lines.join("\n")
 }

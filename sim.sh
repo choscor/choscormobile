@@ -34,6 +34,7 @@ GUESSES_PICTURE=target/app-guesses.ppm
 GUESSES_PICTURE_AFTER_RESTART=target/app-guesses-after-restart.ppm
 BYTES_ABOVE_APP=$((15 + 360 * 32 * 3))
 BYTES_ABOVE_KEYS=$((15 + 360 * 200 * 3))
+BYTES_ABOVE_CARD=$((15 + 360 * 180 * 3))
 BYTES_ABOVE_ICONS=$((15 + 360 * 400 * 3))
 FIRST_APP=52,450
 SECOND_APP=137,450
@@ -43,8 +44,25 @@ LOCK_BUTTON=316,85
 PASSCODE=('97,346' '180,420' '263,494' '97,494' '180,346' '180,568' '263,568')
 WRONG_PASSCODE=('97,346' '97,346' '97,346' '97,346' '97,346' '97,346' '263,568')
 APP_PICTURE_AFTER_RESTART=target/app-after-restart.ppm
-INTRUDERS=('52,450' '137,450' '222,450' '308,450')
+INTRUDERS=('52,450' '137,450' '222,450' '308,450' '52,545' '137,545')
 APP_TAPS=3
+INSTALLED_APP=222,545
+ANSWER_YES=290,359
+REMOVE_IN_MENU=200,460
+TALLY_BUTTON=180,370
+TALLY=target/tally.pack
+DAMAGED_TALLY=target/tally-damaged.pack
+DOLLY=target/dolly.pack
+CUT_OFF_DOLLY=target/dolly-cut-off.pack
+REFUSED_PICTURE=target/install-refused.ppm
+OFFERED_DOLLY_PICTURE=target/install-offered-dolly.ppm
+INSTALLED_DOLLY_PICTURE=target/install-done-dolly.ppm
+STOPPED_DOLLY_PICTURE=target/install-stopped-dolly.ppm
+INSTALL_PICTURE=target/install.ppm
+OFFERED_PICTURE=target/install-offered.ppm
+INSTALLED_PICTURE=target/install-done.ppm
+NEW_TALLY_PICTURE=target/install-new.ppm
+USED_TALLY_PICTURE=target/install-used.ppm
 MOST_GUESSES=20
 RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
@@ -364,6 +382,15 @@ tap() {
     sleep "$SECONDS_BETWEEN_TAPS"
 }
 
+hold() {
+    local x=$((${1%,*} * 32768 / 360)) y=$((${1#*,} * 32768 / 640))
+    touches=$((touches + 1))
+    touch_screen "$(finger 0 begin "$touches" "$x" "$y")"
+    sleep "$SECONDS_TO_SETTLE"
+    lift_finger 0
+    sleep "$SECONDS_TO_SETTLE"
+}
+
 enter() {
     local key
     for key in "$@"; do tap "$key"; done
@@ -508,6 +535,135 @@ guess_after_restart() {
     echo '{"execute":"quit"}'
 }
 
+prepare_packages() {
+    ./app.sh apps/tally --pack "$TALLY"
+    head -c 40 "$TALLY" >"$DAMAGED_TALLY"
+    sed 's/Tally/Dolly/; s/Đếm/Bềnh/; s/return function/return functiom/' "$TALLY" >"$DOLLY"
+    head -c 300 "$DOLLY" >"$CUT_OFF_DOLLY"
+    local unlock=() taps key
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}"; do unlock+=(--tap "$key"); done
+    draw_here "$REFUSED_PICTURE" --deliver "$DAMAGED_TALLY" "${unlock[@]}"
+    draw_here "$OFFERED_DOLLY_PICTURE" --deliver "$DOLLY" "${unlock[@]}"
+    draw_here "$INSTALLED_DOLLY_PICTURE" --deliver "$DOLLY" "${unlock[@]}" --tap "$ANSWER_YES"
+    draw_here "$STOPPED_DOLLY_PICTURE" --deliver "$DOLLY" "${unlock[@]}" --tap "$ANSWER_YES" --tap "$INSTALLED_APP"
+    taps=(--deliver "$TALLY" "${unlock[@]}")
+    draw_here "$OFFERED_PICTURE" "${taps[@]}"
+    taps+=(--tap "$ANSWER_YES")
+    draw_here "$INSTALLED_PICTURE" "${taps[@]}"
+    taps+=(--tap "$INSTALLED_APP")
+    draw_here "$NEW_TALLY_PICTURE" "${taps[@]}"
+    taps+=(--tap "$TALLY_BUTTON" --tap "$TALLY_BUTTON")
+    draw_here "$USED_TALLY_PICTURE" "${taps[@]}"
+}
+
+shows() {
+    wait_for_picture "$INSTALL_PICTURE" "$1" "${2:-$BYTES_ABOVE_APP}"
+    cmp -s -i "${2:-$BYTES_ABOVE_APP}" "$INSTALL_PICTURE" "$1" || echo "never saw $1" >>"$log"
+}
+
+install_and_use() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    choose_passcode
+    shows "$OFFERED_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$ANSWER_YES"
+    shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$INSTALLED_APP"
+    shows "$NEW_TALLY_PICTURE"
+    tap "$TALLY_BUTTON"
+    tap "$TALLY_BUTTON"
+    shows "$USED_TALLY_PICTURE"
+    tap "$HOME_STRIP"
+    shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
+    echo '{"execute":"quit"}'
+}
+
+remove_installed_app() {
+    hold "$INSTALLED_APP"
+    tap "$REMOVE_IN_MENU"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$ANSWER_YES"
+    shows "$HOME_PICTURE" "$BYTES_ABOVE_CARD"
+}
+
+use_after_restart_and_remove() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    enter "${PASSCODE[@]}"
+    shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$INSTALLED_APP"
+    shows "$USED_TALLY_PICTURE"
+    tap "$HOME_STRIP"
+    shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
+    remove_installed_app
+    echo '{"execute":"quit"}'
+}
+
+install_again() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    enter "${PASSCODE[@]}"
+    shows "$OFFERED_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$ANSWER_YES"
+    shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$FIRST_APP"
+    wait_for_line 'app 1 is open\|app 1 stopped\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$HOME_STRIP"
+    shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$INSTALLED_APP"
+    shows "$NEW_TALLY_PICTURE"
+    echo '{"execute":"quit"}'
+}
+
+refuse_damaged() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    enter "${PASSCODE[@]}"
+    shows "$REFUSED_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$ANSWER_YES"
+    shows "$HOME_PICTURE" "$BYTES_ABOVE_CARD"
+    echo '{"execute":"quit"}'
+}
+
+open_cut_off() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    enter "${PASSCODE[@]}"
+    shows "$OFFERED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$ANSWER_YES"
+    shows "$INSTALLED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$INSTALLED_APP"
+    wait_for_line 'app 1002 is open\|app 1002 stopped\|PANIC' "$log"
+    shows "$STOPPED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$ANSWER_YES"
+    shows "$INSTALLED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
+    remove_installed_app
+    echo '{"execute":"quit"}'
+}
+
+install_test() {
+    local log=target/install-test.log part step package
+    say 'Installing, using and removing apps that are not built in'
+    prepare_packages
+    create_disk
+    KEEPS_DISK=1
+    : >"$log"
+    for step in "install_and_use $TALLY" use_after_restart_and_remove \
+        "refuse_damaged $DAMAGED_TALLY" "open_cut_off $CUT_OFF_DOLLY" "install_again $TALLY"; do
+        read -r part package <<<"$step"
+        echo "-- $part" >>"$log"
+        DELIVER=$package run_phone "target/$part.log" "$part" >>"$log"
+    done
+    KEEPS_DISK=0
+    ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app 0 stopped' "$log" ||
+        die "installing or removing an app went wrong, see $log and $INSTALL_PICTURE"
+    [ "$(grep -o 'app 100[0-9] [a-z]*' "$log" | uniq | tr '\n' ' ')" = \
+        'app 1001 is app 1002 stopped app 1003 is ' ] ||
+        die "an app got the wrong number, or a broken one opened, see $log"
+    say 'Install test passed: a delivered app was installed, kept its data after a restart, and was removed; installed again it got a new number and no old data; a damaged file was refused, and an app that was cut off stopped alone and could be removed'
+}
+
 meet_intruders() {
     local log=$1 touches=0 icon attack=0
     wait_for_phone "$log"
@@ -556,10 +712,10 @@ intruder_test() {
     draw_expected
     run_phone "$log" meet_intruders
     ! grep 'FAILED\|PANIC\|stopped home\|stopped shell' "$log" >/dev/null || die 'an intruder got through'
-    [ "$(grep -c 'intruder [1-4] is open' "$log")" = 4 ] || die 'the home screen did not open every intruder'
-    [ "$(grep -c 'stopped app .*data access' "$log")" = 3 ] || die 'the kernel did not stop every spy'
+    [ "$(grep -c 'intruder [1-6] is open' "$log")" = 6 ] || die 'the home screen did not open every intruder'
+    [ "$(grep -c 'stopped app .*data access' "$log")" = 5 ] || die 'the kernel did not stop every spy'
     [ "$(grep -c 'stopped app .*supervisor' "$log")" = 1 ] || die 'the shell did not stop the app that ignores it'
-    say 'Intruder test passed: an app that only asks for more and 3 spies were stopped, and the home screen opened the next one each time'
+    say 'Intruder test passed: an app that only asks for more and 5 spies were stopped, and the home screen opened the next one each time'
 }
 
 app_test() {
@@ -845,8 +1001,8 @@ done
 setup
 case ${COMMAND:-run} in
     setup) say 'Everything is installed. Start with ./sim.sh' ;;
-    test) build; boot_test; build_with_storage; storage_test; build_with_app; app_test; idle_test; build_with_app intruder; intruder_test ;;
-    app) build_with_app; app_test; idle_test; build_with_app intruder; intruder_test ;;
+    test) build; boot_test; build_with_storage; storage_test; build_with_app; app_test; install_test; idle_test; build_with_app intruder; intruder_test ;;
+    app) build_with_app; app_test; install_test; idle_test; build_with_app intruder; intruder_test ;;
     storage) build_with_storage; storage_test ;;
     storm) build_storm; storm ;;
     measure) build; measure ;;

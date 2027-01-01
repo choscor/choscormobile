@@ -4,11 +4,11 @@
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_shell::Outcome;
 use choscormobile_user::kernel::{Slot, call, exit, is_stopped, stop};
-use choscormobile_user::layout::{DRAWING, SURFACE, SURFACES_TO_READ};
+use choscormobile_user::layout::{DRAWING, PACKAGE, PACKAGE_BYTES, SURFACE, SURFACES_TO_READ};
 use choscormobile_user::screen::{DESCRIBE, HEIGHT, Rectangle, WIDTH};
 use choscormobile_user::shell::{
-    CLOSE, DISMISS, GO_HOME, KeeperService, LAUNCH, LOCK, NEXT_ORDER, READ_PLACE, SURFACE_SPACING,
-    ShellService, Ticket, claim_store,
+    CANT_OPEN, CLOSE, DECLINE, DISMISS, GO_HOME, INSTALL, KeeperService, LAUNCH, LISTED, LOCK,
+    NEXT_ORDER, READ_PLACE, REMOVE, SURFACE_SPACING, ShellService, Ticket, claim_store,
 };
 use choscormobile_user::text::Console;
 use core::fmt::Write as _;
@@ -25,6 +25,8 @@ const FREEZE: u64 = 1;
 const READ_OTHER_PICTURE: u64 = 2;
 const READ_SHELL_VIEW: u64 = 3;
 const DRAW_ON_SCREEN: u64 = 4;
+const READ_OTHER_PACKAGE: u64 = 5;
+const CHANGE_OWN_PACKAGE: u64 = 6;
 
 choscormobile_user::program!(main);
 
@@ -36,6 +38,8 @@ fn main(attack: u64) {
         READ_OTHER_PICTURE => read(SURFACE + SURFACE_SPACING),
         READ_SHELL_VIEW => read(SURFACES_TO_READ),
         DRAW_ON_SCREEN => unsafe { (DRAWING as *mut u32).write_volatile(RED) },
+        READ_OTHER_PACKAGE => read(PACKAGE + PACKAGE_BYTES),
+        CHANGE_OWN_PACKAGE => unsafe { (PACKAGE as *mut u32).write_volatile(RED) },
         _ => exit(),
     }
     let _ = writeln!(console, "FAILED intruder {attack} got through");
@@ -80,7 +84,9 @@ fn freeze(console: &mut Console) {
 }
 
 fn ask_for_everything(shell: &mut ShellService, console: &mut Console) {
-    for request in [LAUNCH, CLOSE, GO_HOME, DISMISS, LOCK] {
+    for request in [
+        LAUNCH, CLOSE, GO_HOME, DISMISS, LOCK, INSTALL, DECLINE, REMOVE, LISTED, CANT_OPEN,
+    ] {
         if shell.ask(request, 1) {
             let _ = writeln!(console, "FAILED the shell did what an app asked");
         }

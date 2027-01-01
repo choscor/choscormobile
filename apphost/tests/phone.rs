@@ -1,9 +1,9 @@
 use std::fs;
 use std::path::Path;
 
-use choscormobile_apphost::app::{About, Bundle, Clock};
+use choscormobile_apphost::app::{About, Bundle, Clock, package};
 use choscormobile_apphost::device::Device as _;
-use choscormobile_apphost::phone::{Installed, Look, Phone};
+use choscormobile_apphost::phone::{Look, Phone};
 use choscormobile_apphost::png;
 use choscormobile_shell::{Surface, View};
 use choscormobile_ui::{Language, Point, Size, Theme, Touch};
@@ -36,13 +36,11 @@ return function()
 	end
 end"##;
 
-fn app(name: &str, source: &str) -> Installed {
-    Installed {
-        about: About::new(name, "star", "#3F8F6B").expect("about"),
-        bundle: Bundle {
-            main: source.to_owned(),
-            ..Bundle::default()
-        },
+fn app(name: &str, source: &str) -> Bundle {
+    Bundle {
+        main: source.to_owned(),
+        about: About::new(name, "star", "#3F8F6B"),
+        ..Bundle::default()
     }
 }
 
@@ -55,7 +53,7 @@ fn phone_looking(apps: &[(&str, &str)], theme: Theme, language: Language) -> Pho
         main: include_str!("../../system/home.luau").to_owned(),
         ..Bundle::default()
     };
-    let installed = apps
+    let built_in: Vec<_> = apps
         .iter()
         .map(|(name, source)| app(name, source))
         .collect();
@@ -69,7 +67,7 @@ fn phone_looking(apps: &[(&str, &str)], theme: Theme, language: Language) -> Pho
         milliseconds: NEW_YEAR,
         ..Clock::default()
     };
-    Phone::start(&home, installed, look, clock).expect("the phone should start")
+    Phone::start(&home, &built_in, look, clock).expect("the phone should start")
 }
 
 fn settle(phone: &mut Phone) {
@@ -441,4 +439,135 @@ end"#;
         settle(&mut phone);
     }
     assert!(phone.shell().is_locked());
+}
+
+const KEEPER_OF_TAPS: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	local taps = ui.saved("taps", 0)
+	return function()
+		return ui.Text(`taps {taps.value}`)
+			:frame({ maxWidth = math.huge, maxHeight = math.huge })
+			:onTap(function() taps.value += 1; print("tapped", taps.value) end)
+	end
+end"#;
+
+fn deliver(phone: &mut Phone, name: &str, source: &str) {
+    let packed = package(&app(name, source)).pack();
+    phone.deliver(&packed).expect("a whole package");
+    settle(phone);
+}
+
+fn hold(phone: &mut Phone, label: &str) {
+    let home = phone.app(Surface::Home).expect("the home screen runs");
+    let found = home.spoken().into_iter().find(|item| item.label == label);
+    let area = found.expect("an icon").area;
+    let place = Point {
+        x: area.origin.x + area.size.width / 2.0,
+        y: area.origin.y + area.size.height / 2.0,
+    };
+    phone.touch(Touch::Down(place)).expect("down");
+    settle(phone);
+    phone.touch(Touch::Up(place)).expect("up");
+    settle(phone);
+}
+
+#[test]
+fn a_delivered_app_is_installed_only_when_the_person_agrees() {
+    let mut phone = phone(&[("Honest", HONEST)]);
+    deliver(&mut phone, "Music", KEEPER_OF_TAPS);
+    assert!(says(&phone, "Install this app?"));
+    save(&mut phone, "install.png");
+    press(&mut phone, "Not now");
+    assert!(!says(&phone, "Music"));
+    deliver(&mut phone, "Music", KEEPER_OF_TAPS);
+    press(&mut phone, "Install");
+    assert!(!says(&phone, "Install this app?"));
+    press(&mut phone, "Music");
+    assert!(is_open(&phone));
+    tap(&mut phone, MIDDLE);
+    assert!(phone.take_log().contains("tapped 1"));
+}
+
+#[test]
+fn a_removed_app_leaves_nothing_for_the_next_one() {
+    let mut phone = phone(&[("Honest", HONEST)]);
+    deliver(&mut phone, "Music", KEEPER_OF_TAPS);
+    press(&mut phone, "Install");
+    press(&mut phone, "Music");
+    tap(&mut phone, MIDDLE);
+    tap(&mut phone, STRIP);
+    hold(&mut phone, "Music");
+    press(&mut phone, "Remove");
+    assert!(says(&phone, "everything it saved"));
+    save(&mut phone, "remove.png");
+    press(&mut phone, "Cancel");
+    assert!(says(&phone, "Music"));
+    hold(&mut phone, "Music");
+    press(&mut phone, "Remove");
+    press(&mut phone, "Remove");
+    assert!(!says(&phone, "Music"));
+    assert_eq!(phone.shell().cards().count(), 0, "a removed app is closed");
+    deliver(&mut phone, "Music", KEEPER_OF_TAPS);
+    press(&mut phone, "Install");
+    press(&mut phone, "Music");
+    phone.take_log();
+    tap(&mut phone, MIDDLE);
+    assert!(phone.take_log().contains("tapped 1"));
+    tap(&mut phone, STRIP);
+    hold(&mut phone, "Honest");
+    assert!(!says(&phone, "Remove"), "a built-in app stays");
+}
+
+#[test]
+fn a_look_alike_is_not_installed() {
+    let mut phone = phone(&[("Notes", HONEST)]);
+    deliver(&mut phone, "N0tes", KEEPER_OF_TAPS);
+    assert!(says(&phone, "looks like an app that you have"));
+    assert!(!says(&phone, "Install"));
+    press(&mut phone, "OK");
+    assert!(!says(&phone, "N0tes"));
+}
+
+#[test]
+fn a_damaged_file_is_refused_and_the_home_screen_lives() {
+    let mut phone = phone(&[("Notes", HONEST)]);
+    let whole = package(&app("Music", HONEST)).pack();
+    for file in [
+        &b"no app at all"[..],
+        &whole[..whole.len() - 1],
+        &[0xFF; 99],
+    ] {
+        phone.deliver(file).expect("a file");
+        settle(&mut phone);
+        assert!(says(&phone, "damaged"), "{}", phone.take_log());
+        assert!(!says(&phone, "Install"));
+        press(&mut phone, "OK");
+        assert!(says(&phone, "Notes") && !says(&phone, "damaged"));
+    }
+}
+
+#[test]
+fn an_app_cannot_install_or_remove_apps() {
+    let asking = r#"
+local ui = require("@choscormobile/ui")
+local system = require("@choscormobile/system") :: any
+return function()
+	return function()
+		return ui.Text("ask"):frame({ maxWidth = math.huge, maxHeight = math.huge }):onTap(function()
+			system.ask("install", "")
+			system.ask("decline", "")
+			system.ask("remove", "1000")
+		end)
+	end
+end"#;
+    let mut phone = phone(&[("Greedy", asking)]);
+    deliver(&mut phone, "Music", HONEST);
+    press(&mut phone, "Install");
+    deliver(&mut phone, "Radio", HONEST);
+    press(&mut phone, "Greedy");
+    tap(&mut phone, MIDDLE);
+    tap(&mut phone, STRIP);
+    assert!(says(&phone, "Music"));
+    assert!(says(&phone, "Install this app?"));
 }

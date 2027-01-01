@@ -2,7 +2,7 @@ use choscormobile_package::{About, Package, Saved, pack};
 
 fn sample() -> Package {
     Package {
-        about: About::new("Dogs", "heart", "#C98A12"),
+        about: About::new("Dogs", "heart", "#C98A12").and_then(|about| about.in_vietnamese("Chó")),
         main: "return 1".to_owned(),
         modules: vec![
             ("parts/row".to_owned(), "return 2".to_owned()),
@@ -91,10 +91,12 @@ fn the_words_about_an_app_are_read_on_their_own() {
         for value in [0, 1, 0x7F, 0xFF] {
             damaged[place] = value;
             if let Some(about) = About::read(&damaged) {
-                assert_eq!(
-                    About::new(about.name(), about.icon(), about.color()),
-                    Some(about)
-                );
+                let plain = About::new(about.name(), about.icon(), about.color());
+                let again = plain.and_then(|plain| match about.vietnamese() {
+                    "" => Some(plain),
+                    name => plain.in_vietnamese(name),
+                });
+                assert_eq!(again, Some(about));
             }
         }
         damaged[place] = packed[place];
@@ -108,6 +110,33 @@ fn the_words_about_an_app_are_read_on_their_own() {
     };
     assert_eq!(About::read(&plain.pack()), None);
     assert_eq!(Package::unpack(&plain.pack()), Some(plain));
+}
+
+#[test]
+fn refuses_a_wrong_vietnamese_name() {
+    let entry =
+        |name: &str, text: &str| pack(&Saved::from([(name.to_owned(), text.as_bytes().to_vec())]));
+    let start = [
+        entry("about:color", "#C98A12"),
+        entry("about:icon", "heart"),
+        entry("about:name", "Dogs"),
+    ]
+    .concat();
+    let main = entry("source:app", "return 1");
+    let found = |parts: &[&[u8]]| About::read(&parts.concat());
+    let dog = entry("about:name:vi", "Chó");
+    let about = found(&[&start, &dog, &main]).expect("about");
+    assert_eq!((about.name(), about.vietnamese()), ("Dogs", "Chó"));
+    assert_eq!(found(&[&start, &dog, &dog, &main]), None);
+    assert_eq!(found(&[&dog, &start, &main]), None);
+    assert_eq!(
+        found(&[&start, &entry("about:name:fr", "Chiens"), &main]),
+        None
+    );
+    for name in ["", " a", "a\tb", "ếếếếếếếếếếếếếếếếếếếếếếếếế"]
+    {
+        assert_eq!(found(&[&start, &entry("about:name:vi", name), &main]), None);
+    }
 }
 
 #[test]

@@ -12,6 +12,7 @@ pub struct Bundle {
     pub main: String,
     pub modules: Vec<(String, String)>,
     pub pictures: Vec<(String, Vec<u8>)>,
+    pub about: Option<About>,
     pub saved: Saved,
     pub clock: Clock,
     pub seed: u32,
@@ -64,7 +65,7 @@ pub fn build(bundle: &Bundle, kit: &[(&str, &str)]) -> Result<Program, AppError>
 #[must_use]
 pub fn package(bundle: &Bundle) -> Package {
     Package {
-        about: None,
+        about: bundle.about.clone(),
         main: bundle.main.clone(),
         modules: bundle.modules.clone(),
         pictures: bundle.pictures.clone(),

@@ -7,7 +7,7 @@ const FINGERS: usize = 10;
 const SMALLER: i32 = 80;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct AppId(pub u8);
+pub struct AppId(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Slot(pub u8);
@@ -85,7 +85,6 @@ struct Running {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Shell<const SLOTS: usize> {
     edges: Edges,
-    installed: u8,
     view: View,
     running: [Option<Running>; SLOTS],
     recent: [Option<Slot>; SLOTS],
@@ -101,11 +100,10 @@ pub struct Shell<const SLOTS: usize> {
 
 impl<const SLOTS: usize> Shell<SLOTS> {
     #[must_use]
-    pub const fn new(edges: Edges, installed: u8) -> Self {
+    pub const fn new(edges: Edges) -> Self {
         assert!(SLOTS > 0 && SLOTS < u8::MAX as usize);
         Self {
             edges,
-            installed,
             view: View::Home,
             running: [None; SLOTS],
             recent: [None; SLOTS],
@@ -407,9 +405,6 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     }
 
     fn open(&mut self, app: AppId, effect: &mut impl FnMut(Effect)) -> bool {
-        if app.0 >= self.installed {
-            return false;
-        }
         if let Some(slot) = self.slot_of(app) {
             self.show(View::App(slot), effect);
             return true;

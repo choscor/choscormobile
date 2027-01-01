@@ -155,7 +155,7 @@ screen and who gets each touch:
 - Going home needs nothing from the app. An app that crashes is closed, and so is one that
   doesn't answer for 4 seconds.
 - On the kernel, the passcode opens the encrypted storage. Only the keeper, a small process in
-  `user/src/bin/keeper.rs`, can open and close it. For each app that starts, the shell makes a
+  `keeper/`, can open and close it. For each app that starts, the shell makes a
   random ticket, which the app gives to the keeper once for a right to its own files. What an app
   keeps with `ui.saved` is there again after a restart.
 - An app that asks for a file, a photo, a contact or what was copied gets nothing, because the
@@ -325,17 +325,53 @@ smallest first. The names are:
 | `about:color` | The color behind the icon, as `#RRGGBB` |
 | `about:icon` | The name of one of the system's icons |
 | `about:name` | The app's name, 1 to 24 characters |
+| `about:name:vi` | Its name in Vietnamese, if it has one |
 | `source:app` | The main file |
 | `source:app/NAME` | Another file that the app loads |
 | `picture:NAME` | A PNG picture |
 
-The three `about:` entries come together or not at all. The system reads only them, without
-looking at the rest of the package.
+The first three `about:` entries come together or not at all. The system reads only the `about:`
+entries, without looking at the rest of the package. They come from `about.toml` in the app's
+folder:
+
+```toml
+name = "Notes"
+vietnamese = "Ghi chú"
+icon = "edit"
+color = "#C98A12"
+```
 
 Anything else is refused, and so is an entry that is out of order or there twice. A package can
 hold 1 MiB of source, with at most 256 KiB in one file. The compiler gets 8 MiB of memory, a
 limited amount of work and 250 levels of nesting for each file. These limits are tested, not
 proved, and the time they leave was measured only on a computer.
+
+### Installing apps
+
+```sh
+./app.sh apps/tally --pack tally.pack
+./app.sh --deliver tally.pack
+DELIVER=tally.pack ./sim.sh
+```
+
+The second line hands the package to the phone in the browser, the third one to the simulated
+phone. The home screen then asks whether to install it. Hold an installed app to remove it.
+There is no store, no signature and no update yet, so the person has to know where a file comes
+from.
+
+- Only the home screen can ask to install or remove, and only the keeper does it.
+- The keeper reads only the `about:` entries. The rest of a package stays closed until the app's
+  own process opens it, so a broken or hostile package stops only that app.
+- Each app gets a number that is never used again. Its package and its files belong to that
+  number, so an app installed later can't find what an earlier one left. Removing an app deletes
+  both.
+- A name that looks like the name of another app is refused, in English and Vietnamese: `N0tes`
+  counts as `Notes`. Names use Latin and Vietnamese letters, digits and some punctuation. This
+  stops simple look-alikes, not every misleading name, and icons aren't compared.
+- 48 apps can be installed. The list and the packages are encrypted with everything else, so the
+  phone knows only the built-in apps until the passcode is typed.
+
+All of this is tested, not proved.
 
 ## Measure it
 
@@ -493,6 +529,8 @@ tools:
 | Fixed permissions | `./check.sh`, and every build of the kernel | The list of processes compiled into each kernel, so the build fails when it breaks a rule. No two apps share memory, call each other or look the same to a service, except in the console's log, and no app holds a device or can stop a process or turn the phone off. Nobody receives another's messages, sees shared memory that wasn't cleared at boot, or can change where a device writes, and the quotas fit the memory. It covers the rights that processes start with, not those that a service gives out later |
 | Random attacks | `./sim.sh storm`, 40 boots every night and 1 for each change to what boots | Six programs make random kernel calls, with random rights, addresses and deadlines, while a watcher stops and restarts them, 5,000 rounds for each boot. The kernel is built with its own checks on, so after every call it tests all its messaging rules, and that stopped programs keep no memory or deadline. `STORM_SEED` repeats the same random choices, but the timing can differ slightly |
 | App test | `./sim.sh app`, and at the end of `./sim.sh test` | The home screen, the shell, the store and two apps as separate processes of the real kernel in the emulator: the first app keeps its state while the other is open and while the phone is locked. After a restart a wrong passcode opens nothing, and with the right one the app finds what it saved. After 5 wrong ones, a restart doesn't end the wait, so even the right passcode opens nothing. Below the clock the phone's screen has exactly the same pixels as the picture drawn on this computer |
+| Installing apps | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a delivered app is installed after the person agrees, keeps its data after a restart, and is removed. Installed again, it gets a new number and no old data. A damaged file is refused, and a package that was cut off after its first entries stops only its own app and can be removed. It doesn't cover a power cut while an app is installed or removed, and doesn't look at the disk to see that the files of a removed app are gone |
+| Apps that attack | `./sim.sh app`, and as part of `./sim.sh test` | Six hostile programs in place of the apps: one asks the shell and the keeper for everything that only the home screen or the keeper may ask, and five reach for pictures, the screen and packages that aren't theirs. All are stopped and the home screen goes on |
 | Idle phone | `./sim.sh app`, and as part of `./sim.sh test` | The whole phone in the emulator with the home screen open and nobody touching it: programs enter the kernel at most 3 times in 15 seconds that don't include a change of the clock. It doesn't measure battery use, and it doesn't see a wake-up that the kernel handles alone |
 | Storage tests | `cargo test --release -p choscormobile-store --target <your computer>` | The store that runs on the phone, on a simulated disk: a power cut at every write of eleven different steps, and for large files at the first, last and some middle writes, with the unfinished writes kept, lost or torn. Also thousands of cuts, restarts and disk errors in a row, changed, moved and outdated blocks, a full disk, wear, random requests, and a power cut at every write of counting a wrong or right passcode |
 | Storage on the phone | `./sim.sh storage`, and as part of `./sim.sh test` | The store, disk driver and kernel in the emulator: files survive a restart, apps can't reach each other's files, a stopped driver loses nothing, and killing the emulator while it saves loses no finished save. Killing it doesn't lose what the computer still holds in memory, so only the tests above cover that |
@@ -536,6 +574,8 @@ What this leaves open:
 | `luau/` | The safe Rust side of the Luau engine, with its memory and time limits |
 | `third_party/luau/` | The Luau engine itself, in C++. The only other C++ is two small files around it, in `luau/src/`, and the C++ headers that its compiler needs, in `clib/include/` |
 | `package/` | How an app is packed. Holds no engine, so any program can read what an app says about itself |
+| `catalog/` | The list of apps: their names, numbers and the rules for installing one |
+| `keeper/` | The process that opens the storage, installs and removes apps, and gives each app the right to its own files |
 | `app/` | One running app: its engine, its screen, what it saved and what it asks for. Works without a system library |
 | `shell/` | Decides which app is on screen and who gets each touch, without unsafe code or dependencies |
 | `system/` | The home screen, with the bar and the list of running apps |
