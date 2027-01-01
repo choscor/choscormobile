@@ -77,7 +77,7 @@ return function()
 
 	local function row(item: Row): ui.View
 		local title, rest = titleAndRest(item.note.text)
-		return ui.Column({
+		return look.row(ui.Column({
 			ui.Row({
 				if item.note.pinned then ui.Icon("pin"):font(14):color("accent") else false,
 				ui.Text(if title == "" then say({ en = "New note", vi = "Ghi chú mới" }) else title)
@@ -89,7 +89,7 @@ return function()
 		})
 			:align("leading")
 			:gap(3)
-			:frame({ maxWidth = math.huge, align = "leading" })
+			:frame({ maxWidth = math.huge, align = "leading" }))
 			:onTap(function()
 				path:add(item.key)
 			end)

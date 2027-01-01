@@ -145,7 +145,7 @@ return function()
 
 	local function row(entry: plans.Entry): ui.View
 		local plan = entry.plan
-		return ui.Row({
+		return look.row(ui.Row({
 			ui.Capsule():fill("accent"):width(4):height(36),
 			ui.Column({
 				ui.Text(plan.title):lineLimit(2),
@@ -157,7 +157,7 @@ return function()
 			if plan.repeats ~= "never" then ui.Icon("refresh"):font(16):color("secondary") else false,
 		})
 			:gap(12)
-			:frame({ maxWidth = math.huge, align = "leading" })
+			:frame({ maxWidth = math.huge, align = "leading" }))
 			:onTap(function()
 				edit(entry.key)
 			end)
@@ -170,9 +170,9 @@ return function()
 			rows[index] = row(entry):id(entry.key)
 		end
 		if #rows == 0 then
-			rows[1] = ui.Text(say({ en = "Nothing planned", vi = "Không có sự kiện" })):color("secondary"):id("nothing")
+			rows[1] = look.row(ui.Text(say({ en = "Nothing planned", vi = "Không có sự kiện" })):color("secondary")):id("nothing")
 		end
-		return ui.Section({ title = ui.formatDate(chosen.value, "dddd, d MMMM") }, rows)
+		return ui.Section({ title = ui.formatDate(chosen.value, "dddd, d MMMM") }, rows):style(look.Rows)
 	end
 
 	local function home(): ui.View
@@ -228,8 +228,8 @@ return function()
 						then ui.Section({}, {
 							ui.Button(say({ en = "Delete event", vi = "Xóa sự kiện" }), function()
 								deleting.value = true
-							end, { role = "danger" }),
-						})
+							end, { role = "danger" }):style(look.Line),
+						}):style(look.Rows)
 						else false,
 				}),
 			}
