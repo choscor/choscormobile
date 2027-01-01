@@ -20,7 +20,7 @@ const SILENT: u8 = 0x40;
 const FIRST_FOR_THE_CHIP: u8 = 0x7C;
 const LAST_FOR_THE_CHIP: u8 = 0x7F;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Encoded {
     octets: [u8; MOST_OCTETS],
     length: u8,
@@ -34,12 +34,18 @@ impl Encoded {
         }
     }
 
+    pub fn from_octets(octets: &[u8]) -> Option<Self> {
+        let mut all = [0; MOST_OCTETS];
+        all.get_mut(..octets.len())?.copy_from_slice(octets);
+        Some(Self::new(all, octets.len()))
+    }
+
     pub fn octets(&self) -> &[u8] {
         self.octets.get(..self.length.into()).unwrap_or_default()
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Purpose {
     Person,
     Program,
@@ -48,7 +54,7 @@ pub enum Purpose {
     Silent,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Deliver {
     pub from: Address,
     pub sent_at: Option<Moment>,
@@ -56,7 +62,7 @@ pub struct Deliver {
     pub body: Body,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Submit {
     pub reference: u8,
     pub to: Address,
@@ -64,7 +70,7 @@ pub struct Submit {
     pub body: Body,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Delivery {
     Delivered,
     Unconfirmed,
@@ -72,7 +78,7 @@ pub enum Delivery {
     Failed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Report {
     pub reference: u8,
     pub to: Address,
@@ -81,7 +87,7 @@ pub struct Report {
     pub delivery: Delivery,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Incoming {
     Deliver(Deliver),
     Report(Report),

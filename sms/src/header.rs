@@ -32,7 +32,7 @@ impl Place {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Header {
     pub place: Option<Place>,
     pub is_for_a_program: bool,

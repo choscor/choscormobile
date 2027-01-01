@@ -2,7 +2,10 @@
 
 pub const WINDOW_BYTES: usize = 64 * 1024;
 
+pub const MOST_DEPOSITED_BYTES: usize = 1024;
+
 const MANAGES: u64 = 1 << 63;
+const DEPOSITS: u64 = 1 << 62;
 const WINDOW_SHIFT: u32 = 32;
 const WINDOW_MASK: u64 = 0xFF;
 
@@ -11,12 +14,14 @@ pub struct Client {
     pub app: u32,
     pub window: u8,
     pub manages: bool,
+    pub deposits: bool,
 }
 
 impl Client {
     pub const fn to_badge(self) -> u64 {
         let manages = if self.manages { MANAGES } else { 0 };
-        manages | (self.window as u64) << WINDOW_SHIFT | self.app as u64
+        let deposits = if self.deposits { DEPOSITS } else { 0 };
+        manages | deposits | (self.window as u64) << WINDOW_SHIFT | self.app as u64
     }
 
     pub const fn from_badge(badge: u64) -> Self {
@@ -24,6 +29,7 @@ impl Client {
             app: (badge & 0xFFFF_FFFF) as u32,
             window: (badge >> WINDOW_SHIFT & WINDOW_MASK) as u8,
             manages: badge & MANAGES != 0,
+            deposits: badge & DEPOSITS != 0,
         }
     }
 }
@@ -38,6 +44,9 @@ pub enum Operation {
     Finish = 5,
     Remove = 6,
     List = 7,
+    Deposit = 8,
+    ReadDeposit = 9,
+    ClearDeposits = 10,
     Create = 16,
     Unlock = 17,
     Lock = 18,
@@ -49,7 +58,7 @@ pub enum Operation {
 }
 
 impl Operation {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 18] = [
         Self::State,
         Self::Read,
         Self::Start,
@@ -57,6 +66,9 @@ impl Operation {
         Self::Finish,
         Self::Remove,
         Self::List,
+        Self::Deposit,
+        Self::ReadDeposit,
+        Self::ClearDeposits,
         Self::Create,
         Self::Unlock,
         Self::Lock,
@@ -71,6 +83,13 @@ impl Operation {
         Self::ALL
             .into_iter()
             .find(|operation| *operation as u64 == number)
+    }
+
+    pub const fn needs_right_to_deposit(self) -> bool {
+        matches!(
+            self,
+            Self::Deposit | Self::ReadDeposit | Self::ClearDeposits
+        )
     }
 
     pub const fn needs_manager(self) -> bool {
