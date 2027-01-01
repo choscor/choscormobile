@@ -2,6 +2,7 @@
 local look = require("./shared/look")
 local plans = require("./plans")
 local say = require("./shared/words")
+local upcoming = require("./upcoming")
 local ui = require("@choscormobile/ui")
 
 type Plan = plans.Plan
@@ -54,6 +55,11 @@ return function()
 		chosen.value = plans.midnight(day)
 		month.value = startOfMonth(day)
 	end
+
+	upcoming(TINT, function(day)
+		editing.value = false
+		show(day)
+	end)
 
 	local function turn(by: number)
 		return function()

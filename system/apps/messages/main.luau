@@ -217,7 +217,7 @@ return function()
 		return ui.Screen(say({ en = "New message", vi = "Tin nhắn mới" }), {
 			ui.Form({
 				ui.Section({}, {
-					ui.TextField(say({ en = "Phone number", vi = "Số điện thoại" }), number):keyboard("phone"),
+					ui.TextField(say({ en = "Phone number", vi = "Số điện thoại" }), number):contentType("phone"),
 					ui.Button(ui.Label(say({ en = "Choose a contact", vi = "Chọn từ danh bạ" }), "people"), function()
 						local person = ui.phone.pickContact()
 						if person and person.phone and numbers.isComplete(person.phone) then

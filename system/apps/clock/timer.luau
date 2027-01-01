@@ -112,6 +112,14 @@ return function()
 
 	return {
 		ends = ends,
+		status = function(): string?
+			if ends.value > 0 then
+				return say({ en = "until", vi = "đến" }) .. ` {lengths.at(ends.value)}`
+			elseif left.value > 0 then
+				return say({ en = "paused", vi = "tạm dừng" }) .. ` {lengths.show(math.ceil(left.value))}`
+			end
+			return nil
+		end,
 		rang = rang,
 		watch = watch,
 		view = function(): ui.View

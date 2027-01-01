@@ -66,7 +66,7 @@ function form.open(title: () -> string, draft: ui.State<Person>, cancel: () -> (
 				ui.Text(form.kindName(entry.kind)):color("accent"):lineLimit(1):shrinkText(0.8):frame({ width = 76, align = "leading" }),
 				kinds
 			),
-			ui.TextField(say({ en = "Number", vi = "Số điện thoại" }), number):keyboard("phone"):frame({ maxWidth = math.huge }),
+			ui.TextField(say({ en = "Number", vi = "Số điện thoại" }), number):contentType("phone"):frame({ maxWidth = math.huge }),
 			ui.Button(ui.Icon("remove"):font(20):padding(6), function()
 				changeNumbers(function(all)
 					table.remove(all, index)
@@ -91,12 +91,12 @@ function form.open(title: () -> string, draft: ui.State<Person>, cancel: () -> (
 		return ui.Screen(title(), {
 			ui.Form({
 				ui.Section({}, {
-					ui.TextField(say({ en = "Name", vi = "Họ và tên" }), field("name")):capitals("words"),
+					ui.TextField(say({ en = "Name", vi = "Họ và tên" }), field("name")):capitals("words"):contentType("name"),
 					ui.TextField(say({ en = "Company", vi = "Công ty" }), field("company")):capitals("words"),
 				}),
 				ui.Section({ title = say({ en = "Phone", vi = "Điện thoại" }) }, rows),
 				ui.Section({ title = say({ en = "More", vi = "Thêm" }) }, {
-					ui.TextField("Email", field("email")):keyboard("email"):capitals("never"),
+					ui.TextField("Email", field("email")):contentType("email"),
 					ui.TextField(say({ en = "Note", vi = "Ghi chú" }), field("note"), { multiline = true }),
 				}),
 			}),
