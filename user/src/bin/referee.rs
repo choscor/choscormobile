@@ -48,8 +48,8 @@ const EMPTY_SLOT: Slot = Slot(63);
 const TOP_COLORS: [u32; 3] = [0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF];
 const BOTTOM_COLOR: u32 = 0xFFFF_C020;
 const EXPECTED_PRESSES: usize = 2;
-const MILLISECONDS_OF_ALARM: u64 = 700;
 const MILLISECONDS_BETWEEN_LOOKS: u64 = 20;
+const LOOKS_AT_ALARM: u64 = 50;
 const SECONDS_OF_MESSAGE: u64 = 3;
 const TOUCH_SECONDS: u64 = 10;
 const EXPECTED_TOUCHES: [Touch; 5] = [
@@ -455,7 +455,9 @@ fn check_sound(checks: &mut Checks) {
     };
     let was_silent = !speaker.is_playing();
     let has_started = speaker.play(Tone::Alarm);
-    wait(MILLISECONDS_OF_ALARM);
+    for _ in 0..LOOKS_AT_ALARM {
+        wait(MILLISECONDS_BETWEEN_LOOKS);
+    }
     let goes_on = speaker.is_playing();
     speaker.silence();
     checks.record(

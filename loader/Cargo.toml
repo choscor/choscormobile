@@ -1,0 +1,16 @@
+[package]
+name = "choscormobile-loader"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+choscormobile-settings = { path = "../settings" }
+choscormobile-startup = { path = "../startup" }
+
+[[bin]]
+name = "choscormobile-loader"
+path = "src/main.rs"
+test = false
+bench = false

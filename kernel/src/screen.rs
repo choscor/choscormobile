@@ -1,4 +1,4 @@
-use crate::firmware_settings::File;
+use crate::firmware_settings::find;
 use choscormobile_kcore::paging::PhysicalPage;
 use core::mem::size_of;
 
@@ -23,7 +23,7 @@ struct Configuration {
 const _: () = assert!(size_of::<Configuration>() == 28);
 
 pub fn show_pixels_at(pixels: PhysicalPage) {
-    let Some(screen) = File::find(SCREEN_FILE) else {
+    let Some(screen) = find(SCREEN_FILE) else {
         return;
     };
     screen.write(&mut Configuration {

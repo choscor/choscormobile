@@ -8,7 +8,11 @@ ONE_NS_PER_INSTRUCTION='shift=0,sleep=on'
 TARGET=aarch64-unknown-none-softfloat
 APP_TARGET=aarch64-unknown-none
 IMAGE=target/$TARGET/release/choscormobile-kernel
-IMAGE_WITHOUT_ZERO_FILL=target/kernel-without-zero-fill
+LOADER=target/$TARGET/release/choscormobile-loader
+SYSTEM=target/system
+MOST_BYTES_BEFORE_LOADER=$((6 << 20))
+SYSTEM_KEY=target/system-secret-key
+SYSTEM_MAKER=target/system-public-key
 DIRTY_RAM=target/dirty-ram
 DISK=target/disk
 DISK_MIB=16
@@ -271,7 +275,7 @@ setup() {
 build() {
     say 'Building'
     rustup run "$RUST_VERSION" cargo build --release --locked
-    remove_zero_fill_from_image
+    sign_system
     create_dirty_ram
 }
 
@@ -279,7 +283,7 @@ build_storm() {
     say 'Building random attacks, with every kernel rule checked while it runs'
     CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true \
         rustup run "$RUST_VERSION" cargo build --release --locked --features storm
-    remove_zero_fill_from_image
+    sign_system
     create_dirty_ram
 }
 
@@ -288,7 +292,7 @@ build_with_app() {
     say "Building the whole phone (feature $feature)"
     get_app_engine
     rustup run "$RUST_VERSION" cargo build --release --locked --features "$feature"
-    remove_zero_fill_from_image
+    sign_system
     create_dirty_ram
     rustup run "$RUST_VERSION" cargo build --quiet --locked --target host-tuple --target-dir "$HOST_BUILD" \
         --package choscormobile-apphost
@@ -297,20 +301,19 @@ build_with_app() {
 build_with_storage() {
     say 'Building with encrypted storage'
     rustup run "$RUST_VERSION" cargo build --release --locked --features storage
-    remove_zero_fill_from_image
+    sign_system
     create_dirty_ram
 }
 
-remove_zero_fill_from_image() {
-    local elf64_header=64 program_header=56 file_size=32 memory_size=40
-    local count i start
-    cp "$IMAGE" "$IMAGE_WITHOUT_ZERO_FILL"
-    count=$(od -An -tu2 -j56 -N2 "$IMAGE" | tr -d ' ')
-    for i in $(seq 0 $((count - 1))); do
-        start=$((elf64_header + i * program_header))
-        dd if="$IMAGE" of="$IMAGE_WITHOUT_ZERO_FILL" bs=1 count=8 conv=notrunc \
-            skip=$((start + file_size)) seek=$((start + memory_size)) 2>/dev/null
-    done
+sign_with() {
+    rustup run "$RUST_VERSION" cargo run --quiet --release --locked --target host-tuple --target-dir "$HOST_BUILD" \
+        --package choscormobile-signer -- "$IMAGE" "$@"
+}
+
+sign_system() {
+    sign_with "$SYSTEM_KEY" "$SYSTEM_MAKER" "$SYSTEM"
+    CHOSCORMOBILE_SYSTEM_MAKER=$PWD/$SYSTEM_MAKER rustup run "$RUST_VERSION" cargo build --release --locked \
+        --package choscormobile-loader
 }
 
 create_dirty_ram() {
@@ -354,28 +357,31 @@ emulate() {
         ${DELIVER:+-fw_cfg "name=opt/choscormobile/delivery,file=$DELIVER"} \
         -audiodev "${SOUND:-driver=none},id=sound" -device virtio-sound-device,audiodev=sound \
         -nic none -device ramfb -display none -no-reboot \
-        -kernel "$IMAGE_WITHOUT_ZERO_FILL" "$@"
+        ${SYSTEM:+-fw_cfg "name=opt/choscormobile/system,file=$SYSTEM"} -kernel "$LOADER" "$@"
 }
 
-boot_logged() {
+run_until_off() {
     local log=$1 pid waited=0 status=0
     shift
     (emulate -monitor none -serial stdio "$@") >"$log" 2>&1 </dev/null &
     pid=$!
     trap 'kill -9 "$pid" 2>/dev/null || true' EXIT
-    while kill -0 "$pid" 2>/dev/null; do
-        if [ "$waited" -ge $((BOOT_TIMEOUT_SECONDS * 10)) ]; then
-            cat "$log"
-            die "boot FAILED: no power-off within $BOOT_TIMEOUT_SECONDS seconds"
-        fi
+    while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt $((BOOT_TIMEOUT_SECONDS * 10)) ]; do
         sleep 0.1
         waited=$((waited + 1))
     done
+    kill -9 "$pid" 2>/dev/null || true
     wait "$pid" || status=$?
     trap - EXIT
+    return "$status"
+}
+
+boot_logged() {
+    local log=$1 status=0
+    run_until_off "$@" || status=$?
     if [ "$status" != 0 ] || ! tr -d '\r' <"$log" | grep -x 'BOOT OK' >/dev/null; then
         cat "$log"
-        die "boot FAILED: no \"BOOT OK\" line, or a bad emulator exit status ($status)"
+        die "boot FAILED: no \"BOOT OK\" line, no power-off within $BOOT_TIMEOUT_SECONDS seconds, or a bad emulator exit status ($status)"
     fi
 }
 
@@ -475,6 +481,9 @@ both_sounds_are_heard() {
         END {
             alarm = waves[54] + waves[55] > 200 && waves[43] + waves[44] > 150
             message = waves[61] + waves[62] > 90 && waves[45] + waves[46] > 300
+            if (!alarm || !message)
+                printf "heard %.1f seconds of sound, waves of the alarm: %d and %d, of the message: %d and %d\n", \
+                    sample / 48000, waves[54] + waves[55], waves[43] + waves[44], waves[61] + waves[62], waves[45] + waves[46]
             exit !(alarm && message)
         }'
 }
@@ -1395,7 +1404,32 @@ wakes_on_time() {
     [ "$(uname -s)" = Darwin ] || [ "$asleep" -le "$LATEST_WAKE_AFTER_SLEEP" ]
 }
 
+is_refused() {
+    local name=$1 system=$2 expected=$3 log=target/loader-test.log
+    SYSTEM=$system run_until_off "$log" || die "the phone did not turn off by itself after $name, see $log"
+    [ "$(tr -d '\r' <"$log" | grep -a '\[loader\]\|ChoscorMobile')" = "  [loader] $expected, so nothing was started" ] ||
+        die "the loader did not refuse $name, see $log"
+}
+
+loader_test() {
+    local wrong=target/wrong-system bytes changed='the system was changed, or someone else signed it'
+    say 'Starting systems that must be refused'
+    bytes=$(wc -c <"$SYSTEM")
+    is_refused 'no system' '' 'there is no system'
+    tail -c +2 "$SYSTEM" >"$wrong"
+    is_refused 'a system without a signature' "$wrong" 'the system is not signed'
+    head -c "$((bytes - 1))" "$SYSTEM" >"$wrong"
+    is_refused 'a system that lacks its last byte' "$wrong" "$changed"
+    { head -c "$((bytes / 2))" "$SYSTEM"; printf 'changed'; tail -c +"$((bytes / 2 + 8))" "$SYSTEM"; } >"$wrong"
+    is_refused 'a system with other bytes in the middle' "$wrong" "$changed"
+    sign_with target/other-secret-key target/other-public-key "$wrong"
+    is_refused 'a system that someone else signed' "$wrong" "$changed"
+    head -c "$MOST_BYTES_BEFORE_LOADER" /dev/zero | cat "$SYSTEM" - >"$wrong"
+    is_refused 'a system that would reach into the loader' "$wrong" 'the system is too large'
+}
+
 boot_test() {
+    loader_test
     prepare_delivery "$MOST_DELIVERED_BYTES_IN_TEST"
     DELIVER=$DELIVERY boot_logged target/boot-test.log -rtc base="$TEST_DATE" -d in_asm -D "$INSTRUCTIONS_RUN"
     cat target/boot-test.log
