@@ -1,13 +1,18 @@
 --!strict
 
 local controls = require("@choscormobile/controls")
+local dates = require("@choscormobile/dates")
+local menus = require("@choscormobile/menus")
+local panels = require("@choscormobile/panels")
 local reactive = require("@choscormobile/reactive")
+local saved = require("@choscormobile/saved")
 local view = require("@choscormobile/view")
 
 export type State<T> = reactive.State<T>
 export type Computed<T> = reactive.Computed<T>
 export type List<T> = reactive.List<T>
 export type Key<T> = view.Key<T>
+export type Date = dates.Date
 
 export type Color = "text" | "secondary" | "tertiary" | "accent" | "danger" | "warning" | "success"
 	| "surface" | "background" | "separator" | "placeholder" | "white" | "black" | "clear"
@@ -42,7 +47,7 @@ export type Frame = {
 	align: Align?,
 }
 export type Role = "normal" | "danger" | "cancel"
-export type Action = { label: string, role: Role?, run: (() -> ())? }
+export type Action = { label: string, icon: string?, role: Role?, disabled: boolean?, run: (() -> ())? }
 export type Drag = { start: Point, at: Point, moved: Point, size: Size, speed: Point }
 export type Pinch = { scale: number, rotation: number, center: Point }
 export type SwipeAction = { label: string, icon: string?, role: Role?, run: () -> () }
@@ -129,6 +134,9 @@ export type View = {
 	toolbar: (self: View, { ToolbarItem }) -> View,
 	sheet: (self: View, State<boolean>, () -> View) -> View,
 	cover: (self: View, State<boolean>, () -> View) -> View,
+	choices: (self: View, State<boolean>, { title: string?, message: string?, actions: { Action }, cancel: (string | boolean)? }) -> View,
+	contextMenu: (self: View, { Action }) -> View,
+	focused: <T>(self: View, State<T>, value: T?) -> View,
 	alert: (self: View, State<boolean>, { title: string, message: string?, actions: { Action }? }) -> View,
 }
 
@@ -151,6 +159,23 @@ export type TabsParts = { tabs: { TabParts }, content: View }
 export type SheetParts = { content: View, close: () -> () }
 export type AlertParts = { title: View, message: View?, actions: { View } }
 
+export type MenuParts = { items: { View }, anchor: Rect, close: () -> () }
+export type ChoicesParts = { title: View?, message: View?, items: { View }, close: () -> () }
+export type Day = { day: number, chosen: boolean, today: boolean, disabled: boolean, choose: () -> () }
+export type DatePickerParts = {
+	month: Date,
+	skipped: number,
+	days: { Day },
+	before: () -> (),
+	after: () -> (),
+	time: { hour: View, minute: View }?,
+}
+export type DisclosureParts = { label: View, open: boolean, children: { Child }, toggle: () -> () }
+export type ValueParts = { label: View, value: View }
+export type BoxParts = { title: View?, children: { Child } }
+export type NoticeParts = { icon: View?, title: View, message: View?, actions: { View } }
+export type GaugeParts = { label: View, value: View, fraction: number }
+
 export type Limits = { min: number?, max: number?, step: number? }
 
 type Ui = {
@@ -159,6 +184,15 @@ type Ui = {
 	computed: <T>(() -> T) -> Computed<T>,
 	part: <T>(get: () -> T, set: (T) -> ()) -> State<T>,
 	untracked: <T>(() -> T) -> T,
+	saved: <T>(name: string, initial: T) -> State<T>,
+	now: () -> Date,
+	date: ({ year: number, month: number, day: number, hour: number?, minute: number?, second: number? }) -> Date,
+	add: (Date, { years: number?, months: number?, days: number?, hours: number?, minutes: number?, seconds: number? }) -> Date,
+	between: (from: Date, to: Date) -> number,
+	weekday: (Date) -> number,
+	daysIn: (year: number, month: number) -> number,
+	formatDate: (Date, pattern: string?) -> string,
+	formatNumber: (number, { places: number?, groups: boolean?, before: string?, after: string? }?) -> string,
 	component: <P>((P) -> Body) -> (P) -> View,
 	key: <T>(name: string, default: T) -> Key<T>,
 	use: <T>(Key<T>) -> T,
@@ -207,6 +241,14 @@ type Ui = {
 	Slider: (State<number>, Limits?) -> View,
 	Stepper: (string | View, State<number>, Limits?) -> View,
 	Picker: <T>(string | View, State<T>, { { label: string, value: T } }) -> View,
+	Menu: (string | View, { Action }) -> View,
+	DatePicker: (State<Date>, { time: boolean?, minuteStep: number?, from: Date?, to: Date? }?) -> View,
+	Disclosure: (string | View, { Child }, State<boolean>?) -> View,
+	Value: (string | View, string | number | View) -> View,
+	Box: (string | View | nil, { Child }) -> View,
+	Notice: (title: string, { icon: string?, message: string?, actions: { View }? }?) -> View,
+	Gauge: (string | View, number, { min: number?, max: number?, shown: string? }?) -> View,
+	Timeline: (every: number, (Date) -> View) -> View,
 	TextField: (placeholder: string, State<string>, { secure: boolean?, multiline: boolean? }?) -> View,
 
 	ButtonStyle: ((ButtonParts) -> View) -> Style,
@@ -225,6 +267,14 @@ type Ui = {
 	TabsStyle: ((TabsParts) -> View) -> Style,
 	SheetStyle: ((SheetParts) -> View) -> Style,
 	AlertStyle: ((AlertParts) -> View) -> Style,
+	MenuStyle: ((MenuParts) -> View) -> Style,
+	ChoicesStyle: ((ChoicesParts) -> View) -> Style,
+	DatePickerStyle: ((DatePickerParts) -> View) -> Style,
+	DisclosureStyle: ((DisclosureParts) -> View) -> Style,
+	ValueStyle: ((ValueParts) -> View) -> Style,
+	BoxStyle: ((BoxParts) -> View) -> Style,
+	NoticeStyle: ((NoticeParts) -> View) -> Style,
+	GaugeStyle: ((GaugeParts) -> View) -> Style,
 }
 
 local ui: { [string]: any } = {
@@ -236,13 +286,16 @@ local ui: { [string]: any } = {
 	component = view.component,
 	key = view.key,
 	use = view.use,
+	saved = saved.saved,
 	effect = function(action: () -> ())
 		view.effect(action)
 	end,
 }
 
-for name, control in controls :: any do
-	ui[name] = control
+for _, group in { controls, dates, menus, panels } :: { any } do
+	for name, control in group do
+		ui[name] = control
+	end
 end
 
 return (table.freeze(ui) :: any) :: Ui

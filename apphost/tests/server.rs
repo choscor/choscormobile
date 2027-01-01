@@ -35,7 +35,7 @@ fn only_its_own_page_can_use_it() {
         let screen = Screen::new(size, 1.0, Theme::Light);
         let source = include_str!("../../apps/counter.luau");
         let mut app = App::start(source, screen).expect("app");
-        server.run(&mut app).expect("server");
+        server.run(&mut app, |_| Ok(())).expect("server");
     });
 
     let status = |path: &str, headers: &str, body: &str| {

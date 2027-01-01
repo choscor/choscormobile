@@ -12,6 +12,7 @@ type Drag = { at: { x: number, y: number }, size: { width: number, height: numbe
 local controls = {}
 local new = view.new
 local component = view.component
+local styled = view.styled
 local modifiers = view.modifiers
 
 local FILL = { maxWidth = math.huge }
@@ -123,16 +124,6 @@ controls.Stack = stack
 
 function controls.Group(children: { any }): any
 	return new("Group", children)
-end
-
-local function styled(name: string, base: (any) -> any): (any, (any) -> any)
-	local key = view.key(`{name} style`, base)
-	return key, function(draw)
-		if type(draw) ~= "function" then
-			error(`a {name} style is a function that returns a view`, 2)
-		end
-		return table.freeze({ key = key, draw = draw })
-	end
 end
 
 local labelKey, LabelStyle = styled("label", function(parts)
@@ -335,8 +326,16 @@ local TextField = component(function(props)
 				value.value = words
 			end)
 			:onSubmit(view.use(controls.submitKey))
+		local focusing = props.focusing
+		local mine = if focusing and focusing.value ~= nil then focusing.value else true
+		if focusing then
+			field.look.focused = focusing.state.value == mine
+		end
 		field.look.onFocus = function(on)
 			focused.value = on
+			if focusing and (on or focusing.state.value == mine) then
+				focusing.state.value = if on then mine else false
+			end
 		end
 		return view.use(fieldKey)({
 			field = field,
@@ -345,13 +344,21 @@ local TextField = component(function(props)
 			disabled = view.use(view.disabledKey),
 		})
 	end
-end)
+end, { focusing = true })
 
 controls.keyboardKey = view.key("keyboard", "default")
 controls.submitKey = view.key("submit", function() end)
 
 function modifiers.keyboard(self, kind)
 	return self:provide(controls.keyboardKey, kind)
+end
+
+function modifiers.focused(self, state, value)
+	if self.kind ~= "Component" or not self.takes or not self.takes.focusing then
+		error("focused belongs on a text field, before other views wrap it", 2)
+	end
+	self.look.focusing = { state = state, value = value }
+	return self
 end
 
 function modifiers.onSubmit(self, action)
@@ -863,6 +870,8 @@ local Overlay = component(function(props)
 			:onDisappear(forget)
 	end
 end)
+
+view.Overlay = Overlay
 
 local sheetKey, SheetStyle = styled("sheet", function(parts)
 	return stack({

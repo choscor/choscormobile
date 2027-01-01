@@ -144,6 +144,11 @@ reports where a view ended up. `ui.scroller()` scrolls to a row or a place, `:on
 the place, and `ui.env` holds the theme, screen size and text size. A screen that reads a value
 from `ui.env` changes with it. `ui.effect` runs an action again whenever a state it read changes.
 
+`ui.saved("name", value)` is a state that comes back when the app opens again. Run an app with
+`--keep FILE` to keep those values between runs. An app can save up to 1 MiB. `ui.now`,
+`ui.add` and `ui.formatDate` work with dates, `:focused` opens the keyboard from a state, and
+`apps/planner.luau` shows them with menus, choices and the date picker.
+
 Any action can pause with `ui.wait(seconds)` without stopping the screen. `:task` runs an
 action for as long as its view is there, and `:refreshable` runs one when a list is pulled
 down.

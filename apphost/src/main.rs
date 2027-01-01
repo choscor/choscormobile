@@ -1,10 +1,12 @@
 use std::env;
 use std::error::Error;
 use std::fs;
+use std::io;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use choscormobile_apphost::app::App;
+use choscormobile_apphost::app::{App, pack, unpack_all};
 use choscormobile_apphost::folder;
 use choscormobile_apphost::png;
 use choscormobile_apphost::server::Server;
@@ -24,6 +26,7 @@ with main.luau, more .luau files and .png pictures.
   --dark               use the dark colors
   --port NUMBER        use this port instead of a free one
   --tap X,Y            tap here first; can be repeated
+  --keep FILE          keep what the app saves in this file between runs
   --after MILLISECONDS wait this long after the last tap, to see an animation
   --picture FILE.png   save a picture and stop, without a browser";
 
@@ -34,6 +37,7 @@ struct Options {
     taps: Vec<Point>,
     after: u32,
     picture: Option<String>,
+    keep: Option<String>,
 }
 
 fn main() -> ExitCode {
@@ -51,8 +55,18 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("{HELP}");
         return Ok(());
     };
-    let bundle = folder::read(Path::new(&options.app))
+    let mut bundle = folder::read(Path::new(&options.app))
         .map_err(|error| format!("{}: {error}", options.app))?;
+    if let Some(file) = options
+        .keep
+        .as_ref()
+        .filter(|file| Path::new(file).exists())
+    {
+        bundle.saved = unpack_all(&fs::read(file)?)
+            .ok_or_else(|| format!("{file} does not hold saved values"))?;
+    }
+    let today = SystemTime::now().duration_since(UNIX_EPOCH)?;
+    bundle.clock.milliseconds = u64::try_from(today.as_millis())?;
     let mut app = App::open(&bundle, Screen::new(SIZE, SCALE, options.theme))?;
     for &point in &options.taps {
         app.advance(SETTLED)?;
@@ -61,6 +75,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     app.advance(options.after)?;
     print!("{}", app.take_log());
+    keep(&mut app, options.keep.as_deref())?;
     if let Some(picture) = options.picture {
         fs::write(&picture, png::encode(app.canvas()))?;
         println!("Saved {picture}");
@@ -71,7 +86,16 @@ fn run() -> Result<(), Box<dyn Error>> {
         "Open {} in a browser. Press Ctrl+C to stop.",
         server.address()
     );
-    server.run(&mut app)?;
+    server.run(&mut app, |app| keep(app, options.keep.as_deref()))?;
+    Ok(())
+}
+
+fn keep(app: &mut App, file: Option<&str>) -> io::Result<()> {
+    if let (Some(saved), Some(file)) = (app.take_saved(), file) {
+        let fresh = format!("{file}.new");
+        fs::write(&fresh, pack(saved))?;
+        fs::rename(&fresh, file)?;
+    }
     Ok(())
 }
 
@@ -83,6 +107,7 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
         taps: Vec::new(),
         after: SETTLED,
         picture: None,
+        keep: None,
     };
     while let Some(word) = words.next() {
         let mut value = || words.next().ok_or_else(|| format!("{word} needs a value"));
@@ -92,6 +117,7 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
             "--port" => options.port = value()?.parse()?,
             "--tap" => options.taps.push(point(&value()?)?),
             "--after" => options.after = value()?.parse()?,
+            "--keep" => options.keep = Some(value()?),
             "--picture" => options.picture = Some(value()?),
             _ if word.starts_with('-') => return Err(format!("unknown option {word}").into()),
             _ if options.app.is_empty() => options.app = word,

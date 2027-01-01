@@ -1,6 +1,7 @@
 --!strict
 
 local reactive = require("@choscormobile/reactive")
+local task = require("@choscormobile/task")
 
 local env = {}
 
@@ -26,8 +27,15 @@ env.values = setmetatable({}, {
 	end,
 }) :: any
 
+env.clock = { at = 0, zone = 0, since = 0 }
+
 function env.update(text: string)
 	for name, value in string.gmatch(text, "(%w+)=(%S+)") do
+		if name == "clock" or name == "zone" then
+			(env.clock :: any)[if name == "clock" then "at" else name] = tonumber(value) or 0
+			env.clock.since = task.clock
+			continue
+		end
 		values[name].value = tonumber(value) or value
 	end
 end

@@ -1,12 +1,16 @@
 use std::fs;
 use std::path::Path;
 
-use choscormobile_apphost::app::App;
+use choscormobile_apphost::app::{App, Bundle, Clock, Saved, pack, unpack_all};
 use choscormobile_apphost::folder;
 use choscormobile_apphost::png;
 use choscormobile_ui::{KeyPress, Point, Screen, Size, Theme, Touch};
 
 const COUNTER: &str = include_str!("../../apps/counter.luau");
+const SIZE: Size = Size {
+    width: 360.0,
+    height: 800.0,
+};
 const BUTTON: Point = Point { x: 180.0, y: 417.0 };
 
 fn start(source: &str) -> App {
@@ -14,11 +18,7 @@ fn start(source: &str) -> App {
 }
 
 fn launch(source: &str, theme: Theme) -> Result<App, String> {
-    let size = Size {
-        width: 360.0,
-        height: 800.0,
-    };
-    App::start(source, Screen::new(size, 2.0, theme)).map_err(|error| error.to_string())
+    App::start(source, Screen::new(SIZE, 2.0, theme)).map_err(|error| error.to_string())
 }
 
 fn tap(app: &mut App, point: Point) {
@@ -1024,4 +1024,184 @@ fn long_lists_scroll_to_rows_they_have_not_made() {
     assert_eq!(app.take_log(), "");
     tap(&mut app, TAP);
     assert_eq!(app.take_log(), "made\n");
+}
+
+const PLANNER: &str = include_str!("../../apps/planner.luau");
+
+fn reopen(source: &str, saved: Saved) -> App {
+    let bundle = Bundle {
+        main: source.into(),
+        saved,
+        clock: Clock {
+            milliseconds: 1_798_761_600_000,
+            zone_minutes: 420,
+        },
+        ..Bundle::default()
+    };
+    App::open(&bundle, Screen::new(SIZE, 2.0, Theme::Light)).expect("the app should open")
+}
+
+#[test]
+fn saved_values_come_back() {
+    let source = app("return function()
+        local visits = ui.saved('visits', 0)
+        local notes = ui.saved('notes', {} :: any)
+        print(visits.value, #notes.value, notes.value[1] and notes.value[1].title)
+        return function()
+            return ui.Column {}:frame({ maxWidth = math.huge, maxHeight = math.huge }):onTap(function()
+                visits.value += 1
+                notes.value = { { title = 'Chợ', done = false } }
+            end)
+        end
+    end");
+    let mut first = reopen(&source, Saved::new());
+    assert_eq!(first.take_log(), "0 0 nil\n");
+    assert!(first.take_saved().is_none());
+    tap(&mut first, TAP);
+    let saved = first.take_saved().expect("saved").clone();
+    assert!(first.take_saved().is_none());
+    assert_eq!(unpack_all(&pack(&saved)), Some(saved.clone()));
+    let mut second = reopen(&source, saved.clone());
+    assert_eq!(second.take_log(), "1 1 Chợ\n");
+    let mut damaged = saved;
+    damaged.insert("visits".into(), b"S\xFF\xFF".to_vec());
+    damaged.insert("notes".into(), Vec::new());
+    assert_eq!(reopen(&source, damaged).take_log(), "0 0 nil\n");
+}
+
+#[test]
+fn apps_cannot_save_without_end_or_odd_things() {
+    let source = |value: &str| {
+        app(&format!(
+            "return function()
+                local kept = ui.saved('kept', {value})
+                return function()
+                    return ui.Column {{}}:frame({{ maxWidth = math.huge, maxHeight = math.huge }})
+                        :onTap(function() kept.value = change(kept.value) end)
+                end
+            end"
+        ))
+    };
+    let refused = |source: String| {
+        let mut app = reopen(&source, Saved::new());
+        app.touch(Touch::Down(TAP)).expect("down");
+        app.touch(Touch::Up(TAP)).expect_err("refused").to_string()
+    };
+    let large = source("''").replace("change(kept.value)", "string.rep('a', 2_000_000)");
+    assert!(refused(large).contains("more than 1 MiB"));
+    let odd = source("{} :: any").replace("change(kept.value)", "{ function() end }");
+    assert!(refused(odd).contains("a function can't be saved"));
+    let endless = source("{} :: any").replace(
+        "kept.value = change(kept.value)",
+        "local loop: any = {} loop[1] = loop kept.value = loop",
+    );
+    assert!(refused(endless).contains("nested too deeply"));
+}
+
+#[test]
+fn dates_follow_the_calendar() {
+    let source = app("return function()
+        local now = ui.now()
+        print(ui.formatDate(now, 'dddd d MMMM yyyy HH:mm:ss'))
+        print(ui.formatDate(ui.add(ui.date({ year = 2024, month = 1, day = 31 }), { months = 1 })))
+        print(ui.formatDate(ui.add(ui.date({ year = 2023, month = 12, day = 31 }), { days = 1 }), 'yyyy-MM-dd'))
+        print(ui.daysIn(1900, 2), ui.daysIn(2000, 2), ui.weekday(ui.date({ year = 1969, month = 7, day = 20 })))
+        print(ui.formatDate(ui.date({ year = 1, month = 1, day = 1, hour = 15 }), 'dddd, h a'))
+        print(ui.formatNumber(-1234567.891, { places = 2, before = '$' }), ui.formatNumber(999), ui.formatNumber(-0.2))
+        print(pcall(ui.date, { year = 2023, month = 2, day = 29 }))
+        local day, wrong = ui.date({ year = 1890, month = 1, day = 1 }), 0
+        for count = 1, 80_000 do
+            local after = ui.add(day, { days = 1 })
+            local turns = after.day == 1 and day.day == ui.daysIn(day.year, day.month)
+            if not (turns or after.day == day.day + 1 and after.month == day.month) then wrong += 1 end
+            day = after
+        end
+        print(wrong, ui.formatDate(day))
+        return function() return ui.Empty() end
+    end");
+    let log = reopen(&source, Saved::new()).take_log();
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines[0], "Friday 1 January 2027 07:00:00");
+    assert_eq!(lines[1], "29 Feb 2024");
+    assert_eq!(lines[2], "2024-01-01");
+    assert_eq!(lines[3], "28 29 7");
+    assert_eq!(lines[4], "Monday, 3 PM");
+    assert_eq!(lines[5], "-$1,234,567.89 999 0");
+    assert!(lines[6].contains("can't have the day 29"), "{log}");
+    assert_eq!(lines[7], "0 13 Jan 2109");
+}
+
+#[test]
+fn fields_take_focus_from_state() {
+    let mut app = screen(
+        "local first, second, focus = ui.state(''), ui.state(''), ui.state(false :: any)
+            return function()
+                local wide = { maxWidth = math.huge }
+                return ui.Column {
+                    ui.Column {}:frame(wide):height(50):onTap(function()
+                        focus.value = if focus.value == 'first' then 'second' elseif focus.value then false else 'first'
+                    end),
+                    ui.TextField('one', first):focused(focus, 'first'):frame(wide),
+                    ui.TextField('two', second):focused(focus, 'second'):frame(wide),
+                    ui.Text('x'):onChange(focus.value, function(now) print(now) end)
+                        :onChange(first.value .. '/' .. second.value, print),
+                }:frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+            end",
+    );
+    let typed = |app: &mut App, letters: &str| {
+        app.type_key(&KeyPress::Text(letters.into())).expect("type");
+    };
+    app.take_log();
+    tap(&mut app, TAP);
+    typed(&mut app, "a");
+    assert_eq!(app.take_log(), "first\na/\n");
+    tap(&mut app, TAP);
+    typed(&mut app, "b");
+    assert_eq!(app.take_log(), "second\na/b\n");
+    tap(&mut app, TAP);
+    typed(&mut app, "c");
+    assert_eq!(app.take_log(), "false\n");
+    tap(&mut app, Point { x: 180.0, y: 60.0 });
+    typed(&mut app, "d");
+    assert!(app.take_log().ends_with("d/b\n"));
+}
+
+#[test]
+fn planner_plans() {
+    let mut app = reopen(PLANNER, Saved::new());
+    looks_like(&app, "planner-empty", 0x9436_D771_50C7_78A5);
+    tap(&mut app, Point { x: 335.0, y: 24.0 });
+    app.advance(1000).expect("open");
+    tap(&mut app, Point { x: 30.0, y: 427.0 });
+    app.type_key(&KeyPress::Text("Market".into()))
+        .expect("type");
+    looks_like(&app, "planner-adding", 0x1486_C73E_8EDD_2AF5);
+    app.type_key(&KeyPress::Return).expect("return");
+    app.advance(1000).expect("close");
+    looks_like(&app, "planner-one", 0x6DBA_39A4_78C1_1F09);
+    tap(&mut app, Point { x: 300.0, y: 24.0 });
+    app.advance(1000).expect("menu");
+    looks_like(&app, "planner-menu", 0x6A74_B1FC_EEBE_1B83);
+    tap(&mut app, Point { x: 200.0, y: 108.0 });
+    app.advance(1000).expect("choices");
+    looks_like(&app, "planner-choices", 0x22A7_AF43_EC2B_0085);
+    assert!(app.take_saved().is_some());
+}
+
+#[test]
+fn context_menus_open_on_a_long_press() {
+    let mut app = screen(
+        "return function()
+            return ui.Column { ui.Text('Hold me'):contextMenu({
+                { label = 'Say hello', run = function() print('hello') end },
+            }) }:frame({ maxWidth = math.huge, maxHeight = math.huge })
+        end",
+    );
+    let middle = Point { x: 180.0, y: 400.0 };
+    app.touch(Touch::Down(middle)).expect("down");
+    app.advance(600).expect("hold");
+    app.touch(Touch::Up(middle)).expect("up");
+    app.advance(600).expect("menu");
+    tap(&mut app, Point { x: 200.0, y: 440.0 });
+    assert_eq!(app.take_log(), "hello\n");
 }

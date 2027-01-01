@@ -347,7 +347,7 @@ impl Reader<'_> {
             33 => style.turn = self.signed(property)?,
             34 => style.theme = Some(self.choice(property, &[Theme::Light, Theme::Dark])?),
             35 => style.tint = Some(self.color(property)?),
-            36..=41 => self.placing(property, style)?,
+            36..=42 => self.placing(property, style)?,
             28 => style.order = Some(self.whole()?),
             24 => {
                 let pose = self.choice(property, &POSES)?;
@@ -384,6 +384,7 @@ impl Reader<'_> {
                     self.choice(property, &[false, true])?,
                 );
             }
+            42 => style.focus = Some(self.choice(property, &[false, true])?),
             39 => style.priority = self.signed(property)?,
             40 => style.depth = self.signed(property)?,
             41 => {

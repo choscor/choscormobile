@@ -1,6 +1,7 @@
 --!strict
 
 local reactive = require("@choscormobile/reactive")
+local task = require("@choscormobile/task")
 
 export type Key<T> = { read name: string, read default: T }
 
@@ -44,7 +45,18 @@ end
 
 view.starting = nil :: any
 view.effect = nil :: any
+view.Overlay = nil :: any
 view.disabledKey = view.key("disabled", false)
+
+function view.styled(name: string, base: (any) -> any): (any, (any) -> any)
+	local key = view.key(`{name} style`, base)
+	return key, function(draw)
+		if type(draw) ~= "function" then
+			error(`a {name} style is a function that returns a view`, 2)
+		end
+		return table.freeze({ key = key, draw = draw })
+	end
+end
 
 function view.component(setup: (any) -> () -> any, takes: { [string]: true }?): (any) -> any
 	return function(props)
@@ -79,7 +91,7 @@ setter("grow", "number", 1)
 setter("align", "string")
 setter("textAlign", "string")
 setter("bold", "boolean", true)
-for _, name in { "onPress", "onRefresh", "onResize", "onScroll", "onLongPress", "onPinch", "onSubmit", "onText", "onAppear", "onDisappear" } do
+for _, name in { "onPress", "onRefresh", "onResize", "onScroll", "onLongPress", "onPinch", "onSubmit", "onText" } do
 	setter(name, "function")
 end
 setter("blocks", "boolean", true)
@@ -206,11 +218,29 @@ function modifiers.apply(self, change)
 	return change(self)
 end
 
+for _, name in { "onAppear", "onDisappear" } do
+	modifiers[name] = function(self, action)
+		if type(action) ~= "function" then
+			error(`{name} needs a function`, 2)
+		end
+		local before: any = self.look[name]
+		self.look[name] = if before
+			then function()
+				task.run(before)
+				action()
+			end
+			else action
+		return self
+	end
+end
+
 function modifiers.onChange(self, value, action)
 	if type(action) ~= "function" then
 		error("onChange needs a value and an action", 2)
 	end
-	self.look.onChange = { value = value, action = action }
+	local changes = self.look.onChange or {}
+	table.insert(changes, { value = value, action = action })
+	self.look.onChange = changes
 	return self
 end
 

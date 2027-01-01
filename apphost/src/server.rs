@@ -1,3 +1,4 @@
+use std::error::Error;
 use std::io::{self, BufRead, BufReader, Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
@@ -42,7 +43,11 @@ impl Server {
         format!("http://{}/", self.host)
     }
 
-    pub fn run(&self, app: &mut App) -> Result<(), AppError> {
+    pub fn run(
+        &self,
+        app: &mut App,
+        mut after: impl FnMut(&mut App) -> io::Result<()>,
+    ) -> Result<(), Box<dyn Error>> {
         let mut latest = Instant::now();
         for stream in self.listener.incoming() {
             let Ok(stream) = stream else { continue };
@@ -51,6 +56,7 @@ impl Server {
             latest += Duration::from_millis(app.advance_by(elapsed)?.into());
             let response = self.answer(&request, app)?;
             print!("{}", app.take_log());
+            after(app)?;
             drop(write(&stream, &response));
         }
         Ok(())

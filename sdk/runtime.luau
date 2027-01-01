@@ -3,6 +3,7 @@
 local reactive = require("@choscormobile/reactive")
 local env = require("@choscormobile/env")
 local motion = require("@choscormobile/motion")
+local saved = require("@choscormobile/saved")
 local task = require("@choscormobile/task")
 local view = require("@choscormobile/view")
 
@@ -325,6 +326,11 @@ local writers: { [string]: (any) -> number? } = {
 	end,
 	layoutPriority = measure(39),
 	zIndex = measure(40),
+	focused = function(value)
+		writeByte(42)
+		writeByte(if value then 1 else 0)
+		return 1
+	end,
 	scroller = function(jump)
 		writeByte(41)
 		writeWhole(jump.number)
@@ -426,13 +432,15 @@ local function track(made: any, scope: Scope, path: string): Entry
 	elseif entry.visit == visit then
 		error(`two views have the id '{made.name}'`, 0)
 	end
-	local change, before = style.onChange, entry.changing
-	if change and before and change.value ~= before.value then
-		table.insert(afterwards, function()
-			change.action(change.value)
-		end)
+	for index, change in style.onChange or {} do
+		local before = entry.changing and entry.changing[index]
+		if before and change.value ~= before.value then
+			table.insert(afterwards, function()
+				change.action(change.value)
+			end)
+		end
 	end
-	entry.changing = change
+	entry.changing = style.onChange
 	local running, job = entry.style.task, style.task
 	if entry.visit ~= visit and (running and running.id) ~= (job and job.id) then
 		stopTask(entry)
@@ -886,9 +894,11 @@ local runtime = {}
 local NEVER = 0xFFFFFFFF
 
 local function answer(drawing: string): string
-	local head = buffer.create(4)
+	local changes = saved.take()
+	local head = buffer.create(8)
 	buffer.writeu32(head, 0, math.min(task.nextWake() or NEVER, NEVER))
-	return buffer.tostring(head) .. drawing
+	buffer.writeu32(head, 4, #changes)
+	return buffer.tostring(head) .. changes .. drawing
 end
 
 local function frame(): string
@@ -965,6 +975,11 @@ local function readPinch(event: buffer): (any, boolean)
 		rotation = math.deg(math.atan2(x1 * y2 - y1 * x2, x1 * x2 + y1 * y2)),
 		center = { x = (places[5] + places[7]) / 2, y = (places[6] + places[8]) / 2 },
 	}, buffer.readu8(event, 5) >= 2
+end
+
+function runtime.restore(text: string): string
+	saved.restore(text)
+	return answer("")
 end
 
 function runtime.surround(text: string): string

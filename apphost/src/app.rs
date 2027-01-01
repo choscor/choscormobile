@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
@@ -12,9 +13,10 @@ const LIMITS: Limits = Limits {
     steps: 20_000_000,
 };
 const LONGEST_GAP: u32 = 10_000;
+const MOST_SAVED: usize = 1 << 20;
 const MOST_ROUNDS: usize = 8;
 const RUNTIME: &str = "@choscormobile/runtime";
-const KIT: [(&str, &str); 9] = [
+const KIT: [(&str, &str); 13] = [
     (
         "@choscormobile/motion",
         include_str!("../../sdk/motion.luau"),
@@ -29,10 +31,17 @@ const KIT: [(&str, &str); 9] = [
         "@choscormobile/reactive",
         include_str!("../../sdk/reactive.luau"),
     ),
+    ("@choscormobile/saved", include_str!("../../sdk/saved.luau")),
+    ("@choscormobile/dates", include_str!("../../sdk/dates.luau")),
     ("@choscormobile/view", include_str!("../../sdk/view.luau")),
     (
         "@choscormobile/controls",
         include_str!("../../sdk/controls.luau"),
+    ),
+    ("@choscormobile/menus", include_str!("../../sdk/menus.luau")),
+    (
+        "@choscormobile/panels",
+        include_str!("../../sdk/panels.luau"),
     ),
     ("@choscormobile/ui", include_str!("../../sdk/ui.luau")),
     (RUNTIME, include_str!("../../sdk/runtime.luau")),
@@ -43,6 +52,16 @@ pub struct Bundle {
     pub main: String,
     pub modules: Vec<(String, String)>,
     pub pictures: Vec<(String, Vec<u8>)>,
+    pub saved: Saved,
+    pub clock: Clock,
+}
+
+pub type Saved = BTreeMap<String, Vec<u8>>;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Clock {
+    pub milliseconds: u64,
+    pub zone_minutes: i32,
 }
 
 pub struct App {
@@ -51,6 +70,9 @@ pub struct App {
     unseen: u32,
     sleeps: Option<u32>,
     is_active: bool,
+    clock: Clock,
+    saved: Saved,
+    has_saved: bool,
 }
 
 #[derive(Debug)]
@@ -58,6 +80,7 @@ pub enum AppError {
     Code(choscormobile_luau::Error),
     Screen(WireError),
     Picture(String, PictureError),
+    TooMuchSaved,
 }
 
 impl fmt::Display for AppError {
@@ -65,6 +88,7 @@ impl fmt::Display for AppError {
         match self {
             Self::Code(error) => error.fmt(formatter),
             Self::Screen(error) => error.fmt(formatter),
+            Self::TooMuchSaved => formatter.write_str("the app saved more than 1 MiB"),
             Self::Picture(name, error) => write!(formatter, "{name}: {error}"),
         }
     }
@@ -116,7 +140,12 @@ impl App {
             unseen: 0,
             sleeps: None,
             is_active: true,
+            clock: bundle.clock,
+            saved: bundle.saved.clone(),
+            has_saved: false,
         };
+        let saved = pack(&app.saved);
+        app.run("restore", &saved)?;
         app.surround()?;
         app.run("start", names.as_bytes())?;
         app.settle()?;
@@ -160,12 +189,37 @@ impl App {
             "background"
         };
         let text = format!(
-            "theme={theme} width={width} height={height} scale={} textSize={} phase={phase}",
+            "theme={theme} width={width} height={height} scale={} textSize={} phase={phase} clock={} zone={}",
             self.screen.scale(),
             self.screen.text_scale(),
+            self.clock.milliseconds,
+            self.clock.zone_minutes,
         );
         self.run("surround", text.as_bytes())?;
         self.settle()
+    }
+
+    pub fn take_saved(&mut self) -> Option<&Saved> {
+        core::mem::take(&mut self.has_saved).then_some(&self.saved)
+    }
+
+    fn keep(&mut self, mut changes: &[u8]) -> Result<(), AppError> {
+        while !changes.is_empty() {
+            let (name, value, rest) =
+                unpack(changes).ok_or(AppError::Screen(WireError::CutShort))?;
+            self.saved.insert(name, value);
+            self.has_saved = true;
+            changes = rest;
+        }
+        let used: usize = self
+            .saved
+            .iter()
+            .map(|(name, value)| name.len() + value.len())
+            .sum();
+        if used > MOST_SAVED {
+            return Err(AppError::TooMuchSaved);
+        }
+        Ok(())
     }
 
     pub fn type_key(&mut self, key: &KeyPress) -> Result<(), AppError> {
@@ -186,6 +240,7 @@ impl App {
 
     fn pass(&mut self, milliseconds: u32) -> Result<(), AppError> {
         self.screen.advance(milliseconds);
+        self.clock.milliseconds += u64::from(milliseconds);
         self.unseen = self.unseen.saturating_add(milliseconds);
         self.sleeps = self
             .sleeps
@@ -265,13 +320,50 @@ impl App {
 
     fn run(&mut self, entry: &str, argument: &[u8]) -> Result<(), AppError> {
         let answer = self.engine.call(RUNTIME, entry, argument)?;
-        let (sleeps, frame) = answer
+        let (sleeps, rest) = answer
             .split_first_chunk()
             .ok_or(AppError::Screen(WireError::CutShort))?;
+        let (changes, frame) = split_sized(rest).ok_or(AppError::Screen(WireError::CutShort))?;
+        self.keep(changes)?;
         self.sleeps = Some(u32::from_le_bytes(*sleeps)).filter(|&sleeps| sleeps != u32::MAX);
         if !frame.is_empty() {
             self.screen.show(choscormobile_ui::decode(frame)?);
         }
         Ok(())
     }
+}
+
+fn split_sized(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (size, rest) = bytes.split_first_chunk()?;
+    rest.split_at_checked(usize::try_from(u32::from_le_bytes(*size)).ok()?)
+}
+
+fn unpack(bytes: &[u8]) -> Option<(String, Vec<u8>, &[u8])> {
+    let (name, rest) = split_sized(bytes)?;
+    let (value, rest) = split_sized(rest)?;
+    Some((String::from_utf8(name.to_vec()).ok()?, value.to_vec(), rest))
+}
+
+#[must_use]
+pub fn pack(saved: &Saved) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for part in saved
+        .iter()
+        .flat_map(|(name, value)| [name.as_bytes(), value])
+    {
+        bytes.extend(u32::try_from(part.len()).unwrap_or(0).to_le_bytes());
+        bytes.extend(part);
+    }
+    bytes
+}
+
+#[must_use]
+pub fn unpack_all(mut bytes: &[u8]) -> Option<Saved> {
+    let mut saved = Saved::new();
+    while !bytes.is_empty() {
+        let (name, value, rest) = unpack(bytes)?;
+        saved.insert(name, value);
+        bytes = rest;
+    }
+    Some(saved)
 }

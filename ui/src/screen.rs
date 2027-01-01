@@ -146,6 +146,7 @@ pub struct Screen {
     measured: BTreeMap<Key, Rect>,
     tracked: BTreeMap<Key, (f32, f32)>,
     jumps: BTreeMap<Key, u32>,
+    wishes: BTreeMap<Key, bool>,
     glide: Option<Glide>,
     text_scale: f32,
 }
@@ -210,6 +211,7 @@ impl Screen {
             measured: BTreeMap::new(),
             tracked: BTreeMap::new(),
             jumps: BTreeMap::new(),
+            wishes: BTreeMap::new(),
             glide: None,
             text_scale: 1.0,
         };
@@ -284,6 +286,7 @@ impl Screen {
         if self.jump() {
             self.refresh();
         }
+        self.follow_focus();
     }
 
     pub fn advance(&mut self, milliseconds: u32) {
@@ -817,15 +820,49 @@ impl Screen {
             .layout()
             .field_place(&self.view, key, target.area, point)
             .unwrap_or(0);
-        if self.focus.is_none_or(|focus| focus.key != key) {
-            self.blur(events);
-            events.push(Event::Focus(key, true));
-            let kind = find_field(&mut self.view, key)
-                .map_or_else(Default::default, |field| field.keyboard);
-            self.board = Some(Board::new(kind));
-            self.reveal(target);
-        }
+        self.open_field(key, caret, events);
         self.focus = Some(Focus { key, caret });
+    }
+
+    fn open_field(&mut self, key: Key, caret: usize, events: &mut Vec<Event>) {
+        if self.focus.is_some_and(|focus| focus.key == key) {
+            return;
+        }
+        self.blur(events);
+        events.push(Event::Focus(key, true));
+        let kind =
+            find_field(&mut self.view, key).map_or_else(Default::default, |field| field.keyboard);
+        self.board = Some(Board::new(kind));
+        self.focus = Some(Focus { key, caret });
+        if let Some(target) = self.scene.target(key).copied() {
+            self.reveal(&target);
+        }
+    }
+
+    fn follow_focus(&mut self) {
+        let mut wishes = BTreeMap::new();
+        collect_wishes(&self.view, &mut wishes);
+        let before = core::mem::replace(&mut self.wishes, wishes);
+        let mut events = Vec::new();
+        let changed: Vec<(Key, bool)> = self
+            .wishes
+            .iter()
+            .filter(|&(key, wish)| before.get(key).copied().unwrap_or(false) != *wish)
+            .map(|(&key, &wish)| (key, wish))
+            .collect();
+        for &(key, wish) in &changed {
+            let has_focus = self.focus.is_some_and(|focus| focus.key == key);
+            if wish && !has_focus {
+                let end = find_field(&mut self.view, key).map_or(0, |field| field.text.len());
+                self.open_field(key, end, &mut events);
+            } else if !wish && has_focus && !changed.iter().any(|&(_, wish)| wish) {
+                self.blur(&mut events);
+            }
+        }
+        if !events.is_empty() {
+            self.waiting.extend(events);
+            self.refresh();
+        }
     }
 
     fn reveal(&mut self, target: &Target) {
@@ -1039,6 +1076,16 @@ fn collect_jumps(view: &View, jumps: &mut Vec<(Key, Axis, Jump)>) {
     }
     for child in view.parts() {
         collect_jumps(child, jumps);
+    }
+}
+
+fn collect_wishes(view: &View, wishes: &mut BTreeMap<Key, bool>) {
+    if let (Kind::Field(_), Some(key), Some(wish)) = (&view.kind, view.style.key, view.style.focus)
+    {
+        wishes.insert(key, wish);
+    }
+    for child in view.parts() {
+        collect_wishes(child, wishes);
     }
 }
 
