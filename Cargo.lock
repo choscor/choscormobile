@@ -162,6 +162,10 @@ name = "choscormobile-shell"
 version = "0.0.0"
 
 [[package]]
+name = "choscormobile-sms"
+version = "0.0.0"
+
+[[package]]
 name = "choscormobile-store"
 version = "0.0.0"
 dependencies = [
