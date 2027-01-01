@@ -6,6 +6,7 @@ members = [
     "catalog",
     "clib",
     "disk",
+    "heap",
     "kcore",
     "keeper",
     "kernel",

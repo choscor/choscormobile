@@ -24,9 +24,10 @@ const APP: [&str; 8] = [
     "textbox",
 ];
 const STORAGE: [&str; 2] = ["storebox", "store-checks"];
-const SOURCES: [&str; 7] = [
+const SOURCES: [&str; 8] = [
     "user",
     "disk/src",
+    "heap/src",
     "kcore/src",
     "shell/src",
     "sound/src",

@@ -131,6 +131,10 @@ name = "choscormobile-disk"
 version = "0.0.0"
 
 [[package]]
+name = "choscormobile-heap"
+version = "0.0.0"
+
+[[package]]
 name = "choscormobile-kcore"
 version = "0.0.0"
 
@@ -267,6 +271,7 @@ name = "choscormobile-user"
 version = "0.0.0"
 dependencies = [
  "choscormobile-disk",
+ "choscormobile-heap",
  "choscormobile-kcore",
  "choscormobile-shell",
  "choscormobile-sound",
