@@ -2345,3 +2345,172 @@ fn random_numbers_follow_the_seed_of_the_system() {
     assert_eq!(drawn(7), drawn(7));
     assert_ne!(drawn(7), drawn(u32::MAX));
 }
+
+#[test]
+fn more_controls_look_plain() {
+    let app = screen(
+        "local color = ui.state({ hex = '#3366CC' } :: ui.Color)
+            local wanted = ui.state(true)
+            return function()
+                return ui.Column {
+                    ui.ColorPicker('Paint', color),
+                    ui.Row {
+                        ui.Button('Small', print):controlSize('small'),
+                        ui.Button('Usual', print),
+                        ui.Button('Large', print):controlSize('large'),
+                        ui.Text('Heavy'):weight('heavy'),
+                    }:gap(16),
+                    ui.Toggle('Hidden words', wanted):labels(false),
+                    ui.Canvas(function(brush, size)
+                        brush:fill(function(pen) pen:move(0, size.height):line(size.width / 2, 0):line(size.width, size.height):close() end, 'surface')
+                        brush:stroke(function(pen) pen:arc(size.width / 2, size.height * 0.7, 24, 0, 300) end, 'accent', { width = 4 })
+                        brush:place(ui.Text('Peak'), size.width / 2, size.height * 0.7)
+                    end):frame({ width = 200, height = 120 }),
+                    ui.Stack { ui.Icon('star'):position(0, 0), ui.Icon('heart'):position(100, 60) }:frame({ width = 100, height = 60 }):border('separator'),
+                    ui.Split('horizontal', { ui.Text('Left'), ui.Text('Right') }):frame({ height = 80 }):border('separator'),
+                }:gap(24):padding(24)
+            end",
+    );
+    looks_like(&app, "more-controls", 0x5F7D_4459_C22E_F629);
+}
+
+#[test]
+fn a_color_picker_mixes_a_color() {
+    let mut app = screen(
+        "local color = ui.state({ hex = '#FF0000' } :: any)
+            return function()
+                return ui.ColorPicker('Paint', color):onChange(color.value, function(new) print(new.hex) end)
+            end",
+    );
+    app.activate(find(&app, "Paint").key.expect("key"))
+        .expect("open");
+    app.advance(1000).expect("settle");
+    app.adjust(find(&app, "Strength").key.expect("key"), false)
+        .expect("adjust");
+    assert_eq!(app.take_log(), "#FF1919\n");
+    app.adjust(find(&app, "Color").key.expect("key"), true)
+        .expect("adjust");
+    assert_eq!(app.take_log(), "#FFA319\n");
+}
+
+#[test]
+fn changes_can_be_undone_and_done_again() {
+    let mut app = screen(
+        "local items = ui.list({ 'one' })
+            local function remove(index, item)
+                items:remove(index)
+                ui.undo.add('Remove', function()
+                    items:insert(index, item)
+                    ui.undo.add('Remove', function() remove(index, item) end)
+                end)
+            end
+            return function()
+                return ui.Column {
+                    ui.Text(`{#items.items} items, {ui.undo.next() or 'nothing'} or {ui.undo.nextRedo() or 'nothing'}`),
+                    ui.Button('Remove', function() remove(1, 'one') end),
+                    ui.Button('Undo', ui.undo.undo),
+                    ui.Button('Redo', ui.undo.redo),
+                }
+            end",
+    );
+    let mut press = |label: &str| {
+        app.activate(find(&app, label).key.expect("key"))
+            .expect(label);
+        labels(&app).lines().next().unwrap_or_default().to_owned()
+    };
+    assert_eq!(press("Remove"), "0 items, Remove or nothing");
+    assert_eq!(press("Undo"), "1 items, nothing or Remove");
+    assert_eq!(press("Redo"), "0 items, Remove or nothing");
+    assert_eq!(press("Undo"), "1 items, nothing or Remove");
+}
+
+#[test]
+fn queries_filter_and_sort_a_list() {
+    let mut app = screen(
+        "local notes = ui.list({ { name = 'b', age = 2 }, { name = 'a', age = 2 }, { name = 'c', age = 1 }, { name = 'd', age = 9 } })
+            local young = ui.query(notes, { where = function(note) return note.age < 5 end, sort = '-age' })
+            local first = ui.query(notes, { sort = 'name', most = 1 })
+            return function()
+                local names = {}
+                for index, note in young.value do names[index] = note.name end
+                return ui.Button(`{table.concat(names)} {first.value[1].name}`, function() notes:add({ name = 'A', age = 3 }) end)
+            end",
+    );
+    assert_eq!(labels(&app), "bac a\n");
+    app.activate(find(&app, "bac a").key.expect("key"))
+        .expect("add");
+    assert_eq!(labels(&app), "Abac A\n");
+}
+
+#[test]
+fn lists_can_be_edited_and_links_caught() {
+    let mut app = screen(
+        "local editing, items = ui.state(false), ui.list({ 'first', 'two' })
+            return function()
+                return ui.Column {
+                    ui.EditButton(editing),
+                    ui.Link('Help', 'app:help'):onOpenLink(function(address) print(address) end),
+                    ui.List(items.items, tostring, function(item)
+                        return ui.Text(item):swipeActions({ trailing = { { label = 'Delete', role = 'danger', run = function()
+                            items:remove(table.find(items.items, item) :: number)
+                        end } } })
+                    end):editing(editing),
+                }
+            end",
+    );
+    app.activate(find(&app, "Help").key.expect("key"))
+        .expect("link");
+    assert_eq!(app.take_log(), "app:help\n");
+    assert!(app.take_requests().is_empty());
+    app.activate(find(&app, "Edit").key.expect("key"))
+        .expect("edit");
+    app.activate(find(&app, "Remove").key.expect("key"))
+        .expect("remove");
+    let left = labels(&app);
+    assert!(!left.contains("first") && left.contains("two"), "{left}");
+}
+
+#[test]
+fn a_split_screen_shows_one_side_on_a_narrow_phone() {
+    let mut app = screen(
+        "local shown = ui.state(false :: any)
+            return function()
+                return ui.SplitNavigation(shown,
+                    function() return ui.Button('Open', function() shown.value = 'Mail' end) end,
+                    function() return ui.Screen(shown.value or 'Nothing', { ui.Text('Detail') }) end)
+            end",
+    );
+    assert_eq!(labels(&app), "Open\n");
+    app.activate(find(&app, "Open").key.expect("key"))
+        .expect("open");
+    assert!(labels(&app).contains("Mail"));
+    app.activate(find(&app, "Back").key.expect("key"))
+        .expect("back");
+    assert_eq!(labels(&app), "Open\n");
+    app.resize(Size {
+        width: 800.0,
+        height: 600.0,
+    })
+    .expect("turn");
+    let wide = labels(&app);
+    assert!(wide.contains("Open") && wide.contains("Nothing"), "{wide}");
+}
+
+#[test]
+fn dates_can_count() {
+    let mut app = screen(
+        "local start = ui.now()
+            return function()
+                return ui.Column {
+                    ui.DateText(ui.add(start, { seconds = 90 }), 'timer'),
+                    ui.DateText(ui.add(start, { hours = -3 }), 'relative'),
+                    ui.DateText(ui.add(start, { days = 2 }), 'relative'),
+                }
+            end",
+    );
+    assert_eq!(labels(&app), "1:30\n3 hours ago\nin 2 days\n");
+    app.advance(31_000).expect("wait");
+    assert_eq!(labels(&app), "0:59\n3 hours ago\nin 1 day\n");
+    app.set_language(Language::Vietnamese).expect("language");
+    assert_eq!(labels(&app), "0:59\n3 giờ trước\n1 ngày nữa\n");
+}

@@ -3,6 +3,7 @@
 local controls = require("@choscormobile/controls")
 local dates = require("@choscormobile/dates")
 local menus = require("@choscormobile/menus")
+local more = require("@choscormobile/more")
 local panels = require("@choscormobile/panels")
 local reactive = require("@choscormobile/reactive")
 local saved = require("@choscormobile/saved")
@@ -54,6 +55,7 @@ export type Env = {
 	read safeBottom: number,
 	read safeLeading: number,
 	read safeTrailing: number,
+	read calendar: string,
 	read locale: "en" | "vi",
 	read widthClass: "compact" | "regular",
 	read heightClass: "compact" | "regular",
@@ -112,6 +114,21 @@ export type Pose = "none" | "fade" | "scale" | "blur" | Edge
 	| { Pose }
 export type Transition = Pose | "slide" | "push" | { enter: Pose?, leave: Pose? }
 
+export type Weight = "thin" | "light" | "regular" | "medium" | "semibold" | "bold" | "heavy" | "black"
+export type ControlSize = "small" | "usual" | "large"
+export type Brush = {
+	fill: (self: Brush, (Pen) -> (), Color | Gradient) -> View,
+	stroke: (self: Brush, (Pen) -> (), Color | Gradient, (number | Stroke)?) -> View,
+	place: (self: Brush, View, x: number, y: number) -> View,
+}
+export type Undo = {
+	read add: (name: string, () -> ()) -> (),
+	read undo: () -> (),
+	read redo: () -> (),
+	read next: () -> string?,
+	read nextRedo: () -> string?,
+	read clear: () -> (),
+}
 export type Child = View | false
 export type Body = () -> View
 export type Style = { read key: any, read draw: any }
@@ -173,6 +190,13 @@ export type View = {
 	id: (self: View, string | number) -> View,
 	provide: <T>(self: View, Key<T>, T) -> View,
 	offset: (self: View, x: number, y: number) -> View,
+	position: (self: View, x: number, y: number) -> View,
+	weight: (self: View, Weight) -> View,
+	labels: (self: View, boolean?) -> View,
+	controlSize: (self: View, ControlSize) -> View,
+	editing: (self: View, State<boolean>) -> View,
+	onOpenLink: (self: View, (address: string) -> boolean?) -> View,
+	pageTransition: (self: View, Transition) -> View,
 	scale: (self: View, number) -> View,
 	animate: <T>(self: View, Curve?, T) -> View,
 	transition: (self: View, Transition, Curve?) -> View,
@@ -231,7 +255,7 @@ export type View = {
 	alert: (self: View, State<boolean>, { title: string, message: string?, actions: { Action }? }) -> View,
 }
 
-export type ButtonParts = { label: View, pressed: boolean, disabled: boolean, role: Role }
+export type ButtonParts = { label: View, pressed: boolean, disabled: boolean, role: Role, size: ControlSize }
 export type ToggleParts = { label: View, on: boolean, disabled: boolean }
 export type SliderParts = { value: number, fraction: number, dragging: boolean, disabled: boolean }
 export type StepperParts = { label: View, value: number, less: View, more: View }
@@ -304,12 +328,18 @@ export type BoxParts = { title: View?, children: { Child } }
 export type NoticeParts = { icon: View?, title: View, message: View?, actions: { View } }
 export type GaugeParts = { label: View, value: View, fraction: number }
 
+export type ColorPickerParts = { label: View, color: Color, open: State<boolean>, dials: { { name: string, slider: View } } }
+export type SplitParts = { axis: "horizontal" | "vertical" }
+
 export type Limits = { min: number?, max: number?, step: number? }
 export type SliderLimits = { min: number?, max: number?, step: number?, label: string? }
 
 type Ui = {
 	state: <T>(T) -> State<T>,
 	list: <T>({ T }) -> List<T>,
+	undo: Undo,
+	query: <T>(List<T> | State<{ T }>, { where: ((T) -> boolean)?, sort: (string | (T, T) -> boolean)?, most: number? }) -> Computed<{ T }>,
+	parts: (View) -> { View },
 	computed: <T>(() -> T) -> Computed<T>,
 	part: <T>(get: () -> T, set: (T) -> ()) -> State<T>,
 	untracked: <T>(() -> T) -> T,
@@ -383,6 +413,12 @@ type Ui = {
 	Picker: <T>(string | View, State<T>, { { label: string, value: T } }) -> View,
 	Menu: (string | View, { Action }) -> View,
 	DatePicker: (State<Date>, { time: boolean?, minuteStep: number?, from: Date?, to: Date? }?) -> View,
+	Canvas: ((Brush, Size) -> ()) -> View,
+	ColorPicker: (string | View, State<any>) -> View,
+	DateText: (Date, ("date" | "time" | "relative" | "timer")?) -> View,
+	EditButton: (State<boolean>) -> View,
+	Split: ("horizontal" | "vertical", { View }, { share: State<number>?, least: number? }?) -> View,
+	SplitNavigation: (State<any>, list: () -> View, detail: () -> View, { width: number? }?) -> View,
 	Disclosure: (string | View, { Child }, State<boolean>?) -> View,
 	Value: (string | View, string | number | View) -> View,
 	Box: (string | View | nil, { Child }) -> View,
@@ -420,6 +456,8 @@ type Ui = {
 	ValueStyle: ((ValueParts) -> View) -> Style,
 	BoxStyle: ((BoxParts) -> View) -> Style,
 	NoticeStyle: ((NoticeParts) -> View) -> Style,
+	ColorPickerStyle: ((ColorPickerParts) -> View) -> Style,
+	SplitStyle: ((SplitParts) -> View) -> Style,
 	GaugeStyle: ((GaugeParts) -> View) -> Style,
 }
 
@@ -443,7 +481,7 @@ local ui: { [string]: any } = {
 	end,
 }
 
-for _, group in { controls, dates, menus, panels, steps } :: { any } do
+for _, group in { controls, dates, menus, more, panels, steps } :: { any } do
 	for name, control in group do
 		ui[name] = control
 	end

@@ -160,6 +160,7 @@ pub struct Style {
     pub margins: Insets,
     pub spills: Spills,
     pub span: u32,
+    pub spot: Option<Point>,
     pub hit: Hit,
     pub gap: f32,
     pub width: Option<f32>,
@@ -465,6 +466,7 @@ impl Style {
         margins: Insets::all(0.0),
         spills: Spills(0),
         span: 1,
+        spot: None,
         hit: Hit {
             reach: 0.0,
             is_round: false,

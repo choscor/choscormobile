@@ -354,6 +354,7 @@ impl Reader<'_> {
                     self.length(property)?,
                 ]));
             }
+            67 => style.spot = Some(self.point(property)?),
             65 => style.span = self.whole()?.max(1),
             66 => {
                 style.hit = Hit {

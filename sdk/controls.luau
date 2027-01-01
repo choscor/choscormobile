@@ -98,8 +98,55 @@ local function stack(children: { any }): any
 	return new("Stack", children)
 end
 
-local function labelled(label: any): any
+local labelsKey = view.key("labels", true)
+local sizeKey = view.key("control size", "usual")
+local editingKey = view.key("editing", false :: any)
+local linkKey = view.key("open link", function(_: string): boolean?
+	return false
+end)
+local pageKey = view.key("page transition", "trailing" :: any)
+local backKey = view.key("back", false :: any)
+controls.pageKey, controls.backKey = pageKey, backKey
+
+local function asView(label: any): any
 	return if type(label) == "table" then label else text(label)
+end
+
+local function labelled(label: any): any
+	return if view.use(labelsKey) then asView(label) else new("Group", {})
+end
+controls.labelled = labelled
+
+local function unseen(label: any): string?
+	return if type(label) == "string" and not view.use(labelsKey) then label else nil
+end
+
+function modifiers.labels(self, isShown)
+	return self:provide(labelsKey, isShown ~= false)
+end
+
+local SIZES: { [string]: string } = { small = "footnote", usual = "body", large = "heading" }
+
+function modifiers.controlSize(self, size)
+	if not SIZES[size] then
+		error(`there is no control size '{size}'`, 2)
+	end
+	return self:provide(sizeKey, size)
+end
+
+function modifiers.editing(self, editing)
+	return self:provide(editingKey, editing)
+end
+
+function modifiers.onOpenLink(self, action)
+	if type(action) ~= "function" then
+		error("onOpenLink needs a function that gets the address", 2)
+	end
+	return self:provide(linkKey, action)
+end
+
+function modifiers.pageTransition(self, transition)
+	return self:provide(pageKey, transition)
 end
 
 local Measured = component(function(props)
@@ -181,7 +228,8 @@ function controls.Label(title: string, name: string): any
 end
 
 local buttonKey, ButtonStyle = styled("button", function(parts)
-	return parts.label:opacity(if parts.disabled or parts.pressed then FADED else 1)
+	local label = parts.label:opacity(if parts.disabled or parts.pressed then FADED else 1)
+	return if parts.size == "usual" then label else stack({ label }):font(SIZES[parts.size])
 end)
 controls.ButtonStyle = ButtonStyle
 
@@ -189,7 +237,8 @@ local Button = component(function(props)
 	local pressed = reactive.state(false)
 	return function()
 		local parts = {
-			label = labelled(props.label),
+			label = asView(props.label),
+			size = view.use(sizeKey),
 			pressed = pressed.value,
 			disabled = view.use(view.disabledKey),
 			role = props.role or "normal",
@@ -211,10 +260,19 @@ function controls.Button(label: any, action: () -> (), options: any): any
 	return Button({ label = label, action = action, role = options and options.role })
 end
 
+local Link = component(function(props)
+	return function()
+		local catch = view.use(linkKey)
+		return controls.Button(props.label, function()
+			if catch(props.address) == false then
+				system.openLink(props.address)
+			end
+		end):describe({ role = "link" })
+	end
+end)
+
 function controls.Link(label: any, address: string): any
-	return controls.Button(label, function()
-		system.openLink(address)
-	end):describe({ role = "link" })
+	return Link({ label = label, address = address })
 end
 
 local toggleKey, ToggleStyle = styled("toggle", function(parts)
@@ -236,7 +294,7 @@ local Toggle = component(function(props)
 			:onTap(function()
 				on.value = not on.value
 			end)
-			:describe({ role = "toggle", value = if on.value then "on" else "off" })
+			:describe({ role = "toggle", label = unseen(props.label), value = if on.value then "on" else "off" })
 	end
 end)
 
@@ -623,6 +681,15 @@ local function movable(window: any, lifted: any, index: number, drawn: any, move
 		end, "held")
 end
 
+local function removing(swipe: any): any
+	for _, action in swipe and swipe.trailing or {} do
+		if action.role == "danger" then
+			return action
+		end
+	end
+	return nil
+end
+
 local List = component(function(props)
 	local lifted = reactive.state(false :: any)
 	local window = newWindow()
@@ -639,6 +706,8 @@ local List = component(function(props)
 	end
 	return function()
 		local _ = window.moved.value
+		local editing = view.use(editingKey)
+		editing = editing and editing.value
 		local draw = view.use(listKey)
 		local choice = props.choice
 		local items = props.items
@@ -686,7 +755,13 @@ local List = component(function(props)
 					end)
 					:describe({ chosen = isChosen })
 			end
-			if content.swipe then
+			local removal = editing and removing(content.swipe)
+			if removal then
+				drawn = row({
+					controls.Button(icon("remove"), removal.run):describe({ label = words("Remove") }):padding({ leading = 16 }),
+					stack({ drawn }):grow(),
+				})
+			elseif content.swipe then
 				drawn = SwipeRow({ content = drawn, actions = content.swipe })
 			end
 			if props.move then
@@ -865,8 +940,6 @@ end
 function controls.Form(children: { any }): any
 	return controls.Scroll("vertical", { column(children):frame(FILL):align("leading"):gap(24):padding(16) })
 end
-
-local backKey = view.key("back", false :: any)
 
 local searchKey, SearchStyle = styled("search", function(parts)
 	local lines: { any } = {
@@ -1109,13 +1182,13 @@ end
 
 local Navigation = component(function(props)
 	return function()
-		local path = props.path
+		local path, move = props.path, view.use(pageKey)
 		local pages = { stack({ props.root() }):frame(WHOLE):id(0) }
 		for depth, route in path.items do
 			pages[depth + 1] = stack({ props.screen(route) })
 				:frame(WHOLE)
 				:background("background")
-				:transition("trailing")
+				:transition(move)
 				:id(depth)
 				:provide(backKey, function()
 					path:remove(#path.items)

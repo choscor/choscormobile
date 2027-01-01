@@ -20,6 +20,7 @@ local values: { [string]: any } = {
 	safeTrailing = reactive.state(0),
 	phase = reactive.state("active"),
 	locale = reactive.state("en"),
+	calendar = reactive.state("gregorian"),
 	widthClass = reactive.state("compact"),
 	heightClass = reactive.state("regular"),
 	orientation = reactive.state("portrait"),
