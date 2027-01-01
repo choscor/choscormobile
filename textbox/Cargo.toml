@@ -1,0 +1,24 @@
+[package]
+name = "choscormobile-textbox"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+choscormobile-kcore = { path = "../kcore" }
+choscormobile-modem = { path = "../modem" }
+choscormobile-sms = { path = "../sms" }
+choscormobile-user = { path = "../user" }
+
+[[bin]]
+name = "choscormobile-textbox"
+path = "src/main.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "choscormobile-modembox"
+path = "src/modem.rs"
+test = false
+bench = false

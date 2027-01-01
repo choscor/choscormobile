@@ -11,7 +11,7 @@ pub struct Desk {
 }
 
 impl Desk {
-    fn is_locked(&self) -> bool {
+    pub fn is_locked(&self) -> bool {
         self.service.as_ref().is_none_or(Service::is_locked)
     }
 
@@ -67,8 +67,16 @@ impl Desk {
         service.send(to, text, &mut Journal::new(files, is_locked))
     }
 
+    pub fn states(&self) -> impl Iterator<Item = (u32, State)> {
+        self.service.iter().flat_map(Service::states)
+    }
+
     pub fn state_of(&self, number: u32) -> Option<State> {
         self.service.as_ref()?.state_of(number)
+    }
+
+    pub fn waiting(&self) -> usize {
+        self.service.as_ref().map_or(0, Service::waiting)
     }
 
     pub fn next_text(&self, now: i64) -> Option<Text> {

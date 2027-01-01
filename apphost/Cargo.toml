@@ -11,6 +11,8 @@ unsafe_code = "forbid"
 [dependencies]
 choscormobile-app = { path = "../app" }
 choscormobile-catalog = { path = "../catalog" }
+choscormobile-modem = { path = "../modem" }
 choscormobile-package = { path = "../package" }
 choscormobile-shell = { path = "../shell" }
+choscormobile-sms = { path = "../sms" }
 choscormobile-ui = { path = "../ui" }

@@ -65,6 +65,13 @@ LETTER_KEY=180,488
 NUMBER_FIELD=180,280
 NUMBER_KEYS=('180,588' '298,538' '180,588' '62,438' '180,438' '298,438' '62,488' '180,488' '298,488' '62,538')
 SAVE=322,58
+ECHO_NUMBER=('180,588' '298,538' '180,588' '180,588' '180,588' '180,588' '180,588' '180,588' '180,588' '62,438')
+CONTINUE=180,253
+WORDS=150,584
+WORD_KEYS=('218,488' '257,438')
+TEXT_TAPS=("$MESSAGES_APP" "$PLUS" "$NAME_FIELD" "${ECHO_NUMBER[@]}" "$CONTINUE" "$WORDS" "${WORD_KEYS[@]}")
+SEND=327,379
+TEXT_PICTURE=target/text.ppm
 CHOOSE_CONTACT=150,179
 FIRST_CONTACT=150,168
 PICK_TAPS=("$CONTACTS_APP" "$PLUS" "$NAME_FIELD" "$LETTER_KEY" "$NUMBER_FIELD" "${NUMBER_KEYS[@]}" "$SAVE"
@@ -120,12 +127,23 @@ SECONDS_STILL_LIT=20
 BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
-PHONE_TESTS=(install_test dark_test app_test idle_test pick_test alarm_test intruder_test hoarder_test)
+PHONE_TESTS=(install_test dark_test app_test idle_test pick_test text_test alarm_test intruder_test hoarder_test)
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
 KEEPS_DISK=0
 STORE_KILLS=5
 MOST_SAVES_BEFORE_KILL=150
+LONG_MINUTES=${LONG_MINUTES:-180}
+FEWEST_LONG_ROUNDS=12
+ROUNDS_TO_WARM_UP=4
+MOST_SLOWDOWN_PERCENT=10
+MOST_GROWTH_PERCENT=10
+MOST_PAGES_MORE=2
+LONG_PICTURE=target/long.ppm
+LONG_PICTURE_BEFORE=target/long-before.ppm
+LONG_LAST_PICTURE=target/long-last.ppm
+LONG_EXPECTED_PICTURE=target/long-expected.ppm
+LONG_ROUNDS=target/long-rounds
 SAVED_TEXT='written before the power went off'
 
 usage() {
@@ -139,6 +157,7 @@ Usage: ./sim.sh [command] [--yes]
   storage Boot with encrypted storage, and kill the emulator while it saves
   measure Report the kernel's size and boot speed
   storm   Attack the kernel with random calls, for STORMS boots (default 1)
+  long    Use the phone for LONG_MINUTES (default 180) and look for leaks and slowdowns
   setup   Only install what is missing
 
   --yes   Install without asking first
@@ -720,6 +739,66 @@ pick_test() {
     say 'Pick test passed: Contacts opened in a place of its own, and Messages got the contact that was picked, and nothing when the person left'
 }
 
+draw_text_steps() {
+    local taps=() key step=0
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}"; do taps+=(--tap "$key"); done
+    for key in "${TEXT_TAPS[@]}"; do
+        step=$((step + 1))
+        taps+=(--tap "$key")
+        draw_here "target/text-step-$step.ppm" "${taps[@]}"
+    done
+}
+
+write_texts() {
+    local log=$1 touches=0 key step=0
+    wait_for_phone "$log"
+    choose_passcode
+    for key in "${TEXT_TAPS[@]}"; do
+        step=$((step + 1))
+        tap "$key"
+        shows "target/text-step-$step.ppm"
+    done
+    tap "$SEND"
+    wait_for_line 'texts: 0 waiting, 1 delivered\|PANIC' "$log"
+    for key in "${WORD_KEYS[@]}"; do tap "$key"; done
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$SEND"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$HOME_STRIP"
+    shows "$HOME_PICTURE" "$BYTES_ABOVE_ICONS"
+    tap "$LOCK_BUTTON"
+    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_KEYS"
+    wait_for_line 'texts: [01] waiting, 2 delivered\|PANIC' "$log"
+    enter "${PASSCODE[@]}"
+    wait_for_line 'texts: 0 waiting, 2 delivered\|PANIC' "$log"
+    take_picture "$TEXT_PICTURE"
+    echo '{"execute":"quit"}'
+}
+
+find_sent_texts() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    enter "${PASSCODE[@]}"
+    wait_for_line 'texts: 0 waiting, 2 delivered\|PANIC' "$log"
+    echo '{"execute":"quit"}'
+}
+
+text_test() {
+    local log=target/text-test.log second_log=target/text-after-restart.log
+    say 'Sending texts to a number that answers'
+    draw_text_steps
+    create_disk
+    KEEPS_DISK=1
+    run_phone "$log" write_texts
+    run_phone "$second_log" find_sent_texts
+    KEEPS_DISK=0
+    ! grep 'never saw\|PANIC\|stopped' "$log" "$second_log" || die "texting went wrong, see $log and $TEXT_PICTURE"
+    grep 'texts: 1 waiting' "$log" >/dev/null || die 'no answer arrived'
+    grep 'texts: 0 waiting, 2 delivered' "$log" >/dev/null || die 'Messages did not take both answers'
+    grep 'texts: 0 waiting, 2 delivered' "$second_log" >/dev/null || die 'the sent texts were lost when the phone restarted'
+    say 'Text test passed: two texts were sent, delivered and answered through the simulated network, and the phone still knew them after a restart'
+}
+
 remove_installed_app() {
     hold "$INSTALLED_APP"
     tap "$REMOVE_IN_MENU"
@@ -1079,6 +1158,126 @@ storage_test() {
     say "Storage test passed: $STORE_KILLS kills while saving lost no finished save"
 }
 
+sees() {
+    wait_for_picture "$LONG_PICTURE" "$1" "$2"
+    cmp -s -i "$2" "$LONG_PICTURE" "$1" || echo "never saw $1" >>"$log"
+}
+
+sees_an_app() {
+    local _
+    for _ in $(seq $((BOOT_TIMEOUT_SECONDS * 5))); do
+        mv -f "$LONG_PICTURE" "$LONG_PICTURE_BEFORE"
+        take_picture "$LONG_PICTURE"
+        sleep 0.3
+        if cmp -s "$LONG_PICTURE" "$LONG_PICTURE_BEFORE" &&
+            ! cmp -s -i "$BYTES_ABOVE_CARD" "$LONG_PICTURE" "$INSTALLED_DOLLY_PICTURE"; then
+            return 0
+        fi
+    done
+    echo 'never saw an app that stands still' >>"$log"
+}
+
+use_phone_for_long() {
+    local log=$1 touches=0 rounds=0 end app
+    wait_for_phone "$log"
+    choose_passcode
+    sees "$OFFERED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$ANSWER_YES"
+    sees "$INSTALLED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
+    end=$((SECONDS + LONG_MINUTES * 60))
+    while [ "$SECONDS" -lt "$end" ] || [ "$rounds" -lt "$FEWEST_LONG_ROUNDS" ]; do
+        rounds=$((rounds + 1))
+        echo "round $rounds" >>"$log"
+        for app in "${INTRUDERS[@]}"; do
+            tap "$app"
+            sees_an_app
+            [ "$app" != "$FIRST_APP" ] || tap "$BUTTON"
+            tap "$HOME_STRIP"
+            sees "$INSTALLED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
+        done
+        tap "$INSTALLED_APP"
+        sees "$STOPPED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
+        tap "$ANSWER_YES"
+        sees "$INSTALLED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
+        press_button
+        sees "$BLACK_PICTURE" "$BYTES_OF_HEADER"
+        press_button
+        sees "$LOCKED_PICTURE" "$BYTES_ABOVE_KEYS"
+        enter "${PASSCODE[@]}"
+        sees "$INSTALLED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
+        ! grep 'never saw\|PANIC' "$log" >/dev/null || break
+    done
+    echo "$rounds" >"$LONG_ROUNDS"
+    tap "$FIRST_APP"
+    sees_an_app
+    take_picture "$LONG_LAST_PICTURE"
+    sleep "$SECONDS_TO_SETTLE"
+    echo '{"execute":"quit"}'
+}
+
+census_of_rounds() {
+    tr -d '\r' <"$1" | awk '/^round / { first = 1 } /\[census\]/ && first { first = 0; print }'
+}
+
+nothing_grew() {
+    census_of_rounds "$1" | awk -v warm="$ROUNDS_TO_WARM_UP" -v most="$MOST_SLOWDOWN_PERCENT" \
+        -v percent="$MOST_GROWTH_PERCENT" -v pages="$MOST_PAGES_MORE" '
+        function median(from, to,    i, j, swap, sorted) {
+            for (i = from; i <= to; i++) sorted[i] = work[i]
+            for (i = from; i <= to; i++) for (j = i + 1; j <= to; j++)
+                if (sorted[j] < sorted[i]) { swap = sorted[i]; sorted[i] = sorted[j]; sorted[j] = swap }
+            return sorted[int((from + to) / 2)]
+        }
+        {
+            for (i = 2; i <= NF; i++) {
+                split($i, field, "=")
+                name = field[1]
+                if (name == "busy_us") { work[NR] = field[2] - busy; busy = field[2]; continue }
+                names[name]
+                value[NR, name] = field[2]
+            }
+        }
+        END {
+            middle = int((warm + NR) / 2)
+            for (name in names) {
+                before = after = 0
+                for (round = warm + 1; round <= NR; round++)
+                    if (round <= middle) { if (value[round, name] > before) before = value[round, name] }
+                    else if (value[round, name] > after) after = value[round, name]
+                allowed = name ~ /pages$/ ? before * (100 + percent) / 100 + pages : before
+                if (after > allowed) { printf "%s grew from %d to %d\n", name, before, after; grew = 1 }
+            }
+            quarter = int((NR - warm) / 4)
+            early = median(warm + 1, warm + quarter)
+            late = median(NR - quarter + 1, NR)
+            printf "work for each round: %d ms early, %d ms late\n", early / 1000, late / 1000
+            if (late * 100 > early * (100 + most)) { print "the phone got slower"; grew = 1 }
+            exit grew
+        }'
+}
+
+long_test() {
+    local log=target/long-test.log taps=() key rounds
+    case $LONG_MINUTES in '' | *[!0-9]*) die 'LONG_MINUTES must be a whole number' ;; esac
+    say "Using the phone for $LONG_MINUTES minutes"
+    rm -f "$LONG_ROUNDS" "$LONG_LAST_PICTURE"
+    printf 'P6\n360 640\n255\n' >"$BLACK_PICTURE"
+    head -c $((360 * 640 * 3)) /dev/zero >>"$BLACK_PICTURE"
+    draw_expected
+    prepare_packages
+    DELIVER=$DOLLY run_phone "$log" use_phone_for_long -icount "$ONE_NS_PER_INSTRUCTION" >/dev/null
+    ! grep -a 'never saw\|PANIC\|stopped [^a]' "$log" || die "the phone did not keep working, see $log and $LONG_PICTURE"
+    rounds=$(cat "$LONG_ROUNDS")
+    [ "$(census_of_rounds "$log" | grep -c .)" = "$rounds" ] || die "a press of the power button was lost, see $log"
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}" "$FIRST_APP"; do taps+=(--tap "$key"); done
+    for _ in $(seq "$rounds"); do taps+=(--tap "$BUTTON"); done
+    draw_here "$LONG_EXPECTED_PICTURE" "${taps[@]}"
+    cmp -i "$BYTES_ABOVE_APP" "$LONG_LAST_PICTURE" "$LONG_EXPECTED_PICTURE" ||
+        die "the first app did not count one tap in each of $rounds rounds, see $LONG_LAST_PICTURE"
+    nothing_grew "$log" || die "something grew or got slower over $rounds rounds, see $log"
+    say "Long test passed: $rounds rounds of opening six apps, one that stops at once, and turning the screen off and on lost no tap, leaked nothing and got no slower"
+}
+
 storm() {
     local number seed log=target/storm.log
     case $STORMS in '' | 0* | *[!0-9]*) die 'STORMS must be a whole number above 0' ;; esac
@@ -1285,7 +1484,7 @@ for arg in "$@"; do
     case $arg in
         --yes) ASSUME_YES=1 ;;
         -h | --help | help) usage; exit ;;
-        run | test | boot | app | storage | storm | measure | setup) [ -z "$COMMAND" ] || die 'give one command'; COMMAND=$arg ;;
+        run | test | boot | app | storage | storm | long | measure | setup) [ -z "$COMMAND" ] || die 'give one command'; COMMAND=$arg ;;
         *) usage >&2; exit 2 ;;
     esac
 done
@@ -1298,6 +1497,7 @@ case ${COMMAND:-run} in
     app) phone_tests ;;
     storage) build_with_storage; storage_test ;;
     storm) build_storm; storm ;;
+    long) build_with_app census; long_test ;;
     measure) build; measure ;;
     run) build; say 'Booting (Ctrl-C stops it)'; emulate -monitor none -serial stdio ;;
 esac

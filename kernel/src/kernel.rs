@@ -1,4 +1,6 @@
 use crate::board::{self, FRAME_POOL_FRAMES, Interrupt, Serial};
+#[cfg(feature = "census")]
+use crate::census::Census;
 use crate::manifest::{
     BUTTON_ENDPOINT, DISK_ENDPOINT, Driven, MANIFEST, PROCESSES, Region, SCREEN_PIXELS,
     SHARED_REGIONS, SPEAKER_ENDPOINT, TOUCH_ENDPOINT, URGENCIES,
@@ -110,8 +112,10 @@ impl fmt::Display for StopReason {
 
 pub type Frames = FramePool<FRAME_POOL_FRAMES, PROCESSES>;
 
+pub type Rights = System<PROCESSES, ENDPOINTS, SLOTS>;
+
 pub struct Kernel {
-    system: System<PROCESSES, ENDPOINTS, SLOTS>,
+    system: Rights,
     frames: &'static mut Frames,
     contexts: [Context; PROCESSES],
     vectors: [VectorRegisters; PROCESSES],
@@ -122,6 +126,8 @@ pub struct Kernel {
     waits: Waits<PROCESSES, ENDPOINTS>,
     randomness: Generator,
     unix_ns_at_start: u64,
+    #[cfg(feature = "census")]
+    census: Census,
 }
 
 impl Kernel {
@@ -138,6 +144,8 @@ impl Kernel {
             waits: Waits::nobody(),
             randomness: Generator::WITHOUT_SEED,
             unix_ns_at_start: 0,
+            #[cfg(feature = "census")]
+            census: Census::NOTHING_COUNTED,
         }
     }
 
@@ -362,6 +370,10 @@ impl Kernel {
     }
 
     fn handle_device(&mut self, interrupt: Interrupt) -> Option<ProcessId> {
+        #[cfg(feature = "census")]
+        if interrupt == Interrupt::Button {
+            self.census.write(&self.system, self.frames);
+        }
         let endpoint = match interrupt {
             Interrupt::Button => BUTTON_ENDPOINT,
             Interrupt::Device { slot } if touch::take_interrupt(slot) => TOUCH_ENDPOINT,
@@ -473,7 +485,10 @@ impl Kernel {
     fn sleep_until_a_process_is_ready(&mut self) -> ProcessId {
         loop {
             processor::interrupt_at(self.waits.earliest_deadline());
+            #[cfg(not(feature = "census"))]
             processor::sleep_until_interrupt();
+            #[cfg(feature = "census")]
+            self.census.sleep(processor::sleep_until_interrupt);
             board::handle_interrupt(|interrupt| {
                 self.handle_device(interrupt);
             });

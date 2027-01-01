@@ -9,10 +9,10 @@ use alloc::vec::Vec;
 use choscormobile_catalog::{App, Catalog, Offer, Refusal, free_file_name};
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_package::{About, SIGNED_BYTES, split_sized};
-use choscormobile_shell::Outcome;
+use choscormobile_shell::{AppId, MESSAGES, Outcome};
 use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{
-    Received, Slot, drop_right, is_stopped, receive, reply, reply_with_right, restart,
+    Received, Slot, drop_right, is_stopped, notify, receive, reply, reply_with_right, restart,
 };
 use choscormobile_user::layout::{
     DELIVERED, DELIVERED_LENGTH, LIST_BYTES, MOST_PACKAGE_BYTES, PACKAGE_BYTES, PACKAGES,
@@ -20,10 +20,12 @@ use choscormobile_user::layout::{
 };
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
-    APPS, FILE, GIVEN, Grant, KeeperService, Order, STORE_WINDOWS_IN_USE, TAKEN, Ticket,
+    APPS, FILE, GIVEN, Grant, KeeperService, Order, STORE_WINDOWS_IN_USE, TAKEN,
+    TEXTS as TEXTS_BADGE, Ticket,
 };
 use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
+use choscormobile_user::texts::wants_texts;
 use core::fmt::Write as _;
 
 static BUILT_IN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/apps.pack"));
@@ -33,10 +35,16 @@ const SHELL: Slot = Slot(1);
 const STORE: Slot = Slot(2);
 const STORE_SUPERVISION: Slot = Slot(3);
 const CONSOLE: Slot = Slot(4);
+const TEXTS: Slot = Slot(5);
+const TEXTS_SUPERVISION: Slot = Slot(6);
+const MODEM_SUPERVISION: Slot = Slot(7);
+const MOST_RESTARTS: u8 = 8;
+const WINDOW_OF_TEXTS: u8 = WINDOW + 1;
 const WINDOW: u8 = 6;
 const _: () = assert!(WINDOW as usize == APPS);
 const CATALOG: &[u8] = b"catalog";
 const AREA_OF_PACKAGES: u32 = 1 << 31;
+const AREA_OF_TEXTS: u32 = AREA_OF_PACKAGES - 1;
 
 #[global_allocator]
 static HEAP: Heap = Heap::new();
@@ -51,6 +59,8 @@ struct Keeper {
     knows_installed: bool,
     delivered: Option<(Vec<u8>, Offer)>,
     tickets: [Option<(Ticket, u32)>; APPS],
+    texts_tickets: [Option<Ticket>; APPS],
+    restarts_left: u8,
 }
 
 fn main(_: u64) {
@@ -63,6 +73,8 @@ fn main(_: u64) {
         knows_installed: false,
         delivered: delivered(),
         tickets: [None; APPS],
+        texts_tickets: [None; APPS],
+        restarts_left: MOST_RESTARTS,
     };
     let _ = keeper.store.lock();
     keeper.list();
@@ -71,6 +83,7 @@ fn main(_: u64) {
         while let Some(order) = keeper.shell.next_order() {
             keeper.carry_out(order);
         }
+        keeper.restart_texts();
         let request = receive(WAKES);
         match request.status {
             Status::Completed => keeper.answer(&request),
@@ -131,22 +144,51 @@ fn about_every(packages: &[&[u8]]) -> Vec<App> {
 
 const fn area_of(app: u32) -> Option<u32> {
     match app.checked_add(1) {
-        Some(area) if area < AREA_OF_PACKAGES => Some(area),
+        Some(area) if area < AREA_OF_TEXTS => Some(area),
         _ => None,
     }
 }
 
 impl Keeper {
+    fn restart_texts(&mut self) {
+        for process in [MODEM_SUPERVISION, TEXTS_SUPERVISION] {
+            if self.restarts_left > 0 && is_stopped(process) {
+                self.restarts_left -= 1;
+                restart(process, 0);
+            }
+        }
+    }
+
     fn answer(&mut self, request: &Received) {
+        if wants_texts(request.message.0) {
+            self.answer_about_texts(request);
+            return;
+        }
+        if request.badge == TEXTS_BADGE {
+            reply_once(
+                self.store
+                    .grant_with_deposits(AREA_OF_TEXTS, WINDOW_OF_TEXTS)
+                    .ok(),
+            );
+            return;
+        }
         let right = self
             .claimed(request)
             .and_then(|(slot, app)| self.store.grant(area_of(app)?, slot).ok());
-        let Some(right) = right else {
+        reply_once(right);
+    }
+
+    fn answer_about_texts(&mut self, request: &Received) {
+        let slot = request.badge.checked_sub(1);
+        let ticket = slot
+            .and_then(|slot| usize::try_from(slot).ok())
+            .and_then(|slot| self.texts_tickets.get_mut(slot))
+            .and_then(|place| place.take_if(|ticket| ticket.0 == request.message.0[0]));
+        if ticket.is_some() {
+            reply_with_right(Message::default(), TEXTS);
+        } else {
             reply(Message::default());
-            return;
-        };
-        reply_with_right(Message::default(), right);
-        drop_right(right);
+        }
     }
 
     fn claimed(&mut self, request: &Received) -> Option<(u8, u32)> {
@@ -169,6 +211,7 @@ impl Keeper {
             Order::Lock => {
                 let _ = self.store.lock();
                 self.forget_installed();
+                notify(TEXTS);
             }
             Order::Check => self.report(self.state()),
             Order::Grant(grant) => self.grant(&grant),
@@ -205,6 +248,8 @@ impl Keeper {
     fn open(&mut self, answer: Result<(), Answer>) {
         let outcome = match answer {
             Ok(()) => {
+                self.restarts_left = MOST_RESTARTS;
+                notify(TEXTS);
                 self.load_catalog();
                 self.list();
                 Outcome::Opened
@@ -279,12 +324,16 @@ impl Keeper {
             return;
         };
         *place = None;
+        self.texts_tickets[slot] = None;
         let is_known = self.catalog.apps().any(|(number, _)| number == grant.app);
         if !is_known || grant.needs_package && self.place_package(slot, grant.app).is_err() {
             self.shell.cant_open(grant.slot, grant.ticket);
             return;
         }
         self.tickets[slot] = Some((grant.ticket, grant.app));
+        if AppId(grant.app) == MESSAGES {
+            self.texts_tickets[slot] = Some(grant.ticket);
+        }
         self.shell.is_ready(grant.slot, grant.ticket);
     }
 
@@ -314,9 +363,7 @@ impl Keeper {
         work: impl FnOnce(&mut StoreService) -> Result<T, Answer>,
     ) -> Result<T, Answer> {
         let right = self.store.grant(app | AREA_OF_PACKAGES, WINDOW)?;
-        let result = work(&mut StoreService::new(right, STORE_WINDOW));
-        drop_right(right);
-        result
+        work(&mut StoreService::new(right, STORE_WINDOW))
     }
 
     fn install(&mut self, package: &[u8], offer: &Offer) -> Result<(), Refusal> {
@@ -399,6 +446,15 @@ impl Keeper {
         self.catalog = catalog;
         Ok(())
     }
+}
+
+fn reply_once(right: Option<Slot>) {
+    let Some(right) = right else {
+        reply(Message::default());
+        return;
+    };
+    reply_with_right(Message::default(), right);
+    drop_right(right);
 }
 
 fn hand_over(mut region: Shared, length: usize, contents: &[u8]) {

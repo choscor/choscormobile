@@ -9,6 +9,14 @@ local ui = require("@choscormobile/ui")
 local TINT: ui.Color = { light = "#3A6EA5", dark = "#8DBBEA" }
 local LONGEST_PARTS = 10
 local BUBBLE = 0.76
+local STATES = {
+	kept = { en = "Not sent", vi = "Chưa gửi" },
+	waiting = { en = "Sending", vi = "Đang gửi" },
+	sent = { en = "Sent", vi = "Đã gửi" },
+	delivered = { en = "Delivered", vi = "Đã nhận" },
+	failed = { en = "Not sent", vi = "Chưa gửi" },
+	unsure = { en = "Maybe not sent", vi = "Có thể chưa gửi" },
+}
 
 local function when(date: ui.Date): string
 	local now = ui.now()
@@ -24,6 +32,24 @@ return function()
 	local number = ui.state("")
 	local deleting = ui.state(false)
 	local removed: number? = nil
+
+	local function isOpen(key: number): boolean
+		return path.items[#path.items] == key
+	end
+
+	local function listen()
+		repeat
+			local text = ui.texts.next()
+			while text do
+				talks.receive(text, isOpen)
+				if not ui.texts.keep(text.key) then
+					break
+				end
+				text = ui.texts.next()
+			end
+			talks.refresh()
+		until not ui.texts.change()
+	end
 
 	local function open(written: string, name: string)
 		starting.value = false
@@ -49,6 +75,14 @@ return function()
 				ui.Row({
 					ui.Text(talks.shownName(talk)):font("heading"):lineLimit(1),
 					ui.Spacer(),
+					if talk.isNew
+						then ui.Stack({})
+							:width(9)
+							:height(9)
+							:background("accent")
+							:corner(5)
+							:describe({ label = say({ en = "New", vi = "Mới" }) })
+						else false,
 					if last then ui.Text(when(last.at)):font("footnote"):color("secondary") else false,
 				}):gap(8),
 				ui.Text(preview):font("callout"):color("secondary"):lineLimit(1),
@@ -85,8 +119,8 @@ return function()
 				then ui.Notice(say({ en = "No messages yet", vi = "Chưa có tin nhắn" }), {
 					icon = "message",
 					message = say({
-						en = "This phone can't send or receive SMS yet. You can write messages, and they stay here.",
-						vi = "Điện thoại này chưa gửi và nhận được SMS. Bạn có thể soạn tin, và tin sẽ được giữ ở đây.",
+						en = "Messages that you send and receive are kept here, on this phone.",
+						vi = "Tin nhắn bạn gửi và nhận được giữ ở đây, trên điện thoại này.",
 					}),
 				})
 				else ui.List(found, function(entry)
@@ -103,14 +137,21 @@ return function()
 	end
 
 	local function bubble(key: number, index: number, message: talks.Message): ui.View
+		local isMine = message.state ~= "arrived"
+		local side: "leading" | "trailing" = if isMine then "trailing" else "leading"
 		return ui.Row({
-			ui.Spacer(),
+			if isMine then ui.Spacer() else false,
 			ui.Column({
 				ui.Stack({ ui.Text(message.text) })
-					:color(look.onTint)
+					:color(if isMine then look.onTint else "text")
 					:padding({ leading = 14, trailing = 14, top = 9, bottom = 9 })
-					:background("accent")
-					:corner({ topLeading = 18, topTrailing = 18, bottomLeading = 18, bottomTrailing = 5 })
+					:background(if isMine then "accent" else "surface")
+					:corner({
+						topLeading = 18,
+						topTrailing = 18,
+						bottomLeading = if isMine then 18 else 5,
+						bottomTrailing = if isMine then 5 else 18,
+					})
 					:contextMenu({
 						{
 							label = say({ en = "Copy", vi = "Sao chép" }),
@@ -128,13 +169,14 @@ return function()
 							end,
 						},
 					}),
-				ui.Text(`{when(message.at)} · {say({ en = "Not sent", vi = "Chưa gửi" })}`)
+				ui.Text(if isMine then `{when(message.at)} · {say(STATES[message.state])}` else when(message.at))
 					:font("caption")
 					:color("secondary"),
 			})
-				:align("trailing")
+				:align(side)
 				:gap(3)
-				:frame({ maxWidth = ui.env.width * BUBBLE, align = "trailing" }),
+				:frame({ maxWidth = ui.env.width * BUBBLE, align = side }),
+			if isMine then false else ui.Spacer(),
 		}):frame({ maxWidth = math.huge })
 	end
 
@@ -172,7 +214,7 @@ return function()
 				)
 					:disabled(isBlank)
 					:style(look.Bare)
-					:describe({ label = say({ en = "Keep this message", vi = "Giữ tin nhắn này" }) }),
+					:describe({ label = say({ en = "Send", vi = "Gửi" }) }),
 			})
 				:gap(8)
 				:align("bottom"),
@@ -184,18 +226,9 @@ return function()
 
 	local function talking(key: number): ui.View
 		local talk = talks.get(key)
-		local bubbles: { ui.Child } = {
-			ui.Text(say({
-				en = "This phone can't send SMS yet. Your messages stay here.",
-				vi = "Điện thoại này chưa gửi được SMS. Tin nhắn được giữ ở đây.",
-			}))
-				:font("footnote")
-				:color("secondary")
-				:textAlign("center")
-				:padding(12),
-		}
+		local bubbles: { ui.Child } = {}
 		for index, message in talk.messages do
-			bubbles[index + 1] = bubble(key, index, message):id(index)
+			bubbles[index] = bubble(key, index, message):id(index)
 		end
 		return ui.Screen(talks.shownName(talk), {
 			ui.Scroll("vertical", {
@@ -203,7 +236,7 @@ return function()
 			})
 				:scroll({ start = "bottom" })
 				:frame({ maxWidth = math.huge, maxHeight = math.huge }),
-			composer(key),
+			if talks.canReply(talk) then composer(key) else false,
 		}):toolbar({
 			{
 				view = ui.Button(ui.Icon("delete"):font(22):padding(8), function()
@@ -244,9 +277,12 @@ return function()
 	return function()
 		return look.app(
 			ui.Navigation(path, home, talking)
+				:task(listen)
 				:onChange(#path.items, function(depth)
 					if depth == 0 then
 						talks.clean()
+					else
+						talks.read(path.items[depth])
 					end
 				end)
 				:cover(starting, start)

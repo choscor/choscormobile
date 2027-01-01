@@ -19,6 +19,7 @@ members = [
     "store",
     "store-api",
     "storebox",
+    "textbox",
     "touch",
     "ui",
     "user",

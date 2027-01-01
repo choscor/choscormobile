@@ -21,11 +21,13 @@ use choscormobile_ui::{
 mod files;
 mod hand;
 mod program;
+mod texts;
 
 pub use choscormobile_catalog::{LONGEST_FILE_NAME, is_file_name};
 pub use choscormobile_package::{About, Control, Extent, Package, Saved, Widget, pack, unpack_all};
 pub use files::{Files, MOST_FILE_BYTES};
 pub use hand::{Contact, Hand};
+pub use texts::{ArrivedText, Texts};
 
 const LIMITS: Limits = Limits {
     memory: 64 << 20,

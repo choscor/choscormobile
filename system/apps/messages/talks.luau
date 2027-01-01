@@ -3,8 +3,15 @@ local numbers = require("./shared/numbers")
 local slots = require("./shared/slots")
 local ui = require("@choscormobile/ui")
 
-export type Message = { read text: string, read at: ui.Date, read state: "waiting" }
-export type Talk = { read number: string, read name: string, read draft: string, read messages: { Message } }
+export type State = ui.TextState | "kept" | "arrived"
+export type Message = {
+	read text: string,
+	read at: ui.Date,
+	read state: State,
+	read sent: number?,
+	read key: number?,
+}
+export type Talk = { read number: string, read name: string, read draft: string, read isNew: boolean?, read messages: { Message } }
 export type Entry = { read key: number, read talk: Talk }
 
 local talks = {}
@@ -24,17 +31,31 @@ local function change(key: number, changes: { [string]: any })
 	stored.set(key, table.freeze(changed))
 end
 
+local function identity(number: string): string
+	return if numbers.isComplete(number) then numbers.key(number) else number
+end
+
 function talks.with(number: string, name: string): number
-	local wanted = numbers.key(number)
+	local wanted = identity(number)
 	for _, key in stored.keys() do
-		if numbers.key(stored.get(key).number) == wanted then
+		if identity(stored.get(key).number) == wanted then
 			if name ~= "" then
 				change(key, { name = name })
 			end
 			return key
 		end
 	end
-	return stored.add(table.freeze({ number = numbers.clean(number), name = name, draft = "", messages = {} }))
+	local written = if numbers.isComplete(number) then numbers.clean(number) else number
+	return stored.add(table.freeze({ number = written, name = name, draft = "", messages = {} }))
+end
+
+local function mark(key: number, place: number, state: State, sent: number)
+	local messages = table.clone(stored.get(key).messages)
+	local changed: any = table.clone(messages[place])
+	changed.state = state
+	changed.sent = sent
+	messages[place] = table.freeze(changed)
+	change(key, { messages = table.freeze(messages) })
 end
 
 function talks.write(key: number, draft: string)
@@ -47,9 +68,52 @@ function talks.send(key: number)
 	if text == "" then
 		return
 	end
+	local message: Message = table.freeze({ text = text, at = ui.now(), state = "kept" :: State })
 	local longer = table.clone(talk.messages)
-	table.insert(longer, table.freeze({ text = text, at = ui.now(), state = "waiting" :: "waiting" }))
+	table.insert(longer, message)
 	change(key, { draft = "", messages = table.freeze(longer) })
+	local sent = ui.texts.send(talk.number, text)
+	local place = table.find(stored.get(key).messages, message)
+	if sent and place then
+		mark(key, place, "waiting", sent)
+	end
+end
+
+function talks.receive(text: ui.ArrivedText, isOpen: (number) -> boolean)
+	local key = talks.with(text.from, "")
+	local longer = table.clone(stored.get(key).messages)
+	for _, message in longer do
+		if message.key == text.key then
+			return
+		end
+	end
+	local words = if text.isWhole then text.text else `{text.text} […]`
+	table.insert(longer, table.freeze({ text = words, at = text.at, state = "arrived" :: State, key = text.key }))
+	change(key, { isNew = not isOpen(key), messages = table.freeze(longer) })
+end
+
+function talks.refresh()
+	for _, key in table.clone(stored.keys()) do
+		for place, message in stored.get(key).messages do
+			local sent = message.sent
+			if sent and (message.state == "waiting" or message.state == "sent") then
+				local state = ui.texts.state(sent)
+				if state and state ~= message.state and stored.get(key).messages[place] == message then
+					mark(key, place, state, sent)
+				end
+			end
+		end
+	end
+end
+
+function talks.read(key: number)
+	if stored.get(key).isNew then
+		change(key, { isNew = false })
+	end
+end
+
+function talks.canReply(talk: Talk): boolean
+	return numbers.isComplete(talk.number)
 end
 
 function talks.forget(key: number, index: number)

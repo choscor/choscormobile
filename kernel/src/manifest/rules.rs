@@ -129,11 +129,14 @@ const fn addresses_overlap(one: &View, other: &View) -> bool {
 mod apps {
     use super::{Capability, MANIFEST, PROCESSES, overlap};
     use crate::manifest::CONSOLE_PROCESS;
-    use crate::manifest::app::is_app;
+    use crate::manifest::app::{is_app, reads_messages_from_strangers};
 
     const _: () = {
         let mut one = 0;
         while one < PROCESSES {
+            if reads_messages_from_strangers(one) {
+                has_no_power(one);
+            }
             if is_app(one) {
                 has_only_rights_of_an_app(one);
                 let mut other = one + 1;
@@ -149,21 +152,32 @@ mod apps {
         }
     };
 
-    const fn has_only_rights_of_an_app(app: usize) {
-        let entry = &MANIFEST[app];
+    const fn has_no_power(process: usize) {
+        let entry = &MANIFEST[process];
         assert!(
             entry.device.is_none() && entry.drives.is_none(),
-            "an app has a device"
+            "a process that strangers can reach has a device"
         );
         let mut slot = 0;
         while slot < entry.granted.len() {
-            match entry.granted[slot] {
-                Capability::Send { endpoint, .. } => {
-                    assert!(!is_app(endpoint.index()), "an app can call an app");
-                }
-                Capability::Supervise { .. } => panic!("an app can restart a process"),
-                Capability::PowerOff => panic!("an app can turn the phone off"),
-                Capability::Receive { .. } | Capability::Empty => {}
+            assert!(
+                !matches!(
+                    entry.granted[slot],
+                    Capability::Supervise { .. } | Capability::PowerOff
+                ),
+                "a process that strangers can reach controls another"
+            );
+            slot += 1;
+        }
+    }
+
+    const fn has_only_rights_of_an_app(app: usize) {
+        has_no_power(app);
+        let entry = &MANIFEST[app];
+        let mut slot = 0;
+        while slot < entry.granted.len() {
+            if let Capability::Send { endpoint, .. } = entry.granted[slot] {
+                assert!(!is_app(endpoint.index()), "an app can call an app");
             }
             slot += 1;
         }

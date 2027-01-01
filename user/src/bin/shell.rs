@@ -3,8 +3,8 @@
 
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_shell::{
-    Alarms, AppId, Area, Attempt, CONTACTS, Edges, Effect, FILES, Guard, Light, Outcome, PHOTOS,
-    Phase as Contact, Report, Request, Shell, Slot as AppSlot, Surface, Touch as Contacted,
+    Alarms, AppId, Area, Attempt, CONTACTS, Edges, Effect, FILES, Guard, Light, MESSAGES, Outcome,
+    PHOTOS, Phase as Contact, Report, Request, Shell, Slot as AppSlot, Surface, Touch as Contacted,
     is_passcode,
 };
 use choscormobile_user::button::ButtonService;
@@ -19,7 +19,7 @@ use choscormobile_user::shell::{
     GIVE, GIVES_FILE, GO_HOME, Grant, INSTALL, KEEPER, KEEPS_FILE, LAUNCH, LISTED, LOCK,
     LONGEST_PICKED, MAKE_ROOM, NEXT, NEXT_ORDER, Order, PICK, PICKING, PLACE_BYTES_PER_MESSAGE,
     Passcode, READ_OFFERED, READ_PICKED, READ_PLACE, READY, REMOVE, REPORT, SET_ALARM, SILENCE,
-    STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, Ticket, UNLOCK, outcome_from,
+    STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, TEXTS, Ticket, UNLOCK, outcome_from,
 };
 use choscormobile_user::touch::{Phase, TimedTouch, Touch, TouchService};
 use core::fmt::{self, Write as _};
@@ -345,7 +345,10 @@ fn part_of(written: &[u8], offset: u64) -> Message {
 impl System {
     fn turn(&mut self) {
         let request = receive_until(REQUESTS, self.deadline());
-        if request.status == Status::Completed {
+        if request.status == Status::Completed && request.badge == TEXTS {
+            reply(Message::default());
+            self.tell_messages();
+        } else if request.status == Status::Completed {
             self.respond(&request);
         }
         self.pass_time();
@@ -589,6 +592,14 @@ impl System {
             stop(process(surface));
             self.forget_store(slot);
             self.stopped(surface);
+        }
+    }
+
+    fn tell_messages(&mut self) {
+        for slot in (0..).map(AppSlot).take(APPS) {
+            if self.shell.app_in(slot) == Some(MESSAGES) {
+                self.send(Surface::App(slot), Event::Texts);
+            }
         }
     }
 

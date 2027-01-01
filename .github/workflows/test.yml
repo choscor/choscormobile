@@ -57,7 +57,7 @@ jobs:
               fi
           }
           built=(. ':!*.md' ':!.claude' ':!check.sh' ':!deny.toml' ':!tools' ':!proofs' ':!prove.sh' ':!app.sh' ':!.luaurc')
-          only_apps=(':!app' ':!appbox' ':!apphost' ':!apps' ':!catalog' ':!clib' ':!keeper' ':!luau' ':!package' ':!sdk' ':!system' ':!third_party' ':!ui')
+          only_apps=(':!app' ':!appbox' ':!apphost' ':!apps' ':!catalog' ':!clib' ':!keeper' ':!luau' ':!modem' ':!package' ':!sdk' ':!sms' ':!system' ':!textbox' ':!third_party' ':!ui')
           echo 'code=true' | tee -a "$GITHUB_OUTPUT"
           needs planted check.sh deny.toml tools rust-toolchain.toml .github
           needs tests "${built[@]}" ':!kernel' ':!sim.sh' ':!user'
@@ -189,6 +189,17 @@ jobs:
         with:
           persist-credentials: false
       - run: STORMS=40 ./sim.sh storm --yes
+
+  long:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - run: ./sim.sh long --yes
 
   gate:
     needs: [plan, code, tests, core, kernel, phone, proofs, macos]

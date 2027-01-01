@@ -6,8 +6,8 @@ use std::io;
 use choscormobile_catalog::{Catalog, Offer, Refusal, free_file_name};
 use choscormobile_package::Signed;
 use choscormobile_shell::{
-    Alarms, AppId, Area, Attempt, CONTACTS, Edges, Effect, FILES, Guard, Outcome, PHOTOS, Phase,
-    Report, Request, Shell, Slot, Surface, Touch as FingerTouch, is_passcode,
+    Alarms, AppId, Area, Attempt, CONTACTS, Edges, Effect, FILES, Guard, MESSAGES, Outcome, PHOTOS,
+    Phase, Report, Request, Shell, Slot, Surface, Touch as FingerTouch, is_passcode,
 };
 use choscormobile_ui::{
     Canvas, Insets, KeyPress, Language, PixelRect, Point, Screen, Size, Theme, Touch,
@@ -17,6 +17,7 @@ use crate::app::{
     App, AppError, Bundle, Clock, HOME_KIT, KIT, Package, Program, Request as Asked, build,
 };
 use crate::device::Device;
+use crate::texts::SimulatedTexts;
 
 pub const SLOTS: usize = 6;
 const ALARMS: usize = 16;
@@ -48,6 +49,7 @@ pub struct Phone {
     picked: (String, Option<Vec<u8>>),
     guard: Guard,
     alarms: Alarms<ALARMS>,
+    texts: SimulatedTexts,
     passcode: Option<String>,
     canvas: Canvas,
     damage: Area,
@@ -60,6 +62,8 @@ struct Host {
     idle: u32,
     unanswered: Vec<u32>,
     picking: Option<Asked>,
+    about_texts: Option<Asked>,
+    has_new_texts: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -137,6 +141,7 @@ impl Phone {
             picked: Default::default(),
             guard: Guard::WITHOUT_LOCK,
             alarms: Alarms::NONE,
+            texts: SimulatedTexts::new(clock.milliseconds),
             passcode: None,
             canvas,
             damage: edges.screen,
@@ -333,6 +338,7 @@ impl Phone {
         for request in requests {
             let more = match request.kind.as_str() {
                 _ if request.is_about_files() => self.use_files(surface, &request),
+                _ if request.is_about_texts() => self.use_texts(surface, &request),
                 _ if request.picker().is_some() => self.pick(surface, request),
                 "picked" | "picked file" | "keep" => self.finish_picking(surface, &request),
                 kind => self.respond(surface, kind, &request.text),
@@ -417,6 +423,44 @@ impl Phone {
         let files = self.files.entry(app.0).or_default();
         let outcome = host.app.answer_about_files(request, files, may_change);
         self.settle(surface, outcome)
+    }
+
+    fn use_texts(&mut self, surface: Surface, request: &Asked) -> Vec<Effect> {
+        let Surface::App(slot) = surface else {
+            return Vec::new();
+        };
+        let is_messages =
+            self.shell.app_in(slot) == Some(MESSAGES) && self.shell.picks_for(slot).is_none();
+        let Some(host) = self.slots[usize::from(slot.0)]
+            .as_mut()
+            .filter(|_| is_messages)
+        else {
+            return Vec::new();
+        };
+        host.unanswered.retain(|waiting| *waiting != request.number);
+        if request.waits_for_texts() && !take(&mut host.has_new_texts) {
+            host.about_texts = Some(request.clone());
+            return Vec::new();
+        }
+        let outcome = host.app.answer_about_texts(request, &mut self.texts);
+        self.settle(surface, outcome)
+    }
+
+    fn tell_about_texts(&mut self) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        for slot in (0..).map(Slot).take(SLOTS) {
+            if self.shell.app_in(slot) != Some(MESSAGES) {
+                continue;
+            }
+            let waiting = self.slots[usize::from(slot.0)].as_mut().and_then(|host| {
+                host.has_new_texts = true;
+                host.about_texts.take()
+            });
+            if let Some(request) = waiting {
+                effects.extend(self.use_texts(Surface::App(slot), &request));
+            }
+        }
+        effects
     }
 
     fn pick(&mut self, surface: Surface, request: Asked) -> Vec<Effect> {
@@ -674,6 +718,9 @@ impl Device for Phone {
             Ok(())
         };
         let mut effects = self.ask(Surface::Home, pass);
+        if self.texts.pass_time(clock.milliseconds) {
+            effects.extend(self.tell_about_texts());
+        }
         if front != Surface::Home {
             effects.extend(self.ask(front, pass));
         }
@@ -733,6 +780,8 @@ impl Host {
             idle: 0,
             unanswered: Vec::new(),
             picking: None,
+            about_texts: None,
+            has_new_texts: true,
         }
     }
 }
