@@ -13,7 +13,7 @@ local function elapsed(watch: Watch): number
 	return watch.before + (if watch.since then math.max(ui.clock() - watch.since, 0) else 0)
 end
 
-return function(): () -> ui.View
+return function()
 	local watch: ui.State<Watch> = ui.saved("stopwatch", NEW)
 
 	local function toggle()
@@ -49,7 +49,7 @@ return function(): () -> ui.View
 		return if #rows == 0 then ui.Spacer() else ui.Form({ ui.Section({}, rows) }):frame({ maxHeight = math.huge })
 	end
 
-	return function()
+	local function view(): ui.View
 		local now = watch.value
 		local isNew = not now.since and now.before == 0
 		return ui.Screen(say({ en = "Stopwatch", vi = "Bấm giờ" }), {
@@ -80,4 +80,14 @@ return function(): () -> ui.View
 			laps(),
 		})
 	end
+
+	return {
+		view = view,
+		status = function(): string?
+			local now = watch.value
+			return if now.since
+				then say({ en = "since", vi = "từ" }) .. ` {lengths.at(now.since - now.before)}`
+				else nil
+		end,
+	}
 end

@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use choscormobile_apphost::app::{App, Bundle, Clock, Saved, open};
+use choscormobile_apphost::app::{App, Bundle, Clock, Saved, Widget, open};
 use choscormobile_apphost::folder;
 use choscormobile_ui::{KeyPress, Language, Point, Screen, Size, Spoken, Theme, Touch};
 
@@ -86,6 +86,18 @@ impl Person {
         self.app
             .set_language(Language::Vietnamese)
             .expect("language");
+    }
+
+    fn shows_outside(&mut self, kind: &str) -> Vec<Widget> {
+        let requests = self.app.take_requests();
+        let sent = requests.iter().rfind(|request| request.kind == kind);
+        let data = &sent.unwrap_or_else(|| panic!("no {kind}")).data;
+        let read = if kind == "live" {
+            Widget::read_live
+        } else {
+            Widget::read_all
+        };
+        read(data).expect("what the home screen can read")
     }
 
     fn waits(&mut self, milliseconds: u32) {
@@ -419,6 +431,64 @@ fn a_weekly_event_returns_every_week() {
     assert!(!person.sees("Ăn phở"), "{:#?}", person.words());
     person.taps("Monday 1 February");
     assert!(person.sees("Ăn phở"), "{:#?}", person.words());
+}
+
+fn shows(view: &[u8], words: &str) -> bool {
+    view.windows(words.len())
+        .any(|part| part == words.as_bytes())
+}
+
+#[test]
+fn the_calendar_widget_moves_on_when_an_event_ends() {
+    let mut person = Person::opens("calendar");
+    let empty = person.shows_outside("widgets");
+    assert!(shows(&empty[0].faces[0].moments[0].view, "Nothing"));
+    person.taps("New event");
+    person.writes("Title", "Ăn phở");
+    person.taps_all(&["Save", "Ăn phở", "Week", "Save"]);
+    let widgets = person.shows_outside("widgets");
+    for face in &widgets[0].faces {
+        let moments = &face.moments;
+        assert_eq!(moments.len(), 3, "now and after each of two weeks");
+        assert!(moments.iter().all(|moment| shows(&moment.view, "Ăn phở")));
+        assert_eq!(moments[2].minute - moments[1].minute, 7 * 24 * 60);
+        let links: Vec<_> = moments.iter().map(|moment| moment.link.as_str()).collect();
+        assert_eq!(links, ["2027-1-1", "2027-1-8", "2027-1-15"]);
+    }
+    person.taps("Saturday 9 January");
+    assert!(!person.sees("Ăn phở"), "{:#?}", person.words());
+    person.app.open_link("2027-1-15").expect("link");
+    person.waits(1000);
+    assert!(person.sees("Ăn phở"), "{:#?}", person.words());
+    let mut person = person.opens_it_again(DAY / 2);
+    let later = person.shows_outside("widgets");
+    let last = later[0].faces[0].moments.last().expect("a moment");
+    assert_eq!(last.link, "2027-1-22", "events beyond two weeks");
+    assert!(shows(&last.view, "Ăn phở"));
+}
+
+#[test]
+fn a_running_timer_and_stopwatch_have_live_cards() {
+    let mut person = Person::opens("clock");
+    person.taps_all(&["Timer", "1 min", "Start"]);
+    let running = person.shows_outside("live");
+    let count = |card: &Widget| card.faces.iter().map(|face| face.moments.len()).sum();
+    let counts: Vec<usize> = running.iter().map(count).collect();
+    assert_eq!(counts, [2, 0], "the timer alone, in both sizes");
+    assert!(shows(&running[0].faces[0].moments[0].view, "until "));
+    person.waits(10_000);
+    assert!(person.app.take_requests().is_empty(), "no work each second");
+    person.taps("Pause");
+    let paused = person.shows_outside("live");
+    assert!(shows(&paused[0].faces[0].moments[0].view, "paused "));
+    person.taps("Go on");
+    person.waits(62_000);
+    let ended = person.shows_outside("live");
+    assert_eq!(ended.iter().map(count).sum::<usize>(), 0);
+    person.taps_all(&["OK", "Stopwatch", "Start"]);
+    let watching = person.shows_outside("live");
+    assert!(shows(&watching[1].faces[0].moments[0].view, "since "));
+    assert_eq!(count(&watching[0]), 0);
 }
 
 fn starts_message(person: &mut Person, number: &str) {
