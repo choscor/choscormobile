@@ -4,13 +4,22 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const PROGRAMS: [&str; 6] = [
-    "attacker",
-    "console",
-    "display",
-    "echo",
-    "referee",
-    "touch-driver",
+const SERVICES: [&str; 3] = ["console", "display", "touch-driver"];
+const CHECKS: [&str; 3] = ["attacker", "echo", "referee"];
+const SHOWN_APP: &str = "apps/counter.luau";
+const APP: [&str; 1] = ["appbox"];
+const SOURCES: [&str; 3] = ["user", "kcore/src", "touch/src"];
+const SOURCES_OF_APP: [&str; 10] = [
+    "app",
+    "appbox",
+    "apphost/src",
+    "apps",
+    "clib",
+    "luau",
+    "sdk",
+    "third_party/luau",
+    "ui",
+    "Cargo.lock",
 ];
 const USER_TARGET: &str = "aarch64-unknown-none";
 const LOADABLE: u32 = 1;
@@ -28,22 +37,41 @@ fn main() {
 
     println!("cargo:rustc-link-arg-bins=-T{}", layout.display());
     println!("cargo:rerun-if-changed={}", layout.display());
-    println!(
-        "cargo:rerun-if-changed={}",
-        workspace.join("user").display()
-    );
-    println!(
-        "cargo:rerun-if-changed={}",
-        workspace.join("kcore/src").display()
-    );
-    println!(
-        "cargo:rerun-if-changed={}",
-        workspace.join("touch/src").display()
-    );
+    let runs_app = env::var_os("CARGO_FEATURE_APP").is_some();
+    let (own, packages, sources): (&[&str], &[&str], &[&str]) = if runs_app {
+        (&APP, &["user", "appbox"], &SOURCES_OF_APP)
+    } else {
+        (&CHECKS, &["user"], &[])
+    };
+    for source in SOURCES.iter().chain(sources) {
+        println!(
+            "cargo:rerun-if-changed={}",
+            workspace.join(source).display()
+        );
+    }
 
-    let programs = build_programs(workspace, &output);
+    println!("cargo:rerun-if-env-changed=CLIPPY_ARGS");
+    let only_linting = env::var_os("CLIPPY_ARGS").is_some();
+    let programs = if only_linting {
+        PathBuf::new()
+    } else {
+        let packed = output.join("app.pack");
+        if runs_app {
+            pack_app(workspace, &output, &packed);
+        }
+        build_programs(workspace, &output, packages, &packed)
+    };
     let mut source = String::new();
-    for name in PROGRAMS {
+    for &name in SERVICES.iter().chain(own) {
+        if only_linting {
+            let name = constant_name(name);
+            writeln!(
+                source,
+                "pub static {name}: Program = Program {{ entry: 0, segments: &[] }};"
+            )
+            .expect("writing to a string works");
+            continue;
+        }
         let file = fs::read(programs.join(format!("choscormobile-{name}")))
             .expect("cargo built the program");
         describe_program(name, &file, &output, &mut source);
@@ -55,23 +83,42 @@ fn variable(name: &str) -> String {
     env::var(name).unwrap_or_else(|_| panic!("cargo sets {name}"))
 }
 
-fn build_programs(workspace: &Path, output: &Path) -> PathBuf {
-    let folder = output.join("user");
-    let status = Command::new(variable("CARGO"))
+fn cargo(workspace: &Path) -> Command {
+    let mut cargo = Command::new(variable("CARGO"));
+    cargo
         .current_dir(workspace)
-        .args([
-            "build",
-            "--release",
-            "--locked",
-            "--package",
-            "choscormobile-user",
-            "--bins",
-        ])
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("RUSTC_WORKSPACE_WRAPPER")
+        .env_remove("CLIPPY_ARGS");
+    cargo
+}
+
+fn pack_app(workspace: &Path, output: &Path, packed: &Path) {
+    let status = cargo(workspace)
+        .args(["run", "--locked", "--package=choscormobile-apphost"])
+        .arg(format!("--target={}", variable("HOST")))
+        .arg("--target-dir")
+        .arg(output.join("host"))
+        .args(["--", SHOWN_APP, "--pack"])
+        .arg(packed)
+        .status()
+        .expect("cargo can start");
+    assert!(status.success(), "the app was not packed");
+}
+
+fn build_programs(workspace: &Path, output: &Path, packages: &[&str], packed: &Path) -> PathBuf {
+    let folder = output.join("user");
+    let status = cargo(workspace)
+        .env("CHOSCORMOBILE_PACKED_APP", packed)
+        .args(["build", "--release", "--locked", "--bins"])
+        .args(
+            packages
+                .iter()
+                .map(|name| format!("--package=choscormobile-{name}")),
+        )
         .args(["--target", USER_TARGET])
         .arg("--target-dir")
         .arg(&folder)
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .env_remove("RUSTC_WORKSPACE_WRAPPER")
         .status()
         .expect("cargo can start");
     assert!(status.success(), "the user programs did not build");
@@ -111,9 +158,13 @@ fn describe_program(name: &str, file: &[u8], output: &Path, source: &mut String)
     writeln!(
         source,
         "pub static {}: Program = Program {{ entry: {entry}, segments: &[{segments}] }};",
-        name.to_uppercase().replace('-', "_")
+        constant_name(name)
     )
     .expect("writing to a string works");
+}
+
+fn constant_name(name: &str) -> String {
+    name.to_uppercase().replace('-', "_")
 }
 
 fn access_name(program: &str, flags: u64) -> &'static str {
