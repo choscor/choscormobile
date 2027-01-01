@@ -13,6 +13,7 @@ use choscormobile_apphost::app::{
 };
 use choscormobile_apphost::device::{Alone, Device};
 use choscormobile_apphost::folder;
+use choscormobile_apphost::gallery;
 use choscormobile_apphost::phone::{Look, Phone};
 use choscormobile_apphost::png;
 use choscormobile_apphost::ppm;
@@ -55,6 +56,7 @@ running, and pull it sideways for the app before this one.
   --speak              print what a screen reader would read, and stop
   --preview NAME       show one view from the folder's previews.luau instead of the app
   --deliver FILE       like --phone, and hand the phone this package to install
+  --widgets            show the app's widgets and live cards instead of the app
   --pack FILE          save the app in the form that the phone runs, and stop
   --give FILE          hand this file or picture to an app that asks; can be repeated
   --keep FILE          keep what the app saves in this file between runs
@@ -83,6 +85,7 @@ struct Options {
     deliver: Option<String>,
     preview: Option<String>,
     is_simulated: bool,
+    has_widgets: bool,
 }
 
 impl Options {
@@ -106,7 +109,7 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
-    let Some(options) = options(env::args().skip(1))? else {
+    let Some(mut options) = options(env::args().skip(1))? else {
         println!("{HELP}");
         return Ok(());
     };
@@ -144,6 +147,17 @@ fn run() -> Result<(), Box<dyn Error>> {
     let (size, scale) = options.size_and_scale();
     let mut app = open(&bundle, Screen::new(size, scale, options.theme))?;
     app.set_language(options.language)?;
+    if options.has_widgets {
+        for point in core::mem::take(&mut options.taps) {
+            app.touch(Touch::Down(point))?;
+            app.touch(Touch::Up(point))?;
+            app.advance(SETTLED)?;
+        }
+        let screen = Screen::new(size, scale, options.theme);
+        let shown = gallery::open(&mut app, screen, bundle.clock.milliseconds)?;
+        print!("{}", app.take_log());
+        app = shown;
+    }
     let mut copied = String::new();
     let given = options
         .given
@@ -326,6 +340,7 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
         deliver: None,
         preview: None,
         is_simulated: false,
+        has_widgets: false,
     };
     while let Some(word) = words.next() {
         let mut value = || words.next().ok_or_else(|| format!("{word} needs a value"));
@@ -337,6 +352,7 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
             "--lock" => options.phone = Some(Start::AtLock),
             "--vietnamese" => options.language = Language::Vietnamese,
             "--dark" => options.theme = Theme::Dark,
+            "--widgets" => options.has_widgets = true,
             "--simulated" => options.is_simulated = true,
             "--port" => options.port = value()?.parse()?,
             "--tap" => options.taps.push(point(&value()?)?),
