@@ -23,6 +23,7 @@ fn launch(source: &str, theme: Theme) -> Result<App, String> {
 fn tap(app: &mut App, point: Point) {
     app.touch(Touch::Down(point)).expect("down");
     app.touch(Touch::Up(point)).expect("up");
+    app.advance(5000).expect("settle");
 }
 
 fn app(body: &str) -> String {
@@ -495,4 +496,107 @@ fn long_lists_only_build_what_is_near() {
         app.touch(Touch::Cancel).expect("cancel");
     }
     assert_eq!(fingerprint(&app), before);
+}
+
+#[test]
+fn changes_inside_animate_take_time() {
+    let mut app = screen(
+        "local open = ui.state(false)
+            return function()
+                return ui.Column {
+                    ui.Button('Go', function()
+                        ui.animate('snappy', function() open.value = not open.value end)
+                    end),
+                    open.value and ui.Text('Hello'),
+                }
+            end",
+    );
+    let before = fingerprint(&app);
+    let middle = Point { x: 180.0, y: 400.0 };
+    app.touch(Touch::Down(middle)).expect("down");
+    app.touch(Touch::Up(middle)).expect("up");
+    assert!(app.is_moving());
+    let early = fingerprint(&app);
+    app.advance(5000).expect("settle");
+    assert!(!app.is_moving());
+    let open = fingerprint(&app);
+    assert_ne!(early, open);
+    tap(&mut app, Point { x: 180.0, y: 390.0 });
+    assert_eq!(fingerprint(&app), before);
+}
+
+#[test]
+fn views_after_a_removed_one_glide_up() {
+    let mut app = screen(
+        "local open = ui.state(true)
+            return function()
+                return ui.Column {
+                    open.value and ui.Spacer():height(100),
+                    ui.Column {}:frame({ width = 100, height = 100 }):background('danger'),
+                    ui.Column {}:frame({ width = 100, height = 600 }):onTap(function()
+                        ui.animate({ curve = 'linear', duration = 1 }, function() open.value = false end)
+                    end),
+                }
+            end",
+    );
+    let point = Point { x: 180.0, y: 500.0 };
+    let top = |app: &App| {
+        let pixels = app.canvas().pixels();
+        let first = pixels.first().copied();
+        pixels
+            .chunks(720)
+            .position(|line| line.get(360).copied() != first)
+    };
+    assert_eq!(top(&app), Some(200));
+    app.touch(Touch::Down(point)).expect("down");
+    app.touch(Touch::Up(point)).expect("up");
+    assert_eq!(top(&app), Some(200));
+    app.advance(500).expect("halfway");
+    assert_eq!(top(&app), Some(150));
+    app.advance(500).expect("end");
+    assert_eq!(top(&app), Some(100));
+}
+
+#[test]
+fn only_a_changed_value_starts_an_animation() {
+    let mut app = screen(
+        "local wide, other = ui.state(false), ui.state(0)
+            return function()
+                return ui.Column {
+                    ui.Text(`{other.value}`):frame({ width = 200, height = 400 }):onTap(function() other.value += 1 end),
+                    ui.Text('wide'):frame({ width = if wide.value then 300 else 100, height = 400 })
+                        :background('accent')
+                        :onTap(function() wide.value = not wide.value end)
+                        :animate('linear', wide.value),
+                }
+            end",
+    );
+    for (y, moves) in [(200.0, false), (600.0, true)] {
+        let point = Point { x: 180.0, y };
+        app.touch(Touch::Down(point)).expect("down");
+        app.touch(Touch::Up(point)).expect("up");
+        assert_eq!(app.is_moving(), moves);
+        app.advance(5000).expect("settle");
+    }
+}
+
+#[test]
+fn wrong_animations_are_explained() {
+    for (body, expected) in [
+        (
+            "return function() return ui.Text('a'):transition('sideways') end",
+            "no transition 'sideways'",
+        ),
+        (
+            "return function() return ui.Text('a'):animate('wobbly', 1) end",
+            "no curve 'wobbly'",
+        ),
+        (
+            "return function() return ui.Text('a'):animate({ duration = 99 }, 1) end",
+            "from 0.05 to 10 seconds",
+        ),
+    ] {
+        let found = problem(body);
+        assert!(found.contains(expected), "{found}");
+    }
 }

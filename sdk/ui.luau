@@ -32,6 +32,10 @@ export type Action = { label: string, role: Role?, run: (() -> ())? }
 export type Drag = { start: Point, at: Point, moved: Point, size: Size }
 export type ToolbarItem = { place: ("leading" | "trailing")?, view: View }
 
+export type CurveName = "default" | "linear" | "ease" | "easeIn" | "easeOut" | "easeInOut" | "spring" | "smooth" | "snappy" | "bouncy"
+export type Curve = CurveName | { curve: CurveName?, duration: number?, bounce: number? }
+export type Transition = "none" | "fade" | "leading" | "trailing" | "top" | "bottom" | "scale"
+
 export type Child = View | false
 export type Body = () -> View
 export type Style = { read key: any, read draw: any }
@@ -61,6 +65,10 @@ export type View = {
 	apply: (self: View, (View) -> View) -> View,
 	id: (self: View, string | number) -> View,
 	provide: <T>(self: View, Key<T>, T) -> View,
+	offset: (self: View, x: number, y: number) -> View,
+	scale: (self: View, number) -> View,
+	animate: <T>(self: View, Curve?, T) -> View,
+	transition: (self: View, Transition, Curve?) -> View,
 	onTap: (self: View, () -> ()) -> View,
 	onPress: (self: View, (pressed: boolean) -> ()) -> View,
 	onDrag: (self: View, (Drag, ended: boolean) -> ()) -> View,
@@ -100,6 +108,7 @@ type Ui = {
 	key: <T>(name: string, default: T) -> Key<T>,
 	use: <T>(Key<T>) -> T,
 	dismiss: () -> (),
+	animate: (Curve, () -> ()) -> (),
 
 	Column: ({ Child }) -> View,
 	Row: ({ Child }) -> View,

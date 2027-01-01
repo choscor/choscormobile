@@ -4,8 +4,9 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::color::{Color, Rgba};
-use crate::geometry::Insets;
+use crate::geometry::{Insets, Point};
 use crate::icon::Icon;
+use crate::motion::{Curve, Pose, Transition};
 use crate::screen::{Event, Press};
 use crate::view::{
     Align, Axis, Border, Field, Font, Key, Keyboard, Kind, Style, TouchUse, View, Weight,
@@ -15,6 +16,7 @@ const DEEPEST_VIEW: usize = 64;
 const MOST_VIEWS: usize = 20_000;
 const LARGEST_LENGTH: f32 = 10_000_000.0;
 const LARGEST_FONT: f32 = 300.0;
+const LARGEST_ZOOM: f32 = 10.0;
 pub const FIRST_SYSTEM_KEY: u32 = 1 << 31;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,6 +140,38 @@ impl Reader<'_> {
         }
     }
 
+    fn signed(&mut self, property: u8) -> Result<f32, WireError> {
+        let value = self.take().map(f32::from_le_bytes)?;
+        if (-LARGEST_LENGTH..=LARGEST_LENGTH).contains(&value) {
+            Ok(value)
+        } else {
+            Err(WireError::BadLength { property })
+        }
+    }
+
+    fn curve(&mut self, property: u8) -> Result<Curve, WireError> {
+        let curve = if self.choice(property, &[false, true])? {
+            Curve::Spring {
+                stiffness: self.length(property)?,
+                damping: self.length(property)?,
+            }
+        } else {
+            let mut points = [0.0; 4];
+            for point in &mut points {
+                *point = self.signed(property)?;
+            }
+            Curve::Bezier {
+                points,
+                milliseconds: self.whole()?,
+            }
+        };
+        if curve.is_sound() {
+            Ok(curve)
+        } else {
+            Err(WireError::BadLength { property })
+        }
+    }
+
     fn text(&mut self) -> Result<String, WireError> {
         let length = usize::try_from(self.whole()?).map_err(|_| WireError::CutShort)?;
         let (text, rest) = self
@@ -233,6 +267,22 @@ impl Reader<'_> {
             20 => style.across.largest = Some(self.length(property)?),
             21 => style.down.smallest = self.length(property)?,
             23 => style.name = Some(self.whole()?),
+            28 => style.order = Some(self.whole()?),
+            24 => {
+                let pose = self.choice(property, &POSES)?;
+                style.transition = Some(Transition {
+                    pose,
+                    curve: self.curve(property)?,
+                });
+            }
+            25 => style.animate = Some(self.curve(property)?),
+            26 => {
+                style.shift = Point {
+                    x: self.signed(property)?,
+                    y: self.signed(property)?,
+                };
+            }
+            27 => style.zoom = self.length(property)?.min(LARGEST_ZOOM),
             22 => style.down.largest = Some(self.length(property)?),
             property => return Err(WireError::UnknownProperty(property)),
         }
@@ -274,6 +324,16 @@ impl Reader<'_> {
         }
     }
 }
+
+const POSES: [Pose; 7] = [
+    Pose::Still,
+    Pose::Faded,
+    Pose::Leading,
+    Pose::Trailing,
+    Pose::Top,
+    Pose::Bottom,
+    Pose::Small,
+];
 
 const FONTS: [Font; 7] = [
     Font::LargeTitle,

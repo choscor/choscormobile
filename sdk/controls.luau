@@ -1,6 +1,7 @@
 --!strict
 
 local reactive = require("@choscormobile/reactive")
+local motion = require("@choscormobile/motion")
 local view = require("@choscormobile/view")
 
 type Drag = { at: { x: number, y: number }, size: { width: number, height: number } }
@@ -11,6 +12,7 @@ local component = view.component
 local modifiers = view.modifiers
 
 local FILL = { maxWidth = math.huge }
+local WHOLE = { maxWidth = math.huge, maxHeight = math.huge }
 local FADED = 0.4
 
 local function text(words: any): any
@@ -46,6 +48,7 @@ local function labelled(label: any): any
 end
 
 controls.Text = text
+controls.animate = motion.animate
 controls.Icon = icon
 controls.Spacer = spacer
 controls.Row = row
@@ -494,17 +497,21 @@ end
 local Navigation = component(function(props)
 	return function()
 		local path = props.path
-		local pages = { new("Group", { props.root() }):id(0) }
+		local pages = { stack({ props.root() }):frame(WHOLE):id(0) }
 		for depth, route in path.items do
-			pages[depth + 1] = new("Group", { props.screen(route) }):id(depth):provide(backKey, function()
-				path:remove(#path.items)
-			end)
+			pages[depth + 1] = stack({ props.screen(route) })
+				:frame(WHOLE)
+				:background("background")
+				:transition("trailing")
+				:id(depth)
+				:provide(backKey, function()
+					path:remove(#path.items)
+				end)
 		end
 		for depth = 1, #pages - 1 do
-			pages[depth] = new("Offstage", { pages[depth] }):id(depth - 1)
+			pages[depth].kind = "Offstage"
 		end
-		pages[#pages] = new("Group", { pages[#pages] }):id(#pages - 1)
-		return stack(pages):frame({ maxWidth = math.huge, maxHeight = math.huge })
+		return stack(pages):frame(WHOLE)
 	end
 end)
 
@@ -524,7 +531,6 @@ function controls.dismiss()
 	end
 end
 
-local WHOLE = { maxWidth = math.huge, maxHeight = math.huge }
 local DIM = { hex = "#00000066" }
 
 local Overlay = component(function(props)
@@ -555,11 +561,12 @@ end)
 
 local sheetKey, SheetStyle = styled("sheet", function(parts)
 	return stack({
-		stack({}):frame(WHOLE):background(DIM):onTap(parts.close),
+		stack({}):frame(WHOLE):background(DIM):onTap(parts.close):transition("fade"),
 		stack({ parts.content })
 			:frame(FILL)
 			:background("background")
 			:padding(16)
+			:transition("bottom")
 			:blocks()
 			:onTap(function() end),
 	})
@@ -574,8 +581,8 @@ local alertKey, AlertStyle = styled("alert", function(parts)
 		lines[#lines + 1] = new("Group", { action }):id(index)
 	end
 	return stack({
-		stack({}):frame(WHOLE):background(DIM),
-		column(lines):gap(16):padding(24):width(280):background("background"):border("separator"),
+		stack({}):frame(WHOLE):background(DIM):transition("fade"),
+		column(lines):gap(16):padding(24):width(280):background("background"):border("separator"):transition("scale", "snappy"),
 	}):frame(WHOLE)
 end)
 controls.AlertStyle = AlertStyle
@@ -588,7 +595,7 @@ end)
 
 local Cover = component(function(props)
 	return function()
-		return stack({ props.content() }):frame(WHOLE):background("background")
+		return stack({ props.content() }):frame(WHOLE):background("background"):transition("bottom")
 	end
 end)
 

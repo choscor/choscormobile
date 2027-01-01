@@ -10,7 +10,11 @@ const LIMITS: Limits = Limits {
 };
 const MOST_ROUNDS: usize = 8;
 const RUNTIME: &str = "@choscormobile/runtime";
-const KIT: [(&str, &str); 5] = [
+const KIT: [(&str, &str); 6] = [
+    (
+        "@choscormobile/motion",
+        include_str!("../../sdk/motion.luau"),
+    ),
     (
         "@choscormobile/reactive",
         include_str!("../../sdk/reactive.luau"),
@@ -93,7 +97,7 @@ impl App {
     }
 
     #[must_use]
-    pub const fn is_moving(&self) -> bool {
+    pub fn is_moving(&self) -> bool {
         self.screen.is_moving()
     }
 

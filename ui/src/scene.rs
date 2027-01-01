@@ -2,6 +2,7 @@ use alloc::vec::Vec;
 
 use crate::color::Rgba;
 use crate::geometry::{PixelRect, Point, Rect};
+use crate::motion::Sight;
 use crate::text::Glyph;
 use crate::view::{Axis, Key, TouchUse};
 
@@ -39,10 +40,11 @@ pub struct Target {
     pub wants: Use,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default)]
 pub struct Scene {
     pub marks: Vec<Mark>,
     pub targets: Vec<Target>,
+    pub sight: Option<Sight>,
 }
 
 impl Scene {

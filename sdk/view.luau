@@ -4,6 +4,8 @@ local reactive = require("@choscormobile/reactive")
 
 export type Key<T> = { read name: string, read default: T }
 
+local motion = require("@choscormobile/motion")
+
 local view = {}
 
 local modifiers: { [string]: (any, ...any) -> any } = {}
@@ -173,6 +175,32 @@ function modifiers.onChange(self, value, action)
 	self.look.onChange = { value = value, action = action }
 	return self
 end
+
+local POSES = { none = 0, fade = 1, leading = 2, trailing = 3, top = 4, bottom = 5, scale = 6 }
+
+function modifiers.transition(self, name, curve)
+	local pose = (POSES :: any)[name]
+	if not pose then
+		error(`there is no transition '{name}'`, 2)
+	end
+	self.look.transition = { pose = pose, curve = motion.read(curve) }
+	return self
+end
+
+function modifiers.animate(self, curve, value)
+	self.look.animate = { curve = motion.read(curve), value = value }
+	return self
+end
+
+function modifiers.offset(self, x, y)
+	if type(x) ~= "number" or type(y) ~= "number" then
+		error("offset needs two numbers", 2)
+	end
+	self.look.offset = { x = x, y = y }
+	return self
+end
+
+setter("scale", "number")
 
 function modifiers.overlay(self, overlay)
 	local overlays = self.overlays or {}

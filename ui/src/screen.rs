@@ -7,6 +7,7 @@ use crate::color::Theme;
 use crate::geometry::{PixelRect, Point, Rect, Size};
 use crate::keyboard::{Board, Press as Stroke};
 use crate::layout::{Focus, Layout};
+use crate::motion::Motion;
 use crate::num::round;
 use crate::scene::{Scene, Target, Use};
 use crate::text::Typesetter;
@@ -90,6 +91,8 @@ pub struct Screen {
     board: Option<Board>,
     damage: PixelRect,
     reported: BTreeMap<Key, Report>,
+    motion: Motion,
+    has_shown: bool,
 }
 
 #[derive(PartialEq)]
@@ -133,6 +136,8 @@ impl Screen {
             board: None,
             damage: PixelRect::default(),
             reported: BTreeMap::new(),
+            motion: Motion::default(),
+            has_shown: false,
         };
         screen.refresh();
         screen
@@ -142,8 +147,8 @@ impl Screen {
         &self.canvas
     }
 
-    pub const fn is_moving(&self) -> bool {
-        self.coast.is_some()
+    pub fn is_moving(&self) -> bool {
+        self.coast.is_some() || !self.motion.is_idle()
     }
 
     pub const fn is_typing(&self) -> bool {
@@ -156,6 +161,13 @@ impl Screen {
 
     pub fn show(&mut self, view: View) {
         let anchors = self.anchors();
+        let moves =
+            self.has_shown && (view.can_move() || self.view.can_move() || !self.motion.is_idle());
+        self.has_shown = true;
+        let before = moves.then(|| {
+            self.layout()
+                .scene(&self.view, self.room(), self.size, true)
+        });
         self.view = view;
         let mut keys = BTreeSet::new();
         collect_keys(&self.view, &mut keys);
@@ -171,12 +183,29 @@ impl Screen {
                 self.board = None;
             }
         }
+        if let Some(Scene {
+            marks,
+            sight: Some(before),
+            ..
+        }) = before
+        {
+            let after = self
+                .layout()
+                .scene(&self.view, self.room(), self.size, true);
+            self.motion
+                .change(&before, &marks, &after.sight.unwrap_or_default());
+        }
         self.refresh();
     }
 
     pub fn advance(&mut self, milliseconds: u32) {
         self.since_move = self.since_move.saturating_add(milliseconds);
+        let animates = !self.motion.is_idle();
+        self.motion.advance(milliseconds);
         let Some(Coast { key, mut speed }) = self.coast else {
+            if animates {
+                self.refresh();
+            }
             return;
         };
         let furthest = self.furthest(key);
@@ -533,16 +562,33 @@ impl Screen {
             scale: self.scale,
             scrolled: &self.scrolled,
             focus: self.focus,
+            motion: &self.motion,
+        }
+    }
+
+    fn room(&self) -> Size {
+        let board = if self.board.is_some() {
+            Board::HEIGHT
+        } else {
+            0.0
+        };
+        Size {
+            height: (self.size.height - board).max(0.0),
+            ..self.size
         }
     }
 
     fn refresh(&mut self) {
-        let mut room = self.size;
-        if self.board.is_some() {
-            room.height = (room.height - Board::HEIGHT).max(0.0);
-        }
+        let room = self.room();
         let layout = self.layout();
-        let mut scene = layout.scene(&self.view, room, self.size);
+        let mut scene = layout.scene(&self.view, room, self.size, false);
+        if !self.motion.is_idle() {
+            let below = self.motion.ghost_marks(true, self.scale);
+            scene.marks.splice(1..1, below);
+            scene
+                .marks
+                .extend(self.motion.ghost_marks(false, self.scale));
+        }
         if let Some(board) = self.board {
             let origin = Point {
                 x: 0.0,

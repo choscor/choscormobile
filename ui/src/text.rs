@@ -68,6 +68,19 @@ struct Setting<'a> {
     style: Typography,
 }
 
+impl TextBlock {
+    pub fn zoomed(mut self, zoom: f32) -> Self {
+        for glyph in &mut self.glyphs {
+            glyph.origin = Point {
+                x: glyph.origin.x * zoom,
+                y: glyph.origin.y * zoom,
+            };
+            glyph.key.pixels_per_em = round(to_f32(glyph.key.pixels_per_em) * zoom);
+        }
+        self
+    }
+}
+
 impl Typesetter {
     pub fn new(scale: f32) -> Self {
         Self {

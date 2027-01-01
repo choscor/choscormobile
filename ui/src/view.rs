@@ -3,8 +3,9 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 
 use crate::color::Color;
-use crate::geometry::{Insets, Size};
+use crate::geometry::{Insets, Point, Size};
 use crate::icon::Icon;
+use crate::motion::{Curve, Transition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Key(pub u32);
@@ -113,6 +114,11 @@ pub struct Style {
     pub line_limit: Option<u32>,
     pub key: Option<Key>,
     pub name: Option<u32>,
+    pub order: Option<u32>,
+    pub shift: Point,
+    pub zoom: f32,
+    pub transition: Option<Transition>,
+    pub animate: Option<Curve>,
     pub touch: TouchUse,
     pub disabled: bool,
 }
@@ -159,6 +165,12 @@ impl View {
         self.measured.set([Some(Measured { offer, size }), latest]);
     }
 
+    pub fn can_move(&self) -> bool {
+        self.style.animate.is_some()
+            || self.style.transition.is_some()
+            || self.children.iter().any(Self::can_move)
+    }
+
     pub fn forget_sizes(&self) {
         self.measured.set([None; 2]);
         self.children.iter().for_each(Self::forget_sizes);
@@ -198,6 +210,11 @@ impl Style {
         line_limit: None,
         key: None,
         name: None,
+        order: None,
+        shift: Point { x: 0.0, y: 0.0 },
+        zoom: 1.0,
+        transition: None,
+        animate: None,
         touch: TouchUse::NONE,
         disabled: false,
     };

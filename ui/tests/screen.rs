@@ -1,6 +1,6 @@
 use choscormobile_ui::{
-    Align, Color, Event, Insets, Key, Kind, PixelRect, Point, Screen, Size, Theme, Touch, TouchUse,
-    View, decode,
+    Align, Color, Curve, Event, Insets, Key, Kind, PixelRect, Point, Pose, Screen, Size, Theme,
+    Touch, TouchUse, Transition, View, decode,
 };
 
 const SIZE: Size = Size {
@@ -262,4 +262,162 @@ fn a_crowded_row_squeezes_its_longest_view_first() {
     let screen = draw(View::new(Kind::Row, vec![long, mark]));
     let area = area_of(&screen, Color::Danger);
     assert_eq!((area.width(), area.height()), (30, 10));
+}
+
+const STEADY: Curve = Curve::Bezier {
+    points: [0.0, 0.0, 1.0, 1.0],
+    milliseconds: 100,
+};
+
+fn placed(at: f32, curve: Option<Curve>) -> View {
+    let mut row = View::new(
+        Kind::Row,
+        vec![
+            block(at, 10.0, Color::Danger),
+            block(10.0, 10.0, Color::Accent),
+        ],
+    );
+    row.style.width = Some(100.0);
+    row.style.align = Align::Leading;
+    row.style.animate = curve;
+    row
+}
+
+#[test]
+fn moved_views_glide_to_their_new_place() {
+    let mut screen = draw(placed(20.0, None));
+    assert_eq!(area_of(&screen, Color::Accent), rect(20, 45, 30, 55));
+    screen.show(placed(60.0, Some(STEADY)));
+    assert!(screen.is_moving());
+    assert_eq!(area_of(&screen, Color::Accent), rect(20, 45, 30, 55));
+    screen.advance(50);
+    assert_eq!(area_of(&screen, Color::Accent), rect(40, 45, 50, 55));
+    screen.show(placed(60.0, None));
+    assert_eq!(area_of(&screen, Color::Accent), rect(40, 45, 50, 55));
+    screen.advance(50);
+    assert!(!screen.is_moving());
+    assert_eq!(area_of(&screen, Color::Accent), rect(60, 45, 70, 55));
+}
+
+#[test]
+fn an_interrupted_glide_continues_from_where_it_is() {
+    let mut screen = draw(placed(20.0, None));
+    screen.show(placed(60.0, Some(STEADY)));
+    screen.advance(50);
+    screen.show(placed(20.0, Some(STEADY)));
+    assert_eq!(area_of(&screen, Color::Accent), rect(40, 45, 50, 55));
+    screen.advance(50);
+    assert_eq!(area_of(&screen, Color::Accent), rect(30, 45, 40, 55));
+}
+
+#[test]
+fn changes_without_a_curve_are_immediate() {
+    let mut screen = draw(placed(20.0, None));
+    screen.show(placed(60.0, None));
+    assert!(!screen.is_moving());
+    assert_eq!(area_of(&screen, Color::Accent), rect(60, 45, 70, 55));
+}
+
+fn drawer(open: bool) -> View {
+    let mut children = vec![block(100.0, 100.0, Color::Danger)];
+    if open {
+        let mut panel = block(100.0, 40.0, Color::Accent);
+        panel.style.transition = Some(Transition {
+            pose: Pose::Bottom,
+            curve: STEADY,
+        });
+        children.push(panel);
+    }
+    let mut stack = View::new(Kind::Stack, children);
+    stack.style.align = Align::Bottom;
+    stack
+}
+
+#[test]
+fn views_slide_in_and_out() {
+    let mut screen = draw(drawer(false));
+    screen.show(drawer(true));
+    assert!(area_of(&screen, Color::Accent).is_empty());
+    screen.advance(50);
+    assert_eq!(area_of(&screen, Color::Accent), rect(0, 80, 100, 100));
+    screen.advance(50);
+    assert_eq!(area_of(&screen, Color::Accent), rect(0, 60, 100, 100));
+    screen.show(drawer(false));
+    assert_eq!(area_of(&screen, Color::Accent), rect(0, 60, 100, 100));
+    screen.advance(75);
+    assert_eq!(area_of(&screen, Color::Accent), rect(0, 90, 100, 100));
+    screen.advance(25);
+    assert!(area_of(&screen, Color::Accent).is_empty());
+    assert!(!screen.is_moving());
+}
+
+#[test]
+fn the_first_screen_does_not_slide_in() {
+    let screen = draw(drawer(true));
+    assert!(!screen.is_moving());
+    assert_eq!(area_of(&screen, Color::Accent), rect(0, 60, 100, 100));
+}
+
+#[test]
+fn springs_come_to_rest() {
+    for (stiffness, damping) in [
+        (1.0, 0.5),
+        (158.0, 25.0),
+        (40_000.0, 400.0),
+        (40_000.0, 0.5),
+    ] {
+        let spring = Curve::Spring { stiffness, damping };
+        let mut screen = draw(placed(20.0, None));
+        screen.show(placed(60.0, Some(spring)));
+        for _ in 0..100 {
+            screen.advance(100);
+        }
+        assert!(!screen.is_moving());
+        assert_eq!(area_of(&screen, Color::Accent), rect(60, 45, 70, 55));
+    }
+}
+
+#[test]
+fn shifted_and_scaled_views_are_touched_where_they_are_drawn() {
+    let mut view = block(20.0, 20.0, Color::Accent);
+    view.style.shift = Point { x: 20.0, y: 0.0 };
+    view.style.zoom = 2.0;
+    view.style.key = Some(Key(7));
+    view.style.touch = TouchUse::TAPS;
+    let mut screen = draw(view);
+    assert_eq!(area_of(&screen, Color::Accent), rect(50, 30, 90, 70));
+    let inside = Point { x: 85.0, y: 35.0 };
+    screen.touch(Touch::Down(inside));
+    assert!(
+        screen
+            .touch(Touch::Up(inside))
+            .contains(&Event::Tap(Key(7)))
+    );
+    let outside = Point { x: 45.0, y: 50.0 };
+    screen.touch(Touch::Down(outside));
+    assert_eq!(screen.touch(Touch::Up(outside)), Vec::new());
+}
+
+#[test]
+fn added_views_appear_where_they_will_stay() {
+    let column = |wide: bool| {
+        let mut children = vec![block(20.0, 10.0, Color::Accent)];
+        if wide {
+            let mut added = block(80.0, 10.0, Color::Danger);
+            added.style.transition = Some(Transition {
+                pose: Pose::Still,
+                curve: STEADY,
+            });
+            children.push(added);
+        }
+        let mut column = View::new(Kind::Column, children);
+        column.style.animate = Some(STEADY);
+        column
+    };
+    let mut screen = draw(column(false));
+    screen.show(column(true));
+    for _ in 0..4 {
+        assert_eq!(area_of(&screen, Color::Danger), rect(10, 50, 90, 60));
+        screen.advance(30);
+    }
 }

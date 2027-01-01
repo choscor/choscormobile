@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use crate::color::{Color, Rgba, Theme};
 use crate::geometry::{Insets, Point, Rect, Size};
 use crate::icon::Icon;
+use crate::motion::{Curve, Look, Motion, Seen, Sight, child_id};
 use crate::num::{ceil, count_to_f32, round};
 use crate::scene::{Mark, Scene, Shape, Target, Use};
 use crate::text::{TextBlock, Typesetter, Typography};
@@ -15,6 +16,7 @@ const ENDLESS: f32 = 1_000_000_000.0;
 const ICON_SHARE: f32 = 1.25;
 const CARET_WIDTH: f32 = 2.0;
 const BULLET: &str = "•";
+const NAMED: u64 = 1 << 40;
 const ROUNDING: f32 = 0.01;
 
 #[derive(Clone, Copy)]
@@ -32,7 +34,19 @@ struct Inherited {
 struct Place {
     area: Rect,
     visible: Rect,
+    reach: Rect,
+    map: Map,
+    rest: Map,
+    id: u64,
+    origin: Point,
+    animate: Option<Curve>,
     inherited: Inherited,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Map {
+    zoom: f32,
+    shift: Point,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +61,7 @@ pub struct Layout<'a> {
     pub scale: f32,
     pub scrolled: &'a BTreeMap<Key, f32>,
     pub focus: Option<Focus>,
+    pub motion: &'a Motion,
 }
 
 impl Axis {
@@ -88,6 +103,45 @@ impl Axis {
         match self {
             Self::Across => align.down(),
             Self::Down => align.across(),
+        }
+    }
+}
+
+impl Map {
+    const SAME: Self = Self {
+        zoom: 1.0,
+        shift: Point { x: 0.0, y: 0.0 },
+    };
+
+    fn point(self, point: Point) -> Point {
+        Point {
+            x: point.x * self.zoom + self.shift.x,
+            y: point.y * self.zoom + self.shift.y,
+        }
+    }
+
+    fn rect(self, rect: Rect) -> Rect {
+        Rect {
+            origin: self.point(rect.origin),
+            size: Size {
+                width: rect.size.width * self.zoom,
+                height: rect.size.height * self.zoom,
+            },
+        }
+    }
+
+    fn inside(self, area: Rect, look: &Look, drift: Point) -> Self {
+        let keep = 1.0 - look.zoom;
+        let center = Point {
+            x: area.origin.x + look.size.width * 0.5,
+            y: area.origin.y + look.size.height * 0.5,
+        };
+        Self {
+            zoom: self.zoom * look.zoom,
+            shift: self.point(Point {
+                x: drift.x + look.shift.x + center.x * keep,
+                y: drift.y + look.shift.y + center.y * keep,
+            }),
         }
     }
 }
@@ -199,18 +253,33 @@ pub fn shown_place(field: &Field, place: usize) -> usize {
     }
 }
 
+impl Place {
+    const fn whole(area: Rect) -> Self {
+        Self {
+            area,
+            visible: area,
+            reach: area,
+            map: Map::SAME,
+            rest: Map::SAME,
+            id: 0,
+            origin: area.origin,
+            animate: None,
+            inherited: Inherited::BASE,
+        }
+    }
+}
+
 impl Layout<'_> {
-    pub fn scene(&self, view: &View, room: Size, screen: Size) -> Scene {
-        let mut scene = Scene::default();
+    pub fn scene(&self, view: &View, room: Size, screen: Size, look: bool) -> Scene {
+        let mut scene = Scene {
+            sight: look.then(Sight::new),
+            ..Scene::default()
+        };
         let whole = Rect {
             origin: Point::default(),
             size: screen,
         };
-        let place = Place {
-            area: whole,
-            visible: whole,
-            inherited: Inherited::BASE,
-        };
+        let place = Place::whole(whole);
         self.fill(place, Color::Background, 0.0, &mut scene);
         self.add(
             view,
@@ -230,15 +299,11 @@ impl Layout<'_> {
             room,
             Align::Center,
         );
-        self.place(
-            view,
-            Place {
-                area,
-                visible: room,
-                inherited,
-            },
-            scene,
-        );
+        let place = Place {
+            area,
+            ..Place::whole(room)
+        };
+        self.place(view, 0, place, scene);
     }
 
     pub fn field_place(&self, view: &View, key: Key, area: Rect, point: Point) -> Option<usize> {
@@ -456,43 +521,112 @@ impl Layout<'_> {
         (axis.size(main, cross), sizes)
     }
 
-    fn place(&self, view: &View, place: Place, scene: &mut Scene) {
-        if view.kind == Kind::Offstage {
-            return;
+    fn look(&self, style: &Style, place: &Place, inherited: &Inherited) -> Look {
+        let paint =
+            |color: Option<Color>| color.map_or(Rgba::CLEAR, |color| color.resolve(self.theme));
+        Look {
+            origin: Point {
+                x: place.area.origin.x - place.origin.x,
+                y: place.area.origin.y - place.origin.y,
+            },
+            size: place.area.size,
+            shift: style.shift,
+            zoom: style.zoom,
+            opacity: style.opacity.unwrap_or(1.0),
+            corner: style.corner,
+            background: paint(style.background),
+            color: paint(Some(inherited.color)),
+            border: paint(style.border.map(|border| border.color)),
         }
-        let style = &view.style;
-        let inherited = place.inherited.with(style);
-        let place = Place { inherited, ..place };
-        if let Some(color) = style.background {
-            self.fill(place, color, style.corner, scene);
-        }
-        let inner = Place {
-            area: place.area.shrink(style.padding),
-            ..place
-        };
-        if let Some(key) = style.key.filter(|_| !inherited.disabled) {
+    }
+
+    fn add_target(view: &View, place: &Place, scene: &mut Scene) {
+        if let Some(key) = view.style.key.filter(|_| !place.inherited.disabled) {
             let wants = match view.kind {
                 Kind::Field(_) => Some(Use::Field),
-                _ => (style.touch != TouchUse::NONE).then_some(Use::Touch(style.touch)),
+                _ => (view.style.touch != TouchUse::NONE).then_some(Use::Touch(view.style.touch)),
             };
             if let Some(wants) = wants {
-                let visible = place.area.intersect(place.visible);
+                let area = place.rest.rect(place.area);
+                let visible = area.intersect(place.reach);
                 scene.targets.push(Target {
                     key,
-                    area: place.area,
+                    area,
                     visible,
                     wants,
                 });
             }
         }
+    }
+
+    fn place(&self, view: &View, slot: usize, place: Place, scene: &mut Scene) {
+        let style = &view.style;
+        let slot = match (style.name, style.order) {
+            (Some(name), _) => u64::from(name) | NAMED,
+            (None, Some(order)) => u64::from(order),
+            (None, None) => u64::try_from(slot).map_or(u64::MAX, |slot| slot + 1),
+        };
+        let id = child_id(place.id, slot);
+        let mut inherited = place.inherited.with(style);
+        let target = self.look(style, &place, &inherited);
+        let shown = self.motion.shown(id, target);
+        if shown.color != target.color {
+            inherited.color = Color::Exact(shown.color);
+        }
+        inherited.opacity = place.inherited.opacity * shown.opacity;
+        let drift = Point {
+            x: shown.origin.x - target.origin.x,
+            y: shown.origin.y - target.origin.y,
+        };
+        let animate = style.animate.or(place.animate);
+        if let Some(sight) = &mut scene.sight {
+            sight.insert(
+                id,
+                Seen {
+                    parent: place.id,
+                    kind: core::mem::discriminant(&view.kind),
+                    shown,
+                    target,
+                    transition: style.transition,
+                    animate,
+                    marks: scene.marks.len()..scene.marks.len(),
+                    offstage: view.kind == Kind::Offstage,
+                },
+            );
+        }
+        if view.kind == Kind::Offstage {
+            return;
+        }
+        let place = Place {
+            map: place.map.inside(place.area, &shown, drift),
+            rest: place.rest.inside(place.area, &target, Point::default()),
+            id,
+            origin: place.area.origin,
+            animate,
+            inherited,
+            ..place
+        };
+        let body = Place {
+            area: Rect {
+                size: shown.size,
+                ..place.area
+            },
+            ..place
+        };
+        self.fill(body, Color::Exact(shown.background), shown.corner, scene);
+        let inner = Place {
+            area: place.area.shrink(style.padding),
+            ..place
+        };
+        Self::add_target(view, &place, scene);
         match &view.kind {
             Kind::Column => self.place_line(view, inner, Axis::Down, 0.0, scene),
             Kind::Row => self.place_line(view, inner, Axis::Across, 0.0, scene),
             Kind::Stack => {
-                for child in &view.children {
+                for (slot, child) in view.children.iter().enumerate() {
                     let size = self.measure_layer(child, inner.area.size, inherited);
                     let area = aligned(size, inner.area, style.align);
-                    self.place(child, Place { area, ..inner }, scene);
+                    self.place(child, slot, Place { area, ..inner }, scene);
                 }
             }
             Kind::Text(text) => {
@@ -506,10 +640,20 @@ impl Layout<'_> {
             Kind::Icon(icon) => self.place_icon(*icon, inner, style.align, scene),
             Kind::Spacer | Kind::Offstage => {}
         }
-        if let Some(border) = style.border {
-            let corner = round(style.corner * self.scale);
-            let width = round(border.width * self.scale).max(1);
-            self.mark(Shape::Border { corner, width }, place, border.color, scene);
+        if shown.border.alpha > 0 {
+            let width = style.border.map_or(1.0, |border| border.width) * place.map.zoom;
+            let corner = round(shown.corner * place.map.zoom * self.scale);
+            let width = round(width * self.scale).max(1);
+            self.mark(
+                Shape::Border { corner, width },
+                body,
+                Color::Exact(shown.border),
+                scene,
+            );
+        }
+        let end = scene.marks.len();
+        if let Some(seen) = scene.sight.as_mut().and_then(|sight| sight.get_mut(&id)) {
+            seen.marks.end = end;
         }
     }
 
@@ -522,8 +666,13 @@ impl Layout<'_> {
         } else {
             spare * axis.main_share(align)
         };
-        for (child, &size) in view.children.iter().zip(&sizes) {
+        let room = Place {
+            origin: scrolled_origin(room.area.origin, axis, moved),
+            ..room
+        };
+        for (slot, (child, &size)) in view.children.iter().zip(&sizes).enumerate() {
             if child.kind == Kind::Offstage {
+                self.place(child, slot, room, scene);
                 continue;
             }
             let spare = (axis.cross(room.area.size) - axis.cross(size)).max(0.0);
@@ -533,8 +682,11 @@ impl Layout<'_> {
                 y: room.area.origin.y + shift.height,
             };
             let area = Rect { origin, size };
-            if !area.intersect(room.visible).is_empty() {
-                self.place(child, Place { area, ..room }, scene);
+            let steady = self.motion.is_idle()
+                && child.style.zoom <= 1.0
+                && child.style.shift == Point::default();
+            if !steady || !room.map.rect(area).intersect(room.visible).is_empty() {
+                self.place(child, slot, Place { area, ..room }, scene);
             }
             along += axis.main(size) + view.style.gap;
         }
@@ -543,7 +695,8 @@ impl Layout<'_> {
     fn place_scroll(&self, view: &View, room: Place, axis: Axis, scene: &mut Scene) {
         let content = self.measure_content(view, room.area.size, axis, room.inherited);
         let furthest = (axis.main(content) - axis.main(room.area.size)).max(0.0);
-        let visible = room.area.intersect(room.visible);
+        let visible = room.map.rect(room.area).intersect(room.visible);
+        let reach = room.rest.rect(room.area).intersect(room.reach);
         let mut moved = 0.0;
         if let Some(key) = view.style.key {
             moved = self
@@ -560,8 +713,8 @@ impl Layout<'_> {
             };
             scene.targets.push(Target {
                 key,
-                area: room.area,
-                visible,
+                area: room.rest.rect(room.area),
+                visible: reach,
                 wants,
             });
         }
@@ -575,6 +728,7 @@ impl Layout<'_> {
             Place {
                 area,
                 visible,
+                reach,
                 ..room
             },
             axis,
@@ -606,7 +760,7 @@ impl Layout<'_> {
             x: inner.origin.x - hidden,
             y: inner.origin.y,
         };
-        let visible = inner.intersect(room.visible);
+        let visible = room.map.rect(inner).intersect(room.visible);
         let (shown, color) = if text.is_empty() {
             (field.placeholder.as_str(), Color::Placeholder)
         } else {
@@ -662,7 +816,7 @@ impl Layout<'_> {
     fn fill(&self, place: Place, color: Color, corner: f32, scene: &mut Scene) {
         self.mark(
             Shape::Fill {
-                corner: round(corner * self.scale),
+                corner: round(corner * place.map.zoom * self.scale),
             },
             place,
             color,
@@ -680,14 +834,19 @@ impl Layout<'_> {
             size: place.area.size.expand(bleed),
         };
         let shape = Shape::Glyphs {
-            origin: place.area.origin,
-            glyphs: block.glyphs,
+            origin: place.map.point(place.area.origin),
+            glyphs: if place.map == Map::SAME {
+                block
+            } else {
+                block.zoomed(place.map.zoom)
+            }
+            .glyphs,
         };
         self.mark(shape, Place { area, ..place }, color, scene);
     }
 
     fn mark(&self, shape: Shape, place: Place, color: Color, scene: &mut Scene) {
-        let area = place.area.to_pixels(self.scale);
+        let area = place.map.rect(place.area).to_pixels(self.scale);
         let visible = area.intersect(place.visible.to_pixels(self.scale));
         let color = faded(color.resolve(self.theme), place.inherited.opacity);
         if !visible.is_empty() && color.alpha > 0 {
@@ -698,6 +857,14 @@ impl Layout<'_> {
                 color,
             });
         }
+    }
+}
+
+fn scrolled_origin(origin: Point, axis: Axis, moved: f32) -> Point {
+    let moved = axis.size(moved, 0.0);
+    Point {
+        x: origin.x - moved.width,
+        y: origin.y - moved.height,
     }
 }
 
