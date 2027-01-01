@@ -23,7 +23,9 @@ type Scope = reactive.Reader & {
 	heard: { [string]: { any } },
 	gone: boolean?,
 	widget: any,
-	number: number,
+	names: { [string]: number },
+	olderNames: { [string]: number },
+	newNames: number,
 	environment: Environment?,
 	used: { [any]: any },
 	use: (Scope, any) -> any,
@@ -37,7 +39,8 @@ local KINDS = { Column = 1, Row = 2, Stack = 3, Text = 4, Spacer = 5, Scroll = 6
 local NOT_IN_WIDGETS: { [string]: string } = { Scroll = "a scroll view", Field = "a text field", Picture = "a picture", Frame = "another widget" }
 local TAP_PAUSE = 0.3
 local MOST_PASSES = 16
-local MOST_NAMES = 20000
+local MOST_FLIGHTS = 20000
+local NAMES_BEFORE_FORGETTING = 1000
 local LARGEST = 10000000
 
 local function places(names: { string }): { [string]: number }
@@ -69,9 +72,6 @@ local environment: Environment? = nil
 local overlays: { any } = {}
 local INHERITED = { "tint", "theme", "font", "bold", "textSizes", "direction" }
 local surroundings: { look: any, parent: any }? = nil
-local scopes = 0
-local names: { [string]: number } = {}
-local nameCount = 0
 local slot: number? = nil
 local order: number? = nil
 local nextName = 0
@@ -380,7 +380,7 @@ local writers: { [string]: (any) -> number? } = {
 	shared = function(value)
 		if not flights[value] then
 			flown += 1
-			if flown % MOST_NAMES == 0 then
+			if flown % MOST_FLIGHTS == 0 then
 				table.clear(flights)
 			end
 			flights[value] = flown
@@ -729,7 +729,6 @@ local function use(scope: Scope, key: any): any
 end
 
 local function newScope(setup: any, props: any): Scope
-	scopes += 1
 	local scope: any = {
 		sources = {},
 		invalidate = invalidate,
@@ -739,7 +738,9 @@ local function newScope(setup: any, props: any): Scope
 		entries = {},
 		effects = {},
 		heard = {},
-		number = scopes,
+		names = {},
+		olderNames = {},
+		newNames = 0,
 		widget = drawn,
 		environment = nil,
 		used = {},
@@ -876,6 +877,9 @@ end
 local function writeScope(scope: Scope): number
 	scope.visit = visit
 	table.insert(visited, scope)
+	if scope.newNames >= NAMES_BEFORE_FORGETTING then
+		scope.olderNames, scope.names, scope.newNames = scope.names, {}, 0
+	end
 	if scope.dirty then
 		table.clear(scope.used)
 		scope.tree = reactive.watch(scope, scope.body)
@@ -909,17 +913,15 @@ local function writeComponent(made: any, scope: Scope, path: string): number
 end
 
 local function nameFor(scope: Scope, place: string): number
-	local full = `{scope.number}{place}`
-	local name = names[full]
+	local name = scope.names[place]
 	if not name then
-		if nameCount >= MOST_NAMES then
-			table.clear(names)
-			nameCount = 0
+		name = scope.olderNames[place]
+		if not name then
+			nextName += 1
+			name = nextName
 		end
-		nextName += 1
-		nameCount += 1
-		name = nextName
-		names[full] = name
+		scope.names[place] = name
+		scope.newNames += 1
 	end
 	return name
 end

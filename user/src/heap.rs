@@ -1,15 +1,17 @@
 use crate::kernel::map_pages;
 use crate::layout::PAGE_SIZE;
+use choscormobile_heap::classes::{CLASSES, LARGEST_SMALL, SMALLEST, STEP_OF_LARGE, class_of};
+use choscormobile_heap::runs::Runs;
 use choscormobile_kcore::system::Status;
 use core::alloc::{GlobalAlloc, Layout};
 use core::cell::UnsafeCell;
 use core::ptr;
 
 const START: usize = 0x10_0000_0000;
-const SMALLEST: usize = 16;
 const CACHE_LINE: usize = 64;
-const CLASSES: usize = 88;
 const PAGES_PER_CALL: u64 = 64;
+const PIECE_FOR_SMALL: usize = 4 * PAGE_SIZE;
+const MOST_FREE_RUNS: usize = 512;
 
 pub struct Heap {
     state: UnsafeCell<State>,
@@ -17,9 +19,11 @@ pub struct Heap {
 }
 
 struct State {
-    next: usize,
     mapped: usize,
-    free: [*mut u8; CLASSES],
+    free_large: Runs<MOST_FREE_RUNS>,
+    free_small: [*mut u8; CLASSES],
+    next_small: usize,
+    end_of_small: usize,
 }
 
 unsafe impl Sync for Heap {}
@@ -32,9 +36,11 @@ impl Heap {
     pub const fn making_room_with(make_room: fn() -> bool) -> Self {
         Self {
             state: UnsafeCell::new(State {
-                next: START,
                 mapped: START,
-                free: [ptr::null_mut(); CLASSES],
+                free_large: Runs::new(),
+                free_small: [ptr::null_mut(); CLASSES],
+                next_small: START,
+                end_of_small: START,
             }),
             make_room,
         }
@@ -47,48 +53,71 @@ impl Default for Heap {
     }
 }
 
-const fn class_of(size: usize) -> (usize, usize) {
-    if size <= SMALLEST * 4 {
-        let steps = size.div_ceil(SMALLEST);
-        let steps = if steps == 0 { 1 } else { steps };
-        return (steps - 1, steps * SMALLEST);
-    }
-    let doubling = (size - 1).ilog2();
-    let step = 1 << (doubling - 2);
-    let quarter = (size - (1 << doubling)).div_ceil(step);
-    let class = (doubling as usize - 6) * 4 + 3 + quarter;
-    (class, (1 << doubling) + quarter * step)
+#[derive(PartialEq, Eq)]
+enum Block {
+    Small { class: usize, size: usize },
+    Large { size: usize },
 }
 
-fn class_for(layout: Layout) -> (usize, usize) {
-    if layout.align() > SMALLEST {
-        class_of(layout.size().max(CACHE_LINE))
+fn block_for(layout: Layout) -> Option<Block> {
+    let size = if layout.align() > SMALLEST {
+        layout.size().checked_next_multiple_of(CACHE_LINE)?
     } else {
-        class_of(layout.size())
+        layout.size()
+    };
+    if size > LARGEST_SMALL {
+        let size = size.checked_next_multiple_of(STEP_OF_LARGE)?;
+        return Some(Block::Large { size });
     }
+    let (class, size) = class_of(size);
+    Some(Block::Small { class, size })
 }
 
 impl State {
-    fn grow(&mut self, size: usize, make_room: fn() -> bool) -> *mut u8 {
-        let alignment = if size < CACHE_LINE {
-            SMALLEST
-        } else {
-            CACHE_LINE
-        };
-        let start = self.next.next_multiple_of(alignment);
-        let Some(end) = start.checked_add(size) else {
-            return ptr::null_mut();
+    fn map_more(&mut self, size: usize, make_room: fn() -> bool) -> bool {
+        let missing = size - self.free_large.free_before(self.mapped).min(size);
+        let Some(end) = self.mapped.checked_add(missing) else {
+            return false;
         };
         while self.mapped < end {
             let wanted = (end - self.mapped).div_ceil(PAGE_SIZE) as u64;
             let (status, pages) = map_pages(self.mapped, wanted.min(PAGES_PER_CALL));
             if pages == 0 && !(status == Status::OutOfMemory && make_room()) {
-                return ptr::null_mut();
+                return false;
             }
-            self.mapped += usize::try_from(pages).unwrap_or(0) * PAGE_SIZE;
+            let bytes = usize::try_from(pages).unwrap_or(0) * PAGE_SIZE;
+            if bytes > 0 {
+                self.free_large.give(self.mapped, bytes);
+                self.mapped += bytes;
+            }
         }
-        self.next = end;
-        ptr::with_exposed_provenance_mut(start)
+        true
+    }
+
+    fn take_large(&mut self, size: usize, make_room: fn() -> bool) -> Option<usize> {
+        if let Some(start) = self.free_large.take(size) {
+            return Some(start);
+        }
+        if self.map_more(size, make_room) {
+            self.free_large.take(size)
+        } else {
+            None
+        }
+    }
+
+    fn cut_small(&mut self, size: usize, make_room: fn() -> bool) -> Option<usize> {
+        let alignment = if size.is_multiple_of(CACHE_LINE) {
+            CACHE_LINE
+        } else {
+            SMALLEST
+        };
+        let mut start = self.next_small.next_multiple_of(alignment);
+        if start + size > self.end_of_small {
+            start = self.take_large(PIECE_FOR_SMALL, make_room)?;
+            self.end_of_small = start + PIECE_FOR_SMALL;
+        }
+        self.next_small = start + size;
+        Some(start)
     }
 }
 
@@ -98,28 +127,40 @@ unsafe impl GlobalAlloc for Heap {
             return ptr::null_mut();
         }
         let state = unsafe { &mut *self.state.get() };
-        let (class, size) = class_for(layout);
-        let Some(free) = state.free.get_mut(class) else {
-            return ptr::null_mut();
+        let start = match block_for(layout) {
+            None => None,
+            Some(Block::Large { size }) => state.take_large(size, self.make_room),
+            Some(Block::Small { class, size }) => {
+                let free = state.free_small[class];
+                if !free.is_null() {
+                    state.free_small[class] = unsafe { free.cast::<*mut u8>().read_unaligned() };
+                    return free;
+                }
+                state.cut_small(size, self.make_room)
+            }
         };
-        if free.is_null() {
-            return state.grow(size, self.make_room);
-        }
-        let block = *free;
-        *free = unsafe { block.cast::<*mut u8>().read_unaligned() };
-        block
+        start.map_or(ptr::null_mut(), ptr::with_exposed_provenance_mut)
     }
 
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
         let state = unsafe { &mut *self.state.get() };
-        let (class, _) = class_for(layout);
-        unsafe { block.cast::<*mut u8>().write_unaligned(state.free[class]) };
-        state.free[class] = block;
+        match block_for(layout) {
+            None => {}
+            Some(Block::Large { size }) => state.free_large.give(block.expose_provenance(), size),
+            Some(Block::Small { class, .. }) => {
+                unsafe {
+                    block
+                        .cast::<*mut u8>()
+                        .write_unaligned(state.free_small[class]);
+                };
+                state.free_small[class] = block;
+            }
+        }
     }
 
     unsafe fn realloc(&self, block: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         let wanted = unsafe { Layout::from_size_align_unchecked(size, layout.align()) };
-        if class_for(layout).0 == class_for(wanted).0 {
+        if block_for(layout) == block_for(wanted) {
             return block;
         }
         unsafe {

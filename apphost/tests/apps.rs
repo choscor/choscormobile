@@ -3819,3 +3819,54 @@ fn letters_are_drawn_one_by_one() {
     let words: Vec<_> = app.spoken().into_iter().map(|item| item.label).collect();
     assert_eq!(words, ["Chào buổi sáng, hôm nay thế nào?"]);
 }
+
+#[test]
+fn views_that_come_and_go_leave_no_memory_behind() {
+    let source = app("
+        local round = ui.state(0)
+        local Rows = ui.component(function()
+            return function()
+                local rows = {}
+                for place = 1, 40 do rows[place] = ui.Text('a'):id(`a row with a long name {place}`) end
+                return ui.Column(rows)
+            end
+        end)
+        return function() return function()
+            return ui.Column({ Rows({}):id(round.value) }):frame({ maxWidth = math.huge, maxHeight = math.huge })
+                :onTap(function() round.value += 1 end)
+        end end");
+    let mut app = start(&source);
+    let mut most_after = |rounds| {
+        let memory = (0..rounds).map(|_| {
+            tap(&mut app, Point { x: 180.0, y: 790.0 });
+            app.memory_used()
+        });
+        memory.max().expect("memory")
+    };
+    let early = most_after(100);
+    let late = most_after(400);
+    assert!(late < early + early / 4, "{early} bytes, then {late}");
+}
+
+#[test]
+fn a_view_stays_itself_while_thousands_of_others_come_and_go() {
+    let source = app("
+        local round = ui.state(0)
+        return function() return function()
+            return ui.Column({
+                ui.Rectangle():fill({ hex = '#FF0000' }):id('kept'):height(400):transition('fade'),
+                ui.Text('next'):id(round.value):height(100)
+                    :onTap(function() ui.animate('linear', function() round.value += 1 end) end),
+            })
+        end end");
+    let mut app = start(&source);
+    for round in 0..2500 {
+        let next = Point { x: 180.0, y: 600.0 };
+        app.touch(Touch::Down(next)).expect("down");
+        app.touch(Touch::Up(next)).expect("up");
+        app.advance(16).expect("a moment");
+        let middle = app.canvas().pixels()[720 * 600 + 360];
+        assert_eq!(middle, 0xFFFF_0000, "round {round}");
+        app.advance(5000).expect("settle");
+    }
+}
