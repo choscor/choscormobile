@@ -134,12 +134,58 @@ function modifiers.overlay(self, layer, align)
 	return addLayer(self, 2, layer, align)
 end
 
+function modifiers.mask(self, layer, align)
+	if type(layer) ~= "table" or not layer.kind then
+		error("mask needs a view", 2)
+	end
+	return addLayer(self, 3, layer, align)
+end
+
+local function setEffect(self: any, name: string, value: any)
+	local effects = table.clone(self.look.effects or {})
+	effects[name] = value
+	self.look.effects = effects
+	return self
+end
+
+for _, name in { "blur", "brightness", "contrast", "saturation", "hueRotate" } do
+	modifiers[name] = function(self, value)
+		if type(value) ~= "number" or value ~= value then
+			error(`{name} needs a number`, 2)
+		end
+		return setEffect(self, name, value)
+	end
+end
+
+function modifiers.invert(self, isInverted)
+	return setEffect(self, "invert", isInverted ~= false)
+end
+
+function modifiers.multiply(self, color)
+	checkColor("multiply", color)
+	return setEffect(self, "multiply", color)
+end
+
+function modifiers.blend(self, mode)
+	if type(mode) ~= "string" then
+		error("blend needs the name of a blending", 2)
+	end
+	return setEffect(self, "blend", mode)
+end
+
+function modifiers.flatten(self)
+	return setEffect(self, "flat", true)
+end
+
 for _, name in { "background", "color", "tint" } do
 	modifiers[name] = function(self, color, align)
 		if name == "background" and type(color) == "table" and color.kind then
 			return addLayer(self, 1, color, align)
 		elseif name == "background" and type(color) == "table" and color.stops then
 			self.look.gradient = color
+			return self
+		elseif name == "background" and type(color) == "table" and color.material then
+			self.look.material = color.material
 			return self
 		end
 		checkColor(name, color)

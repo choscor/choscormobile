@@ -4,7 +4,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::color::{Color, Rgba, Theme};
-use crate::geometry::{Insets, Point, Rect, Size};
+use crate::effect::{Blending, Effects, Finish, blur_reach};
+use crate::geometry::{Insets, PixelRect, Point, Rect, Size};
 use crate::icon::Icon;
 use crate::motion::{Look, Motion, Seen, Sight, Timing, child_id};
 use crate::num::{ceil, cosine, count_to_f32, floor, index, round, sine, to_f32};
@@ -15,10 +16,11 @@ use crate::scene::{Clip, Mark, Scene, Shape, Target, Use};
 use crate::spoken::{Speech, finish};
 use crate::text::{TextBlock, Typesetter, Typography, Words};
 use crate::view::{
-    Align, Aspect, Axis, Columns, Cut, Field, Fit, Font, Key, Kind, Layer, Letters, Limits, Shadow,
-    Shown, Stick, Style, TouchUse, View, Weight, Writing,
+    Align, Aspect, Axis, Columns, Cut, Field, Fit, Font, Key, Kind, Layer, Letters, Limits,
+    Material, Shadow, Shown, Stick, Style, TouchUse, View, Weight, Writing,
 };
 
+const FROST: f32 = 16.0;
 const ENDLESS: f32 = 1_000_000_000.0;
 const ICON_SHARE: f32 = 1.25;
 const CARET_WIDTH: f32 = 2.0;
@@ -796,6 +798,15 @@ impl Layout<'_> {
             background: paint(style.background),
             color: paint(Some(inherited.color)),
             border: paint(style.border.map(|border| border.color)),
+            effects: style
+                .effects
+                .as_ref()
+                .map_or(Effects::NONE, |look| Effects {
+                    multiply: look.multiply.map_or(Effects::NONE.multiply, |color| {
+                        self.resolve(color, inherited)
+                    }),
+                    ..look.effects
+                }),
         }
     }
 
@@ -1026,6 +1037,62 @@ impl Layout<'_> {
         !steady || !shown.intersect(room.visible).is_empty()
     }
 
+    fn open_group(&self, place: &Place, shown: &Look, scene: &mut Scene) {
+        let blur = shown.effects.blur * place.map.zoom * self.scale;
+        let shape = Shape::Open {
+            reach: blur_reach(blur),
+        };
+        scene.marks.push(Mark::bare(shape));
+    }
+
+    fn close_group(
+        &self,
+        view: &View,
+        place: Place,
+        shown: &Look,
+        (opened, opacity): (usize, f32),
+        scene: &mut Scene,
+    ) {
+        let Some((first, drawn)) = scene.marks[opened..].split_first() else {
+            return;
+        };
+        let Shape::Open { reach } = first.shape else {
+            return;
+        };
+        let covered = drawn
+            .iter()
+            .fold(PixelRect::default(), |all, mark| all.union(mark.visible));
+        if covered.is_empty() {
+            scene.marks.truncate(opened);
+            return;
+        }
+        let visible = covered
+            .shrink(-reach)
+            .intersect(place.visible.to_pixels(self.scale));
+        scene.marks[opened].visible = visible;
+        if has_mask(view) {
+            scene.marks.push(Mark {
+                visible,
+                ..Mark::bare(Shape::Cut)
+            });
+            self.place_layers(view, Layer::Mask, place, scene);
+        }
+        let effects = Effects {
+            blur: shown.effects.blur * place.map.zoom * self.scale,
+            ..shown.effects
+        };
+        let blending = view
+            .style
+            .effects
+            .as_ref()
+            .map_or(Blending::Normal, |look| look.blending);
+        scene.marks.push(Mark {
+            visible,
+            color: faded(Rgba::from_hex(0xFFFF_FFFF), opacity),
+            ..Mark::bare(Shape::Close(Finish { effects, blending }))
+        });
+    }
+
     fn place_layers(&self, view: &View, layer: Layer, place: Place, scene: &mut Scene) {
         let layers = (FIRST_LAYER..).zip(&view.layers);
         for (slot, child) in layers.filter(|(_, child)| child.style.layer == layer) {
@@ -1064,6 +1131,24 @@ impl Layout<'_> {
         let style = &view.style;
         if let Some(shadow) = style.shadow {
             self.cast(shadow, body, shown.corner, scene);
+        }
+        if let Some(material) = style.material {
+            let corner = self.pixels(shown.corner, body.map);
+            let blur = round(FROST * body.map.zoom * self.scale);
+            self.mark(
+                Shape::Frost { corner, blur },
+                body,
+                Color::White,
+                None,
+                scene,
+            );
+            let tint = self.resolve(Color::Background, &body.inherited);
+            let tint = tint.faded(match material {
+                Material::Thin => 120,
+                Material::Regular => 170,
+                Material::Thick => 220,
+            });
+            self.fill(body, Color::Exact(tint), shown.corner, scene);
         }
         self.fill(body, Color::Exact(shown.background), shown.corner, scene);
         if let Some(gradient) = &style.gradient
@@ -1123,19 +1208,16 @@ impl Layout<'_> {
 
     fn place(&self, view: &View, slot: usize, place: Place, scene: &mut Scene) {
         let style = &view.style;
-        let slot = match (style.name, style.order) {
-            (Some(name), _) => u64::from(name) | NAMED,
-            (None, Some(order)) => u64::from(order),
-            (None, None) => u64::try_from(slot).map_or(u64::MAX, |slot| slot + 1),
-        };
-        let id = child_id(place.id, slot);
+        let id = child_id(place.id, own_slot(style, slot));
         let mut inherited = place.inherited.with(style);
         let target = self.look(style, &place, &inherited);
         let shown = self.motion.shown(id, target);
         if shown.color != target.color {
             inherited.color = Color::Exact(shown.color);
         }
-        inherited.opacity = place.inherited.opacity * shown.opacity;
+        let opacity = place.inherited.opacity * shown.opacity;
+        let is_group = has_mask(view) || style.effects.is_some() || shown.effects != Effects::NONE;
+        inherited.opacity = if is_group { 1.0 } else { opacity };
         let drift = Point {
             x: shown.origin.x - target.origin.x,
             y: shown.origin.y - target.origin.y,
@@ -1175,6 +1257,10 @@ impl Layout<'_> {
             },
             ..place
         };
+        let opened = scene.marks.len();
+        if is_group {
+            self.open_group(&place, &shown, scene);
+        }
         self.place_backing(view, body, &shown, scene);
         let outer = place;
         let place = if style.clip {
@@ -1209,6 +1295,9 @@ impl Layout<'_> {
                 ..outer
             };
             self.mark(shape, body, Color::Exact(shown.border), None, scene);
+        }
+        if is_group {
+            self.close_group(view, outer, &shown, (opened, opacity), scene);
         }
         let end = scene.marks.len();
         if let Some(seen) = scene.sight.as_mut().and_then(|sight| sight.get_mut(&id)) {
@@ -1624,6 +1713,19 @@ impl Layout<'_> {
                 clip: place.clip,
             });
         }
+    }
+}
+
+fn has_mask(view: &View) -> bool {
+    let mut layers = view.layers.iter();
+    layers.any(|child| child.style.layer == Layer::Mask)
+}
+
+fn own_slot(style: &Style, slot: usize) -> u64 {
+    match (style.name, style.order) {
+        (Some(name), _) => u64::from(name) | NAMED,
+        (None, Some(order)) => u64::from(order),
+        (None, None) => u64::try_from(slot).map_or(u64::MAX, |slot| slot + 1),
     }
 }
 

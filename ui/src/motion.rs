@@ -4,6 +4,7 @@ use core::mem::Discriminant;
 use core::ops::Range;
 
 use crate::color::Rgba;
+use crate::effect::Effects;
 use crate::geometry::{Point, Size};
 use crate::num::{ceil, round, to_f32};
 use crate::scene::{Clip, Mark, Shape};
@@ -57,6 +58,7 @@ pub struct Look {
     pub background: Rgba,
     pub color: Rgba,
     pub border: Rgba,
+    pub effects: Effects,
 }
 
 #[derive(Clone, Debug)]
@@ -144,6 +146,20 @@ fn color_between(from: Rgba, to: Rgba, amount: f32) -> Rgba {
     }
 }
 
+impl Effects {
+    fn toward(&self, to: &Self, amount: f32) -> Self {
+        Self {
+            blur: between(self.blur, to.blur, amount).max(0.0),
+            brightness: between(self.brightness, to.brightness, amount),
+            contrast: between(self.contrast, to.contrast, amount).max(0.0),
+            saturation: between(self.saturation, to.saturation, amount).max(0.0),
+            hue: between(self.hue, to.hue, amount),
+            inverted: between(self.inverted, to.inverted, amount).clamp(0.0, 1.0),
+            multiply: color_between(self.multiply, to.multiply, amount),
+        }
+    }
+}
+
 impl Look {
     fn toward(&self, to: &Self, amount: f32) -> Self {
         Self {
@@ -160,6 +176,7 @@ impl Look {
             background: color_between(self.background, to.background, amount),
             color: color_between(self.color, to.color, amount),
             border: color_between(self.border, to.border, amount),
+            effects: self.effects.toward(&to.effects, amount),
         }
     }
 
@@ -523,6 +540,11 @@ fn moved(mark: &Mark, by: Point, opacity: f32, scale: f32) -> Mark {
         },
         Shape::Path(path) => Shape::Path(path.map(slide)),
         shape => shape.clone(),
+    };
+    let opacity = if matches!(mark.shape, Shape::Close(_)) {
+        1.0
+    } else {
+        opacity
     };
     let alpha = ceil(f32::from(mark.color.alpha) * opacity);
     Mark {

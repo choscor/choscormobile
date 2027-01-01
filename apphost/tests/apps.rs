@@ -1685,3 +1685,82 @@ fn rows_move_after_a_long_press() {
     flick(&mut app, start, at(60.0, 110.0));
     assert_eq!(app.take_log(), "");
 }
+
+const EFFECTS: &str = "local moved = ui.state(0)
+    local function swatch(change)
+        return change(ui.Stack {
+            ui.Stack({}):width(52):height(52):background(ui.linearGradient({ { hex = '#FF3B30' }, { hex = '#0A84FF' } })),
+            ui.Text('Aa'):bold():color('white'),
+        })
+    end
+    return function()
+        return ui.Column {
+            ui.Row {
+                swatch(function(view) return view end),
+                swatch(function(view) return view:blur(4) end),
+                swatch(function(view) return view:saturation(0) end),
+                swatch(function(view) return view:hueRotate(120) end),
+                swatch(function(view) return view:invert() end),
+            }:gap(12),
+            ui.Row {
+                swatch(function(view) return view:brightness(0.3) end),
+                swatch(function(view) return view:contrast(3) end),
+                swatch(function(view) return view:multiply({ hex = '#00FF00' }) end),
+                swatch(function(view) return view:mask(ui.Circle()) end),
+                swatch(function(view) return view:opacity(0.5):flatten() end),
+            }:gap(12),
+            ui.Stack {
+                ui.Row {
+                    ui.Stack({}):width(80):height(80):background('danger'):offset(moved.value, 0),
+                    ui.Stack({}):width(80):height(80):background('accent'),
+                    ui.Stack({}):width(80):height(80):background('warning'),
+                },
+                ui.Text('Frosted'):padding(20):corner(16):background({ material = 'thin' }),
+            },
+            ui.Stack {
+                ui.Stack({}):width(200):height(60):background({ hex = '#FF9500' }),
+                ui.Circle():color({ hex = '#00A0FF' }):frame({ width = 90, height = 90 }):blend('multiply'),
+            }:blur(moved.value / 10),
+            ui.Text('Gradient words'):font(34):bold():color('clear')
+                :background(ui.linearGradient({ 'danger', 'accent' })):mask(ui.Text('Gradient words'):font(34):bold():color('black')),
+        }:gap(20):padding(16):frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+            :onTap(function() moved.value = 20 end)
+    end";
+
+#[test]
+fn views_can_be_blurred_recolored_masked_and_blended() {
+    let mut app = screen(EFFECTS);
+    looks_like(&app, "effects", 0xCEB7_1109_13DA_5A76);
+    tap(&mut app, TAP);
+    looks_like(&app, "effects-moved", 0x44E5_BA9A_F145_B2B6);
+    let partly = app.canvas().pixels().to_vec();
+    app.set_theme(Theme::Dark).expect("dark");
+    app.set_theme(Theme::Light).expect("light");
+    let whole = app.canvas().pixels();
+    let wrong = partly.iter().zip(whole).filter(|(one, other)| one != other);
+    assert_eq!(wrong.count(), 0);
+}
+
+#[test]
+fn every_blending_has_its_own_result() {
+    let mut app = screen(
+        "local names = { 'normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'colorDodge',
+                'colorBurn', 'softLight', 'hardLight', 'difference', 'exclusion', 'hue', 'saturation',
+                'color', 'luminosity', 'atop', 'behind', 'erase', 'darker', 'lighter' }
+            return function()
+                local cells = {}
+                for index, name in names do
+                    cells[index] = ui.Column {
+                        ui.Stack {
+                            ui.Stack({}):width(50):height(36):background({ hex = '#C07030' }):offset(-8, 0),
+                            ui.Stack({}):width(50):height(36):background({ hex = '#3090C0' }):offset(8, 6):blend(name),
+                        }:flatten(),
+                        ui.Text(name):font('caption'),
+                    }:gap(10):id(name)
+                end
+                return ui.Grid(4, cells):gap(14):padding(8)
+            end",
+    );
+    looks_like(&app, "blendings", 0x7DAE_AE89_8EC2_7C91);
+    assert_eq!(app.take_log(), "");
+}

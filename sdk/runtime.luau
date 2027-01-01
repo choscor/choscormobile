@@ -236,6 +236,10 @@ local function switch(property: number): (any) -> number
 end
 
 local ROLES = { plain = 0, button = 1, toggle = 2, slider = 3, heading = 4, picture = 5, field = 6, link = 7, tab = 8 }
+local BLENDINGS = {}
+for number, name in { "normal", "multiply", "screen", "overlay", "darken", "lighten", "colorDodge", "colorBurn", "softLight", "hardLight", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "atop", "behind", "erase", "darker", "lighter" } do
+	BLENDINGS[name] = number - 1
+end
 local seeking: { id: any, at: number }? = nil
 
 local writers: { [string]: (any) -> number? } = {
@@ -317,6 +321,24 @@ local writers: { [string]: (any) -> number? } = {
 		writeByte(if value then 1 else 0)
 		return 1
 	end,
+	effects = function(value)
+		writeByte(55)
+		writeLength(value.blur or 0)
+		writeLength(value.brightness or 0)
+		writeLength(value.contrast or 1)
+		writeLength(value.saturation or 1)
+		writeLength(value.hueRotate or 0)
+		writeByte(if value.invert then 1 else 0)
+		if value.multiply then
+			writeByte(1)
+			writeColor(value.multiply)
+		else
+			writeByte(0)
+		end
+		writeByte(BLENDINGS[value.blend or "normal"] or error(`there is no blending '{value.blend}'`, 0))
+		return 1
+	end,
+	material = choice(56, { thin = 0, regular = 1, thick = 2 }, "material"),
 	rotation = measure(33),
 	theme = choice(34, { light = 0, dark = 1 }, "theme"),
 	tint = paint(35),

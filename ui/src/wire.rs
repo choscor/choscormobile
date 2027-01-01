@@ -6,6 +6,7 @@ use core::fmt;
 
 use crate::color::{Color, Rgba, Theme};
 use crate::drawing::{Drawing, Outline, Step};
+use crate::effect::{Blending, Effects};
 use crate::geometry::{Insets, Point, Rect, Size};
 use crate::icon::Icon;
 use crate::motion::{Curve, Pose, Timing, Transition};
@@ -13,14 +14,15 @@ use crate::paint::{Gradient, Spread};
 use crate::screen::{Event, Press};
 use crate::view::{
     Align, Aspect, Axis, Border, Capitals, Columns, Cut, Field, Fit, Font, Jump, JumpTo, Key,
-    Keyboard, Kind, Layer, Letters, Meaning, Role, Shadow, Shown, Snap, Stick, Style, Submit,
-    TouchUse, View, Weight, Writing,
+    Keyboard, Kind, Layer, Letters, Look, Material, Meaning, Role, Shadow, Shown, Snap, Stick,
+    Style, Submit, TouchUse, View, Weight, Writing,
 };
 
 const DEEPEST_VIEW: usize = 64;
 const MOST_VIEWS: usize = 20_000;
 const LARGEST_LENGTH: f32 = 10_000_000.0;
 const LARGEST_FONT: f32 = 300.0;
+const MOST_CONTRAST: f32 = 100.0;
 const LARGEST_BLUR: f32 = 200.0;
 const MOST_STEPS: usize = 20_000;
 const LARGEST_ZOOM: f32 = 10.0;
@@ -352,6 +354,8 @@ impl Reader<'_> {
                 });
             }
             32 => style.clip = self.choice(property, &[false, true])?,
+            55 => style.effects = Some(Box::new(self.effects(property)?)),
+            56 => style.material = Some(self.choice(property, &MATERIALS)?),
             33 => style.turn = self.signed(property)?,
             34 => style.theme = Some(self.choice(property, &[Theme::Light, Theme::Dark])?),
             35 => style.tint = Some(self.color(property)?),
@@ -378,6 +382,32 @@ impl Reader<'_> {
             property => return Err(WireError::UnknownProperty(property)),
         }
         Ok(())
+    }
+
+    fn effects(&mut self, property: u8) -> Result<Look, WireError> {
+        let effects = Effects {
+            blur: self.length(property)?.min(LARGEST_BLUR),
+            brightness: self.signed(property)?.clamp(-1.0, 1.0),
+            contrast: self.length(property)?.min(MOST_CONTRAST),
+            saturation: self.length(property)?.min(MOST_CONTRAST),
+            hue: self.signed(property)?,
+            inverted: if self.choice(property, &[false, true])? {
+                1.0
+            } else {
+                0.0
+            },
+            multiply: Effects::NONE.multiply,
+        };
+        let multiply = if self.choice(property, &[false, true])? {
+            Some(self.color(property)?)
+        } else {
+            None
+        };
+        Ok(Look {
+            effects,
+            multiply,
+            blending: self.choice(property, &BLENDINGS)?,
+        })
     }
 
     fn placing(&mut self, property: u8, style: &mut Style) -> Result<(), WireError> {
@@ -603,7 +633,31 @@ const ROLES: [Role; 9] = [
     Role::Tab,
 ];
 
-const LAYERS: [Layer; 3] = [Layer::Inside, Layer::Behind, Layer::Over];
+const LAYERS: [Layer; 4] = [Layer::Inside, Layer::Behind, Layer::Over, Layer::Mask];
+const MATERIALS: [Material; 3] = [Material::Thin, Material::Regular, Material::Thick];
+const BLENDINGS: [Blending; 21] = [
+    Blending::Normal,
+    Blending::Multiply,
+    Blending::Screen,
+    Blending::Overlay,
+    Blending::Darken,
+    Blending::Lighten,
+    Blending::Dodge,
+    Blending::Burn,
+    Blending::SoftLight,
+    Blending::HardLight,
+    Blending::Difference,
+    Blending::Exclusion,
+    Blending::Hue,
+    Blending::Saturation,
+    Blending::Color,
+    Blending::Luminosity,
+    Blending::Atop,
+    Blending::Under,
+    Blending::Erase,
+    Blending::Darker,
+    Blending::Lighter,
+];
 const POSES: [Pose; 7] = [
     Pose::Still,
     Pose::Faded,

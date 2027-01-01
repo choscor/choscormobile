@@ -19,6 +19,10 @@ export type Color = "text" | "secondary" | "tertiary" | "accent" | "danger" | "w
 	| "surface" | "background" | "separator" | "placeholder" | "white" | "black" | "clear"
 	| { read hex: string } | { read light: string, read dark: string }
 	| { read color: string | { read hex: string }, read opacity: number }
+export type Material = { material: "thin" | "regular" | "thick" }
+export type Blending = "normal" | "multiply" | "screen" | "overlay" | "darken" | "lighten" | "colorDodge" | "colorBurn"
+	| "softLight" | "hardLight" | "difference" | "exclusion" | "hue" | "saturation" | "color" | "luminosity"
+	| "atop" | "behind" | "erase" | "darker" | "lighter"
 export type Font = "largeTitle" | "title" | "heading" | "body" | "callout" | "footnote" | "caption" | number
 export type Align = "center" | "top" | "bottom" | "leading" | "trailing" | "topLeading" | "topTrailing"
 	| "bottomLeading" | "bottomTrailing"
@@ -90,7 +94,7 @@ export type View = {
 	frame: (self: View, Frame) -> View,
 	grow: (self: View, number?) -> View,
 	align: (self: View, Align) -> View,
-	background: (self: View, Color | Gradient | View, Align?) -> View,
+	background: (self: View, Color | Gradient | Material | View, Align?) -> View,
 	shadow: (self: View, radius: number, { color: Color?, x: number?, y: number? }?) -> View,
 	clip: (self: View, boolean?) -> View,
 	rotation: (self: View, degrees: number) -> View,
@@ -103,6 +107,16 @@ export type View = {
 	border: (self: View, Color, number?) -> View,
 	corner: (self: View, number) -> View,
 	opacity: (self: View, number) -> View,
+	blur: (self: View, number) -> View,
+	brightness: (self: View, number) -> View,
+	contrast: (self: View, number) -> View,
+	saturation: (self: View, number) -> View,
+	hueRotate: (self: View, number) -> View,
+	invert: (self: View, boolean?) -> View,
+	multiply: (self: View, Color) -> View,
+	blend: (self: View, Blending) -> View,
+	flatten: (self: View) -> View,
+	mask: (self: View, View, Align?) -> View,
 	font: (self: View, Font) -> View,
 	bold: (self: View, boolean?) -> View,
 	lineLimit: (self: View, number) -> View,

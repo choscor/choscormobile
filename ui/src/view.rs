@@ -5,6 +5,7 @@ use core::cell::Cell;
 
 use crate::color::{Color, Theme};
 use crate::drawing::Drawing;
+use crate::effect::{Blending, Effects};
 use crate::geometry::{Insets, Point, Size};
 use crate::icon::Icon;
 use crate::motion::{Timing, Transition};
@@ -167,6 +168,8 @@ pub struct Style {
     pub gradient: Option<Gradient>,
     pub shadow: Option<Shadow>,
     pub clip: bool,
+    pub effects: Option<Box<Look>>,
+    pub material: Option<Material>,
     pub hidden: bool,
     pub aspect: Option<Aspect>,
     pub fixed: (bool, bool),
@@ -318,12 +321,27 @@ pub struct Meaning {
     pub hidden: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub effects: Effects,
+    pub multiply: Option<Color>,
+    pub blending: Blending,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Material {
+    Thin,
+    Regular,
+    Thick,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Layer {
     #[default]
     Inside,
     Behind,
     Over,
+    Mask,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -424,6 +442,8 @@ impl Style {
         gradient: None,
         shadow: None,
         clip: false,
+        effects: None,
+        material: None,
         hidden: false,
         aspect: None,
         fixed: (false, false),

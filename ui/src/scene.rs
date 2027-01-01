@@ -1,8 +1,10 @@
 use alloc::vec::Vec;
 
 use crate::color::Rgba;
+use crate::effect::{Finish, blur_reach};
 use crate::geometry::{PixelRect, Point, Rect};
 use crate::motion::Sight;
+use crate::num::to_f32;
 use crate::paint::Pattern;
 use crate::path::Path;
 use crate::spoken::Speech;
@@ -16,6 +18,10 @@ pub enum Shape {
     Glyphs { origin: Point, glyphs: Vec<Glyph> },
     Path(Path),
     Shadow { corner: i32, blur: i32 },
+    Frost { corner: i32, blur: i32 },
+    Open { reach: i32 },
+    Cut,
+    Close(Finish),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -62,21 +68,56 @@ pub struct Scene {
     pub spoken: Option<Speech>,
 }
 
+impl Mark {
+    pub fn bare(shape: Shape) -> Self {
+        Self {
+            shape,
+            area: PixelRect::default(),
+            visible: PixelRect::default(),
+            color: Rgba::from_hex(0xFFFF_FFFF),
+            pattern: None,
+            clip: None,
+        }
+    }
+}
+
+fn spread(marks: &[Mark], is_changed: impl Fn(usize) -> bool) -> PixelRect {
+    let mut reaches = Vec::new();
+    let mut changed = PixelRect::default();
+    for (place, mark) in marks.iter().enumerate() {
+        if let Shape::Open { reach } = mark.shape {
+            reaches.push(reach);
+        }
+        if is_changed(place) {
+            let reach: i32 = reaches.iter().sum();
+            changed = changed.union(mark.visible.shrink(-reach));
+        }
+        if matches!(mark.shape, Shape::Close(_)) {
+            reaches.pop();
+        }
+    }
+    changed
+}
+
 impl Scene {
     pub fn changed_area(&self, next: &Self) -> PixelRect {
-        let shared = self.marks.len().min(next.marks.len());
-        let moved = self
-            .marks
-            .iter()
-            .zip(&next.marks)
-            .filter(|(old, new)| old != new);
-        let replaced = moved.flat_map(|(old, new)| [old.visible, new.visible]);
-        let removed = self.marks.iter().skip(shared).map(|mark| mark.visible);
-        let added = next.marks.iter().skip(shared).map(|mark| mark.visible);
-        replaced
-            .chain(removed)
-            .chain(added)
-            .fold(PixelRect::default(), PixelRect::union)
+        let is_changed = |place: usize| self.marks.get(place) != next.marks.get(place);
+        let mut changed = spread(&self.marks, is_changed).union(spread(&next.marks, is_changed));
+        loop {
+            let before = changed;
+            for mark in &next.marks {
+                let Shape::Frost { blur, .. } = mark.shape else {
+                    continue;
+                };
+                let needed = mark.visible.shrink(-blur_reach(to_f32(blur)));
+                if !needed.intersect(changed).is_empty() {
+                    changed = changed.union(needed);
+                }
+            }
+            if changed == before {
+                return changed;
+            }
+        }
     }
 
     pub fn touched(&self, point: Point) -> Option<&Target> {
