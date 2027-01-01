@@ -1,0 +1,206 @@
+use std::io::{self, BufRead, BufReader, Read as _, Write as _};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::time::Duration;
+
+use ui::{PixelRect, Point, Touch};
+
+use crate::app::{App, AppError};
+
+const PAGE: &str = include_str!("page.html");
+const LONGEST_LINE: u64 = 8 * 1024;
+const LONGEST_BODY: u64 = 64;
+const MOST_HEADERS: usize = 64;
+const PATIENCE: Duration = Duration::from_secs(2);
+
+pub struct Server {
+    listener: TcpListener,
+    host: String,
+}
+
+struct Request {
+    line: String,
+    host: String,
+    origin: Option<String>,
+    body: String,
+}
+
+struct Response {
+    status: &'static str,
+    kind: &'static str,
+    body: Vec<u8>,
+}
+
+impl Server {
+    pub fn open(port: u16) -> io::Result<Self> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+        let host = listener.local_addr()?.to_string();
+        Ok(Self { listener, host })
+    }
+
+    #[must_use]
+    pub fn address(&self) -> String {
+        format!("http://{}/", self.host)
+    }
+
+    pub fn run(&self, app: &mut App) -> Result<(), AppError> {
+        for stream in self.listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            let Ok(request) = read(&stream) else { continue };
+            let response = self.answer(&request, app)?;
+            print!("{}", app.take_log());
+            drop(write(&stream, &response));
+        }
+        Ok(())
+    }
+
+    fn answer(&self, request: &Request, app: &mut App) -> Result<Response, AppError> {
+        let own_page = format!("http://{}", self.host);
+        let foreign = request
+            .origin
+            .as_ref()
+            .is_some_and(|origin| *origin != own_page);
+        if request.host != self.host || foreign {
+            return Ok(Response::refusal("403 Forbidden"));
+        }
+        Ok(match request.line.as_str() {
+            "GET / HTTP/1.1" => Response {
+                status: "200 OK",
+                kind: "text/html; charset=utf-8",
+                body: PAGE.into(),
+            },
+            "POST /screen HTTP/1.1" => {
+                app.take_damage();
+                Response::pixels(app, app.canvas().bounds())
+            }
+            "POST /touch HTTP/1.1" => match parse_touch(&request.body) {
+                Some(touch) => {
+                    app.touch(touch)?;
+                    let damage = app.take_damage();
+                    Response::pixels(app, damage)
+                }
+                None => Response::refusal("400 Bad Request"),
+            },
+            _ => Response::refusal("404 Not Found"),
+        })
+    }
+}
+
+impl Response {
+    const fn refusal(status: &'static str) -> Self {
+        Self {
+            status,
+            kind: "text/plain",
+            body: Vec::new(),
+        }
+    }
+
+    fn pixels(app: &App, area: PixelRect) -> Self {
+        let canvas = app.canvas();
+        let whole = canvas.bounds();
+        let mut body = Vec::new();
+        for edge in [
+            area.left,
+            area.top,
+            area.width(),
+            area.height(),
+            whole.right,
+            whole.bottom,
+        ] {
+            body.extend(edge.to_le_bytes());
+        }
+        let span = |from: i32, to: i32| {
+            usize::try_from(from).unwrap_or(0)..usize::try_from(to).unwrap_or(0)
+        };
+        let width = span(0, whole.right).end.max(1);
+        let rows = canvas.pixels().chunks(width);
+        for row in rows
+            .skip(span(0, area.top).end)
+            .take(span(0, area.height()).end)
+        {
+            let visible = row.get(span(area.left, area.right)).unwrap_or_default();
+            body.extend(visible.iter().flat_map(|pixel| {
+                let [_, red, green, blue] = pixel.to_be_bytes();
+                [red, green, blue, u8::MAX]
+            }));
+        }
+        Self {
+            status: "200 OK",
+            kind: "application/octet-stream",
+            body,
+        }
+    }
+}
+
+fn parse_touch(body: &str) -> Option<Touch> {
+    let mut words = body.split(' ');
+    let phase = words.next()?;
+    if phase == "cancel" {
+        return Some(Touch::Cancel);
+    }
+    let mut number = || {
+        words
+            .next()?
+            .parse()
+            .ok()
+            .filter(|value: &f32| value.is_finite())
+    };
+    let point = Point {
+        x: number()?,
+        y: number()?,
+    };
+    match phase {
+        "down" => Some(Touch::Down(point)),
+        "move" => Some(Touch::Move(point)),
+        "up" => Some(Touch::Up(point)),
+        _ => None,
+    }
+}
+
+fn read(stream: &TcpStream) -> io::Result<Request> {
+    stream.set_read_timeout(Some(PATIENCE))?;
+    stream.set_write_timeout(Some(PATIENCE))?;
+    let mut reader = BufReader::new(stream);
+    let mut request = Request {
+        line: read_line(&mut reader)?,
+        host: String::new(),
+        origin: None,
+        body: String::new(),
+    };
+    let mut length = 0;
+    for _ in 0..MOST_HEADERS {
+        let line = read_line(&mut reader)?;
+        let Some((name, value)) = line.split_once(':') else {
+            break;
+        };
+        let value = value.trim();
+        match name.to_ascii_lowercase().as_str() {
+            "host" => value.clone_into(&mut request.host),
+            "origin" => request.origin = Some(value.to_owned()),
+            "content-length" => length = value.parse().unwrap_or(0),
+            _ => {}
+        }
+    }
+    reader
+        .take(length.min(LONGEST_BODY))
+        .read_to_string(&mut request.body)?;
+    Ok(request)
+}
+
+fn read_line(reader: &mut impl BufRead) -> io::Result<String> {
+    let mut line = String::new();
+    reader.take(LONGEST_LINE).read_line(&mut line)?;
+    line.truncate(line.trim_end().len());
+    Ok(line)
+}
+
+fn write(mut stream: &TcpStream, response: &Response) -> io::Result<()> {
+    write!(
+        stream,
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\
+         X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n",
+        response.status,
+        response.kind,
+        response.body.len()
+    )?;
+    stream.write_all(&response.body)
+}

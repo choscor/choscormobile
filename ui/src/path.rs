@@ -1,0 +1,216 @@
+use alloc::vec;
+use alloc::vec::Vec;
+
+use crate::geometry::{PixelRect, Point};
+use crate::num::{ceil, count_to_f32, coverage, floor, index, to_f32};
+
+const CURVE_STEPS: usize = 10;
+const CIRCLE_HANDLE: f32 = 0.552_284_8;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Path {
+    contours: Vec<Vec<Point>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mask {
+    pub bounds: PixelRect,
+    pub coverage: Vec<u8>,
+}
+
+fn between(from: Point, to: Point, amount: f32) -> Point {
+    Point {
+        x: from.x + (to.x - from.x) * amount,
+        y: from.y + (to.y - from.y) * amount,
+    }
+}
+
+impl Path {
+    pub fn move_to(&mut self, point: Point) {
+        self.contours.push(vec![point]);
+    }
+
+    pub fn line_to(&mut self, point: Point) {
+        if let Some(contour) = self.contours.last_mut() {
+            contour.push(point);
+        }
+    }
+
+    pub fn quad_to(&mut self, control: Point, end: Point) {
+        let start = self.current();
+        for step in 1..=CURVE_STEPS {
+            let amount = count_to_f32(step) / count_to_f32(CURVE_STEPS);
+            self.line_to(between(
+                between(start, control, amount),
+                between(control, end, amount),
+                amount,
+            ));
+        }
+    }
+
+    pub fn curve_to(&mut self, first: Point, second: Point, end: Point) {
+        let start = self.current();
+        let steps = CURVE_STEPS * 3;
+        for step in 1..=steps {
+            let amount = count_to_f32(step) / count_to_f32(steps);
+            let middle = between(first, second, amount);
+            let early = between(between(start, first, amount), middle, amount);
+            let late = between(middle, between(second, end, amount), amount);
+            self.line_to(between(early, late, amount));
+        }
+    }
+
+    pub fn append(&mut self, other: &Self, place: impl Fn(Point) -> Point) {
+        for contour in &other.contours {
+            self.contours
+                .push(contour.iter().map(|&point| place(point)).collect());
+        }
+    }
+
+    pub fn top_leading_corner(radius: f32) -> Self {
+        let inner = radius * (1.0 - CIRCLE_HANDLE);
+        let mut path = Self::default();
+        path.move_to(Point { x: 0.0, y: radius });
+        path.curve_to(
+            Point { x: 0.0, y: inner },
+            Point { x: inner, y: 0.0 },
+            Point { x: radius, y: 0.0 },
+        );
+        path.line_to(Point {
+            x: radius,
+            y: radius,
+        });
+        path
+    }
+
+    pub fn rasterize(&self, place: impl Fn(Point) -> Point) -> Mask {
+        let contours: Vec<Vec<Point>> = self
+            .contours
+            .iter()
+            .map(|contour| contour.iter().map(|&point| place(point)).collect())
+            .collect();
+        let bounds = bounds_of(&contours);
+        let mut raster = Raster::new(bounds);
+        for contour in &contours {
+            let ends = contour.iter().skip(1).chain(contour.first());
+            for (&from, &to) in contour.iter().zip(ends) {
+                raster.edge(from, to);
+            }
+        }
+        raster.finish()
+    }
+
+    fn current(&self) -> Point {
+        self.contours
+            .last()
+            .and_then(|contour| contour.last())
+            .copied()
+            .unwrap_or_default()
+    }
+}
+
+fn bounds_of(contours: &[Vec<Point>]) -> PixelRect {
+    let mut points = contours.iter().flatten();
+    let Some(&first) = points.next() else {
+        return PixelRect::default();
+    };
+    let (mut low, mut high) = (first, first);
+    for point in points {
+        low = Point {
+            x: low.x.min(point.x),
+            y: low.y.min(point.y),
+        };
+        high = Point {
+            x: high.x.max(point.x),
+            y: high.y.max(point.y),
+        };
+    }
+    PixelRect {
+        left: floor(low.x),
+        top: floor(low.y),
+        right: ceil(high.x).saturating_add(1),
+        bottom: ceil(high.y),
+    }
+}
+
+struct Raster {
+    bounds: PixelRect,
+    width: usize,
+    change: Vec<f32>,
+}
+
+impl Raster {
+    fn new(bounds: PixelRect) -> Self {
+        let width = index(bounds.width()) + 1;
+        Self {
+            bounds,
+            width,
+            change: vec![0.0; width * index(bounds.height())],
+        }
+    }
+
+    fn add(&mut self, row: i32, column: i32, amount: f32) {
+        let position = index(row) * self.width + index(column).min(self.width - 1);
+        if let Some(cell) = self.change.get_mut(position) {
+            *cell += amount;
+        }
+    }
+
+    fn edge(&mut self, from: Point, to: Point) {
+        let origin = Point {
+            x: to_f32(self.bounds.left),
+            y: to_f32(self.bounds.top),
+        };
+        let (upper, lower, direction) = if from.y < to.y {
+            (from, to, 1.0)
+        } else {
+            (to, from, -1.0)
+        };
+        let (top, bottom) = (upper.y - origin.y, lower.y - origin.y);
+        if top >= bottom {
+            return;
+        }
+        let slope = (lower.x - upper.x) / (bottom - top);
+        let mut x = upper.x - origin.x;
+        for row in floor(top)..ceil(bottom) {
+            let height = bottom.min(to_f32(row) + 1.0) - top.max(to_f32(row));
+            let next = x + slope * height;
+            self.span(row, x.min(next), x.max(next), height * direction);
+            x = next;
+        }
+    }
+
+    fn span(&mut self, row: i32, left: f32, right: f32, amount: f32) {
+        let first = floor(left);
+        let last = ceil(right).max(first + 1);
+        let (mut area, mut covered) = (0.0, 0.0);
+        for column in first..last {
+            let edge = to_f32(column) + 1.0;
+            let next_area = if right <= edge {
+                edge - f32::midpoint(left, right)
+            } else {
+                (edge - left) * (edge - left) * 0.5 / (right - left)
+            };
+            let next_covered = next_area - area;
+            self.add(row, column, amount * (next_covered - covered));
+            (area, covered) = (next_area, next_covered);
+        }
+        self.add(row, last, amount * (1.0 - covered));
+    }
+
+    fn finish(self) -> Mask {
+        let width = self.width - 1;
+        let mut output = Vec::with_capacity(width * index(self.bounds.height()));
+        for row in self.change.chunks(self.width) {
+            let mut total = 0.0;
+            for change in row.iter().take(width) {
+                total += change;
+                output.push(coverage(total));
+            }
+        }
+        Mask {
+            bounds: self.bounds,
+            coverage: output,
+        }
+    }
+}

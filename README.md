@@ -47,6 +47,42 @@ outside crates in the kernel, formatting, lints, shell scripts, known vulnerabil
 licences, unused dependencies and workflow safety. `./check.sh planted` breaks each rule in
 a copy and fails unless the checks notice.
 
+## Run an app
+
+Apps are written in [Luau](https://luau.org/), with views that redraw when the state they
+read changes. This is all of `apps/counter.luau`:
+
+```luau
+--!strict
+local ui = require("@choscor/ui")
+
+return function()
+	local count = ui.state(0)
+
+	return function()
+		return ui.Column {
+			ui.Text(`Tapped {count.value} times`):font("title"),
+			ui.Button("Tap me", function() count.value += 1 end),
+			count.value >= 10 and ui.Text("You like tapping."),
+		}
+			:gap(16)
+			:padding(24)
+	end
+end
+```
+
+```sh
+./app.sh apps/counter.luau
+```
+
+This runs the app on your computer and prints an address to open in a browser. The browser
+only shows the picture and passes on touches: our own Rust code does the layout, the text
+and the drawing. `./app.sh --help` lists the options. Apps don't run on the simulated
+phone yet.
+
+An app can use up to 64 MiB of memory and a limited number of steps for each touch. It is
+stopped when it goes over either limit. Both limits are tested, not proved.
+
 ## Measure it
 
 ```sh
@@ -91,6 +127,13 @@ The boot test is a test, not a proof. Nothing is formally verified yet.
 
 | Path | Purpose |
 |---|---|
+| `app.sh` | Builds and runs an app on this computer |
+| `apps/` | Example apps |
+| `sdk/` | What apps are written with: `ui.luau` is the public part |
+| `ui/` | Layout, text and drawing, without unsafe code or outside crates |
+| `luau/` | The safe Rust side of the Luau engine, with its memory and time limits |
+| `third_party/luau/` | The Luau engine itself, the only C++ in the system |
+| `apphost/` | Runs an app in a browser page on a computer |
 | `sim.sh` | Installs, builds, boots, tests and measures |
 | `check.sh`, `deny.toml`, `tools/check` | The code checks and their rules |
 | `kernel/src/boot.s` | All the handwritten startup assembly: note the time, set the stack, clear memory, enter Rust |

@@ -1,0 +1,258 @@
+#include "lua.h"
+#include "luacode.h"
+#include "lualib.h"
+
+#include <initializer_list>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+using Print = void (*)(void* context, const char* text, size_t length);
+
+struct Text
+{
+    const char* start;
+    size_t length;
+};
+
+struct Engine
+{
+    lua_State* state;
+    size_t memory_used;
+    size_t memory_limit;
+    uint64_t steps_left;
+    Print print;
+    void* context;
+};
+
+namespace
+{
+
+constexpr const char* kModules = "choscor.modules";
+constexpr const char* kResults = "choscor.results";
+
+struct AddRequest
+{
+    Text name;
+    Text bytecode;
+};
+
+struct CallRequest
+{
+    Text module;
+    Text entry;
+    double argument;
+};
+
+Engine& engine_of(lua_State* state)
+{
+    return *static_cast<Engine*>(lua_callbacks(state)->userdata);
+}
+
+void* allocate(void* context, void* block, size_t old_size, size_t new_size)
+{
+    Engine& engine = *static_cast<Engine*>(context);
+    const size_t others = engine.memory_used - old_size;
+    if (new_size == 0)
+    {
+        free(block);
+        engine.memory_used = others;
+        return nullptr;
+    }
+    if (new_size > old_size && (others > engine.memory_limit || new_size > engine.memory_limit - others))
+        return nullptr;
+    void* moved = realloc(block, new_size);
+    if (moved)
+        engine.memory_used = others + new_size;
+    return moved;
+}
+
+void count_step(lua_State* state, int collecting)
+{
+    if (collecting >= 0)
+        return;
+    Engine& engine = engine_of(state);
+    if (engine.steps_left == 0)
+    {
+        lua_rawcheckstack(state, 2);
+        luaL_error(state, "the app was busy for too long");
+    }
+    engine.steps_left--;
+}
+
+int print(lua_State* state)
+{
+    const int count = lua_gettop(state);
+    luaL_Strbuf line;
+    luaL_buffinit(state, &line);
+    for (int index = 1; index <= count; index++)
+    {
+        if (index > 1)
+            luaL_addchar(&line, ' ');
+        luaL_tolstring(state, index, nullptr);
+        luaL_addvalue(&line);
+    }
+    luaL_pushresult(&line);
+    size_t length = 0;
+    const char* text = lua_tolstring(state, -1, &length);
+    Engine& engine = engine_of(state);
+    engine.print(engine.context, text, length);
+    return 0;
+}
+
+int require(lua_State* state)
+{
+    const char* name = luaL_checkstring(state, 1);
+    lua_settop(state, 1);
+    lua_getfield(state, LUA_REGISTRYINDEX, kResults);
+    lua_pushvalue(state, 1);
+    lua_rawget(state, 2);
+    if (lua_isboolean(state, -1))
+        luaL_error(state, "module '%s' needs itself to load", name);
+    if (!lua_isnil(state, -1))
+        return 1;
+    lua_pop(state, 1);
+
+    lua_getfield(state, LUA_REGISTRYINDEX, kModules);
+    lua_pushvalue(state, 1);
+    lua_rawget(state, -2);
+    if (!lua_isfunction(state, -1))
+        luaL_error(state, "there is no module '%s'", name);
+    lua_pushvalue(state, 1);
+    lua_pushboolean(state, 1);
+    lua_rawset(state, 2);
+    lua_call(state, 0, 1);
+    if (!lua_istable(state, -1) && !lua_isfunction(state, -1))
+        luaL_error(state, "module '%s' must return a table or a function", name);
+    lua_pushvalue(state, 1);
+    lua_pushvalue(state, -2);
+    lua_rawset(state, 2);
+    return 1;
+}
+
+int prepare(lua_State* state)
+{
+    luaL_openlibs(state);
+    lua_pushcfunction(state, print, "print");
+    lua_setglobal(state, "print");
+    lua_pushcfunction(state, require, "require");
+    lua_setglobal(state, "require");
+    for (const char* name : {"getfenv", "setfenv", "newproxy", "gcinfo", "collectgarbage"})
+    {
+        lua_pushnil(state);
+        lua_setglobal(state, name);
+    }
+    lua_newtable(state);
+    lua_setfield(state, LUA_REGISTRYINDEX, kModules);
+    lua_newtable(state);
+    lua_setfield(state, LUA_REGISTRYINDEX, kResults);
+    luaL_sandbox(state);
+    return 0;
+}
+
+int add(lua_State* state)
+{
+    const AddRequest& request = *static_cast<const AddRequest*>(lua_tolightuserdata(state, 1));
+    lua_getfield(state, LUA_REGISTRYINDEX, kModules);
+    lua_pushlstring(state, request.name.start, request.name.length);
+    lua_State* thread = lua_newthread(state);
+    luaL_sandboxthread(thread);
+    lua_pushfstring(state, "=%s", lua_tostring(state, 3));
+    if (luau_load(thread, lua_tostring(state, -1), request.bytecode.start, request.bytecode.length, 0) != 0)
+    {
+        lua_xmove(thread, state, 1);
+        lua_error(state);
+    }
+    lua_settop(state, 3);
+    lua_xmove(thread, state, 1);
+    lua_rawset(state, 2);
+    return 0;
+}
+
+int call(lua_State* state)
+{
+    const CallRequest& request = *static_cast<const CallRequest*>(lua_tolightuserdata(state, 1));
+    lua_getglobal(state, "require");
+    lua_pushlstring(state, request.module.start, request.module.length);
+    lua_call(state, 1, 1);
+    luaL_checktype(state, -1, LUA_TTABLE);
+    lua_pushlstring(state, request.entry.start, request.entry.length);
+    lua_rawget(state, -2);
+    lua_pushnumber(state, request.argument);
+    lua_call(state, 1, 1);
+    if (!lua_isstring(state, -1))
+        luaL_error(state, "the entry must return text");
+    return 1;
+}
+
+bool run(Engine& engine, lua_CFunction function, void* request, uint64_t steps, Text* output)
+{
+    lua_State* state = engine.state;
+    engine.steps_left = steps;
+    lua_settop(state, 0);
+    lua_pushcfunction(state, function, nullptr);
+    lua_pushlightuserdata(state, request);
+    const bool succeeded = lua_pcall(state, 1, 1, 0) == 0;
+    *output = {"", 0};
+    if (lua_type(state, -1) == LUA_TSTRING)
+        output->start = lua_tolstring(state, -1, &output->length);
+    return succeeded;
+}
+
+}
+
+extern "C" void choscor_engine_free(Engine* engine)
+{
+    if (engine->state)
+        lua_close(engine->state);
+    free(engine);
+}
+
+extern "C" Engine* choscor_engine_new(size_t memory_limit, Print print_line, void* context)
+{
+    Engine* engine = static_cast<Engine*>(malloc(sizeof(Engine)));
+    if (!engine)
+        return nullptr;
+    *engine = {nullptr, 0, memory_limit, UINT64_MAX, print_line, context};
+    engine->state = lua_newstate(allocate, engine);
+    if (engine->state)
+    {
+        lua_callbacks(engine->state)->userdata = engine;
+        if (lua_cpcall(engine->state, prepare, nullptr) == 0)
+        {
+            lua_callbacks(engine->state)->interrupt = count_step;
+            return engine;
+        }
+    }
+    choscor_engine_free(engine);
+    return nullptr;
+}
+
+extern "C" bool choscor_engine_add(Engine* engine, Text name, Text source, Text* output)
+{
+    lua_CompileOptions options = {};
+    options.optimizationLevel = 1;
+    options.debugLevel = 1;
+    size_t length = 0;
+    char* bytecode = luau_compile(source.start, source.length, &options, &length);
+    if (!bytecode)
+    {
+        *output = {"", 0};
+        return false;
+    }
+    AddRequest request = {name, {bytecode, length}};
+    const bool succeeded = run(*engine, add, &request, UINT64_MAX, output);
+    free(bytecode);
+    return succeeded;
+}
+
+extern "C" bool choscor_engine_call(Engine* engine, Text module, Text entry, double argument, uint64_t steps, Text* output)
+{
+    CallRequest request = {module, entry, argument};
+    return run(*engine, call, &request, steps, output);
+}
+
+extern "C" size_t choscor_engine_memory(const Engine* engine)
+{
+    return engine->memory_used;
+}

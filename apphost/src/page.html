@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>ChoscorMobile app</title>
+<style>
+	:root { color-scheme: light dark; }
+	body { margin: 0; min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: 12px; background: light-dark(#dfe3e5, #23292d); font: 14px system-ui, sans-serif; }
+	canvas { width: 360px; max-width: 100vw; border-radius: 28px; touch-action: none; box-shadow: 0 8px 32px #0004; }
+	p { margin: 0; min-height: 1.4em; }
+</style>
+<canvas id="screen"></canvas>
+<p id="problem" role="status"></p>
+<script>
+	const screen = document.getElementById("screen");
+	const problem = document.getElementById("problem");
+	const context = screen.getContext("2d");
+	let held = false;
+	let waiting = Promise.resolve();
+
+	function draw(answer) {
+		const [left, top, width, height, fullWidth, fullHeight] = new Int32Array(answer, 0, 6);
+		if (screen.width !== fullWidth || screen.height !== fullHeight) {
+			screen.width = fullWidth;
+			screen.height = fullHeight;
+		}
+		if (width > 0 && height > 0) {
+			context.putImageData(new ImageData(new Uint8ClampedArray(answer, 24), width, height), left, top);
+		}
+	}
+
+	function send(path, body) {
+		waiting = waiting.then(async () => {
+			const answer = await fetch(path, { method: "POST", body });
+			if (!answer.ok) throw new Error(answer.statusText);
+			draw(await answer.arrayBuffer());
+			problem.textContent = "";
+		}).catch(() => {
+			problem.textContent = "The app has stopped. Look at the terminal, start it again and reload this page.";
+		});
+	}
+
+	function touch(phase, event) {
+		const area = screen.getBoundingClientRect();
+		const scale = 360 / area.width;
+		send("/touch", `${phase} ${(event.clientX - area.left) * scale} ${(event.clientY - area.top) * scale}`);
+	}
+
+	screen.addEventListener("pointerdown", (event) => {
+		held = true;
+		screen.setPointerCapture(event.pointerId);
+		touch("down", event);
+	});
+	screen.addEventListener("pointermove", (event) => held && touch("move", event));
+	screen.addEventListener("pointerup", (event) => {
+		held = false;
+		touch("up", event);
+	});
+	screen.addEventListener("pointercancel", () => {
+		held = false;
+		send("/touch", "cancel");
+	});
+	send("/screen");
+</script>
+</html>

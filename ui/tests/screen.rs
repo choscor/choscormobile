@@ -1,0 +1,176 @@
+use ui::{
+    Action, Align, Color, Insets, Kind, PixelRect, Point, Screen, Size, Theme, Touch, View, decode,
+};
+
+const SIZE: Size = Size {
+    width: 100.0,
+    height: 100.0,
+};
+
+fn text(words: &str) -> View {
+    View::new(Kind::Text(words.into()), Vec::new())
+}
+
+fn block(width: f32, height: f32, color: Color) -> View {
+    let mut view = View::new(Kind::Spacer, Vec::new());
+    view.style.width = Some(width);
+    view.style.height = Some(height);
+    view.style.background = Some(color);
+    view.style.grow = None;
+    View::new(Kind::Stack, vec![view])
+}
+
+fn draw(view: View) -> Screen {
+    let mut screen = Screen::new(SIZE, 1.0, Theme::Light);
+    screen.show(view);
+    screen
+}
+
+fn area_of(screen: &Screen, color: Color) -> PixelRect {
+    let wanted = color.resolve(Theme::Light);
+    let wanted = u32::from_be_bytes([0xFF, wanted.red, wanted.green, wanted.blue]);
+    let mut area = PixelRect::default();
+    for (row, line) in (0..).zip(screen.canvas().pixels().chunks(100)) {
+        for (column, &pixel) in (0..).zip(line) {
+            if pixel == wanted {
+                let dot = PixelRect {
+                    left: column,
+                    top: row,
+                    right: column + 1,
+                    bottom: row + 1,
+                };
+                area = area.union(dot);
+            }
+        }
+    }
+    area
+}
+
+const fn rect(left: i32, top: i32, right: i32, bottom: i32) -> PixelRect {
+    PixelRect {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
+#[test]
+fn columns_stack_with_gaps_and_center() {
+    let mut column = View::new(
+        Kind::Column,
+        vec![
+            block(20.0, 10.0, Color::Accent),
+            block(40.0, 10.0, Color::Danger),
+        ],
+    );
+    column.style.gap = 20.0;
+    let screen = draw(column);
+    assert_eq!(area_of(&screen, Color::Accent), rect(40, 30, 60, 40));
+    assert_eq!(area_of(&screen, Color::Danger), rect(30, 60, 70, 70));
+}
+
+#[test]
+fn spacers_push_views_apart() {
+    let mut row = View::new(
+        Kind::Row,
+        vec![
+            block(10.0, 10.0, Color::Accent),
+            View::new(Kind::Spacer, Vec::new()),
+            block(10.0, 20.0, Color::Danger),
+        ],
+    );
+    row.style.align = Align::Top;
+    row.style.padding = Insets::all(5.0);
+    let screen = draw(row);
+    assert_eq!(area_of(&screen, Color::Accent), rect(5, 40, 15, 50));
+    assert_eq!(area_of(&screen, Color::Danger), rect(85, 40, 95, 60));
+}
+
+#[test]
+fn growing_views_share_the_room() {
+    let grow = |share: f32, color: Color| {
+        let mut view = View::new(Kind::Stack, Vec::new());
+        view.style.grow = Some(share);
+        view.style.height = Some(10.0);
+        view.style.background = Some(color);
+        view
+    };
+    let row = View::new(
+        Kind::Row,
+        vec![grow(1.0, Color::Accent), grow(3.0, Color::Danger)],
+    );
+    let screen = draw(row);
+    assert_eq!(area_of(&screen, Color::Accent), rect(0, 45, 25, 55));
+    assert_eq!(area_of(&screen, Color::Danger), rect(25, 45, 100, 55));
+}
+
+#[test]
+fn disabled_views_ignore_touches() {
+    let mut view = block(50.0, 50.0, Color::Accent);
+    view.style.action = Some(Action(7));
+    let middle = Point { x: 50.0, y: 50.0 };
+    let mut screen = draw(view.clone());
+    assert_eq!(screen.touch(Touch::Down(middle)), None);
+    assert_eq!(screen.touch(Touch::Up(middle)), Some(Action(7)));
+    view.style.disabled = true;
+    screen.show(View::new(Kind::Stack, vec![view]));
+    screen.touch(Touch::Down(middle));
+    assert_eq!(screen.touch(Touch::Up(middle)), None);
+}
+
+#[test]
+fn vietnamese_letters_are_drawn() {
+    let blank = draw(text("")).canvas().pixels().to_vec();
+    let missing = draw(text("\u{FFFF}")).canvas().pixels().to_vec();
+    for letter in "aăâđêôơưạảãáàặẳẵắằậẩẫấầẹẻẽéèệểễếềịỉĩíìọỏõóòộổỗốồợởỡớờụủũúùựửữứừỵỷỹýỳ₫".chars()
+    {
+        let drawn = draw(text(&letter.to_string())).canvas().pixels().to_vec();
+        assert!(drawn != blank && drawn != missing, "{letter}");
+    }
+}
+
+#[test]
+fn damaged_messages_never_crash() {
+    let mut message = vec![1, 2, 2, 0, 0, 128, 65, 7, 0, 0, 0, 65, 3, 0, 0, 0];
+    message.extend([
+        4, 3, 0, 0, 0, b'a', b' ', b'b', 2, 8, 1, 9, 0, 3, 0, 0, 0, 0,
+    ]);
+    message.extend([
+        5, 2, 0, 0, 0, b'o', b'k', 2, 11, 1, 0, 0, 0, 13, 1, 0, 0, 0, 0,
+    ]);
+    message.extend([6, 2, 3, 0, 0, 200, 66, 6, 0, 3, 0, 0, 0, 0]);
+    assert!(decode(&message).is_ok());
+
+    let mut random = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = |limit: usize| {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        usize::try_from(random % u64::try_from(limit).expect("limit")).expect("index")
+    };
+    let mut accepted = 0;
+    let mut screen = Screen::new(SIZE, 1.0, Theme::Light);
+    for _ in 0..20_000 {
+        let mut damaged = message.clone();
+        for _ in 0..=next(3) {
+            let place = next(damaged.len());
+            damaged[place] = u8::try_from(next(256)).expect("byte");
+        }
+        damaged.truncate(damaged.len() - next(2) * next(4));
+        if let Ok(view) = decode(&damaged) {
+            accepted += 1;
+            screen.show(view);
+        }
+    }
+    assert!(accepted > 1_000, "{accepted}");
+}
+
+#[test]
+fn hostile_messages_are_refused() {
+    let deep: Vec<u8> = [1, 0, 1, 0, 0, 0].repeat(100_000);
+    assert!(decode(&deep).is_err());
+    assert!(decode(&[1, 0, 255, 255, 255, 255]).is_err());
+    assert!(decode(&[4, 255, 255, 255, 255]).is_err());
+    assert!(decode(&[6, 0, 0, 0, 0, 0, 1]).is_err());
+}
