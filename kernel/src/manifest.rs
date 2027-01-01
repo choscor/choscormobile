@@ -17,6 +17,7 @@ const REFEREE_PROCESS: usize = FIRST_ATTACKER_PROCESS + ATTACKERS;
 const REFEREE_RIGHTS: usize = 6 + 2 * ATTACKERS;
 const CONSOLE_DEVICE_ADDRESS: u64 = 0x1000_0000;
 const SMALL_QUOTA: u16 = 32;
+const SMALL_STACK_PAGES: usize = 4;
 const REFEREE_QUOTA: u16 = 128;
 
 pub struct DeviceWindow {
@@ -166,6 +167,7 @@ pub struct Entry {
     pub program: &'static Program,
     pub argument: u64,
     pub quota: u16,
+    pub stack_pages: usize,
     pub device: Option<DeviceWindow>,
     pub views: &'static [View],
     pub granted: &'static [Capability],
@@ -211,6 +213,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
         program: &REFEREE,
         argument: 0,
         quota: REFEREE_QUOTA,
+        stack_pages: SMALL_STACK_PAGES,
         device: None,
         views: &VIEWS_OF_REFEREE,
         granted: &RIGHTS_OF_REFEREE,
@@ -224,6 +227,7 @@ const fn service(name: &'static str, program: &'static Program, process: usize) 
         program,
         argument: 0,
         quota: SMALL_QUOTA,
+        stack_pages: SMALL_STACK_PAGES,
         device: None,
         views: &[],
         granted: &SERVICE_RIGHTS[process],

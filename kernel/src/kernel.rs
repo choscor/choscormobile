@@ -21,7 +21,6 @@ const SLOTS: usize = 48;
 const NEVER: u64 = u64::MAX;
 const MOST_PAGES_PER_CALL: u64 = 64;
 const USER_STACK_TOP: u64 = 0x7000_0000;
-const USER_STACK_BYTES: usize = 4 * PAGE_BYTES;
 const EXCEPTION_CLASS_SHIFT: u32 = 26;
 const CLASS_KERNEL_CALL: u64 = 0x15;
 const CLASS_INSTRUCTION_ACCESS: u64 = 0x20;
@@ -179,8 +178,8 @@ impl Kernel {
         }
         self.load_segment(
             process,
-            USER_STACK_TOP - USER_STACK_BYTES as u64,
-            USER_STACK_BYTES,
+            USER_STACK_TOP - (entry.stack_pages * PAGE_BYTES) as u64,
+            entry.stack_pages * PAGE_BYTES,
             UserAccess::ReadWrite,
             &[],
         );
