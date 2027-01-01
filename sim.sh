@@ -11,7 +11,10 @@ IMAGE=target/$TARGET/release/choscormobile-kernel
 LOADER=target/$TARGET/release/choscormobile-loader
 SYSTEM=target/system
 MOST_BYTES_BEFORE_LOADER=$((6 << 20))
+SYSTEM_AGE=1
 SYSTEM_KEY=target/system-secret-key
+COUNTER=target/counter
+COUNTER_BYTES=256
 SYSTEM_MAKER=target/system-public-key
 DIRTY_RAM=target/dirty-ram
 DISK=target/disk
@@ -322,14 +325,21 @@ build_with_storage() {
 }
 
 sign_with() {
+    local age=$1
+    shift
     rustup run "$RUST_VERSION" cargo run --quiet --release --locked --target host-tuple --target-dir "$HOST_BUILD" \
-        --package choscormobile-signer -- "$IMAGE" "$@"
+        --package choscormobile-signer -- "$IMAGE" "$age" "$@"
 }
 
 sign_system() {
-    sign_with "$SYSTEM_KEY" "$SYSTEM_MAKER" "$SYSTEM"
+    sign_with "$SYSTEM_AGE" "$SYSTEM_KEY" "$SYSTEM_MAKER" "$SYSTEM"
     CHOSCORMOBILE_SYSTEM_MAKER=$PWD/$SYSTEM_MAKER rustup run "$RUST_VERSION" cargo build --release --locked \
         --package choscormobile-loader
+}
+
+create_counter() {
+    head -c "$COUNTER_BYTES" /dev/zero | LC_ALL=C tr '\0' '\377' >"$1"
+    dd if=/dev/zero of="$1" bs=1048576 count=0 seek=64 2>/dev/null
 }
 
 create_dirty_ram() {
@@ -366,9 +376,11 @@ expected_delivery() {
 
 emulate() {
     [ "$KEEPS_DISK" = 1 ] || create_disk
+    [ -f "$COUNTER" ] || create_counter "$COUNTER"
     exec qemu-system-aarch64 -global virtio-mmio.force-legacy=false \
         -machine virt,memory-backend=ram -cpu cortex-a76 -smp "$CORES" -m "${RAM_MIB}M" \
         -object "memory-backend-file,id=ram,size=${RAM_MIB}M,mem-path=$DIRTY_RAM,share=off" \
+        -drive "file=$COUNTER,if=pflash,unit=1,format=raw" \
         -drive "file=$DISK,if=none,id=disk,format=raw" -device virtio-blk-device,drive=disk \
         ${DELIVER:+-fw_cfg "name=opt/choscormobile/delivery,file=$DELIVER"} \
         -audiodev "${SOUND:-driver=none},id=sound" -device virtio-sound-device,audiodev=sound \
@@ -1560,7 +1572,7 @@ is_refused() {
 }
 
 loader_test() {
-    local wrong=target/wrong-system bytes changed='the system was changed, or someone else signed it'
+    local COUNTER=target/test-counter wrong=target/wrong-system bytes changed='the system was changed, or someone else signed it'
     say 'Starting systems that must be refused'
     bytes=$(wc -c <"$SYSTEM")
     is_refused 'no system' '' 'there is no system'
@@ -1570,10 +1582,19 @@ loader_test() {
     is_refused 'a system that lacks its last byte' "$wrong" "$changed"
     { head -c "$((bytes / 2))" "$SYSTEM"; printf 'changed'; tail -c +"$((bytes / 2 + 8))" "$SYSTEM"; } >"$wrong"
     is_refused 'a system with other bytes in the middle' "$wrong" "$changed"
-    sign_with target/other-secret-key target/other-public-key "$wrong"
+    sign_with "$SYSTEM_AGE" target/other-secret-key target/other-public-key "$wrong"
     is_refused 'a system that someone else signed' "$wrong" "$changed"
     head -c "$MOST_BYTES_BEFORE_LOADER" /dev/zero | cat "$SYSTEM" - >"$wrong"
     is_refused 'a system that would reach into the loader' "$wrong" 'the system is too large'
+    create_counter "$COUNTER"
+    sign_with "$((SYSTEM_AGE + 40))" "$SYSTEM_KEY" "$SYSTEM_MAKER" "$wrong"
+    SYSTEM=$wrong run_until_off target/loader-test.log || die 'a newer system did not start, see target/loader-test.log'
+    is_refused 'a system that is older than the last one' "$SYSTEM" 'the system is older than one that ran here'
+    SYSTEM=$wrong run_until_off target/loader-test.log || die 'the same system did not start twice, see target/loader-test.log'
+    sign_with "$((COUNTER_BYTES * 8 + 1))" "$SYSTEM_KEY" "$SYSTEM_MAKER" "$wrong"
+    is_refused 'a system whose age does not fit the counter' "$wrong" "the counter can't hold the age of the system"
+    sign_with "$((SYSTEM_AGE + 40))" "$SYSTEM_KEY" "$SYSTEM_MAKER" "$wrong"
+    SYSTEM=$wrong run_until_off target/loader-test.log || die 'a refused system used the counter up, see target/loader-test.log'
 }
 
 boot_test() {

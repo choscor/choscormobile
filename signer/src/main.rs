@@ -4,7 +4,7 @@ use std::io::{ErrorKind, Read as _, Write as _};
 use std::path::Path;
 use std::{array, env};
 
-use choscormobile_startup::{Maker, SECRET_BYTES, Secret, sign, trusted};
+use choscormobile_startup::{Maker, SECRET_BYTES, Secret, System, sign, trusted};
 
 const SYSTEM_START: u64 = 0x4020_0000;
 const ELF_START: [u8; 6] = [0x7F, b'E', b'L', b'F', 2, 1];
@@ -13,15 +13,17 @@ const PROGRAM_HEADER_BYTES: usize = 56;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
-    let [kernel, key, public, image] = &arguments[..] else {
-        return Err("give four files: KERNEL SECRET_KEY PUBLIC_KEY IMAGE".into());
+    let [kernel, age, key, public, image] = &arguments[..] else {
+        return Err("give KERNEL AGE SECRET_KEY PUBLIC_KEY IMAGE".into());
     };
+    let age = age.to_str().ok_or("the age is not a number")?.parse()?;
     let secret = read_or_make_key(Path::new(key))?;
     let kernel = fs::read(kernel)?;
-    let system = flat(&kernel).ok_or("the kernel is not in the expected form")?;
-    let signed = sign(&system, &secret).ok_or("the system can't be signed")?;
+    let bytes = flat(&kernel).ok_or("the kernel is not in the expected form")?;
+    let system = System { age, bytes: &bytes };
+    let signed = sign(system, &secret).ok_or("the system can't be signed")?;
     let maker = Maker::from_bytes(&secret.maker().bytes());
-    if trusted(&signed, &maker) != Ok(&system) {
+    if trusted(&signed, &maker, age) != Ok(system) {
         return Err("the new signature is wrong".into());
     }
     fs::write(public, maker.bytes())?;
