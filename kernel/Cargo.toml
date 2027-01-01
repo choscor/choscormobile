@@ -7,6 +7,7 @@ publish = false
 
 [features]
 app = []
+census = ["app"]
 hoarder = ["app"]
 intruder = ["app"]
 storage = []

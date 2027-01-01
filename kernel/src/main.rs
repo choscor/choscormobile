@@ -2,6 +2,8 @@
 #![no_main]
 
 mod board;
+#[cfg(feature = "census")]
+mod census;
 mod delivery;
 mod disk;
 mod firmware_settings;

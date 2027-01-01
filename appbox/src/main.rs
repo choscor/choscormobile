@@ -9,9 +9,7 @@ use choscormobile_app::{
 use choscormobile_ui::{Insets, PixelRect, Point, Screen, Size, Theme};
 use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
 use choscormobile_user::heap::Heap;
-use choscormobile_user::kernel::{
-    Slot, drop_right, random_words, receive, receive_until, unix_time_ns,
-};
+use choscormobile_user::kernel::{Slot, random_words, receive, receive_until, unix_time_ns};
 use choscormobile_user::layout::{
     LIST_BYTES, MOST_PACKAGE_BYTES, PACKAGE, PAGE_SIZE, STORE_WINDOW,
 };
@@ -144,7 +142,7 @@ fn open_store(
                         return (Some(store), texts, Saved::new(), is_paused);
                     }
                     Err(_) => {
-                        drop_right(right);
+                        drop(store);
                         shell.ask(STORE_CLOSED, NO_APP);
                     }
                 }
