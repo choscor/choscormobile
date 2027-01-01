@@ -49,6 +49,7 @@ ALARM_SECONDS=60
 SECONDS_BEFORE_ALARM=45
 SECONDS_LOUD=4
 SECONDS_MUTED=15
+LONGEST_MESSAGE_SOUNDS=4
 BYTES_ABOVE_RINGING=$((15 + 360 * 150 * 3))
 SECOND_APP=137,450
 BUTTON=138,353
@@ -440,17 +441,18 @@ screen_test() {
         die "the screen does not show what the referee drew, see $SCREENSHOT"
 }
 
-only_the_alarm_is_heard() {
-    samples_heard | awk -v longest="$SECONDS_MUTED" '
+only_tone_heard_is() {
+    samples_heard | awk -v tone="$1" -v longest="$2" '
         { sample += 1 }
         before <= 0 && $1 > 0 { waves[sample - rise] += 1; rise = sample }
         { before = $1 }
         END {
             seconds = sample / 48000
-            alarm = waves[54] + waves[55] > 200 && waves[43] + waves[44] > 150
-            message = waves[61] + waves[62] > 90
+            heard["alarm"] = waves[54] + waves[55] > 200 && waves[43] + waves[44] > 150
+            heard["message"] = waves[61] + waves[62] > 90 && waves[45] + waves[46] > 300
+            other = tone == "alarm" ? "message" : "alarm"
             printf "heard %.1f seconds of sound\n", seconds
-            exit !(alarm && !message && seconds < longest)
+            exit !(heard[tone] && !heard[other] && seconds < longest)
         }'
 }
 
@@ -797,14 +799,17 @@ text_test() {
     draw_text_steps
     create_disk
     KEEPS_DISK=1
-    run_phone "$log" write_texts
+    rm -f "$SOUND_HEARD"
+    SOUND=$SOUND_TO_FILE run_phone "$log" write_texts
+    only_tone_heard_is message "$LONGEST_MESSAGE_SOUNDS" ||
+        die "the sound for a new text was not heard, or something else was, listen to $SOUND_HEARD"
     run_phone "$second_log" find_sent_texts
     KEEPS_DISK=0
     ! grep 'never saw\|PANIC\|stopped' "$log" "$second_log" || die "texting went wrong, see $log and $TEXT_PICTURE"
     grep 'texts: 1 waiting' "$log" >/dev/null || die 'no answer arrived'
     grep 'texts: 0 waiting, 2 delivered' "$log" >/dev/null || die 'Messages did not take both answers'
     grep 'texts: 0 waiting, 2 delivered' "$second_log" >/dev/null || die 'the sent texts were lost when the phone restarted'
-    say 'Text test passed: two texts were sent, delivered and answered through the simulated network, and the phone still knew them after a restart'
+    say 'Text test passed: two texts were sent, delivered and answered through the simulated network, a sound told of the answers, and the phone still knew them after a restart'
 }
 
 remove_installed_app() {
@@ -948,7 +953,7 @@ alarm_test() {
     SOUND=$SOUND_TO_FILE run_phone "$log" set_timer_and_lock
     ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped\|refused' "$log" ||
         die "the timer went wrong, see $log and $INSTALL_PICTURE"
-    only_the_alarm_is_heard ||
+    only_tone_heard_is alarm "$SECONDS_MUTED" ||
         die "the alarm was not heard until the button muted it, listen to $SOUND_HEARD"
     say 'Alarm test passed: a timer of one minute left the locked phone dark for its first 45 seconds, then lit the lock screen and was heard until the button muted it, stayed on the screen, and was stopped there'
 }

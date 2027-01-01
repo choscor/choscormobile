@@ -356,7 +356,9 @@ impl System {
         if request.status == Status::Completed && request.badge == TEXTS {
             reply(Message::default());
             let waiting = u32::try_from(request.message.0[1]).unwrap_or(u32::MAX);
-            self.texts.count(waiting);
+            if self.texts.count(waiting) && !self.ringer.is_loud() {
+                SpeakerService(SPEAKER).play(Tone::Message);
+            }
             self.apply(Effect::Report);
             self.tell_messages();
         } else if request.status == Status::Completed {
