@@ -2,6 +2,7 @@ use crate::budgets::{Budgets, LEAST_URGENT, Limits};
 use crate::capability::ProcessId;
 use crate::cores::Cores;
 use crate::frames::{FrameIndex, FramePool};
+use crate::guessing::{Identity, Protection, protection_for};
 use crate::paging::{
     BLOCK_SIZE, Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelBlock, KernelPage,
     MapError, PhysicalPage, TableMemory, USER_END, UserAccess, UserPage, index_at, lookup,
@@ -473,4 +474,23 @@ fn some_core_always_wakes_up_by_the_earliest_deadline() {
     assert!(alarm <= own);
     kani::cover!(alarm > deadline);
     kani::cover!(alarm == deadline && alarm < own);
+}
+
+#[kani::proof]
+fn no_processor_runs_without_a_reason_to_trust_it() {
+    let processor: Identity = kani::any();
+    let keeps_kernel_memory_hidden = processor.features >> 60 != 0;
+    let forgets_history = processor.memory_features >> 60 != 0;
+    let model = processor.main & 0xFF00_FFF0;
+    let is_simple = model == 0x4100_D030 || model == 0x4100_D050;
+    match protection_for(processor) {
+        Some(Protection::NotNeeded) => {
+            assert!(is_simple || (keeps_kernel_memory_hidden && forgets_history));
+        }
+        Some(Protection::ReplaceHistory { rounds }) => {
+            assert!(keeps_kernel_memory_hidden && rounds >= 24);
+        }
+        Some(Protection::ClearHistory) => assert!(keeps_kernel_memory_hidden),
+        None => assert!(!is_simple),
+    }
 }

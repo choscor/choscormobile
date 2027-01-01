@@ -574,29 +574,31 @@ impl Kernel {
         let caller = self.current;
         let first = context.registers[0];
         let message = context.message();
+        let slot = processor::at_most(first, SLOTS as u64);
         let number = KernelCall::from_number(context.registers[8]);
-        if number == Some(KernelCall::Call) && context.attached(number) != 0 {
+        let attached = processor::at_most(context.attached(number), SLOTS as u64 + 1);
+        if number == Some(KernelCall::Call) && attached != 0 {
             context.deliver(Delivery::status_only(Status::Denied));
             return None;
         }
-        let Some(parcel) = self.system.pack(caller, message, context.attached(number)) else {
+        let Some(parcel) = self.system.pack(caller, message, attached) else {
             context.deliver(Delivery::status_only(Status::Denied));
             return None;
         };
         match number {
             Some(KernelCall::Call) => {
-                self.system.call(caller, first, parcel);
+                self.system.call(caller, slot, parcel);
                 match self.system.processes[caller.index()].activity {
                     Activity::AwaitingReply { server } => Some(server),
                     _ => None,
                 }
             }
             Some(KernelCall::Receive) => {
-                if self.take_notice(caller, first) {
+                if self.take_notice(caller, slot) {
                     context.deliver(Delivery::status_only(Status::Notified));
                     return None;
                 }
-                self.system.receive(caller, first);
+                self.system.receive(caller, slot);
                 self.note_deadline(caller, context.deadline());
                 None
             }
@@ -607,12 +609,12 @@ impl Kernel {
             }
             Some(KernelCall::ReplyAndReceive) => {
                 let client = self.system.processes[caller.index()].owes_reply_to;
-                if self.take_notice(caller, first) {
+                if self.take_notice(caller, slot) {
                     self.system.reply(caller, parcel);
                     context.deliver(Delivery::status_only(Status::Notified));
                     return None;
                 }
-                self.system.reply_and_receive(caller, first, parcel);
+                self.system.reply_and_receive(caller, slot, parcel);
                 self.note_deadline(caller, context.deadline());
                 client
             }
@@ -622,17 +624,17 @@ impl Kernel {
             }
             Some(KernelCall::Exit) => self.stop_current(StopReason::Finished),
             Some(KernelCall::WaitForStop) => {
-                self.system.wait_for_stop(caller, first);
+                self.system.wait_for_stop(caller, slot);
                 None
             }
             Some(KernelCall::WaitForNotice) => {
-                if let Some(status) = self.wait_for_notice(caller, first, context.deadline()) {
+                if let Some(status) = self.wait_for_notice(caller, slot, context.deadline()) {
                     context.deliver(Delivery::status_only(status));
                 }
                 None
             }
             Some(immediate) => {
-                context.deliver(self.answer_at_once(immediate, caller, first, message));
+                context.deliver(self.answer_at_once(immediate, caller, slot, first, message));
                 None
             }
             None => {
@@ -646,33 +648,34 @@ impl Kernel {
         &mut self,
         call: KernelCall,
         caller: ProcessId,
-        first: u64,
+        slot: u64,
+        address: u64,
         message: Message,
     ) -> Delivery {
         let status = match call {
             KernelCall::MapMemory => {
-                let (status, mapped) = self.map_new_pages(caller, first, message.0[0]);
+                let (status, mapped) = self.map_new_pages(caller, address, message.0[0]);
                 return Delivery {
                     message: Message([mapped, 0, 0, 0]),
                     ..Delivery::status_only(status)
                 };
             }
             KernelCall::CreateSendRight => {
-                return self.create_send_right(caller, first, Badge(message.0[0]));
+                return self.create_send_right(caller, slot, Badge(message.0[0]));
             }
             KernelCall::UnixTime => return self.unix_time(),
             KernelCall::Random => return self.random_words(),
             KernelCall::PowerOff => {
-                if self.system.capability(caller, first) == Capability::PowerOff {
+                if self.system.capability(caller, slot) == Capability::PowerOff {
                     self.log.print();
                     finish(message.0[0] == 1);
                 }
                 Status::Denied
             }
-            KernelCall::DropRight => self.system.drop_right(caller, first),
-            KernelCall::Restart => self.restart(caller, first, message.0[0]),
-            KernelCall::Stop => self.stop_supervised(caller, first),
-            KernelCall::IsStopped => match self.system.may_restart(caller, first) {
+            KernelCall::DropRight => self.system.drop_right(caller, slot),
+            KernelCall::Restart => self.restart(caller, slot, message.0[0]),
+            KernelCall::Stop => self.stop_supervised(caller, slot),
+            KernelCall::IsStopped => match self.system.may_restart(caller, slot) {
                 Ok(_) => Status::Completed,
                 Err(refused) => refused,
             },
@@ -688,7 +691,7 @@ impl Kernel {
                     Status::Denied
                 }
             }
-            KernelCall::Notify => self.notify_through(caller, first),
+            KernelCall::Notify => self.notify_through(caller, slot),
             KernelCall::Call
             | KernelCall::Receive
             | KernelCall::Reply

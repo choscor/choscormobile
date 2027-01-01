@@ -22,6 +22,7 @@ mod vectors;
 mod virtio;
 
 use choscormobile_kcore::capability::ProcessId;
+use choscormobile_kcore::guessing::protection_for;
 use core::arch::global_asm;
 use core::fmt::Write as _;
 use core::panic::PanicInfo;
@@ -67,6 +68,10 @@ fn run_a_process(
 
 fn prepare_core(number: usize) {
     processor::remember_core(number);
+    let protection = protection_for(processor::identity());
+    processor::protect_from_history_of_users(protection.expect(
+        "apps could learn what the kernel knows on this processor, and the kernel can't prevent it",
+    ));
     processor::use_kernel_tables(memory::kernel_root(), memory::empty_user_root());
     processor::harden();
     processor::allow_floating_point();
