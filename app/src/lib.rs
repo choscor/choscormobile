@@ -3,7 +3,7 @@
 extern crate alloc;
 
 use alloc::borrow::ToOwned as _;
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -15,7 +15,7 @@ use choscormobile_luau::{Engine, Limits};
 use choscormobile_package::{split_sized, unpack};
 use choscormobile_ui::{
     Canvas, Clip, Comfort, Event, Insets, Key, KeyPress, Language, Picture, PictureError,
-    PixelRect, Screen, Size, Spoken, Theme, Touch, WireError, read_frame,
+    PictureLimits, PixelRect, Screen, Size, Spoken, Theme, Touch, WireError, read_frame,
 };
 
 mod files;
@@ -38,6 +38,8 @@ const LONGEST_CATCH_UP: u32 = 120_000;
 const MOST_SAVED: usize = 1 << 20;
 const MOST_REQUESTS: usize = 64;
 const MOST_GIVEN: usize = 64;
+const ROOM_FOR_PICTURES: usize = 40 << 20;
+const MOST_PICTURE_PIXELS: usize = 1 << 21;
 const MOST_REQUEST_BYTES: usize = 4 << 20;
 const MOST_ROUNDS: usize = 8;
 const RUNTIME: &str = "@choscormobile/runtime";
@@ -197,7 +199,7 @@ pub struct App {
     has_saved: bool,
     requests: Vec<Request>,
     refused: Vec<u32>,
-    given: BTreeSet<String>,
+    given: BTreeMap<String, usize>,
     gifts: u32,
     notes: String,
     drawn: Vec<(u32, Option<Picture>)>,
@@ -272,7 +274,7 @@ impl App {
             has_saved: false,
             requests: Vec::new(),
             refused: Vec::new(),
-            given: BTreeSet::new(),
+            given: BTreeMap::new(),
             gifts: 0,
             notes: String::new(),
             drawn: Vec::new(),
@@ -461,7 +463,7 @@ impl App {
                 let picture = self.render(&request.text, &request.data)?;
                 self.drawn.push((request.number, picture));
             } else if request.kind == "forgetPicture" {
-                if self.given.remove(&request.text) {
+                if self.given.remove(&request.text).is_some() {
                     self.screen.remove_picture(&request.text);
                 }
             } else if self.has_room(&request) {
@@ -527,9 +529,24 @@ impl App {
     }
 
     pub fn answer_with_pictures(&mut self, number: u32, files: &[Vec<u8>]) -> Result<(), AppError> {
+        self.answer_with_small_pictures(number, files, usize::MAX)
+    }
+
+    pub(crate) fn answer_with_small_pictures(
+        &mut self,
+        number: u32,
+        files: &[Vec<u8>],
+        side: usize,
+    ) -> Result<(), AppError> {
         let mut names = Vec::new();
         for file in files {
-            let Ok(picture) = Picture::decode(file) else {
+            let held: usize = self.given.values().sum();
+            let limits = PictureLimits {
+                work: ROOM_FOR_PICTURES.saturating_sub(held),
+                pixels: MOST_PICTURE_PIXELS,
+                side,
+            };
+            let Ok(picture) = Picture::decode_within(file, &limits) else {
                 continue;
             };
             let Some(name) = self.keep_picture(picture)? else {
@@ -547,9 +564,10 @@ impl App {
         }
         self.gifts = self.gifts.wrapping_add(1);
         let name = format!("given picture {}", self.gifts);
+        let bytes = picture.bytes();
         self.screen.add_picture(&name, picture);
         self.run("know", name.as_bytes())?;
-        self.given.insert(name.clone());
+        self.given.insert(name.clone(), bytes);
         Ok(Some(name))
     }
 

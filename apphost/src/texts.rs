@@ -85,6 +85,16 @@ impl SimulatedTexts {
         has_changed
     }
 
+    pub fn next_change(&self, milliseconds: u64) -> Option<u32> {
+        let due = u64::try_from(self.network.next_due()?).ok()?;
+        let wait = (due * MILLISECONDS_PER_SECOND).saturating_sub(milliseconds);
+        Some(u32::try_from(wait).unwrap_or(u32::MAX))
+    }
+
+    pub fn waiting(&self) -> u32 {
+        u32::try_from(self.desk.waiting()).unwrap_or(u32::MAX)
+    }
+
     fn work(&mut self) {
         while self
             .desk
@@ -100,7 +110,9 @@ const fn seconds(milliseconds: u64) -> i64 {
 impl Texts for SimulatedTexts {
     fn send(&mut self, number: &str, text: &str) -> Option<u32> {
         let to = Address::parse(number)?;
-        self.desk.send(to, text, &mut self.memory).ok()
+        let sent = self.desk.send(to, text, &mut self.memory).ok();
+        self.work();
+        sent
     }
 
     fn state(&mut self, sent: u32) -> Option<&'static str> {
@@ -121,7 +133,10 @@ impl Texts for SimulatedTexts {
 
     fn keep(&mut self, key: u32) -> bool {
         let text = self.desk.next_text(self.now);
-        text.filter(|text| text.key() == Some(key))
-            .is_some_and(|text| self.desk.forget(&text, &mut self.memory))
+        let is_kept = text
+            .filter(|text| text.key() == Some(key))
+            .is_some_and(|text| self.desk.forget(&text, &mut self.memory));
+        self.seen.0 = self.desk.waiting();
+        is_kept
     }
 }

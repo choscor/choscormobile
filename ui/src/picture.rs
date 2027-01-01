@@ -21,6 +21,34 @@ pub enum PictureError {
     Damaged,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct PictureLimits {
+    pub work: usize,
+    pub pixels: usize,
+    pub side: usize,
+}
+
+impl PictureLimits {
+    pub const NONE: Self = Self {
+        work: usize::MAX,
+        pixels: usize::MAX,
+        side: usize::MAX,
+    };
+
+    pub(crate) fn shrink(&self, width: usize, height: usize) -> usize {
+        let mut shrink = 1;
+        while shrink < 8 && self.wants_smaller(width / shrink, height / shrink) {
+            shrink *= 2;
+        }
+        shrink
+    }
+
+    fn wants_smaller(&self, width: usize, height: usize) -> bool {
+        width.min(height) > 1
+            && (width * height > self.pixels || width.max(height) / 2 >= self.side)
+    }
+}
+
 struct Level {
     width: i32,
     height: i32,
@@ -73,9 +101,13 @@ impl fmt::Display for PictureError {
 
 impl Picture {
     pub fn decode(file: &[u8]) -> Result<Self, PictureError> {
+        Self::decode_within(file, &PictureLimits::NONE)
+    }
+
+    pub fn decode_within(file: &[u8], limits: &PictureLimits) -> Result<Self, PictureError> {
         if file.starts_with(&jpeg::SIGNATURE) {
-            let photo = jpeg::decode(file)?;
-            return Self::whole(photo.width, photo.height, photo.pixels);
+            let photo = jpeg::decode(file, limits)?;
+            return Self::whole(photo.width, photo.height, photo.pixels, limits);
         }
         let mut rest = file.strip_prefix(&SIGNATURE).ok_or(PictureError::Unknown)?;
         let mut header = None;
@@ -92,19 +124,41 @@ impl Picture {
             rest = next;
         }
         let header = header.ok_or(PictureError::Damaged)?;
+        if header.stride().saturating_add(1) * header.height > limits.work {
+            return Err(PictureError::TooLarge);
+        }
+        let shrink = limits.shrink(header.width, header.height);
         let pixels = header
-            .pixels(&packed, palette, clear)
+            .pixels(&packed, palette, clear, shrink)
             .ok_or(PictureError::Damaged)?;
-        Self::whole(header.width, header.height, pixels)
+        Self::whole(
+            header.width / shrink,
+            header.height / shrink,
+            pixels,
+            limits,
+        )
     }
 
-    fn whole(width: usize, height: usize, pixels: Vec<[u8; 4]>) -> Result<Self, PictureError> {
+    fn whole(
+        width: usize,
+        height: usize,
+        pixels: Vec<[u8; 4]>,
+        limits: &PictureLimits,
+    ) -> Result<Self, PictureError> {
         let side = |length: usize| i32::try_from(length).map_err(|_| PictureError::TooLarge);
-        Ok(Self::of(Level {
+        let mut level = Level {
             width: side(width)?,
             height: side(height)?,
             pixels,
-        }))
+        };
+        let (mut width, mut height) = (width, height);
+        while limits.wants_smaller(width, height)
+            && let Some(smaller) = level.half()
+        {
+            level = smaller;
+            (width, height) = (width / 2, height / 2);
+        }
+        Ok(Self::of(level))
     }
 
     #[must_use]
@@ -128,6 +182,11 @@ impl Picture {
             levels.push(smaller);
         }
         Self(levels.into())
+    }
+
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        self.0.iter().map(|level| level.pixels.len() * 4).sum()
     }
 
     #[must_use]
@@ -208,18 +267,40 @@ impl Header {
         }
     }
 
-    fn pixels(&self, packed: &[u8], palette: &[u8], clear: &[u8]) -> Option<Vec<[u8; 4]>> {
+    fn stride(&self) -> usize {
+        (self.width * self.channels() * usize::from(self.depth)).div_ceil(8)
+    }
+
+    fn pixels(
+        &self,
+        packed: &[u8],
+        palette: &[u8],
+        clear: &[u8],
+        shrink: usize,
+    ) -> Option<Vec<[u8; 4]>> {
         let bits = self.channels() * usize::from(self.depth);
-        let stride = (self.width * bits).div_ceil(8);
+        let stride = self.stride();
         let step = bits.div_ceil(8);
         let mut rows = inflate(packed, (stride + 1) * self.height)?;
-        let mut pixels = Vec::with_capacity(self.width * self.height);
+        let mut pixels = Vec::with_capacity(self.width / shrink * (self.height / shrink));
+        let mut strip = Vec::with_capacity(self.width * shrink);
         let mut above = alloc::vec![0; stride];
         for row in rows.chunks_mut(stride + 1) {
             let (filter, row) = row.split_first_mut()?;
             unfilter(*filter, row, &above, step)?;
             for column in 0..self.width {
-                pixels.push(self.pixel(row, column, palette, clear)?);
+                strip.push(self.pixel(row, column, palette, clear)?);
+            }
+            if strip.len() >= self.width * shrink {
+                let mut level = Level {
+                    width: i32::try_from(self.width).ok()?,
+                    height: i32::try_from(shrink).ok()?,
+                    pixels: core::mem::take(&mut strip),
+                };
+                while level.height > 1 {
+                    level = level.half()?;
+                }
+                pixels.append(&mut level.pixels);
             }
             above.copy_from_slice(row);
         }
@@ -424,7 +505,7 @@ impl Sampler {
 mod tests {
     use alloc::vec::Vec;
 
-    use super::{Picture, PictureError};
+    use super::{Picture, PictureError, PictureLimits};
 
     const SMALL: [u8; 127] = [
         137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 12, 0, 0, 0, 9, 2,
@@ -467,5 +548,28 @@ mod tests {
             Picture::decode(b"GIF89a").err(),
             Some(PictureError::Unknown)
         );
+    }
+
+    #[test]
+    fn a_shrunk_picture_matches_its_smaller_copy() {
+        let whole = Picture::decode(&SMALL).expect("picture");
+        for (level, side, pixels) in [(1, 6, usize::MAX), (1, usize::MAX, 30), (2, 3, usize::MAX)] {
+            let limits = PictureLimits {
+                pixels,
+                side,
+                ..PictureLimits::NONE
+            };
+            let small = Picture::decode_within(&SMALL, &limits).expect("picture");
+            let (wanted, found) = (whole.0.get(level), small.0.first());
+            let (wanted, found) = (wanted.expect("level"), found.expect("level"));
+            assert_eq!((found.width, found.height), (wanted.width, wanted.height));
+            assert_eq!(found.pixels, wanted.pixels);
+        }
+        let limits = PictureLimits {
+            work: 30,
+            ..PictureLimits::NONE
+        };
+        let refused = Picture::decode_within(&SMALL, &limits).err();
+        assert_eq!(refused, Some(PictureError::TooLarge));
     }
 }

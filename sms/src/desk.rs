@@ -15,6 +15,10 @@ impl Desk {
         self.service.as_ref().is_none_or(Service::is_locked)
     }
 
+    pub const fn has_started(&self) -> bool {
+        self.service.is_some()
+    }
+
     pub fn lock(&mut self) {
         if let Some(service) = &mut self.service {
             service.lock();

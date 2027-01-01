@@ -3,9 +3,9 @@
 
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_shell::{
-    Alarms, AppId, Area, Attempt, CONTACTS, Edges, Effect, FILES, Guard, Light, MESSAGES, Outcome,
-    PHOTOS, Phase as Contact, Report, Request, Shell, Slot as AppSlot, Surface, Touch as Contacted,
-    is_passcode,
+    Alarms, AppId, Area, Attempt, CONTACTS, Edges, Effect, FILES, Guard, Light, MESSAGES, NewTexts,
+    Outcome, PHOTOS, Phase as Contact, Report, Request, Shell, Slot as AppSlot, Surface,
+    Touch as Contacted, is_passcode,
 };
 use choscormobile_user::button::ButtonService;
 use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
@@ -108,6 +108,7 @@ struct System {
     offered: Picked,
     offered_by: Option<AppSlot>,
     alarms: Alarms<ALARMS>,
+    texts: NewTexts,
     home_runs: bool,
     damage: Option<Area>,
     now: u64,
@@ -264,6 +265,7 @@ fn main(_: u64) {
         offered: Picked::EMPTY,
         offered_by: None,
         alarms: Alarms::NONE,
+        texts: NewTexts::NONE,
         home_runs: true,
         damage: Some(edges.screen),
         now: milliseconds(),
@@ -347,6 +349,9 @@ impl System {
         let request = receive_until(REQUESTS, self.deadline());
         if request.status == Status::Completed && request.badge == TEXTS {
             reply(Message::default());
+            let waiting = u32::try_from(request.message.0[1]).unwrap_or(u32::MAX);
+            self.texts.count(waiting);
+            self.apply(Effect::Report);
             self.tell_messages();
         } else if request.status == Status::Completed {
             self.respond(&request);
@@ -888,11 +893,12 @@ impl System {
             }
             Effect::Report => {
                 self.alarms.silence_seen(&self.shell);
+                self.texts.see(&self.shell);
                 self.place.length = 0;
                 let _ = write!(
                     self.place,
                     "{}",
-                    Report(&self.shell, &self.guard, &self.alarms)
+                    Report(&self.shell, &self.guard, &self.alarms, &self.texts)
                 );
                 self.send(Surface::Home, Event::Place);
             }

@@ -6,7 +6,7 @@ use choscormobile_sms::time::Moment;
 use choscormobile_sms::transfer::{Deliver, Delivery, Encoded, Report, Submit};
 
 pub const WAITING: usize = 32;
-pub const SECONDS_TO_REPLY: i64 = 2;
+pub const SECONDS_TO_REPLY: i64 = 6;
 pub const SECONDS_TO_REPEAT: i64 = 30;
 pub const ANSWERS_BACK: &str = "0900000001";
 pub const DOES_NOT_EXIST: &str = "0900000002";
