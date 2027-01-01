@@ -11,8 +11,9 @@ turns itself off. The kernel design is still being decided.
 ```
 
 The first run offers to install what is missing: [QEMU](https://www.qemu.org/) (the
-emulator) and [rustup](https://rustup.rs/) (which installs the Rust version pinned in
-`rust-toolchain.toml`, and adds itself to your shell's `PATH`). You should see:
+emulator), a C compiler (Rust's build scripts link with it) and [rustup](https://rustup.rs/)
+(which installs the Rust version pinned in `rust-toolchain.toml`, and adds itself to your
+shell's `PATH`). You should see:
 
 ```
 ChoscorMobile: hello from Rust on bare-metal ARM64
@@ -56,8 +57,12 @@ be measured on a real phone.
 Boot instructions are counted with QEMU's `-icount shift=0`, which moves the emulated clock
 forward 1 ns per instruction, so the kernel's nanoseconds are instructions in that run.
 
-To add a measurement, print `METRIC <name> <whole number>` from the kernel and add a
-`result` line to `measure` in `sim.sh`.
+To add a timing, print this line from the kernel, in whole nanoseconds. `measure` picks it
+up without changes, and also reports it in instructions:
+
+```
+METRIC message_round_trip_ns median=900 p99=1200 max=4000 samples=10000
+```
 
 ## What the simulator shows, and what it doesn't
 

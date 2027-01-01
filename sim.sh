@@ -50,6 +50,19 @@ install_qemu() {
     bash -c "$cmd"
 }
 
+install_linker() {
+    local cmd sudo=''
+    [ "$(id -u)" = 0 ] || sudo='sudo '
+    if [ "$(uname -s)" = Darwin ]; then die 'run xcode-select --install, then run this again.'
+    elif have apt-get; then cmd="${sudo}apt-get update && ${sudo}apt-get install -y --no-install-recommends gcc libc6-dev"
+    elif have dnf; then cmd="${sudo}dnf install -y gcc"
+    elif have pacman; then cmd="${sudo}pacman -S --needed --noconfirm gcc"
+    else die 'install a C compiler (cc) yourself, then run this again.'
+    fi
+    confirm 'The linker that Rust build scripts need' "$cmd"
+    bash -c "$cmd"
+}
+
 install_rustup() {
     local cmd="curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none"
     have curl || die 'install curl, then run this again.'
@@ -65,6 +78,9 @@ setup() {
 
     have qemu-system-aarch64 || install_qemu
     have qemu-system-aarch64 || die 'QEMU was installed but qemu-system-aarch64 is not on your PATH.'
+
+    have cc || install_linker
+    have cc || die 'a C compiler was installed but cc is not on your PATH.'
 
     export PATH="$PATH:${CARGO_HOME:-$HOME/.cargo}/bin"
     have rustup || install_rustup
@@ -122,6 +138,31 @@ metric() {
     value=$(tr -d '\r' <"$1" | awk -v name="$2" '$1 == "METRIC" && $2 == name { print $3 }')
     case $value in '' | *[!0-9]*) die "the kernel did not report a number for $2" ;; esac
     printf '%s\n' "$value"
+}
+
+kernel_timings() {
+    tr -d '\r' <"$1" | awk '
+        $1 == "METRIC" && $2 ~ /_ns$/ && $3 ~ /^median=/ {
+            name = substr($2, 1, length($2) - 3)
+            for (i = 3; i <= NF; i++) {
+                if (split($i, pair, "=") != 2 || pair[2] !~ /^[0-9]+$/) exit 1
+                print name, pair[1], pair[2]
+            }
+        }'
+}
+
+show_kernel_timings() {
+    local log=$1 prefix=$2 unit=$3 timings name statistic value
+    timings=$(kernel_timings "$log") || die "the kernel reported a badly formed timing, see $log"
+    [ -n "$timings" ] || return 0
+    while read -r name statistic value; do
+        case $statistic in
+            samples) result "$prefix${name}_samples" "$name samples" "$value" samples ;;
+            *) result "$prefix${name}_$statistic" "$name $statistic" "$value" "$unit" ;;
+        esac
+    done <<EOF
+$timings
+EOF
 }
 
 kernel_source() {
@@ -209,17 +250,18 @@ measure() {
     result loaded_bytes 'Image size' "$(metric "$counted" loaded_bytes)" bytes
     result memory_bytes 'Memory used, with stack' "$(metric "$counted" memory_bytes)" bytes
     result boot_instructions 'Boot, kernel entry to ready' "$(metric "$counted" boot_ns)" instructions
+    show_kernel_timings "$counted" counted_ instructions
 
-    printf '\nBoot time on this computer only: NOT a prediction of phone speed\n'
-    result emulated_boot_median 'Median' "$(echo "$sorted" | percentile 50)" microseconds
-    result emulated_boot_p99 '99th percentile' "$(echo "$sorted" | percentile 99)" microseconds
-    result emulated_boot_worst 'Worst' "$(echo "$sorted" | percentile 100)" microseconds
-    result emulated_boot_samples 'Samples' "$TIMED_BOOTS" boots
+    printf '\nTimes on this computer only: NOT a prediction of phone speed\n'
+    result emulated_boot_median 'Boot, median' "$(echo "$sorted" | percentile 50)" microseconds
+    result emulated_boot_p99 'Boot, 99th percentile' "$(echo "$sorted" | percentile 99)" microseconds
+    result emulated_boot_worst 'Boot, worst' "$(echo "$sorted" | percentile 100)" microseconds
+    result emulated_boot_samples 'Boot, samples' "$TIMED_BOOTS" boots
+    show_kernel_timings "$timed" emulated_ nanoseconds
     cat <<EOF
 
-Not measurable yet, because the feature does not exist:
-  message round trip, longest kernel lock, app start, touch to screen,
-  dropped frames, idle wake-ups
+Targets that need features the system may not have yet: message round trip,
+longest kernel lock, app start, touch to screen, dropped frames, idle wake-ups
 Needs a real phone: processor cycles, real boot time, battery use, heat
 
 Saved to $RESULTS
