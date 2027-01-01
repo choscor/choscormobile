@@ -23,7 +23,7 @@ Treat everything a device sends as chosen by an attacker.
    }
    ```
    ```sh
-   cargo kani -p CRATE --harness any_message_is_handled
+   cargo kani --manifest-path FOLDER/Cargo.toml --harness any_message_is_handled
    ```
    Read the output: Kani exits with 0 even if a cover is not satisfied. `evidence.sh` covers `kcore` only.
 3. **Shared memory.** Copy a field once, then check and use the copy. The device can change it between two reads.
