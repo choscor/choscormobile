@@ -9,6 +9,7 @@ mod motion;
 mod new_texts;
 mod preferences;
 mod report;
+mod ringer;
 mod shell;
 
 pub use alarms::Alarms;
@@ -18,6 +19,7 @@ pub use light::Light;
 pub use new_texts::NewTexts;
 pub use preferences::{Colors, Preferences, SCREEN_TIMES, TEXT_SIZES};
 pub use report::Report;
+pub use ringer::{LONGEST_RING, Ringer};
 pub use shell::{
     AppId, CONTACTS, Effect, FILES, MESSAGES, PHOTOS, Phase, Request, SETTINGS, Shell, Slot,
     Surface, Touch, Trouble, View, WAIT_FOR_ANSWER,
