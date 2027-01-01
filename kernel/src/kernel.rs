@@ -13,6 +13,7 @@ use crate::touch;
 use crate::vectors::VectorRegisters;
 use crate::{delivery, disk, sound};
 use choscormobile_kcore::abi::KernelCall;
+use choscormobile_kcore::budgets::{Budgets, Limits};
 use choscormobile_kcore::capability::{Badge, Capability, EndpointId, ProcessId};
 use choscormobile_kcore::frames::{FrameError, FramePool};
 use choscormobile_kcore::paging::{
@@ -27,6 +28,7 @@ use core::mem::size_of;
 const ENDPOINTS: usize = PROCESSES;
 const SLOTS: usize = 64;
 const NANOSECONDS_PER_SECOND: u64 = 1_000_000_000;
+const MILLISECONDS_PER_PERIOD: u64 = 100;
 const MOST_PAGES_PER_CALL: u64 = 64;
 const USER_STACK_TOP: u64 = 0x7000_0000;
 const EXCEPTION_CLASS_SHIFT: u32 = 26;
@@ -123,6 +125,9 @@ pub struct Kernel {
     empty_user_root: Option<PhysicalPage>,
     current: ProcessId,
     slice_end: u64,
+    budgets: Budgets<PROCESSES>,
+    limits: Limits,
+    running_since: u64,
     waits: Waits<PROCESSES, ENDPOINTS>,
     randomness: Generator,
     unix_ns_at_start: u64,
@@ -141,6 +146,13 @@ impl Kernel {
             empty_user_root: None,
             current: ProcessId(0),
             slice_end: 0,
+            budgets: Budgets::new(URGENCIES),
+            limits: Limits {
+                period: 0,
+                alone: 0,
+                together: 0,
+            },
+            running_since: 0,
             waits: Waits::nobody(),
             randomness: Generator::WITHOUT_SEED,
             unix_ns_at_start: 0,
@@ -172,6 +184,12 @@ impl Kernel {
     }
 
     pub fn start_every_process(&mut self) {
+        let period = processor::ticks_in(MILLISECONDS_PER_PERIOD);
+        self.limits = Limits {
+            period,
+            alone: period / 2,
+            together: period / 5 * 4,
+        };
         let segments = PROGRAMS.iter().flat_map(|program| program.segments);
         for code in segments.filter(|segment| segment.access == UserAccess::Execute) {
             processor::publish_code(code.stored.as_ptr(), code.stored.len());
@@ -338,7 +356,7 @@ impl Kernel {
         let mut context = Context::EMPTY;
         let first = self
             .system
-            .next_to_run_after(self.current, &URGENCIES)
+            .next_to_run_after(self.current, &self.budgets.urgencies)
             .expect("the manifest starts at least one process");
         self.switch_to(first, &mut context);
         context
@@ -365,7 +383,9 @@ impl Kernel {
             Interrupt::Timer => slice_is_over = self.handle_timer(),
             other => woken = self.handle_device(other),
         });
-        let next = self.system.next_to_run_after(self.current, &URGENCIES);
+        let next = self
+            .system
+            .next_to_run_after(self.current, &self.budgets.urgencies);
         self.resume(context, woken.or_else(|| next.filter(|_| slice_is_over)));
     }
 
@@ -386,6 +406,7 @@ impl Kernel {
 
     fn handle_timer(&mut self) -> bool {
         self.wake_receivers_past_their_deadline();
+        self.charge_current();
         let slice_is_over = processor::clock_ticks() >= self.slice_end;
         if slice_is_over {
             self.slice_end = processor::end_of_time_slice();
@@ -466,6 +487,14 @@ impl Kernel {
         }
     }
 
+    fn charge_current(&mut self) {
+        let now = processor::clock_ticks();
+        let ran_for = now.saturating_sub(self.running_since);
+        self.budgets
+            .charge(self.current, ran_for, now, self.limits, &URGENCIES);
+        self.running_since = now;
+    }
+
     fn set_timer(&self, latest: u64) {
         processor::interrupt_at(latest.min(self.waits.earliest_deadline()));
     }
@@ -483,6 +512,7 @@ impl Kernel {
     }
 
     fn sleep_until_a_process_is_ready(&mut self) -> ProcessId {
+        self.charge_current();
         loop {
             processor::interrupt_at(self.waits.earliest_deadline());
             #[cfg(not(feature = "census"))]
@@ -493,7 +523,11 @@ impl Kernel {
                 self.handle_device(interrupt);
             });
             self.wake_receivers_past_their_deadline();
-            if let Some(ready) = self.system.next_to_run_after(self.current, &URGENCIES) {
+            if let Some(ready) = self
+                .system
+                .next_to_run_after(self.current, &self.budgets.urgencies)
+            {
+                self.running_since = processor::clock_ticks();
                 self.slice_end = processor::end_of_time_slice();
                 self.set_timer(self.slice_end);
                 return ready;
@@ -549,7 +583,8 @@ impl Kernel {
             }
             Some(KernelCall::Yield) => {
                 context.deliver(Delivery::status_only(Status::Completed));
-                self.system.next_to_run_after(caller, &URGENCIES)
+                self.system
+                    .next_to_run_after(caller, &self.budgets.urgencies)
             }
             Some(KernelCall::Exit) => self.stop_current(StopReason::Finished),
             Some(KernelCall::WaitForStop) => {
@@ -700,11 +735,12 @@ impl Kernel {
         debug_assert_eq!(self.system.violation(), None);
         debug_assert!(self.stopped_processes_keep_nothing());
         let system = &self.system;
-        let may_run = |process: &ProcessId| system.may_run(*process, &URGENCIES);
+        let urgencies = &self.budgets.urgencies;
+        let may_run = |process: &ProcessId| system.may_run(*process, urgencies);
         let next = preferred
             .filter(may_run)
             .or_else(|| Some(self.current).filter(may_run))
-            .or_else(|| system.next_to_run_after(self.current, &URGENCIES))
+            .or_else(|| system.next_to_run_after(self.current, urgencies))
             .unwrap_or_else(|| self.sleep_until_a_process_is_ready());
         if next != self.current {
             self.contexts[self.current.index()] = *context;
@@ -715,6 +751,7 @@ impl Kernel {
     }
 
     fn switch_to(&mut self, next: ProcessId, context: &mut Context) {
+        self.charge_current();
         let [save, load] = self
             .vectors
             .get_disjoint_mut([self.current.index(), next.index()])

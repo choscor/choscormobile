@@ -35,6 +35,10 @@ pub fn ticks_to_ns(ticks: u64) -> u64 {
     u64::try_from(ns).unwrap_or(u64::MAX)
 }
 
+pub fn ticks_in(milliseconds: u64) -> u64 {
+    ticks_per_second() / 1000 * milliseconds
+}
+
 pub fn end_of_time_slice() -> u64 {
     clock_ticks() + ticks_per_second() / TIME_SLICES_PER_SECOND
 }
