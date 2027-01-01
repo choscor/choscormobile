@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use choscormobile_apphost::app::{Bundle, Clock};
+use choscormobile_apphost::app::{About, Bundle, Clock};
 use choscormobile_apphost::device::Device as _;
 use choscormobile_apphost::phone::{Installed, Look, Phone};
 use choscormobile_apphost::png;
@@ -38,9 +38,7 @@ end"##;
 
 fn app(name: &str, source: &str) -> Installed {
     Installed {
-        name: name.to_owned(),
-        icon: "star".to_owned(),
-        color: "#3F8F6B".to_owned(),
+        about: About::new(name, "star", "#3F8F6B").expect("about"),
         bundle: Bundle {
             main: source.to_owned(),
             ..Bundle::default()
@@ -308,7 +306,8 @@ fn an_app_held_by_a_finger_cannot_keep_the_person_from_going_home() {
 
 #[test]
 fn a_strange_app_name_stays_one_app() {
-    let mut phone = phone(&[("Fake\n1\tstar\t#FF0000\tBank", HONEST)]);
+    assert!(About::new("Fake\n1\tstar\t#FF0000\tB", "star", "#FF0000").is_none());
+    let mut phone = phone(&[("Fake 1 star #FF0000 Bank", HONEST)]);
     press(&mut phone, "Fake 1 star #FF0000 Bank");
     assert!(is_open(&phone));
 }

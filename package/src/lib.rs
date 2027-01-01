@@ -1,20 +1,33 @@
-use crate::{AppError, Program, Saved, pack, unpack_all};
+#![no_std]
+
+extern crate alloc;
+
+mod about;
+mod icons;
+
 use alloc::borrow::ToOwned as _;
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use choscormobile_luau::compile;
+
+use about::ABOUT;
+pub use about::About;
+pub use icons::ICONS;
+
+pub type Saved = BTreeMap<String, Vec<u8>>;
 
 const SOURCE: &str = "source:";
 const PICTURE: &str = "picture:";
-const MAIN: &str = "app";
-const MODULE: &str = "app/";
+pub const MAIN: &str = "app";
+pub const MODULE: &str = "app/";
 const MOST_MODULES: usize = 256;
 const MOST_SOURCE: usize = 1 << 20;
 const LONGEST_NAME: usize = 256;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Package {
+    pub about: Option<About>,
     pub main: String,
     pub modules: Vec<(String, String)>,
     pub pictures: Vec<(String, Vec<u8>)>,
@@ -24,6 +37,9 @@ impl Package {
     #[must_use]
     pub fn pack(&self) -> Vec<u8> {
         let mut parts = Saved::new();
+        if let Some(about) = &self.about {
+            about.write(&mut parts);
+        }
         parts.insert(format!("{SOURCE}{MAIN}"), self.main.clone().into_bytes());
         for (name, source) in &self.modules {
             parts.insert(
@@ -45,7 +61,11 @@ impl Package {
         }
         let mut main = None;
         let mut package = Self::default();
-        for (name, bytes) in parts {
+        if parts.keys().any(|name| name.starts_with(ABOUT)) {
+            package.about = Some(About::read(bytes)?);
+        }
+        let parts = parts.into_iter();
+        for (name, bytes) in parts.filter(|(name, _)| !name.starts_with(ABOUT)) {
             if let Some(name) = name.strip_prefix(SOURCE) {
                 let source = String::from_utf8(bytes).ok()?;
                 if name == MAIN {
@@ -76,22 +96,39 @@ fn is_name(name: &str) -> bool {
         && !name.contains(char::is_control)
 }
 
-impl Program {
-    pub fn system(kit: &[(&str, &str)]) -> Result<Self, AppError> {
-        let mut program = Self::default();
-        for &(name, source) in kit {
-            program.modules.push((name.to_owned(), compile(source)?));
-        }
-        Ok(program)
-    }
+#[must_use]
+pub fn split_sized(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (size, rest) = bytes.split_first_chunk()?;
+    rest.split_at_checked(usize::try_from(u32::from_le_bytes(*size)).ok()?)
+}
 
-    pub fn add(&mut self, package: &Package) -> Result<(), AppError> {
-        let own = package.modules.iter();
-        let own = own.map(|(name, source)| (format!("{MODULE}{name}"), source));
-        for (name, source) in [(MAIN.to_owned(), &package.main)].into_iter().chain(own) {
-            self.modules.push((name, compile(source)?));
-        }
-        self.pictures.extend(package.pictures.iter().cloned());
-        Ok(())
+#[must_use]
+pub fn unpack(bytes: &[u8]) -> Option<(String, Vec<u8>, &[u8])> {
+    let (name, rest) = split_sized(bytes)?;
+    let (value, rest) = split_sized(rest)?;
+    Some((String::from_utf8(name.to_vec()).ok()?, value.to_vec(), rest))
+}
+
+#[must_use]
+pub fn pack(saved: &Saved) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for part in saved
+        .iter()
+        .flat_map(|(name, value)| [name.as_bytes(), value])
+    {
+        bytes.extend(u32::try_from(part.len()).unwrap_or(0).to_le_bytes());
+        bytes.extend(part);
     }
+    bytes
+}
+
+#[must_use]
+pub fn unpack_all(mut bytes: &[u8]) -> Option<Saved> {
+    let mut saved = Saved::new();
+    while !bytes.is_empty() {
+        let (name, value, rest) = unpack(bytes)?;
+        saved.insert(name, value);
+        bytes = rest;
+    }
+    Some(saved)
 }
