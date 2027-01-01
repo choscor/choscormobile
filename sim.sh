@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Build ChoscorMobile and boot it in a simulated ARM64 machine (QEMU).
-# Works with the old bash 3.2 that macOS ships.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
+KERNEL_SOURCES='kernel/src kcore/src'
+ONE_NS_PER_INSTRUCTION='shift=0,sleep=off'
 TARGET=aarch64-unknown-none-softfloat
 IMAGE=target/$TARGET/release/kernel
 RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
-BOOT_TIMEOUT=30 # seconds
+BOOT_TIMEOUT_SECONDS=30
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
 
@@ -66,13 +66,10 @@ setup() {
     have qemu-system-aarch64 || install_qemu
     have qemu-system-aarch64 || die 'QEMU was installed but qemu-system-aarch64 is not on your PATH.'
 
-    # rustup may be installed without this shell knowing about it yet.
     export PATH="$PATH:${CARGO_HOME:-$HOME/.cargo}/bin"
     have rustup || install_rustup
     have rustup || die 'rustup was installed but is not on your PATH.'
 
-    # A cargo from elsewhere (apt, Homebrew) ignores rust-toolchain.toml, so
-    # everything below goes through `rustup run` with the pinned version.
     RUST_VERSION=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
     if ! rustup target list --toolchain "$RUST_VERSION" --installed 2>/dev/null | grep -qx "$TARGET"; then
         say "Installing Rust $RUST_VERSION for ARM64"
@@ -86,17 +83,12 @@ build() {
     rustup run "$RUST_VERSION" cargo build --release --locked
 }
 
-# A generic ARM64 board with one Cortex-A76 (a 2018 phone core), 512 MiB of RAM,
-# no network, and its serial port connected to this terminal.
-# Any arguments are passed on to QEMU.
 emulate() {
     exec qemu-system-aarch64 -machine virt -cpu cortex-a76 -smp 1 -m 512M \
         -nic none -display none -monitor none -serial stdio -no-reboot \
         -kernel "$IMAGE" "$@"
 }
 
-# boot_logged LOG [QEMU options]: boot into a log file and fail unless the system
-# reports a good boot and powers off in time.
 boot_logged() {
     local log=$1 pid waited=0 status=0
     shift
@@ -104,9 +96,9 @@ boot_logged() {
     pid=$!
     trap 'kill "$pid" 2>/dev/null || true' EXIT
     while kill -0 "$pid" 2>/dev/null; do
-        if [ "$waited" -ge $((BOOT_TIMEOUT * 10)) ]; then
+        if [ "$waited" -ge $((BOOT_TIMEOUT_SECONDS * 10)) ]; then
             cat "$log"
-            die "boot FAILED: no power-off within $BOOT_TIMEOUT seconds"
+            die "boot FAILED: no power-off within $BOOT_TIMEOUT_SECONDS seconds"
         fi
         sleep 0.1
         waited=$((waited + 1))
@@ -125,7 +117,6 @@ boot_test() {
     say 'Boot test passed'
 }
 
-# metric LOG NAME: the number the kernel reported as "METRIC NAME <number>".
 metric() {
     local value
     value=$(tr -d '\r' <"$1" | awk -v name="$2" '$1 == "METRIC" && $2 == name { print $3 }')
@@ -133,15 +124,19 @@ metric() {
     printf '%s\n' "$value"
 }
 
-# code_lines PATTERN: lines in matching kernel files, without blanks and comments.
-code_lines() {
-    find kernel/src -name "$1" -exec cat {} + | grep -cvE '^[[:space:]]*(//.*)?$' || true
+kernel_source() {
+    local dir
+    for dir in $KERNEL_SOURCES; do
+        [ ! -d "$dir" ] || find "$dir" -name "$1" -exec cat {} +
+    done
 }
 
-# Lines that are inside an `unsafe { ... }` block, counted the same way.
+code_lines() {
+    kernel_source "$1" | grep -c '[^[:space:]]' || true
+}
+
 unsafe_lines() {
-    find kernel/src -name '*.rs' -exec cat {} + | awk '
-        { sub(/^[[:space:]]*\/\/.*/, "") }
+    kernel_source '*.rs' | awk '
         /^[[:space:]]*$/ { next }
         {
             code = $0
@@ -156,16 +151,12 @@ unsafe_lines() {
         END { print lines + 0 }'
 }
 
-# percentile P: from sorted numbers, one per line, the one that P% are at or below.
 percentile() {
     awk -v p="$1" '{ v[NR] = $1 } END { i = int((NR * p + 99) / 100); print v[i] }'
 }
 
-# record NAME VALUE UNIT: add a line to the results file.
 record() { printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$RESULTS"; }
 
-# change NAME VALUE: the difference from the previous run. Timings are left out
-# because they vary by themselves.
 change() {
     case $1 in emulated_*) return ;; esac
     [ -f "$PREVIOUS" ] || return 0
@@ -173,7 +164,6 @@ change() {
         '$1 == name && $2 != value { printf "  (%+d since last run)", value - $2 }' "$PREVIOUS"
 }
 
-# result NAME LABEL VALUE UNIT: show a result and record it.
 result() {
     printf '  %-34s %10s  %s%s\n' "$2" "$3" "$4" "$(change "$1" "$3")"
     record "$1" "$3" "$4"
@@ -191,10 +181,8 @@ measure() {
     local value times='' rust asm sorted
     case $TIMED_BOOTS in '' | 0* | *[!0-9]*) die 'TIMED_BOOTS must be a whole number above 0' ;; esac
 
-    # With -icount shift=0 the emulated clock advances exactly 1 ns for each
-    # instruction, so "nanoseconds" are instructions and do not vary between runs.
     say 'Booting once, counting instructions'
-    boot_logged "$counted" -icount shift=0,sleep=off
+    boot_logged "$counted" -icount "$ONE_NS_PER_INSTRUCTION"
     say "Booting $TIMED_BOOTS times, timing each"
     for _ in $(seq "$TIMED_BOOTS"); do
         boot_logged "$timed"

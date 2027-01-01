@@ -1,5 +1,4 @@
 [build]
-# "softfloat": the kernel never uses floating-point/SIMD registers.
 target = "aarch64-unknown-none-softfloat"
 
 [target.aarch64-unknown-none-softfloat]

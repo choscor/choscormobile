@@ -46,12 +46,15 @@ This reports the kernel's size and boot speed, and saves the numbers to
 
 | Result | Use it to |
 |---|---|
-| Lines of code, image size, memory, boot instructions | Compare versions. They repeat exactly with the same code, Rust and QEMU versions |
+| Lines of code (without blank lines), image size, memory, boot instructions | Compare versions. They repeat exactly with the same code, Rust and QEMU versions |
 | Boot time in microseconds | Compare runs on the same computer. It says nothing about a phone |
 
 If a repeatable number changed since your last run, the change is shown beside it. There
 are no limits: `measure` fails only if the system doesn't boot or report. Battery use, heat and processor cycles can only
 be measured on a real phone.
+
+Boot instructions are counted with QEMU's `-icount shift=0`, which moves the emulated clock
+forward 1 ns per instruction, so the kernel's nanoseconds are instructions in that run.
 
 To add a measurement, print `METRIC <name> <whole number>` from the kernel and add a
 `result` line to `measure` in `sim.sh`.
@@ -73,7 +76,7 @@ The boot test is a test, not a proof. Nothing is formally verified yet.
 | Path | Purpose |
 |---|---|
 | `sim.sh` | Installs, builds, boots, tests and measures |
-| `kernel/src/boot.s` | All the handwritten startup assembly: set the stack, clear memory, enter Rust |
+| `kernel/src/boot.s` | All the handwritten startup assembly: note the time, set the stack, clear memory, enter Rust |
 | `kernel/src/main.rs` | The boot message and memory check |
 | `kernel/src/board.rs` | Everything specific to the simulated board: serial port and power-off |
 | `kernel/link.ld` | Where the image sits in memory |
