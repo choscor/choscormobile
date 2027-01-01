@@ -1222,6 +1222,13 @@ function runtime.surround(text: string): string
 	return frame()
 end
 
+function runtime.tell(message: string): string
+	local load: any = require
+	local name, text = string.match(message, "^(%w+)\n(.*)$")
+	load("@choscormobile/home").update(name, text)
+	return frame()
+end
+
 function runtime.wake(elapsed: string): string
 	task.wake(buffer.readu32(buffer.fromstring(elapsed), 0))
 	return frame()

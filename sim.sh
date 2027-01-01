@@ -22,8 +22,11 @@ INSTRUCTIONS_RUN=target/instructions-run.log
 SCREENSHOT=target/screen.ppm
 APP_PICTURE=target/app.ppm
 EXPECTED_APP_PICTURE=target/app-expected.ppm
-APP=apps/counter.luau
+FIRST_APP=52,450
+SECOND_APP=137,450
 BUTTON=180,345
+HOME_STRIP=180,630
+INTRUDERS=('52,450' '137,450' '222,450' '308,450')
 APP_TAPS=3
 RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
@@ -48,7 +51,7 @@ Usage: ./sim.sh [command] [--yes]
 
   run     Install what is missing, build, and boot in the emulator (default)
   test    The same, but fail unless the system reports a good boot
-  app     Boot with an app on the screen, tap it, and check the picture
+  app     Boot with the home screen, use two apps, and check the picture
   storage Boot with encrypted storage, and kill the emulator while it saves
   measure Report the kernel's size and boot speed
   storm   Attack the kernel with random calls, for STORMS boots (default 1)
@@ -162,9 +165,10 @@ build_storm() {
 }
 
 build_with_app() {
-    say 'Building with an app'
+    local feature=${1:-app}
+    say "Building the whole phone (feature $feature)"
     get_app_engine
-    rustup run "$RUST_VERSION" cargo build --release --locked --features app
+    rustup run "$RUST_VERSION" cargo build --release --locked --features "$feature"
     remove_zero_fill_from_image
     create_dirty_ram
     rustup run "$RUST_VERSION" cargo build --quiet --locked --target host-tuple --package choscormobile-apphost
@@ -312,35 +316,83 @@ screen_shows_the_drawing() {
     [ "$colors" = "$expected" ]
 }
 
-use_app() {
-    local log=$1 x=$((${BUTTON%,*} * 32768 / 360)) y=$((${BUTTON#*,} * 32768 / 640)) tap
+tap() {
+    local x=$((${1%,*} * 32768 / 360)) y=$((${1#*,} * 32768 / 640))
+    touches=$((touches + 1))
+    touch_screen "$(finger 0 begin "$touches" "$x" "$y")"
+    sleep "$SECONDS_BETWEEN_TAPS"
+    lift_finger 0
+    sleep "$SECONDS_BETWEEN_TAPS"
+}
+
+use_phone() {
+    local log=$1 touches=0 _
     echo '{"execute":"qmp_capabilities"}'
-    wait_for_line 'the app is open\|the app stopped\|PANIC' "$log"
-    for tap in $(seq "$APP_TAPS"); do
-        touch_screen "$(finger 0 begin "$tap" "$x" "$y")"
-        sleep "$SECONDS_BETWEEN_TAPS"
-        lift_finger 0
-        sleep "$SECONDS_BETWEEN_TAPS"
-    done
+    wait_for_line 'app 0 is open\|app 0 stopped\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$FIRST_APP"
+    wait_for_line 'app 1 is open\|app 1 stopped\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    for _ in $(seq "$APP_TAPS"); do tap "$BUTTON"; done
+    tap "$HOME_STRIP"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$SECOND_APP"
+    wait_for_line 'app 2 is open\|app 2 stopped\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$HOME_STRIP"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$FIRST_APP"
     sleep "$SECONDS_TO_SETTLE"
     printf '{"execute":"screendump","arguments":{"filename":"%s"}}\n' "$APP_PICTURE"
     echo '{"execute":"quit"}'
 }
 
+meet_intruders() {
+    local log=$1 touches=0 icon attack=0
+    echo '{"execute":"qmp_capabilities"}'
+    wait_for_line 'app 0 is open\|app 0 stopped\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    for icon in "${INTRUDERS[@]}"; do
+        attack=$((attack + 1))
+        tap "$icon"
+        wait_for_line "intruder $attack is open\|PANIC" "$log"
+        [ "$attack" != 1 ] || wait_for_line 'intruder ignores the shell\|PANIC' "$log"
+        sleep "$SECONDS_TO_SETTLE"
+        tap "$HOME_STRIP"
+        sleep "$SECONDS_TO_SETTLE"
+    done
+    wait_for_line 'stopped app .*supervisor\|PANIC' "$log"
+    echo '{"execute":"quit"}'
+}
+
+intruder_test() {
+    local log=target/intruder-test.log
+    : >"$log"
+    meet_intruders "$log" | (emulate -device virtio-multitouch-device -monitor none \
+        -qmp stdio -serial "file:$log") >target/intruder-test-control.log
+    cat "$log"
+    ! grep 'FAILED\|PANIC\|stopped home\|stopped shell' "$log" >/dev/null || die 'an intruder got through'
+    [ "$(grep -c 'intruder [1-4] is open' "$log")" = 4 ] || die 'the home screen did not open every intruder'
+    [ "$(grep -c 'stopped app .*data access' "$log")" = 3 ] || die 'the kernel did not stop every spy'
+    [ "$(grep -c 'stopped app .*supervisor' "$log")" = 1 ] || die 'the shell did not stop the app that ignores it'
+    say 'Intruder test passed: an app that only asks for more and 3 spies were stopped, and the home screen opened the next one each time'
+}
+
 app_test() {
-    local log=target/app-test.log taps=()
+    local log=target/app-test.log taps=(--tap "$FIRST_APP") below_bar=$((15 + 360 * 32 * 3)) _
     : >"$log"
     rm -f "$APP_PICTURE" "$EXPECTED_APP_PICTURE"
-    use_app "$log" | (emulate -device virtio-multitouch-device -monitor none \
+    use_phone "$log" | (emulate -device virtio-multitouch-device -monitor none \
         -qmp stdio -serial "file:$log") >target/app-test-control.log
     cat "$log"
     for _ in $(seq "$APP_TAPS"); do taps+=(--tap "$BUTTON"); done
     rustup run "$RUST_VERSION" cargo run --quiet --locked --target host-tuple \
-        --package choscormobile-apphost -- "$APP" --simulated "${taps[@]}" --picture "$EXPECTED_APP_PICTURE"
-    grep 'the app is open' "$log" >/dev/null || die 'the app did not open'
-    cmp "$APP_PICTURE" "$EXPECTED_APP_PICTURE" ||
+        --package choscormobile-apphost -- --phone --simulated "${taps[@]}" --picture "$EXPECTED_APP_PICTURE"
+    ! grep 'stopped' "$log" >/dev/null || die 'a part of the phone stopped'
+    [ "$(grep -c 'app [012] is open' "$log")" = 3 ] || die 'the home screen and two apps did not open once each'
+    cmp -i "$below_bar" "$APP_PICTURE" "$EXPECTED_APP_PICTURE" ||
         die "the phone and this computer draw the app differently, see $APP_PICTURE and $EXPECTED_APP_PICTURE"
-    say "App test passed: after $APP_TAPS taps, the screen matches the picture drawn on this computer"
+    say "App test passed: the first app kept its $APP_TAPS taps while another was open, and the screen below the clock matches the picture drawn on this computer"
 }
 
 last_save() {
@@ -591,8 +643,8 @@ done
 setup
 case ${COMMAND:-run} in
     setup) say 'Everything is installed. Start with ./sim.sh' ;;
-    test) build; boot_test; build_with_storage; storage_test; build_with_app; app_test ;;
-    app) build_with_app; app_test ;;
+    test) build; boot_test; build_with_storage; storage_test; build_with_app; app_test; build_with_app intruder; intruder_test ;;
+    app) build_with_app; app_test; build_with_app intruder; intruder_test ;;
     storage) build_with_storage; storage_test ;;
     storm) build_storm; storm ;;
     measure) build; measure ;;

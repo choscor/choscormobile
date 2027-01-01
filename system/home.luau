@@ -1,0 +1,242 @@
+--!strict
+local home = require("@choscormobile/home")
+local ui = require("@choscormobile/ui")
+
+local HIDDEN = { hidden = true }
+local PAPER: ui.Color = { light = "#FFF3DC", dark = "#1C120B" }
+local PAPER_BELOW: ui.Color = { light = "#FFDCA8", dark = "#3A210F" }
+local COAT: ui.Color = { light = "#FFD08A", dark = "#4A2A12" }
+local INK: ui.Color = { light = "#4A2208", dark = "#FFE3AE" }
+local BAR_TEXT = 13
+
+local WORDS = {
+	en = {
+		stopped = "%s stopped working. You can open it again.",
+		silent = "%s did not answer, so it was closed.",
+		running = "Running apps",
+		close = "Close %s",
+		ok = "OK",
+	},
+	vi = {
+		stopped = "%s đã dừng đột ngột. Bạn có thể mở lại.",
+		silent = "%s không phản hồi nên đã được đóng.",
+		running = "Ứng dụng đang mở",
+		close = "Đóng %s",
+		ok = "OK",
+	},
+}
+
+local function word(name: string): string
+	local words: any = if ui.env.locale == "vi" then WORDS.vi else WORDS.en
+	return words[name]
+end
+
+local function appWith(id: number?): home.Installed?
+	for _, app in home.apps() do
+		if app.id == id then
+			return app
+		end
+	end
+	return nil
+end
+
+local function tile(app: home.Installed, size: number): ui.View
+	return ui.Stack { ui.Icon(app.icon):font(size * 0.5):color("white") }
+		:width(size)
+		:height(size)
+		:background({ hex = app.color })
+		:corner(size * 0.3)
+end
+
+local Launcher = ui.ButtonStyle(function(button)
+	return button.label:scale(if button.pressed then 0.92 else 1):animate("snappy", button.pressed)
+end)
+
+local function launcher(app: home.Installed): ui.View
+	return ui.Button(
+		ui.Column {
+			tile(app, 60),
+			ui.Text(app.name):font(12):color(INK):lineLimit(1),
+		}
+			:gap(6)
+			:frame({ maxWidth = math.huge }),
+		function() home.open(app.id) end
+	):describe({ label = app.name })
+end
+
+local now = ui.state(ui.now())
+
+local function followTime()
+	while true do
+		now.value = ui.now()
+		ui.wait(60 - now.value.second)
+	end
+end
+
+local function clock(at: ui.Date): string
+	return ui.formatDate(at, "HH:mm")
+end
+
+local function bar(name: string?): ui.View
+	return ui.Row {
+		ui.Text(name or ""):lineLimit(1),
+		ui.Spacer(),
+		name and ui.Text(clock(now.value)):evenDigits() or false,
+	}
+		:font(BAR_TEXT)
+		:bold()
+		:padding({ leading = 20, trailing = 20 })
+		:height(ui.env.safeTop)
+end
+
+local function strip(): ui.View
+	return ui.Stack { ui.Capsule():fill("text"):opacity(0.35):width(96):height(4) }
+		:height(ui.env.safeBottom)
+		:frame({ maxWidth = math.huge })
+		:describe(HIDDEN)
+end
+
+local function troubled(place: home.Place): ui.View | false
+	local app = appWith(place.stopped or place.silent)
+	if not app then
+		return false
+	end
+	local text = string.format(word(if place.stopped then "stopped" else "silent"), app.name)
+	return ui.Row {
+		tile(app, 36),
+		ui.Text(text):font("footnote"):color("text"):frame({ maxWidth = math.huge, align = "leading" }),
+		ui.Button(ui.Text(word("ok")):bold():color(INK):padding(8), home.dismiss),
+	}
+		:gap(12)
+		:padding(12)
+		:background("background")
+		:corner(18)
+		:transition("fade")
+end
+
+local function today(): ui.View
+	return ui.Column {
+		ui.Text(clock(now.value)):font(72):evenDigits(),
+		ui.Text(ui.formatDate(now.value, "dddd, d MMMM")):font("heading"),
+	}
+		:align("leading")
+		:color(INK)
+end
+
+local function head(pen: ui.Pen)
+	pen:move(256, 118):curve(275, 118, 293, 120, 306, 124):curve(326, 98, 352, 72, 378, 58)
+		:curve(394, 50, 406, 58, 409, 74):curve(417, 118, 412, 168, 398, 210):curve(402, 232, 418, 262, 418, 290)
+		:curve(418, 350, 330, 402, 256, 402):curve(182, 402, 94, 350, 94, 290):curve(94, 262, 110, 232, 114, 210)
+		:curve(100, 168, 95, 118, 103, 74):curve(106, 58, 118, 50, 134, 58):curve(160, 72, 186, 98, 206, 124)
+		:curve(219, 120, 237, 118, 256, 118):close()
+end
+
+local function nose(pen: ui.Pen)
+	pen:move(256, 268):curve(280, 268, 294, 276, 294, 290):curve(294, 306, 272, 320, 256, 320)
+		:curve(240, 320, 218, 306, 218, 290):curve(218, 276, 232, 268, 256, 268):close()
+end
+
+local function eyes(pen: ui.Pen)
+	pen:move(166, 250):curve(168, 212, 218, 212, 220, 250):move(292, 250):curve(294, 212, 344, 212, 346, 250)
+end
+
+local DOG = { width = 512, height = 420 }
+
+local function watchdog(): ui.View
+	local size = 300
+	local function part(draw: (ui.Pen) -> ()): ui.View
+		return ui.Path(DOG, draw):width(size):height(size * 420 / 512)
+	end
+	return ui.Stack {
+		part(head):fill(COAT),
+		part(nose):fill(PAPER_BELOW),
+		part(eyes):stroke(PAPER_BELOW, 10),
+	}
+		:offset(70, math.min(210, ui.env.height * 0.24))
+		:describe(HIDDEN)
+end
+
+local function launchers(place: home.Place): ui.View
+	local found: { ui.Child } = {}
+	for _, app in home.apps() do
+		table.insert(found, launcher(app):id(app.id))
+	end
+	return ui.Column {
+		ui.Row { today(), ui.Spacer() }:padding({ top = 28 }),
+		ui.Spacer(),
+		troubled(place),
+		ui.Grid(4, found):gap(20),
+	}
+		:gap(24)
+		:padding({
+			top = ui.env.safeTop,
+			leading = 20,
+			trailing = 20,
+			bottom = ui.env.safeBottom + 20,
+		})
+		:frame({ maxWidth = math.huge, maxHeight = math.huge })
+		:background(watchdog(), "topTrailing")
+		:style(Launcher)
+end
+
+local function card(place: home.Card): ui.View
+	local scale = ui.env.scale
+	local app = appWith(place.id)
+	if not app then
+		return ui.Empty()
+	end
+	local width, height = place.width / scale, place.height / scale
+	local title = ui.Row {
+		ui.Button(
+			ui.Row { tile(app, 20), ui.Text(app.name):font(12):bold():lineLimit(1):shrinkText(0.8), ui.Spacer() }:gap(5),
+			function() home.open(app.id) end
+		):grow(1),
+		ui.Button(
+			ui.Icon("close"):font(14):padding({ top = 9, bottom = 9, leading = 4, trailing = 4 }),
+			function() home.close(app.id) end
+		):describe({ label = string.format(word("close"), app.name) }),
+	}
+		:color(INK)
+		:height(32)
+	return ui.Column {
+		title,
+		ui.Rectangle():fill("clear"):width(width):height(height):onTap(function() home.open(app.id) end):describe(HIDDEN),
+	}
+		:width(width)
+		:offset(place.x / scale, place.y / scale - 32)
+end
+
+local function switcher(place: home.Place): ui.View
+	local cards: { ui.Child } = {}
+	for _, running in place.cards do
+		table.insert(cards, card(running):id(running.id))
+	end
+	return ui.Stack(cards)
+		:align("topLeading")
+		:frame({ maxWidth = math.huge, maxHeight = math.huge, align = "topLeading" })
+end
+
+return function()
+	return function()
+		local place = home.place()
+		local app = if place.view == "app" then appWith(place.front) else nil
+		local paper: any = if app
+			then "background"
+			else ui.linearGradient({ PAPER, PAPER_BELOW }, "top", "bottom")
+		return ui.Stack {
+			if place.view == "home"
+				then launchers(place)
+				else false,
+			if place.view == "switcher" then switcher(place) else false,
+			ui.Column {
+				bar(if app then app.name elseif place.view == "switcher" then word("running") else nil),
+				ui.Spacer(),
+				strip(),
+			}:color(if app then "text" else INK),
+		}
+			:frame({ maxWidth = math.huge, maxHeight = math.huge })
+			:background(paper)
+			:ignoreSafeArea()
+			:task(followTime)
+	end
+end

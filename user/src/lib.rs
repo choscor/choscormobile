@@ -11,6 +11,7 @@ pub mod layout;
 pub mod registers;
 pub mod screen;
 pub mod shared;
+pub mod shell;
 pub mod store;
 pub mod text;
 pub mod thread;

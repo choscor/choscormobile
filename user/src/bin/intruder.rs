@@ -1,0 +1,76 @@
+#![no_std]
+#![no_main]
+
+use choscormobile_kcore::system::{Message, Status};
+use choscormobile_user::kernel::{Slot, call, exit, is_stopped, stop};
+use choscormobile_user::layout::{DRAWING, SURFACE, SURFACES_TO_READ};
+use choscormobile_user::screen::{DESCRIBE, HEIGHT, Rectangle, WIDTH};
+use choscormobile_user::shell::{
+    CLOSE, DISMISS, GO_HOME, LAUNCH, READ_PLACE, SURFACE_SPACING, ShellService,
+};
+use choscormobile_user::text::Console;
+use core::fmt::Write as _;
+
+const CONSOLE: Slot = Slot(0);
+const SHELL: Slot = Slot(1);
+const OWN_REQUESTS: Slot = Slot(2);
+const SLOTS: u64 = 48;
+const RED: u32 = 0xFFFF_0000;
+
+const FREEZE: u64 = 1;
+const READ_OTHER_PICTURE: u64 = 2;
+const READ_SHELL_VIEW: u64 = 3;
+const DRAW_ON_SCREEN: u64 = 4;
+
+choscormobile_user::program!(main);
+
+fn main(attack: u64) {
+    let mut console = Console(CONSOLE);
+    let _ = writeln!(console, "intruder {attack} is open");
+    match attack {
+        FREEZE => freeze(&mut console),
+        READ_OTHER_PICTURE => read(SURFACE + SURFACE_SPACING),
+        READ_SHELL_VIEW => read(SURFACES_TO_READ),
+        DRAW_ON_SCREEN => unsafe { (DRAWING as *mut u32).write_volatile(RED) },
+        _ => exit(),
+    }
+    let _ = writeln!(console, "FAILED intruder {attack} got through");
+}
+
+fn read(address: usize) {
+    unsafe { (address as *const u32).read_volatile() };
+}
+
+fn freeze(console: &mut Console) {
+    let mut shell = ShellService(SHELL);
+    for row in 0..HEIGHT {
+        for column in 0..WIDTH {
+            shell.draw(column, row, RED);
+        }
+    }
+    shell.drew(Rectangle::WHOLE);
+    ask_for_everything(&mut shell, console);
+    let place = call(SHELL, Message([READ_PLACE, 0, 0, 0]));
+    if place.message != Message::default() {
+        let _ = writeln!(console, "FAILED an app learned which apps run");
+    }
+    for slot in (0..SLOTS).map(Slot) {
+        let is_known = [CONSOLE.0, SHELL.0, OWN_REQUESTS.0].contains(&slot.0);
+        let answers = call(slot, Message([DESCRIBE, 0, 0, 0])).status != Status::Denied;
+        if !is_known && answers || is_stopped(slot) || stop(slot) != Status::Denied {
+            let _ = writeln!(console, "FAILED an app holds right {}", slot.0);
+        }
+    }
+    let _ = writeln!(console, "intruder ignores the shell");
+    loop {
+        ask_for_everything(&mut shell, console);
+    }
+}
+
+fn ask_for_everything(shell: &mut ShellService, console: &mut Console) {
+    for request in [LAUNCH, CLOSE, GO_HOME, DISMISS] {
+        if shell.ask(request, 1) {
+            let _ = writeln!(console, "FAILED the shell did what an app asked");
+        }
+    }
+}
