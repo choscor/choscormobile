@@ -2345,3 +2345,446 @@ fn random_numbers_follow_the_seed_of_the_system() {
     assert_eq!(drawn(7), drawn(7));
     assert_ne!(drawn(7), drawn(u32::MAX));
 }
+
+#[test]
+fn more_controls_look_plain() {
+    let app = screen(
+        "local color = ui.state({ hex = '#3366CC' } :: ui.Color)
+            local wanted = ui.state(true)
+            return function()
+                return ui.Column {
+                    ui.ColorPicker('Paint', color),
+                    ui.Row {
+                        ui.Button('Small', print):controlSize('small'),
+                        ui.Button('Usual', print),
+                        ui.Button('Large', print):controlSize('large'),
+                        ui.Text('Heavy'):weight('heavy'),
+                    }:gap(16),
+                    ui.Toggle('Hidden words', wanted):labels(false),
+                    ui.Canvas(function(brush, size)
+                        brush:fill(function(pen) pen:move(0, size.height):line(size.width / 2, 0):line(size.width, size.height):close() end, 'surface')
+                        brush:stroke(function(pen) pen:arc(size.width / 2, size.height * 0.7, 24, 0, 300) end, 'accent', { width = 4 })
+                        brush:place(ui.Text('Peak'), size.width / 2, size.height * 0.7)
+                    end):frame({ width = 200, height = 120 }),
+                    ui.Stack { ui.Icon('star'):position(0, 0), ui.Icon('heart'):position(100, 60) }:frame({ width = 100, height = 60 }):border('separator'),
+                    ui.Split('horizontal', { ui.Text('Left'), ui.Text('Right') }):frame({ height = 80 }):border('separator'),
+                }:gap(24):padding(24)
+            end",
+    );
+    looks_like(&app, "more-controls", 0x5F7D_4459_C22E_F629);
+}
+
+#[test]
+fn a_color_picker_mixes_a_color() {
+    let mut app = screen(
+        "local color = ui.state({ hex = '#FF0000' } :: any)
+            return function()
+                return ui.ColorPicker('Paint', color):onChange(color.value, function(new) print(new.hex) end)
+            end",
+    );
+    app.activate(find(&app, "Paint").key.expect("key"))
+        .expect("open");
+    app.advance(1000).expect("settle");
+    app.adjust(find(&app, "Strength").key.expect("key"), false)
+        .expect("adjust");
+    assert_eq!(app.take_log(), "#FF1919\n");
+    app.adjust(find(&app, "Color").key.expect("key"), true)
+        .expect("adjust");
+    assert_eq!(app.take_log(), "#FFA319\n");
+}
+
+#[test]
+fn changes_can_be_undone_and_done_again() {
+    let mut app = screen(
+        "local items = ui.list({ 'one' })
+            local function remove(index, item)
+                items:remove(index)
+                ui.undo.add('Remove', function()
+                    items:insert(index, item)
+                    ui.undo.add('Remove', function() remove(index, item) end)
+                end)
+            end
+            return function()
+                return ui.Column {
+                    ui.Text(`{#items.items} items, {ui.undo.next() or 'nothing'} or {ui.undo.nextRedo() or 'nothing'}`),
+                    ui.Button('Remove', function() remove(1, 'one') end),
+                    ui.Button('Undo', ui.undo.undo),
+                    ui.Button('Redo', ui.undo.redo),
+                }
+            end",
+    );
+    let mut press = |label: &str| {
+        app.activate(find(&app, label).key.expect("key"))
+            .expect(label);
+        labels(&app).lines().next().unwrap_or_default().to_owned()
+    };
+    assert_eq!(press("Remove"), "0 items, Remove or nothing");
+    assert_eq!(press("Undo"), "1 items, nothing or Remove");
+    assert_eq!(press("Redo"), "0 items, Remove or nothing");
+    assert_eq!(press("Undo"), "1 items, nothing or Remove");
+}
+
+#[test]
+fn queries_filter_and_sort_a_list() {
+    let mut app = screen(
+        "local notes = ui.list({ { name = 'b', age = 2 }, { name = 'a', age = 2 }, { name = 'c', age = 1 }, { name = 'd', age = 9 } })
+            local young = ui.query(notes, { where = function(note) return note.age < 5 end, sort = '-age' })
+            local first = ui.query(notes, { sort = 'name', most = 1 })
+            return function()
+                local names = {}
+                for index, note in young.value do names[index] = note.name end
+                return ui.Button(`{table.concat(names)} {first.value[1].name}`, function() notes:add({ name = 'A', age = 3 }) end)
+            end",
+    );
+    assert_eq!(labels(&app), "bac a\n");
+    app.activate(find(&app, "bac a").key.expect("key"))
+        .expect("add");
+    assert_eq!(labels(&app), "Abac A\n");
+}
+
+#[test]
+fn lists_can_be_edited_and_links_caught() {
+    let mut app = screen(
+        "local editing, items = ui.state(false), ui.list({ 'first', 'two' })
+            return function()
+                return ui.Column {
+                    ui.EditButton(editing),
+                    ui.Link('Help', 'app:help'):onOpenLink(function(address) print(address) end),
+                    ui.List(items.items, tostring, function(item)
+                        return ui.Text(item):swipeActions({ trailing = { { label = 'Delete', role = 'danger', run = function()
+                            items:remove(table.find(items.items, item) :: number)
+                        end } } })
+                    end):editing(editing),
+                }
+            end",
+    );
+    app.activate(find(&app, "Help").key.expect("key"))
+        .expect("link");
+    assert_eq!(app.take_log(), "app:help\n");
+    assert_eq!(app.take_requests(), []);
+    app.activate(find(&app, "Edit").key.expect("key"))
+        .expect("edit");
+    app.activate(find(&app, "Remove").key.expect("key"))
+        .expect("remove");
+    let left = labels(&app);
+    assert!(!left.contains("first") && left.contains("two"), "{left}");
+}
+
+#[test]
+fn a_split_screen_shows_one_side_on_a_narrow_phone() {
+    let mut app = screen(
+        "local shown = ui.state(false :: any)
+            return function()
+                return ui.SplitNavigation(shown,
+                    function() return ui.Button('Open', function() shown.value = 'Mail' end) end,
+                    function() return ui.Screen(shown.value or 'Nothing', { ui.Text('Detail') }) end)
+            end",
+    );
+    assert_eq!(labels(&app), "Open\n");
+    app.activate(find(&app, "Open").key.expect("key"))
+        .expect("open");
+    assert!(labels(&app).contains("Mail"));
+    app.activate(find(&app, "Back").key.expect("key"))
+        .expect("back");
+    assert_eq!(labels(&app), "Open\n");
+    app.resize(Size {
+        width: 800.0,
+        height: 600.0,
+    })
+    .expect("turn");
+    let wide = labels(&app);
+    assert!(wide.contains("Open") && wide.contains("Nothing"), "{wide}");
+}
+
+#[test]
+fn dates_can_count() {
+    let mut app = screen(
+        "local start = ui.now()
+            return function()
+                return ui.Column {
+                    ui.DateText(ui.add(start, { seconds = 90 }), 'timer'),
+                    ui.DateText(ui.add(start, { hours = -3 }), 'relative'),
+                    ui.DateText(ui.add(start, { days = 2 }), 'relative'),
+                }
+            end",
+    );
+    assert_eq!(labels(&app), "1:30\n3 hours ago\nin 2 days\n");
+    app.advance(31_000).expect("wait");
+    assert_eq!(labels(&app), "0:59\n3 hours ago\nin 1 day\n");
+    app.set_language(Language::Vietnamese).expect("language");
+    assert_eq!(labels(&app), "0:59\n3 giờ trước\n1 ngày nữa\n");
+}
+
+#[test]
+fn an_app_waits_for_what_the_person_picks() {
+    let mut app = screen(
+        "return function()
+                return ui.Column {
+                    ui.Button('File', function()
+                        local file = ui.phone.pickFile({ 'txt' })
+                        print(if file then `{file.name}: {#file.data}` else 'no file')
+                    end),
+                    ui.Button('Save', function() print(ui.phone.saveFile('a.txt', 'a\\0b')) end),
+                    ui.Button('Paste', function() print(ui.phone.clipboard()) end),
+                }
+            end",
+    );
+    let mut ask = |label: &str, answers: &[&[u8]]| {
+        app.activate(find(&app, label).key.expect("key"))
+            .expect(label);
+        let request = app.take_requests().pop().expect("a request");
+        assert_eq!(app.take_log(), "");
+        app.advance(3_600_000).expect("wait");
+        app.answer(request.number, answers).expect("answer");
+        app.answer(request.number, answers)
+            .expect("a second answer");
+        (request.kind, request.text, request.data, app.take_log())
+    };
+    let (kind, text, _, log) = ask("File", &[b"notes.txt", b"\0\xFF"]);
+    assert_eq!((kind.as_str(), text.as_str()), ("pickFile", "txt"));
+    assert_eq!(log, "notes.txt: 2\n");
+    assert_eq!(ask("File", &[]).3, "no file\n");
+    let (_, text, data, log) = ask("Save", &[b""]);
+    assert_eq!((text.as_str(), data.as_slice()), ("a.txt", &b"a\0b"[..]));
+    assert_eq!(log, "true\n");
+    assert_eq!(ask("Paste", &[b"words"]).3, "words\n");
+}
+
+#[test]
+fn a_picture_from_far_away_arrives_and_is_forgotten() {
+    let mut app = screen(
+        "local address = ui.state('https://example.com/a.png')
+            return function()
+                if address.value == '' then return ui.Button('Gone', print) end
+                return ui.Column {
+                    ui.RemotePicture(address.value, { failed = ui.Text('failed'), placeholder = ui.Text('loading') }),
+                    ui.Button('Next', function() address.value = if address.value == 'b' then '' else 'b' end),
+                }
+            end",
+    );
+    assert!(labels(&app).contains("loading"), "{}", labels(&app));
+    let request = app.take_requests().pop().expect("a request");
+    assert_eq!(request.kind, "getPicture");
+    assert_eq!(request.text, "https://example.com/a.png");
+    let before = fingerprint(&app);
+    app.answer_with_pictures(
+        request.number,
+        &[png::encode_pixels(2, &[[200, 30, 30]; 4])],
+    )
+    .expect("answer");
+    assert_ne!(fingerprint(&app), before);
+    assert!(!labels(&app).contains("loading"), "{}", labels(&app));
+    app.activate(find(&app, "Next").key.expect("key"))
+        .expect("next");
+    let request = app.take_requests().pop().expect("a request");
+    app.answer_with_pictures(request.number, &[b"not a picture".to_vec()])
+        .expect("answer");
+    assert!(labels(&app).contains("failed"), "{}", labels(&app));
+    app.activate(find(&app, "Next").key.expect("key"))
+        .expect("next");
+    assert!(labels(&app).contains("Gone"));
+}
+
+fn press(app: &mut App, label: &str) {
+    app.activate(find(app, label).key.expect("key"))
+        .expect(label);
+    app.advance(5000).expect("settle");
+}
+
+#[test]
+fn a_section_folds_and_a_menu_can_stay_open() {
+    let mut app = screen(
+        "local open = ui.state(true)
+            return function()
+                return ui.Column {
+                    ui.Section({ title = 'More', open = open, divided = true, prominent = true, margins = 8 }, { ui.Text('first'), ui.Text('second') }),
+                    ui.Menu('Options', {
+                        { label = 'Bold', keepOpen = true, run = function() print('bold') end },
+                        { label = 'Done', run = function() print('done') end },
+                    }, { indicator = true }),
+                }
+            end",
+    );
+    assert!(labels(&app).contains("first\nsecond"), "{}", labels(&app));
+    press(&mut app, "More");
+    assert!(!labels(&app).contains("first"), "{}", labels(&app));
+    press(&mut app, "Options");
+    press(&mut app, "Bold");
+    press(&mut app, "Bold");
+    press(&mut app, "Done");
+    assert_eq!(app.take_log(), "bold\nbold\ndone\n");
+    assert!(!labels(&app).contains("Bold"));
+}
+
+#[test]
+fn a_table_is_sorted_by_the_column_that_was_tapped() {
+    let mut app = screen(
+        "local order = ui.state(nil)
+            local items = { { name = 'b', size = 1 }, { name = 'a', size = 3 }, { name = 'c', size = 2 } }
+            return function()
+                return ui.Table({
+                    { title = 'Name', value = function(item) return item.name end },
+                    { title = 'Size', width = 80, align = 'trailing', value = function(item) return item.size end },
+                }, items, function(item) return item.name end, { order = order })
+            end",
+    );
+    assert_eq!(labels(&app), "Name\nSize\nb\n1\na\n3\nc\n2\n");
+    press(&mut app, "Size");
+    assert_eq!(labels(&app), "Name\nSize\nb\n1\nc\n2\na\n3\n");
+    press(&mut app, "Size");
+    assert_eq!(labels(&app), "Name\nSize\na\n3\nc\n2\nb\n1\n");
+    press(&mut app, "Name");
+    assert_eq!(labels(&app), "Name\nSize\na\n3\nb\n1\nc\n2\n");
+}
+
+#[test]
+fn tabs_hide_and_keep_search_last_above_an_accessory() {
+    let app = screen(
+        "local function tab(value, role, hidden)
+                return { value = value, label = value, icon = 'search', role = role, hidden = hidden, view = function() return ui.Text('page ' .. value) end }
+            end
+            local chosen = ui.state('a')
+            return function()
+                return ui.Tabs(chosen, { tab('find', 'search'), tab('a'), tab('gone', nil, true), tab('b') }, ui.Text('now playing'))
+            end",
+    );
+    assert_eq!(labels(&app), "page a\nnow playing\na\nb\nfind\n");
+}
+
+#[test]
+fn several_days_are_picked_and_a_cover_knows_it_is_shown() {
+    let mut app = screen(
+        "local days, shown = ui.state({ ui.date({ year = 2026, month = 5, day = 4 }) }), ui.state(false)
+            local Inside = ui.component(function()
+                return function() return ui.Text(if ui.isPresented() then 'over' else 'plain') end
+            end)
+            return function()
+                local all = {}
+                for _, date in days.value do table.insert(all, date.day) end
+                table.sort(all)
+                return ui.Column {
+                    ui.DatesPicker(days),
+                    ui.Text('picked ' .. table.concat(all, ' ')),
+                    Inside {},
+                    ui.Button('Open', function() shown.value = true end),
+                }:cover(shown, function() return Inside {} end)
+            end",
+    );
+    press(&mut app, "20");
+    press(&mut app, "7");
+    press(&mut app, "4");
+    assert!(
+        labels(&app).contains("picked 7 20\nplain"),
+        "{}",
+        labels(&app)
+    );
+    press(&mut app, "Open");
+    assert!(labels(&app).contains("over"), "{}", labels(&app));
+}
+
+#[test]
+fn a_list_tells_which_rows_are_in_sight() {
+    let mut app = screen(
+        "local items = {}
+            for index = 1, 100 do items[index] = index end
+            return function()
+                return ui.List(items, function(item) return item end, function(item)
+                    return ui.Text(item):height(100)
+                end):onVisibleItems(function(names) print(names[1], names[#names]) end)
+            end",
+    );
+    app.advance(100).expect("settle");
+    let first = app.take_log();
+    assert!(first.ends_with("1 6\n"), "{first}");
+    flick(&mut app, at(180.0, 600.0), at(180.0, 200.0));
+    let second = app.take_log();
+    let mut ends = second.lines().last().expect("a line").split(' ');
+    let mut row = || ends.next().and_then(|row| row.parse::<u32>().ok());
+    let (first, last) = (row().expect("first"), row().expect("last"));
+    assert!(first > 3 && (5..=6).contains(&(last - first)), "{second}");
+}
+
+#[test]
+fn icons_and_buttons_take_the_shape_their_screen_gives_them() {
+    let app = screen(
+        "return function()
+                return ui.Column {
+                    ui.Icon('add'),
+                    ui.Column { ui.Icon('add'), ui.Icon('check') }:iconStyle({ size = 'large', variant = 'circle' }),
+                    ui.Icon('message'):iconStyle({ variant = 'slash' }),
+                    ui.Button('Round', print):borderShape('capsule'),
+                    ui.Button('Small corner', print):borderShape(6),
+                    ui.Grid(2, { ui.Text('wide words here'), ui.Text('x'):gridAlign('trailing') }),
+                    ui.Row { ui.Text('E = mc'), ui.Text('2'):font('caption'):baseline(6) },
+                }:gap(16)
+            end",
+    );
+    looks_like(&app, "icon-shapes", 0x3FB3_0D26_56BE_A578);
+}
+
+#[test]
+fn charts_draw_their_marks_and_tell_their_values() {
+    let mut app = screen(
+        "local function day(number) return ui.date({ year = 2026, month = 3, day = number }) end
+            local picked, slice = ui.state(nil), ui.state(nil)
+            return function()
+                local sales, line, cloud = {}, {}, {}
+                for index, name in { 'Mon', 'Tue', 'Wed', 'Thu' } do
+                    table.insert(sales, { x = name, y = index * 3, series = 'Tea' })
+                    table.insert(sales, { x = name, y = 10 - index * 2, series = 'Coffee' })
+                end
+                for index = 1, 12 do
+                    table.insert(line, { x = day(index), y = 50 + 30 * math.sin(index) })
+                    table.insert(cloud, { x = day(index), y = 20 + index % 4 * 5 })
+                end
+                return ui.Column {
+                    ui.Chart({ { draw = 'bars', points = sales }, { draw = 'rule', y = 12, name = 'goal', dash = { 4, 4 } } }, { title = 'Sales', selection = picked }),
+                    ui.Chart({
+                        { draw = 'area', points = line, bend = 'smooth', color = 'accent' },
+                        { draw = 'line', points = line, bend = 'smooth', color = 'accent' },
+                        { draw = 'points', points = cloud, color = 'danger' },
+                    }, { title = 'Heat', y = { label = 'degrees' } }),
+                    ui.Chart({ { draw = 'sectors', hole = 0.5, points = { { x = 'Rent', y = 5 }, { x = 'Food', y = 3 }, { x = 'Fun', y = 2 } } } }, { title = 'Money', selection = slice }),
+                    ui.Text(tostring(picked.value) .. ' ' .. tostring(slice.value)),
+                }:gap(16):padding(16)
+            end",
+    );
+    app.advance(100).expect("settle");
+    looks_like(&app, "charts", 0x1504_BE31_A742_72C6);
+    let sales = find(&app, "Sales");
+    assert!(
+        sales
+            .value
+            .starts_with("Mon: Tea 3, Mon: Coffee 8, Tue: Tea 6")
+    );
+    tap(&mut app, at(170.0, 100.0));
+    assert_eq!(find(&app, "Sales").value, "Tue: Tea 6, Tue: Coffee 6");
+    let key = find(&app, "Sales").key.expect("key");
+    app.adjust(key, true).expect("adjust");
+    assert_eq!(find(&app, "Sales").value, "Wed: Tea 9, Wed: Coffee 4");
+    tap(&mut app, at(230.0, 590.0));
+    assert!(labels(&app).contains("Wed Rent"), "{}", labels(&app));
+    looks_like(&app, "charts-picked", 0x4DEC_AC07_06BA_DCB9);
+}
+
+#[test]
+fn a_wrong_chart_is_refused() {
+    for (chart, message) in [
+        ("{ { draw = 'pie' } }", "a chart draws"),
+        ("{ { draw = 'rule' } }", "needs an x or a y"),
+        ("{ { draw = 'line' } }", "needs a list of points"),
+        (
+            "{ { draw = 'line', points = { { x = 'a', y = 0 / 0 } } } }",
+            "all numbers",
+        ),
+        (
+            "{ { draw = 'line', points = { { x = 'a' } } } }",
+            "needs a number as its y",
+        ),
+    ] {
+        let error = problem(&format!(
+            "return function() return function() return ui.Chart({chart}) end end"
+        ));
+        assert!(error.contains(message), "{chart}: {error}");
+    }
+}

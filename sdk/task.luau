@@ -50,6 +50,21 @@ function task.wait(seconds: number)
 	coroutine.yield(task.clock + math.max(seconds * 1000, SHORTEST_WAIT))
 end
 
+function task.pause(begin: (thread) -> ()): ...any
+	if reactive.reader() or not coroutine.isyieldable() then
+		error("a screen can't wait for an answer while it is being described; ask in an action or a task", 3)
+	end
+	begin(coroutine.running())
+	return coroutine.yield(math.huge)
+end
+
+function task.continue(thread: thread, ...: any)
+	if sleepers[thread] then
+		forget(thread)
+		resume(thread, ...)
+	end
+end
+
 function task.run(action: (...any) -> (), ...: any): thread
 	local thread = coroutine.create(action)
 	resume(thread, ...)
@@ -101,6 +116,9 @@ function task.nextWake(): number?
 	local soonest: number? = nil
 	for _, sleeper in sleepers do
 		soonest = math.min(soonest or sleeper.wakes, sleeper.wakes)
+	end
+	if soonest == math.huge then
+		return nil
 	end
 	return soonest and math.ceil(math.max(soonest - task.clock, 0))
 end

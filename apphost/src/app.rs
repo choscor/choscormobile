@@ -1,7 +1,9 @@
 use choscormobile_luau::compile;
 use choscormobile_ui::Screen;
 
-pub use choscormobile_app::{App, AppError, Clock, KIT, Program, Saved, Setting, pack, unpack_all};
+pub use choscormobile_app::{
+    App, AppError, Clock, KIT, Program, Request, Saved, Setting, pack, unpack_all,
+};
 
 #[derive(Clone, Debug, Default)]
 pub struct Bundle {
