@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use choscormobile_catalog::{App, Catalog, Offer, Refusal, Shelf, Spot, Stopped, free_file_name};
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_package::{About, SIGNED_BYTES, split_sized};
-use choscormobile_shell::{AppId, MESSAGES, Outcome};
+use choscormobile_shell::{AppId, MESSAGES, Outcome, SETTINGS};
 use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{
     Received, Slot, drop_right, is_stopped, notify, receive, reply, reply_with_right, restart,
@@ -21,7 +21,7 @@ use choscormobile_user::layout::{
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
     APPS, FILE, GIVEN, Grant, KeeperService, Order, STORE_WINDOWS_IN_USE, TAKEN,
-    TEXTS as TEXTS_BADGE, Ticket,
+    TEXTS as TEXTS_BADGE, Ticket, asked_about_apps, part_of,
 };
 use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
@@ -60,6 +60,8 @@ struct Keeper {
     delivered: Option<(Vec<u8>, Offer)>,
     tickets: [Option<(Ticket, u32)>; APPS],
     texts_tickets: [Option<Ticket>; APPS],
+    settings_ticket: Option<(u8, Ticket)>,
+    about_apps: String,
     restarts_left: u8,
 }
 
@@ -74,6 +76,8 @@ fn main(_: u64) {
         delivered: delivered(),
         tickets: [None; APPS],
         texts_tickets: [None; APPS],
+        settings_ticket: None,
+        about_apps: String::new(),
         restarts_left: MOST_RESTARTS,
     };
     let _ = keeper.store.lock();
@@ -168,6 +172,10 @@ impl Keeper {
             self.answer_about_texts(request);
             return;
         }
+        if let Some((ticket, offset)) = asked_about_apps(request.message.0) {
+            self.answer_about_apps(request.badge, ticket, offset);
+            return;
+        }
         if request.badge == TEXTS_BADGE {
             reply_once(
                 self.store
@@ -193,6 +201,32 @@ impl Keeper {
         } else {
             reply(Message::default());
         }
+    }
+
+    fn answer_about_apps(&mut self, badge: u64, ticket: Ticket, offset: u64) {
+        let is_settings = self
+            .settings_ticket
+            .is_some_and(|(slot, known)| u64::from(slot) + 1 == badge && known == ticket);
+        if !is_settings {
+            reply(Message::default());
+            return;
+        }
+        if offset == 0 {
+            self.about_apps = self.describe_space().unwrap_or_default();
+        }
+        reply(part_of(self.about_apps.as_bytes(), offset));
+    }
+
+    fn describe_space(&self) -> Option<String> {
+        let space = self.store.space().ok()?;
+        let used = |app: u32| {
+            [area_of(app), Some(app | AREA_OF_PACKAGES)]
+                .into_iter()
+                .flatten()
+                .filter_map(|area| self.store.used(area).ok())
+                .sum()
+        };
+        Some(self.catalog.describe_space(space, used))
     }
 
     fn claimed(&mut self, request: &Received) -> Option<(u8, u32)> {
@@ -347,6 +381,8 @@ impl Keeper {
         };
         *place = None;
         self.texts_tickets[slot] = None;
+        self.settings_ticket
+            .take_if(|(owner, _)| *owner == grant.slot);
         let is_known = self.catalog.apps().any(|(number, _)| number == grant.app);
         if !is_known || grant.needs_package && self.place_package(slot, grant.app).is_err() {
             self.shell.cant_open(grant.slot, grant.ticket);
@@ -355,6 +391,9 @@ impl Keeper {
         self.tickets[slot] = Some((grant.ticket, grant.app));
         if AppId(grant.app) == MESSAGES {
             self.texts_tickets[slot] = Some(grant.ticket);
+        }
+        if AppId(grant.app) == SETTINGS {
+            self.settings_ticket = Some((grant.slot, grant.ticket));
         }
         self.shell.is_ready(grant.slot, grant.ticket);
     }

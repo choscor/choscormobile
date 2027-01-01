@@ -16,10 +16,10 @@ use choscormobile_user::layout::{
 use choscormobile_user::screen::{HEIGHT, Rectangle, SCALE_PERCENT, WIDTH};
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
-    BAR, CANCEL_ALARM, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE, DARK_BARS, DECLINE, DISMISS, Event,
-    FILE, GIVEN, GIVES_FILE, GO_HOME, INSTALL, KEEP_PASSCODE, KEEPS_FILE, LAUNCH, LOCK,
-    LONGEST_PICKED, MAKE_ROOM, NO_APP, PICK, PICKING, REMOVE, SET_ALARM, SILENCE, STORE_CLOSED,
-    STRIP, ShellService, TAKEN, claim_store,
+    ASK_TO_REMOVE, BAR, CANCEL_ALARM, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE, DARK_BARS, DECLINE,
+    DISMISS, Event, FILE, GIVEN, GIVES_FILE, GO_HOME, INSTALL, KEEP_PASSCODE, KEEPS_FILE, LAUNCH,
+    LOCK, LONGEST_PICKED, MAKE_ROOM, NO_APP, PICK, PICKING, REMOVE, SET_ALARM, SILENCE,
+    STORE_CLOSED, STRIP, ShellService, TAKEN, Ticket, claim_store, read_about_apps,
 };
 use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
@@ -72,6 +72,7 @@ struct Running {
     about_files: Vec<Request>,
     about_texts: Vec<Request>,
     texts: Option<TextService>,
+    ticket: Option<Ticket>,
     store: Option<StoreService>,
     unsaved_since: Option<u64>,
     did_not_save: bool,
@@ -82,8 +83,8 @@ fn main(argument: u64) {
     let argument = argument & !PICKING;
     let mut console = Console(CONSOLE);
     let shell = ShellService(SHELL);
-    let (store, texts, saved, is_paused) = if argument == HOME {
-        (None, None, Saved::new(), false)
+    let (opened, saved, is_paused) = if argument == HOME {
+        (Opened::default(), Saved::new(), false)
     } else {
         open_store(&shell, &mut console)
     };
@@ -104,8 +105,9 @@ fn main(argument: u64) {
                 is_picking,
                 about_files: Vec::new(),
                 about_texts: Vec::new(),
-                texts: texts.filter(|_| !is_picking),
-                store,
+                texts: opened.texts.filter(|_| !is_picking),
+                ticket: opened.ticket,
+                store: opened.store,
                 unsaved_since: None,
                 did_not_save: false,
             }
@@ -120,10 +122,14 @@ fn close_another_app() -> bool {
     ShellService(SHELL).ask(MAKE_ROOM, NO_APP)
 }
 
-fn open_store(
-    shell: &ShellService,
-    console: &mut Console,
-) -> (Option<StoreService>, Option<TextService>, Saved, bool) {
+#[derive(Default)]
+struct Opened {
+    store: Option<StoreService>,
+    texts: Option<TextService>,
+    ticket: Option<Ticket>,
+}
+
+fn open_store(shell: &ShellService, console: &mut Console) -> (Opened, Saved, bool) {
     let mut is_paused = false;
     loop {
         match shell.next_event() {
@@ -135,17 +141,24 @@ fn open_store(
                 };
                 let texts = TextService::claim(KEEPER, ticket.0);
                 let mut store = StoreService::new(right, STORE_WINDOW);
-                match read_saved(&mut store) {
-                    Ok(saved) => return (Some(store), texts, saved, is_paused),
+                let saved = match read_saved(&mut store) {
+                    Ok(saved) => saved,
                     Err(Answer::Damaged) => {
                         let _ = writeln!(console, "what the app saved is damaged");
-                        return (Some(store), texts, Saved::new(), is_paused);
+                        Saved::new()
                     }
                     Err(_) => {
                         drop(store);
                         shell.ask(STORE_CLOSED, NO_APP);
+                        continue;
                     }
-                }
+                };
+                let opened = Opened {
+                    store: Some(store),
+                    texts,
+                    ticket: Some(ticket),
+                };
+                return (opened, saved, is_paused);
             }
             Some(_) => {}
             None => {
@@ -369,6 +382,24 @@ impl Running {
     }
 
     fn use_settings(&mut self, request: &Request) -> Result<(), AppError> {
+        if request.kind == "settings apps" {
+            let mut found = Vec::new();
+            if let Some(ticket) = self.ticket {
+                read_about_apps(KEEPER, ticket, |part| found.extend_from_slice(part));
+            }
+            let found = [found.as_slice()];
+            let is_known = !found[0].is_empty();
+            return self
+                .app
+                .answer(request.number, if is_known { &found } else { &[] });
+        }
+        if request.kind == "settings remove" {
+            let app = request.text.parse().unwrap_or(NO_APP);
+            let is_asked = self.shell.ask(ASK_TO_REMOVE, app);
+            return self
+                .app
+                .answer(request.number, if is_asked { &[b"done"] } else { &[] });
+        }
         let found = self.shell.settings();
         let found = match request.kind.as_str() {
             "settings read" => found,
@@ -548,6 +579,7 @@ impl Running {
                 self.app.set_active(true)
             }
             Event::Storage(ticket) => {
+                self.ticket = Some(ticket);
                 self.store =
                     claim_store(KEEPER, ticket).map(|right| StoreService::new(right, STORE_WINDOW));
                 if let Some(texts) = TextService::claim(KEEPER, ticket.0) {

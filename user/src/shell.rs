@@ -46,6 +46,7 @@ pub const CHANGE_SETTINGS: u64 = 30;
 pub const CHANGE_PASSCODE: u64 = 31;
 pub const KEEP_PASSCODE: u64 = 32;
 pub const KNOWN_SETTINGS: u64 = 33;
+pub const ASK_TO_REMOVE: u64 = 35;
 pub const GIVES_FILE: u64 = 1;
 pub const KEEPS_FILE: u64 = 2;
 pub const FILE: &[u8] = b"file/";
@@ -58,6 +59,7 @@ pub const TEXTS: u64 = KEEPER + 1;
 pub const STORE_WINDOWS_IN_USE: u64 = SURFACES as u64 + 1;
 pub const NO_APP: u64 = u64::MAX;
 
+const ABOUT_APPS: u64 = 2;
 const NOTHING: u64 = 0;
 const PAUSE: u64 = 5;
 const RESUME: u64 = 6;
@@ -88,7 +90,7 @@ const OUTCOMES: [Outcome; 5] = [
     Outcome::Wrong,
     Outcome::Failed,
 ];
-pub const PLACE_BYTES_PER_MESSAGE: usize = (MESSAGE_WORDS - 1) * size_of::<u64>();
+const PLACE_BYTES_PER_MESSAGE: usize = (MESSAGE_WORDS - 1) * size_of::<u64>();
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Ticket(pub u64);
@@ -220,10 +222,14 @@ impl ShellService {
     }
 }
 
-fn read(shell: Slot, kind: u64, mut take: impl FnMut(&[u8])) {
+fn read(shell: Slot, kind: u64, take: impl FnMut(&[u8])) {
+    read_with(shell, |offset| [kind, offset, 0, 0], take);
+}
+
+fn read_with(service: Slot, ask: impl Fn(u64) -> [u64; 4], mut take: impl FnMut(&[u8])) {
     let mut offset = 0;
     loop {
-        let answer = call(shell, Message([kind, offset, 0, 0]));
+        let answer = call(service, Message(ask(offset)));
         let [length, words @ ..] = answer.message.0;
         if answer.status != Status::Completed || offset >= length {
             return;
@@ -396,6 +402,31 @@ impl KeeperService {
     pub fn listed(&self) {
         call(self.0, Message([LISTED, 0, 0, 0]));
     }
+}
+
+pub fn read_about_apps(keeper: Slot, ticket: Ticket, take: impl FnMut(&[u8])) {
+    read_with(keeper, |offset| [ticket.0, ABOUT_APPS, offset, 0], take);
+}
+
+pub const fn asked_about_apps(message: [u64; 4]) -> Option<(Ticket, u64)> {
+    let [ticket, kind, offset, _] = message;
+    if kind == ABOUT_APPS {
+        Some((Ticket(ticket), offset))
+    } else {
+        None
+    }
+}
+
+pub fn part_of(written: &[u8], offset: u64) -> Message {
+    let rest = usize::try_from(offset)
+        .ok()
+        .and_then(|offset| written.get(offset..))
+        .unwrap_or_default();
+    let mut words = [written.len() as u64, 0, 0, 0];
+    for (position, byte) in rest.iter().take(PLACE_BYTES_PER_MESSAGE).enumerate() {
+        words[1 + position / 8] |= u64::from(*byte) << (position % 8 * 8);
+    }
+    Message(words)
 }
 
 pub fn outcome_from(number: u64) -> Option<Outcome> {

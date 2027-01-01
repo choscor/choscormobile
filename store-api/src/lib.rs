@@ -57,10 +57,12 @@ pub enum Operation {
     WrongTries = 23,
     OpenWord = 24,
     KeepOpenWord = 25,
+    Space = 26,
+    Used = 27,
 }
 
 impl Operation {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 22] = [
         Self::State,
         Self::Read,
         Self::Start,
@@ -81,6 +83,8 @@ impl Operation {
         Self::WrongTries,
         Self::OpenWord,
         Self::KeepOpenWord,
+        Self::Space,
+        Self::Used,
     ];
 
     pub fn from_number(number: u64) -> Option<Self> {

@@ -1289,3 +1289,77 @@ fn the_old_passcode_can_be_kept() {
     enter(&mut phone, "135790");
     assert!(!phone.shell().is_locked());
 }
+
+const SPACE_IN_STEPS: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	local taps = ui.state(0)
+	local function step()
+		taps.value += 1
+		local storage = ui.settings.storage()
+		if not storage then
+			print("nothing", ui.settings.removeApp(1000), ui.settings.removeApp(0))
+			return
+		end
+		for _, app in storage.apps do
+			print(app.id, app.name, app.size > 0, app.canRemove)
+		end
+		print("free", storage.free < storage.total, storage.version)
+		print("asked", ui.settings.removeApp(if taps.value == 1 then 0 else 1000))
+	end
+	return function()
+		return ui.Text("Storage"):frame({ maxWidth = math.huge, maxHeight = math.huge }):onTap(step)
+	end
+end"#;
+
+fn phone_with_space(settings: &str, other: &str) -> Phone {
+    let mut apps = [("Other", other); 9];
+    apps[8] = ("Settings", settings);
+    let mut phone = locked_phone(&apps);
+    deliver(&mut phone, "Guest", HONEST);
+    press(&mut phone, "Install");
+    phone
+}
+
+#[test]
+fn settings_lists_apps_and_the_person_confirms_a_removal_on_the_home_screen() {
+    let mut phone = phone_with_space(SPACE_IN_STEPS, HONEST);
+    press(&mut phone, "Settings");
+    phone.take_log();
+    tap(&mut phone, MIDDLE);
+    let log = phone.take_log();
+    for line in [
+        "0 Other false false",
+        "8 Settings",
+        "1000 Guest true true",
+        "free true",
+        "asked true",
+    ] {
+        assert!(log.contains(line), "{line} is not in {log}");
+    }
+    assert_eq!(phone.shell().view(), View::Home);
+    assert!(!says(&phone, "Remove"), "a built-in app stays");
+    for answer in ["Cancel", "Remove"] {
+        press(&mut phone, "Settings");
+        tap(&mut phone, MIDDLE);
+        assert_eq!(phone.shell().view(), View::Home);
+        assert!(
+            says(&phone, "Guest"),
+            "nothing is removed before the answer"
+        );
+        save(&mut phone, "remove-from-settings.png");
+        press(&mut phone, answer);
+        assert_eq!(says(&phone, "Guest"), answer == "Cancel");
+        assert!(!says(&phone, "Cancel"));
+    }
+}
+
+#[test]
+fn another_app_learns_nothing_about_apps_and_cannot_ask_to_remove_one() {
+    let mut phone = phone_with_space(HONEST, SPACE_IN_STEPS);
+    press(&mut phone, "Other");
+    phone.take_log();
+    tap(&mut phone, MIDDLE);
+    assert_eq!(phone.take_log(), "nothing false false\n");
+    assert!(is_open(&phone));
+}

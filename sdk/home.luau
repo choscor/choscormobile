@@ -25,6 +25,7 @@ export type Place = {
 	dark: number?,
 	asker: number?,
 	stopped: number?,
+	removes: number?,
 	silent: number?,
 	rings: { number },
 	texts: { app: number, count: number }?,

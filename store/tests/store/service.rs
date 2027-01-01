@@ -153,6 +153,28 @@ fn an_app_saves_and_loads_through_its_window_after_a_restart() {
 }
 
 #[test]
+fn the_space_an_app_uses_is_counted_and_freed() {
+    let mut phone = Phone::with_store();
+    let space = |phone: &mut Phone| phone.number(MANAGER, Operation::Space, 0).unwrap();
+    let [free, all] = space(&mut phone);
+    assert!(0 < free && free < all);
+    let app = u64::from(NOTES.app);
+    assert_eq!(phone.number(MANAGER, Operation::Used, app), Ok([0, 0]));
+    phone.save(NOTES, b"note", &pattern(3, 100_000)).unwrap();
+    let [used, _] = phone.number(MANAGER, Operation::Used, app).unwrap();
+    assert!((100_000..120_000).contains(&used), "{used}");
+    let [left, same] = space(&mut phone);
+    assert!(left + used <= free && same == all);
+    phone.number(MANAGER, Operation::RemoveApp, app).unwrap();
+    assert_eq!(phone.number(MANAGER, Operation::Used, app), Ok([0, 0]));
+    assert!(space(&mut phone)[0] > left);
+    phone.number(MANAGER, Operation::Lock, 0).unwrap();
+    for operation in [Operation::Space, Operation::Used] {
+        assert_eq!(phone.number(MANAGER, operation, app), Err(Answer::Locked));
+    }
+}
+
+#[test]
 fn an_app_reaches_only_its_own_files() {
     let mut phone = Phone::with_store();
     phone.save(NOTES, b"secret", b"mine").unwrap();
