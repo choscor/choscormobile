@@ -28,6 +28,7 @@ const LIMITS: Limits = Limits {
 const LONGEST_GAP: u32 = 10_000;
 const MOST_SAVED: usize = 1 << 20;
 const MOST_REQUESTS: usize = 64;
+const MOST_GIVEN: usize = 64;
 const MOST_ROUNDS: usize = 8;
 const RUNTIME: &str = "@choscormobile/runtime";
 pub const KIT: [(&str, &str); 17] = [
@@ -173,12 +174,16 @@ pub struct App {
     saved: Saved,
     has_saved: bool,
     requests: Vec<Request>,
+    given: BTreeSet<String>,
+    gifts: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
+    pub number: u32,
     pub kind: String,
     pub text: String,
+    pub data: Vec<u8>,
 }
 
 #[derive(Debug)]
@@ -239,6 +244,8 @@ impl App {
             saved: program.saved.clone(),
             has_saved: false,
             requests: Vec::new(),
+            given: BTreeSet::new(),
+            gifts: 0,
         };
         let saved = pack(&app.saved);
         app.run("restore", &saved)?;
@@ -357,10 +364,14 @@ impl App {
 
     fn note(&mut self, mut asked: &[u8]) -> Result<(), AppError> {
         while !asked.is_empty() {
-            let (kind, text, rest) = unpack(asked).ok_or(AppError::Screen(WireError::CutShort))?;
-            let text = String::from_utf8_lossy(&text).into_owned();
-            if self.requests.len() < MOST_REQUESTS {
-                self.requests.push(Request { kind, text });
+            let (request, rest) =
+                read_request(asked).ok_or(AppError::Screen(WireError::CutShort))?;
+            if request.kind == "forgetPicture" {
+                if self.given.remove(&request.text) {
+                    self.screen.remove_picture(&request.text);
+                }
+            } else if self.requests.len() < MOST_REQUESTS {
+                self.requests.push(request);
             }
             asked = rest;
         }
@@ -384,6 +395,36 @@ impl App {
             return Err(AppError::TooMuchSaved);
         }
         Ok(())
+    }
+
+    pub fn answer(&mut self, number: u32, parts: &[&[u8]]) -> Result<(), AppError> {
+        let mut answered = number.to_le_bytes().to_vec();
+        for part in parts {
+            answered.extend(u32::try_from(part.len()).unwrap_or(0).to_le_bytes());
+            answered.extend(*part);
+        }
+        self.run("answer", &answered)?;
+        self.settle()
+    }
+
+    pub fn answer_with_pictures(&mut self, number: u32, files: &[Vec<u8>]) -> Result<(), AppError> {
+        let mut names = Vec::new();
+        for file in files {
+            let Ok(picture) = Picture::decode(file) else {
+                continue;
+            };
+            if self.given.len() >= MOST_GIVEN {
+                break;
+            }
+            self.gifts = self.gifts.wrapping_add(1);
+            let name = format!("given picture {}", self.gifts);
+            self.screen.add_picture(&name, picture);
+            self.run("know", name.as_bytes())?;
+            self.given.insert(name.clone());
+            names.push(name);
+        }
+        let parts: Vec<&[u8]> = names.iter().map(String::as_bytes).collect();
+        self.answer(number, &parts)
     }
 
     pub fn type_key(&mut self, key: &KeyPress) -> Result<(), AppError> {
@@ -475,8 +516,10 @@ impl App {
             };
             if self.requests.len() < MOST_REQUESTS {
                 self.requests.push(Request {
+                    number: 0,
                     kind: kind.into(),
                     text,
+                    data: Vec::new(),
                 });
             }
         }
@@ -518,6 +561,19 @@ impl App {
         }
         Ok(())
     }
+}
+
+fn read_request(bytes: &[u8]) -> Option<(Request, &[u8])> {
+    let (number, rest) = bytes.split_first_chunk()?;
+    let (kind, text, rest) = unpack(rest)?;
+    let (data, rest) = split_sized(rest)?;
+    let request = Request {
+        number: u32::from_le_bytes(*number),
+        kind,
+        text: String::from_utf8_lossy(&text).into_owned(),
+        data: data.to_vec(),
+    };
+    Some((request, rest))
 }
 
 fn split_sized(bytes: &[u8]) -> Option<(&[u8], &[u8])> {

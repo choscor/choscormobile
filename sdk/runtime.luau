@@ -1206,6 +1206,16 @@ function runtime.seed(bytes: string): string
 	return answer("")
 end
 
+function runtime.answer(answered: string): string
+	system.answer(answered)
+	return frame()
+end
+
+function runtime.know(name: string): string
+	pictures[name] = true
+	return answer("")
+end
+
 function runtime.surround(text: string): string
 	env.update(text)
 	return frame()

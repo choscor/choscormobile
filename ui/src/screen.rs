@@ -271,6 +271,10 @@ impl Screen {
         self.pictures.insert(name.into(), picture);
     }
 
+    pub fn remove_picture(&mut self, name: &str) {
+        self.pictures.remove(name);
+    }
+
     pub const fn canvas(&self) -> &Canvas {
         &self.canvas
     }

@@ -5,6 +5,7 @@ local dates = require("@choscormobile/dates")
 local env = require("@choscormobile/env")
 local panels = require("@choscormobile/panels") :: any
 local reactive = require("@choscormobile/reactive")
+local system = require("@choscormobile/system") :: any
 local view = require("@choscormobile/view")
 local words = require("@choscormobile/words")
 
@@ -256,7 +257,7 @@ local Split = component(function(props)
 					if moved == 0 and not ended then
 						from = share.value
 					end
-					share.value = math.clamp(from + moved / whole, props.least, 1 - props.least)
+					share.value = math.clamp(from + (moved :: number) / whole, props.least, 1 - props.least)
 				end, props.axis)
 				:describe({ role = "slider", label = words("Divider"), value = `{math.round(share.value * 100)}%` })
 				:onAdjust(function(up)
@@ -366,6 +367,38 @@ function more.parts(group: any): { any }
 	end
 	return found
 end
+
+local RemotePicture = component(function(props)
+	local found: any = reactive.state({ state = "loading" })
+	local name: string? = nil
+	local function forget()
+		if name then
+			system.phone.forgetPicture(name)
+			name = nil
+		end
+	end
+	return function()
+		local now = found.value
+		return stack({
+			if now.state == "ready"
+				then controls.Picture(now.name, props.options)
+				elseif now.state == "failed" then props.options.failed or stack({}):background("surface"):frame(WHOLE)
+				else props.options.placeholder or controls.Progress(),
+		})
+			:task(function()
+				found.value = { state = "loading" }
+				forget()
+				name = system.phone.getPicture(props.address)
+				found.value = if name then { state = "ready", name = name } else { state = "failed" }
+			end, props.address)
+			:onDisappear(forget)
+	end
+end)
+
+function more.RemotePicture(address: string, options: any): any
+	return RemotePicture({ address = address, options = options or {} })
+end
+more.phone = system.phone
 
 function more.EditButton(editing: any): any
 	return controls.Button(if editing.value then words("Done") else words("Edit"), function()

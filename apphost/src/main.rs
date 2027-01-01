@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use choscormobile_apphost::app::{App, build, open, pack, unpack_all};
+use choscormobile_apphost::app::{App, AppError, Request, build, open, pack, unpack_all};
 use choscormobile_apphost::folder;
 use choscormobile_apphost::png;
 use choscormobile_apphost::ppm;
@@ -35,6 +35,7 @@ with main.luau, more .luau files and .png pictures.
   --tap X,Y            tap here first; can be repeated
   --speak              print what a screen reader would read, and stop
   --pack FILE          save the app in the form that the phone runs, and stop
+  --give FILE          hand this file or picture to an app that asks; can be repeated
   --keep FILE          keep what the app saves in this file between runs
   --after MILLISECONDS wait this long after the last tap, to see an animation
   --picture FILE       save a .png or .ppm picture and stop, without a browser";
@@ -48,6 +49,7 @@ struct Options {
     picture: Option<String>,
     keep: Option<String>,
     speaks: bool,
+    given: Vec<String>,
     pack: Option<String>,
     is_simulated: bool,
 }
@@ -98,7 +100,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     app.advance(options.after)?;
     print!("{}", app.take_log());
     let mut copied = String::new();
-    keep(&mut app, &mut copied, options.keep.as_deref())?;
+    let given = options
+        .given
+        .iter()
+        .map(|file| Ok((file.clone(), fs::read(file)?)));
+    let given: Vec<_> = given.collect::<io::Result<_>>()?;
+    keep(&mut app, &mut copied, options.keep.as_deref(), &given)?;
     if options.speaks {
         for item in app.spoken() {
             println!("{}", reading(&item));
@@ -118,7 +125,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         server.address()
     );
     server.run(&mut app, |app| {
-        keep(app, &mut copied, options.keep.as_deref())
+        keep(app, &mut copied, options.keep.as_deref(), &given)
     })?;
     Ok(())
 }
@@ -142,13 +149,41 @@ fn reading(item: &Spoken) -> String {
     parts.join(", ")
 }
 
-fn keep(app: &mut App, copied: &mut String, file: Option<&str>) -> io::Result<()> {
+fn give(
+    app: &mut App,
+    request: &Request,
+    copied: &str,
+    given: &[(String, Vec<u8>)],
+) -> Result<(), AppError> {
+    let number = request.number;
+    let files = given.iter().map(|(_, file)| file.clone());
+    match (request.kind.as_str(), given.first()) {
+        ("clipboard", _) => app.answer(number, &[copied.as_bytes()]),
+        ("pickFile", Some((name, file))) => app.answer(number, &[name.as_bytes(), file]),
+        ("pickPhotos", _) => {
+            let most = request.text.parse().unwrap_or(1);
+            app.answer_with_pictures(number, &files.take(most).collect::<Vec<_>>())
+        }
+        ("getPicture", _) => app.answer_with_pictures(number, &files.take(1).collect::<Vec<_>>()),
+        ("pickContact", _) => app.answer(number, &[b"Lan", b"+84 900 000 000", b"lan@example.com"]),
+        _ => app.answer(number, &[]),
+    }
+}
+
+fn keep(
+    app: &mut App,
+    copied: &mut String,
+    file: Option<&str>,
+    given: &[(String, Vec<u8>)],
+) -> io::Result<()> {
     for request in app.take_requests() {
         println!("The app asks: {} {}", request.kind, request.text);
         if request.kind == "copy" {
             copied.clone_from(&request.text);
         } else if request.kind == "paste" {
             app.paste(copied).map_err(io::Error::other)?;
+        } else if request.number != 0 {
+            give(app, &request, copied, given).map_err(io::Error::other)?;
         }
     }
     if let (Some(saved), Some(file)) = (app.take_saved(), file) {
@@ -169,6 +204,7 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
         picture: None,
         keep: None,
         speaks: false,
+        given: Vec::new(),
         pack: None,
         is_simulated: false,
     };
@@ -182,6 +218,7 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
             "--tap" => options.taps.push(point(&value()?)?),
             "--after" => options.after = value()?.parse()?,
             "--speak" => options.speaks = true,
+            "--give" => options.given.push(value()?),
             "--pack" => options.pack = Some(value()?),
             "--keep" => options.keep = Some(value()?),
             "--picture" => options.picture = Some(value()?),

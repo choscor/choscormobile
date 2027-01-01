@@ -129,6 +129,17 @@ export type Undo = {
 	read nextRedo: () -> string?,
 	read clear: () -> (),
 }
+export type Phone = {
+	read clipboard: () -> string?,
+	read pickFile: (kinds: { string }?) -> { name: string, data: string }?,
+	read saveFile: (name: string, data: string) -> boolean,
+	read pickPhotos: (most: number?) -> { string },
+	read pickContact: () -> { name: string, phone: string?, email: string? }?,
+	read getPicture: (address: string) -> string?,
+	read forgetPicture: (name: string) -> (),
+}
+export type PictureOptions = { fit: ("natural" | "inside" | "cover" | "stretch")?, density: number? }
+export type RemoteOptions = PictureOptions & { placeholder: View?, failed: View? }
 export type Child = View | false
 export type Body = () -> View
 export type Style = { read key: any, read draw: any }
@@ -338,6 +349,7 @@ type Ui = {
 	state: <T>(T) -> State<T>,
 	list: <T>({ T }) -> List<T>,
 	undo: Undo,
+	phone: Phone,
 	query: <T>(List<T> | State<{ T }>, { where: ((T) -> boolean)?, sort: (string | (T, T) -> boolean)?, most: number? }) -> Computed<{ T }>,
 	parts: (View) -> { View },
 	computed: <T>(() -> T) -> Computed<T>,
@@ -414,6 +426,7 @@ type Ui = {
 	Menu: (string | View, { Action }) -> View,
 	DatePicker: (State<Date>, { time: boolean?, minuteStep: number?, from: Date?, to: Date? }?) -> View,
 	Canvas: ((Brush, Size) -> ()) -> View,
+	RemotePicture: (address: string, RemoteOptions?) -> View,
 	ColorPicker: (string | View, State<any>) -> View,
 	DateText: (Date, ("date" | "time" | "relative" | "timer")?) -> View,
 	EditButton: (State<boolean>) -> View,

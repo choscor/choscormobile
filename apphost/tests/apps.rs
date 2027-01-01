@@ -2461,7 +2461,7 @@ fn lists_can_be_edited_and_links_caught() {
     app.activate(find(&app, "Help").key.expect("key"))
         .expect("link");
     assert_eq!(app.take_log(), "app:help\n");
-    assert!(app.take_requests().is_empty());
+    assert_eq!(app.take_requests(), []);
     app.activate(find(&app, "Edit").key.expect("key"))
         .expect("edit");
     app.activate(find(&app, "Remove").key.expect("key"))
@@ -2513,4 +2513,74 @@ fn dates_can_count() {
     assert_eq!(labels(&app), "0:59\n3 hours ago\nin 1 day\n");
     app.set_language(Language::Vietnamese).expect("language");
     assert_eq!(labels(&app), "0:59\n3 giờ trước\n1 ngày nữa\n");
+}
+
+#[test]
+fn an_app_waits_for_what_the_person_picks() {
+    let mut app = screen(
+        "return function()
+                return ui.Column {
+                    ui.Button('File', function()
+                        local file = ui.phone.pickFile({ 'txt' })
+                        print(if file then `{file.name}: {#file.data}` else 'no file')
+                    end),
+                    ui.Button('Save', function() print(ui.phone.saveFile('a.txt', 'a\\0b')) end),
+                    ui.Button('Paste', function() print(ui.phone.clipboard()) end),
+                }
+            end",
+    );
+    let mut ask = |label: &str, answers: &[&[u8]]| {
+        app.activate(find(&app, label).key.expect("key"))
+            .expect(label);
+        let request = app.take_requests().pop().expect("a request");
+        assert_eq!(app.take_log(), "");
+        app.advance(3_600_000).expect("wait");
+        app.answer(request.number, answers).expect("answer");
+        app.answer(request.number, answers)
+            .expect("a second answer");
+        (request.kind, request.text, request.data, app.take_log())
+    };
+    let (kind, text, _, log) = ask("File", &[b"notes.txt", b"\0\xFF"]);
+    assert_eq!((kind.as_str(), text.as_str()), ("pickFile", "txt"));
+    assert_eq!(log, "notes.txt: 2\n");
+    assert_eq!(ask("File", &[]).3, "no file\n");
+    let (_, text, data, log) = ask("Save", &[b""]);
+    assert_eq!((text.as_str(), data.as_slice()), ("a.txt", &b"a\0b"[..]));
+    assert_eq!(log, "true\n");
+    assert_eq!(ask("Paste", &[b"words"]).3, "words\n");
+}
+
+#[test]
+fn a_picture_from_far_away_arrives_and_is_forgotten() {
+    let mut app = screen(
+        "local address = ui.state('https://example.com/a.png')
+            return function()
+                if address.value == '' then return ui.Button('Gone', print) end
+                return ui.Column {
+                    ui.RemotePicture(address.value, { failed = ui.Text('failed'), placeholder = ui.Text('loading') }),
+                    ui.Button('Next', function() address.value = if address.value == 'b' then '' else 'b' end),
+                }
+            end",
+    );
+    assert!(labels(&app).contains("loading"), "{}", labels(&app));
+    let request = app.take_requests().pop().expect("a request");
+    assert_eq!(request.kind, "getPicture");
+    assert_eq!(request.text, "https://example.com/a.png");
+    let before = fingerprint(&app);
+    app.answer_with_pictures(
+        request.number,
+        &[png::encode_pixels(2, &[[200, 30, 30]; 4])],
+    )
+    .expect("answer");
+    assert_ne!(fingerprint(&app), before);
+    assert!(!labels(&app).contains("loading"), "{}", labels(&app));
+    app.activate(find(&app, "Next").key.expect("key"))
+        .expect("next");
+    let request = app.take_requests().pop().expect("a request");
+    app.answer_with_pictures(request.number, &[b"not a picture".to_vec()])
+        .expect("answer");
+    assert!(labels(&app).contains("failed"), "{}", labels(&app));
+    app.activate(find(&app, "Next").key.expect("key"))
+        .expect("next");
+    assert!(labels(&app).contains("Gone"));
 }
