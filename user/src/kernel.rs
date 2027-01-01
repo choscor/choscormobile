@@ -54,6 +54,12 @@ pub fn notify(endpoint: Slot) -> Status {
     enter_kernel(KernelCall::Notify as u64, endpoint.0, Message::default()).status
 }
 
+pub fn unix_time_ns() -> u64 {
+    enter_kernel(KernelCall::UnixTime as u64, 0, Message::default())
+        .message
+        .0[0]
+}
+
 pub fn random_words() -> Option<[u64; 4]> {
     let answer = enter_kernel(KernelCall::Random as u64, 0, Message::default());
     (answer.status == Status::Completed).then_some(answer.message.0)
@@ -117,8 +123,27 @@ pub fn wait_for_stop(process: Slot) -> Status {
     .status
 }
 
-pub fn restart(process: Slot) -> Status {
-    enter_kernel(KernelCall::Restart as u64, process.0, Message::default()).status
+pub fn restart(process: Slot, argument: u64) -> Status {
+    let message = Message([argument, 0, 0, 0]);
+    enter_kernel(KernelCall::Restart as u64, process.0, message).status
+}
+
+pub fn stop(process: Slot) -> Status {
+    enter_kernel(KernelCall::Stop as u64, process.0, Message::default()).status
+}
+
+pub fn is_stopped(process: Slot) -> bool {
+    let answer = enter_kernel(KernelCall::IsStopped as u64, process.0, Message::default());
+    answer.status == Status::Completed
+}
+
+pub fn wait_for_notice(endpoint: Slot, deadline: u64) -> Status {
+    let number = KernelCall::WaitForNotice as u64;
+    enter(number, endpoint.0, Message::default(), 0, deadline).status
+}
+
+pub fn start_disk() -> Status {
+    enter_kernel(KernelCall::StartDisk as u64, 0, Message::default()).status
 }
 
 pub fn enter_kernel(number: u64, first: u64, message: Message) -> Received {

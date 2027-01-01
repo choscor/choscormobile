@@ -16,6 +16,7 @@ pub enum Activity {
     Receiving { endpoint: nat },
     AwaitingReply { server: nat },
     WaitingForStop { process: nat },
+    Paused,
     Stopped,
 }
 
@@ -295,6 +296,18 @@ impl System {
         if self.processes[process].is_live() {
             let waiting = Activity::WaitingForStop { process };
             self.with(supervisor, Process { activity: waiting, ..self.processes[supervisor] })
+        } else {
+            self
+        }
+    }
+
+    pub open spec fn pause(self, p: nat) -> System {
+        self.with(p, Process { activity: Activity::Paused, ..self.processes[p] })
+    }
+
+    pub open spec fn resume(self, p: nat) -> System {
+        if self.processes[p].activity is Paused {
+            self.with(p, self.processes[p].woken())
         } else {
             self
         }
@@ -806,6 +819,41 @@ pub proof fn stop_receiving_keeps_the_system_valid(system: System, server: nat)
     assert(system.may_wait(server));
     if system.processes[server].activity is Receiving {
         waiting_rights_stay(system, after, server);
+        assert(after.debts_match());
+        assert(after.queues_match());
+    }
+}
+
+pub proof fn pause_keeps_the_system_valid(system: System, p: nat)
+    requires
+        system.is_valid(),
+        system.may_act(p),
+    ensures
+        system.pause(p).is_valid(),
+        system.pause(p).processes[p].owes_reply_to == system.processes[p].owes_reply_to,
+{
+    let after = system.pause(p);
+    assert(nobody_loses(system, after));
+    assert(nobody_dies(system, after));
+    receivers_stay(system, after);
+    waiting_rights_stay(system, after, p);
+    assert(after.debts_match());
+    assert(after.queues_match());
+}
+
+pub proof fn resume_keeps_the_system_valid(system: System, p: nat)
+    requires
+        system.is_valid(),
+    ensures
+        system.resume(p).is_valid(),
+        !(system.resume(p).processes[p].activity is Paused),
+{
+    let after = system.resume(p);
+    assert(nobody_loses(system, after));
+    assert(nobody_dies(system, after));
+    receivers_stay(system, after);
+    if system.processes[p].activity is Paused {
+        waiting_rights_stay(system, after, p);
         assert(after.debts_match());
         assert(after.queues_match());
     }

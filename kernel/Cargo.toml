@@ -9,6 +9,7 @@ publish = false
 app = []
 
 [dependencies]
+choscormobile-disk = { path = "../disk" }
 choscormobile-kcore = { path = "../kcore" }
 choscormobile-touch = { path = "../touch" }
 

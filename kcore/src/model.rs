@@ -106,6 +106,7 @@ impl View for Activity {
             Activity::WaitingForStop { process } => messaging::Activity::WaitingForStop {
                 process: process.0 as nat,
             },
+            Activity::Paused => messaging::Activity::Paused,
             Activity::Stopped => messaging::Activity::Stopped,
         }
     }

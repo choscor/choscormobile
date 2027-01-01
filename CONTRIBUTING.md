@@ -310,6 +310,9 @@ Drivers and services are ordinary processes, and so is the serial console.
 - A supervisor can wait until a process stops and restart it from its original image, with
   its original rights and empty memory. Callers of a stopped process get an error instead of
   waiting forever.
+- A supervisor can also stop a process that is still running, even one that never pauses. It
+  gets a notice when a process it watches stops, and chooses the number that a process starts
+  with. Memory that a process shares can be set to be cleared each time it starts.
 - Every 10 ms another process gets a turn, so one that never stops can't freeze the rest.
 - A process can wait for a message until a deadline. When nobody has work, the processor
   sleeps until the next deadline, without a periodic tick.
@@ -323,8 +326,14 @@ Drivers and services are ordinary processes, and so is the serial console.
 - A touch process reads the simulator's touch screen and passes on which finger went down,
   moved or lifted, where and when. The device writes directly to memory, so the kernel alone
   chooses the addresses it writes to. The touch process can't see or change them.
+- A disk driver reads and writes the simulator's disk in blocks of 4 KiB, up to eight at once.
+  The kernel chooses which memory the disk may touch, and the driver can't change that or see
+  the data that passes through. The disk stops before its driver is stopped or restarted.
 - A process can notify another without waiting for it, if it may send to it. A notice carries
   no data.
+- A service can sleep until a notice or a deadline and still answer its caller afterwards.
+- Any process can ask for the date and time. The kernel reads the board's clock once at boot, to
+  the second, and counts on from there. Nothing can set that clock yet.
 - Any process can ask for random numbers. The kernel derives them with ChaCha20 from a seed
   that the emulator or boot loader provides, and erases the seed. Without one, it refuses.
 - Processes can use floating point. Their registers are saved and cleared like all others.
@@ -344,12 +353,12 @@ tools:
 
 | Layer | Command | What it covers |
 |---|---|---|
-| Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, attacks, quotas, passing rights, shared memory, a picture on the screen, two fingers on the touch screen, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
+| Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, attacks, quotas, passing rights, shared memory, a picture on the screen, two fingers on the touch screen, a disk, stopping a busy process, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
 | App test | `./sim.sh app`, and at the end of `./sim.sh test` | The counter app as a process of the real kernel in the emulator: it opens, feels three taps, and the phone's screen has exactly the same pixels as the app drawn on this computer |
 | Every valid state | `cargo test --release -p choscormobile-kcore --target <your computer>` | Rights and messages: every step from every valid state of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, delivers only to the process that the right names, and gives a process a new right only if the sender held it, the process created it for its own endpoint, or a supervisor restarted it. Message contents are fixed, and a waiting message carries one of 3 rights |
 | Proofs of the design | `./prove.sh` ([Verus](https://github.com/verus-lang/verus)) | Rights and messages, for any number of processes, endpoints and rights: each step keeps the system valid, calls, replies and received messages give away only the right that was attached, and nobody keeps waiting for a stopped process |
 | Proofs of the messaging code | `./prove.sh` (Verus) | The code in `kcore/src/system.rs` and `queue.rs` does what that design says in every case, for up to 256 processes, endpoints and rights per process. It can't crash, read outside an array or loop forever. Messages arrive unchanged with the sender's badge, and a call, reply or receive changes no process that isn't part of it |
-| Proofs of the code | `./prove.sh` ([Kani](https://github.com/model-checking/kani)) | For every possible input: a new mapping makes exactly one page reachable, no page is both writable and executable, no process page runs as the kernel and no kernel page is open to processes. In a pool of 4 frames and 2 owners: an allocated frame was free, and releasing touches only its owner's frames. Any four raw touch events from a fresh start give only known fingers on the screen, and never crash the reader |
+| Proofs of the code | `./prove.sh` ([Kani](https://github.com/model-checking/kani)) | For every possible input: a new mapping makes exactly one page reachable, no page is both writable and executable, no process page runs as the kernel and no kernel page is open to processes. In a pool of 4 frames and 2 owners: an allocated frame was free, and releasing touches only its owner's frames. Any four raw touch events from a fresh start give only known fingers on the screen, and never crash the reader. Every request that the disk driver accepts stays on the disk |
 
 `rustc -vV` prints the name of your computer's target on its `host` line.
 
@@ -392,5 +401,6 @@ What this leaves open:
 | `kernel/src/board.rs` | Everything specific to the simulated board |
 | `kernel/src/boot.s`, `exceptions.s`, `copy.s` | All the handwritten assembly files: startup, entering and leaving the kernel, and copying memory. Jumping out of an error in the app engine takes a few more lines, in `clib/src/jump.rs` |
 | `kernel/build.rs`, `link.ld` | Builds the processes into the image, and where it sits in memory |
+| `disk/` | Checks requests to the disk, and lays out the memory it shares with the driver |
 | `touch/` | Turns the touch screen's raw events into fingers |
-| `user/` | The processes: console, display, touch, echo, attacker and the referee that checks the result |
+| `user/` | The processes: console, disk, display, touch, echo, attacker and the referee that checks the result |

@@ -2,9 +2,13 @@
 #![no_main]
 
 use choscormobile_kcore::system::Message;
-use choscormobile_user::echo::{OPEN_SESSION, READ_SHARED_WORD, REPORT_BADGE};
+use choscormobile_user::clock::{ticks, ticks_per_second};
+use choscormobile_user::echo::{
+    ANSWER_LATE, OPEN_SESSION, READ_SHARED_WORD, REPORT_ARGUMENT, REPORT_BADGE, SPIN_FOREVER,
+};
 use choscormobile_user::kernel::{
-    Slot, create_send_right, drop_right, receive, reply_and_receive, reply_with_right_and_receive,
+    Slot, create_send_right, drop_right, receive, reply, reply_and_receive,
+    reply_with_right_and_receive, wait_for_notice,
 };
 use choscormobile_user::layout::{SHARED_VIEW, SHARED_VIEW_BYTES};
 
@@ -12,7 +16,7 @@ const REQUESTS: Slot = Slot(0);
 
 choscormobile_user::program!(main);
 
-fn main(_: u64) {
+fn main(argument: u64) {
     let mut request = receive(REQUESTS);
     loop {
         request = match request.message {
@@ -23,8 +27,23 @@ fn main(_: u64) {
             Message([READ_SHARED_WORD, offset, ..]) => {
                 reply_and_receive(REQUESTS, Message([shared_word(offset), 0, 0, 0]))
             }
+            Message([REPORT_ARGUMENT, ..]) => {
+                reply_and_receive(REQUESTS, Message([argument, 0, 0, 0]))
+            }
+            Message([ANSWER_LATE, ..]) => {
+                let status = wait_for_notice(REQUESTS, ticks() + ticks_per_second() / 50);
+                reply_and_receive(REQUESTS, Message([status as u64, 0, 0, 0]))
+            }
+            Message([SPIN_FOREVER, ..]) => spin_forever(),
             message => reply_and_receive(REQUESTS, message),
         };
+    }
+}
+
+fn spin_forever() -> ! {
+    reply(Message::default());
+    loop {
+        core::hint::spin_loop();
     }
 }
 

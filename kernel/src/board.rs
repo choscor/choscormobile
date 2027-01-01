@@ -5,8 +5,9 @@ use core::fmt;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 pub const SERIAL_PORT: PhysicalPage = device_page(0x0900_0000);
-pub const DEVICE_PAGES: [PhysicalPage; 8] = [
+pub const DEVICE_PAGES: [PhysicalPage; 9] = [
     SERIAL_PORT,
+    device_page(REAL_TIME_CLOCK),
     device_page(INTERRUPT_DISTRIBUTOR),
     device_page(INTERRUPT_CPU_INTERFACE),
     device_page(FIRMWARE_SETTINGS),
@@ -21,13 +22,15 @@ pub const FRAME_POOL_START: u64 = 0x4100_0000;
 pub const FRAME_POOL_FRAMES: usize = 16384;
 pub const FRAME_POOL_END: u64 = FRAME_POOL_START + FRAME_POOL_FRAMES as u64 * PAGE_SIZE;
 pub const SHARED_MEMORY_START: u64 = FRAME_POOL_END;
-pub const SHARED_MEMORY_PAGES: u64 = 512;
+pub const SHARED_MEMORY_PAGES: u64 = 4096;
 pub const SHARED_MEMORY_END: u64 = SHARED_MEMORY_START + SHARED_MEMORY_PAGES * PAGE_SIZE;
 
 pub const FIRST_DEVICE_SLOT: u64 = 0x0A00_0000;
 pub const DEVICE_SLOT_BYTES: u64 = 0x200;
 pub const DEVICE_SLOTS: usize = 32;
 pub const FIRMWARE_SETTINGS: u64 = 0x0902_0000;
+
+const REAL_TIME_CLOCK: u64 = 0x0901_0000;
 
 const SERIAL_DATA: u64 = 0x0900_0000;
 const SERIAL_FLAGS: u64 = 0x0900_0018;
@@ -65,6 +68,10 @@ fn read_register(address: u64) -> u32 {
 
 fn write_register(address: u64, value: u32) {
     unsafe { kernel_register::<u32>(address).write_volatile(value) }
+}
+
+pub fn unix_seconds() -> u32 {
+    read_register(REAL_TIME_CLOCK)
 }
 
 pub struct Serial;

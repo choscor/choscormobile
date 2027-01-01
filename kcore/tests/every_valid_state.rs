@@ -70,7 +70,12 @@ const RIGHTS_IN_TRANSIT: [Capability; 3] = [
 ];
 
 fn every_activity() -> Vec<Activity> {
-    let mut all = vec![Activity::Absent, Activity::Ready, Activity::Stopped];
+    let mut all = vec![
+        Activity::Absent,
+        Activity::Ready,
+        Activity::Paused,
+        Activity::Stopped,
+    ];
     for endpoint in endpoint_ids() {
         all.push(Activity::Sending { endpoint });
         all.push(Activity::Receiving { endpoint });
@@ -91,7 +96,7 @@ fn is_plausible(process: &SmallProcess) -> bool {
                 process.capabilities == [Capability::Empty; SLOTS]
                     && process.owes_reply_to.is_none()
             }
-            Activity::Ready | Activity::AwaitingReply { .. } => true,
+            Activity::Ready | Activity::Paused | Activity::AwaitingReply { .. } => true,
             Activity::Sending { endpoint } => holds(send_to(endpoint)),
             Activity::Receiving { endpoint } => {
                 process.owes_reply_to.is_none() && holds(Capability::Receive { endpoint })
@@ -424,6 +429,34 @@ fn check_stop_receiving(before: &SmallSystem, server: ProcessId) {
     }
 }
 
+fn check_pause(before: &SmallSystem, process: ProcessId) {
+    let mut step = Step::new(before);
+    step.after.pause(process);
+    step.keeps_system_valid();
+    step.gains_only(&[]);
+    assert_eq!(changed_others(before, &step.after, process), Vec::new());
+    let paused = &step.after.processes[process.index()];
+    assert_eq!(paused.activity, Activity::Paused);
+    let debt = before.processes[process.index()].owes_reply_to;
+    assert_eq!(paused.owes_reply_to, debt);
+}
+
+fn check_resume(before: &SmallSystem, process: ProcessId) {
+    let mut step = Step::new(before);
+    step.after.resume(process, Status::Notified);
+    step.keeps_system_valid();
+    step.gains_only(&[]);
+    assert_eq!(changed_others(before, &step.after, process), Vec::new());
+    if before.processes[process.index()].activity == Activity::Paused {
+        let resumed = &step.after.processes[process.index()];
+        assert_eq!(resumed.activity, Activity::Ready);
+        let notified = Delivery::status_only(Status::Notified);
+        assert_eq!(resumed.delivery, Some(notified));
+    } else {
+        assert_eq!(step.after, *before);
+    }
+}
+
 fn check_create(before: &SmallSystem, granted: Capability) {
     let mut after = before.clone();
     let had_room = before
@@ -457,10 +490,12 @@ fn check_every_step(before: &SmallSystem) {
         if record.is_live() {
             check_stop(before, process);
             check_stop_receiving(before, process);
+            check_resume(before, process);
         }
         if record.activity != Activity::Ready || record.delivery.is_some() {
             continue;
         }
+        check_pause(before, process);
         let parcels: Vec<_> = (0..=SLOTS as u64 + 1)
             .filter_map(|attached| before.pack(process, MESSAGE, attached))
             .collect();

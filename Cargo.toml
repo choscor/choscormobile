@@ -1,5 +1,5 @@
 [workspace]
-members = ["app", "appbox", "apphost", "clib", "kcore", "kernel", "luau", "shell", "touch", "ui", "user"]
+members = ["app", "appbox", "apphost", "clib", "disk", "kcore", "kernel", "luau", "shell", "touch", "ui", "user"]
 default-members = ["kernel"]
 resolver = "3"
 
