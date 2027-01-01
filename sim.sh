@@ -3,13 +3,15 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 KERNEL_SOURCES='kernel/src kcore/src'
-ONE_NS_PER_INSTRUCTION='shift=0,sleep=off'
+ONE_NS_PER_INSTRUCTION='shift=0,sleep=on'
 TARGET=aarch64-unknown-none-softfloat
-IMAGE=target/$TARGET/release/kernel
+APP_TARGET=aarch64-unknown-none
+IMAGE=target/$TARGET/release/choscormobile-kernel
 IMAGE_WITHOUT_ZERO_FILL=target/kernel-without-zero-fill
 DIRTY_RAM=target/dirty-ram
 DIRTY_RAM_MIB=64
 RAM_MIB=512
+INSTRUCTIONS_RUN=target/instructions-run.log
 RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
 BOOT_TIMEOUT_SECONDS=30
@@ -91,10 +93,10 @@ setup() {
     have rustup || die 'rustup was installed but is not on your PATH.'
 
     RUST_VERSION=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
-    if ! rustup target list --toolchain "$RUST_VERSION" --installed 2>/dev/null | grep -x "$TARGET" >/dev/null; then
+    if ! rustup target list --toolchain "$RUST_VERSION" --installed 2>/dev/null | grep -x "$APP_TARGET" >/dev/null; then
         say "Installing Rust $RUST_VERSION for ARM64"
         rustup toolchain install "$RUST_VERSION" --profile minimal \
-            --component clippy --component rustfmt --target "$TARGET"
+            --component clippy --component rustfmt --target "$TARGET" --target "$APP_TARGET"
     fi
 }
 
@@ -151,9 +153,15 @@ boot_logged() {
     fi
 }
 
+stale_translations_are_cleared() {
+    grep -Eq '^OBJD-T: ([0-9a-f]{8})*[45][0-9a-f]8308d5|d50883[45][0-9a-f]' "$1"
+}
+
 boot_test() {
-    boot_logged target/boot-test.log
+    boot_logged target/boot-test.log -d in_asm -D "$INSTRUCTIONS_RUN"
     cat target/boot-test.log
+    stale_translations_are_cleared "$INSTRUCTIONS_RUN" ||
+        die 'the kernel never ran "tlbi aside1is", so a restarted process could reach old memory'
     say 'Boot test passed'
 }
 

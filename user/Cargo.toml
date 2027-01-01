@@ -1,0 +1,37 @@
+[package]
+name = "choscormobile-user"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+choscormobile-kcore = { path = "../kcore" }
+
+[lib]
+test = false
+doctest = false
+bench = false
+
+[[bin]]
+name = "choscormobile-attacker"
+path = "src/bin/attacker.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "choscormobile-console"
+path = "src/bin/console.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "choscormobile-echo"
+path = "src/bin/echo.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "choscormobile-referee"
+path = "src/bin/referee.rs"
+test = false
+bench = false

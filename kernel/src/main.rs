@@ -2,86 +2,84 @@
 #![no_main]
 
 mod board;
+mod kernel;
+mod manifest;
+mod memory;
+mod processor;
+mod programs;
+mod vectors;
 
-use core::arch::{asm, global_asm};
+use core::arch::global_asm;
 use core::fmt::Write as _;
 use core::panic::PanicInfo;
-use core::ptr::{addr_of, addr_of_mut};
+use core::ptr::addr_of_mut;
+use kernel::{Context, Kernel};
 
 global_asm!(include_str!("boot.s"));
+global_asm!(include_str!("copy.s"));
+global_asm!(include_str!("exceptions.s"));
 
-const _RELINK_WHEN_LAYOUT_CHANGES: &str = include_str!("../link.ld");
+const SYNCHRONOUS: u64 = 0;
+const INTERRUPT: u64 = 1;
+
+static mut KERNEL: Kernel = Kernel::new();
 
 unsafe extern "C" {
-    static __image_start: u8;
-    static __bss_start: u8;
-    static __image_end: u8;
+    fn enter_first_process(context: *const Context) -> !;
 }
 
-const DATA_PATTERN: u64 = 0x43_48_4f_53_43_4f_52_21;
-static mut DATA_PROBE: u64 = DATA_PATTERN;
-static mut BSS_PROBE: u64 = 0;
+fn the_kernel() -> &'static mut Kernel {
+    unsafe { &mut *addr_of_mut!(KERNEL) }
+}
 
 #[unsafe(no_mangle)]
-extern "C" fn kernel_main(start_ticks: u64) -> ! {
-    let mut out = board::Serial;
-    let image_start = addr_of!(__image_start) as usize;
-    let loaded_bytes = addr_of!(__bss_start) as usize - image_start;
-    let memory_bytes = addr_of!(__image_end) as usize - image_start;
+extern "C" fn kernel_main(start_ticks: u64, starting_level: u64) -> ! {
+    board::remember_starting_level(starting_level);
+    let tables = memory::build_kernel_tables();
+    processor::use_kernel_tables(tables.kernel_root, tables.empty_user_root);
+    processor::harden();
+    processor::allow_floating_point();
+    processor::close_side_doors();
+    processor::allow_users_to_read_the_clock();
 
-    let _ = writeln!(out, "\nChoscorMobile: hello from Rust on bare-metal ARM64");
-    let _ = writeln!(out, "  privilege level : EL{}", exception_level());
+    let kernel = the_kernel();
+    kernel.set_empty_user_root(tables.empty_user_root);
+    kernel.start_every_process();
+    let first = kernel.first_context();
+    let boot_ns = processor::ticks_to_ns(processor::clock_ticks() - start_ticks);
+
+    let mut out = board::Serial;
+    let level = processor::exception_level();
+    let _ = writeln!(out, "\nChoscorMobile kernel");
     let _ = writeln!(
         out,
-        "  image in memory : {} KiB",
-        memory_bytes.div_ceil(1024)
+        "  privilege level : EL{level}, started at EL{starting_level}"
+    );
+    let _ = writeln!(out, "METRIC boot_ns {boot_ns}");
+    let _ = writeln!(out, "METRIC loaded_bytes {}", memory::image_bytes_loaded());
+    let _ = writeln!(
+        out,
+        "METRIC memory_bytes {}",
+        memory::image_bytes_in_memory()
     );
 
-    check_memory();
-    let _ = writeln!(out, "  memory check    : passed");
-
-    let boot_ns = ticks_to_ns(timer_ticks() - start_ticks);
-
-    let _ = writeln!(out, "METRIC boot_ns {boot_ns}");
-    let _ = writeln!(out, "METRIC loaded_bytes {loaded_bytes}");
-    let _ = writeln!(out, "METRIC memory_bytes {memory_bytes}");
-
-    let _ = writeln!(out, "BOOT OK");
-    board::power_off()
+    board::enable_timer_interrupt();
+    processor::interrupt_at(processor::end_of_time_slice());
+    unsafe { enter_first_process(&raw const first) }
 }
 
-fn check_memory() {
-    unsafe {
-        assert!(
-            addr_of!(DATA_PROBE).read_volatile() == DATA_PATTERN,
-            ".data not loaded"
-        );
-        assert!(addr_of!(BSS_PROBE).read_volatile() == 0, ".bss not cleared");
-        addr_of_mut!(BSS_PROBE).write_volatile(!DATA_PATTERN);
-        assert!(
-            addr_of!(BSS_PROBE).read_volatile() == !DATA_PATTERN,
-            "RAM not writable"
-        );
+#[unsafe(no_mangle)]
+extern "C" fn handle_user_exception(context: &mut Context, reason: u64) {
+    match reason {
+        SYNCHRONOUS => the_kernel().handle_synchronous(context),
+        INTERRUPT => the_kernel().handle_interrupt(context),
+        _ => panic!("unexpected exception from a process"),
     }
 }
 
-fn exception_level() -> u64 {
-    let current_el: u64;
-    unsafe { asm!("mrs {}, CurrentEL", out(reg) current_el, options(nomem, nostack)) };
-    (current_el >> 2) & 0b11
-}
-
-fn timer_ticks() -> u64 {
-    let ticks: u64;
-    unsafe { asm!("isb", "mrs {}, cntvct_el0", out(reg) ticks, options(nostack)) };
-    ticks
-}
-
-fn ticks_to_ns(ticks: u64) -> u64 {
-    let ticks_per_second: u64;
-    unsafe { asm!("mrs {}, cntfrq_el0", out(reg) ticks_per_second, options(nomem, nostack)) };
-    let nanoseconds = u128::from(ticks) * 1_000_000_000 / u128::from(ticks_per_second);
-    u64::try_from(nanoseconds).unwrap_or(u64::MAX)
+#[unsafe(no_mangle)]
+extern "C" fn handle_kernel_fault(cause: u64, instruction: u64, address: u64) -> ! {
+    panic!("kernel fault: cause {cause:#x} at {instruction:#x}, address {address:#x}");
 }
 
 #[panic_handler]

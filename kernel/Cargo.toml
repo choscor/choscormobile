@@ -1,11 +1,14 @@
 [package]
-name = "kernel"
+name = "choscormobile-kernel"
 version = "0.0.0"
 edition = "2024"
 publish = false
 
+[dependencies]
+choscormobile-kcore = { path = "../kcore" }
+
 [[bin]]
-name = "kernel"
+name = "choscormobile-kernel"
 path = "src/main.rs"
 test = false
 bench = false

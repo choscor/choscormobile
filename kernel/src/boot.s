@@ -1,12 +1,40 @@
+.equ EL2, 2 << 2
+.equ HCR_EL1_IS_64_BIT, 1 << 31
+.equ CNTHCTL_EL1_MAY_USE_TIMERS, 0b11
+.equ SPSR_EL1_MASKED, 0x3c5
+.equ SCTLR_RESERVED_ONES, 0x30c50830
+.equ SCTLR_MMU_AND_CACHES_ON, (1 << 0) | (1 << 2) | (1 << 12)
+.equ BOOT_DEVICE_BLOCK_LOW, 0x401
+.equ BOOT_MEMORY_BLOCK_LOW, 0x705
+.equ BOOT_MEMORY_BLOCK_BASE, 0x40000000
+.equ MEMORY_ATTRIBUTES, 0xff04
+.equ TCR_39_BIT_4K, 0x0000000280000000 | 25 | (25 << 16)
+.equ TCR_CACHED_WALKS, (0x35 << 8) | (0x35 << 24)
+
 .section .text.boot, "ax"
 .global _start
 _start:
     isb
     mrs     x19, cntvct_el0
+    mrs     x20, CurrentEL
+    cmp     x20, #EL2
+    b.ne    at_el1
 
-    adrp    x0, __stack_top
-    add     x0, x0, :lo12:__stack_top
-    mov     sp, x0
+    mov     x0, #HCR_EL1_IS_64_BIT
+    msr     hcr_el2, x0
+    mov     x0, #CNTHCTL_EL1_MAY_USE_TIMERS
+    msr     cnthctl_el2, x0
+    msr     cntvoff_el2, xzr
+    mov     x0, #SPSR_EL1_MASKED
+    msr     spsr_el2, x0
+    adr     x0, at_el1
+    msr     elr_el2, x0
+    eret
+
+at_el1:
+    ldr     x0, =SCTLR_RESERVED_ONES
+    msr     sctlr_el1, x0
+    isb
 
     adrp    x0, __bss_start
     add     x0, x0, :lo12:__bss_start
@@ -14,12 +42,51 @@ _start:
     add     x1, x1, :lo12:__bss_end
 clear_bss:
     cmp     x0, x1
-    b.hs    enter_rust
+    b.hs    build_boot_table
     stp     xzr, xzr, [x0], #16
     b       clear_bss
 
-enter_rust:
+build_boot_table:
+    adrp    x0, boot_table
+    add     x0, x0, :lo12:boot_table
+    mov     x1, #BOOT_DEVICE_BLOCK_LOW
+    movk    x1, #0x60, lsl #48
+    mov     x2, #BOOT_MEMORY_BLOCK_BASE
+    add     x2, x2, #BOOT_MEMORY_BLOCK_LOW
+    stp     x1, x2, [x0]
+    dsb     sy
+
+    ldr     x1, =MEMORY_ATTRIBUTES
+    msr     mair_el1, x1
+    ldr     x1, =(TCR_39_BIT_4K | TCR_CACHED_WALKS)
+    msr     tcr_el1, x1
+    msr     ttbr0_el1, x0
+    msr     ttbr1_el1, x0
+    isb
+    tlbi    vmalle1
+    ic      iallu
+    dsb     nsh
+    isb
+
+    ldr     x0, =(SCTLR_RESERVED_ONES | SCTLR_MMU_AND_CACHES_ON)
+    msr     sctlr_el1, x0
+    isb
+    ldr     x0, =at_kernel_address
+    br      x0
+
+at_kernel_address:
+    ldr     x0, =__stack_top
+    mov     sp, x0
+    ldr     x0, =exception_vectors
+    msr     vbar_el1, x0
+    isb
     mov     x0, x19
+    lsr     x1, x20, #2
     mov     x29, xzr
     mov     x30, xzr
     b       kernel_main
+
+.section .bss.boot_table, "aw", @nobits
+.balign 4096
+boot_table:
+    .skip   4096
