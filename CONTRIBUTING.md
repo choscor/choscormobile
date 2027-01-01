@@ -138,7 +138,7 @@ the views inside, use `ui.key`, `:provide` and `ui.use`.
 ./app.sh --phone
 ```
 
-This opens the home screen with the example apps. Tap the strip at the bottom edge to go home, pull it
+This opens the home screen with the phone's own apps. Tap the strip at the bottom edge to go home, pull it
 up to see the running apps, and pull it sideways for the app used before this one. Up to 6 apps
 run at once, and opening another closes the one unused for longest.
 
@@ -203,7 +203,9 @@ a matrix. `:corner("concentric")` rounds a view to fit the card around it.
 a picture.
 
 An app can also be a folder: `main.luau`, more files that it loads with
-`require("./name")`, and `.png` pictures that it shows with `ui.Picture("name")`.
+`require("./name")`, and `.png` pictures that it shows with `ui.Picture("name")`. When a folder
+called `shared` lies next to the app's folder, its files are copied into the app too, and load
+with `require("./shared/name")`.
 
 `ui.Text` takes words or a list that mixes words with other texts, each with its own weight,
 color, underline or `:onTap`. `:lineSpacing`, `:letterSpacing`, `:truncate`, `:shrinkText`,
@@ -461,6 +463,7 @@ What this leaves open:
 |---|---|
 | `app.sh` | Builds and runs an app on this computer |
 | `apps/` | Example apps |
+| `system/apps/` | The apps on every phone: Calculator, Clock, Notes, Contacts, Calendar and Messages. They are ordinary apps without extra rights. `shared/` holds the look and the helpers that they have in common |
 | `sdk/` | What apps are written with: `ui.luau` is the public part |
 | `ui/` | Layout, text and drawing, without unsafe code or outside crates |
 | `luau/` | The safe Rust side of the Luau engine, with its memory and time limits |
