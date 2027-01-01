@@ -3,6 +3,8 @@ use alloc::vec::Vec;
 use crate::color::Rgba;
 use crate::geometry::{PixelRect, Point, Rect};
 use crate::motion::Sight;
+use crate::paint::Blend;
+use crate::path::Path;
 use crate::text::Glyph;
 use crate::view::{Axis, Key, TouchUse};
 
@@ -11,6 +13,8 @@ pub enum Shape {
     Fill { corner: i32 },
     Border { corner: i32, width: i32 },
     Glyphs { origin: Point, glyphs: Vec<Glyph> },
+    Path(Path),
+    Shadow { corner: i32, blur: i32 },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -19,6 +23,14 @@ pub struct Mark {
     pub area: PixelRect,
     pub visible: PixelRect,
     pub color: Rgba,
+    pub blend: Option<Blend>,
+    pub clip: Option<Clip>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clip {
+    pub area: PixelRect,
+    pub corner: i32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

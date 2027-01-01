@@ -1,0 +1,104 @@
+use alloc::vec::Vec;
+
+use crate::canvas::mix;
+use crate::color::{Color, Rgba};
+use crate::geometry::Point;
+use crate::num::{angle, round, square_root, to_f32};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Spread {
+    Linear { from: Point, to: Point },
+    Radial { center: Point, from: f32, to: f32 },
+    Angular { center: Point, start: f32 },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gradient {
+    pub spread: Spread,
+    pub stops: Vec<(f32, Color)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Blend {
+    pub spread: Spread,
+    pub stops: Vec<(f32, Rgba)>,
+}
+
+fn blend_colors(from: Rgba, to: Rgba, amount: f32) -> Rgba {
+    let amount = u8::try_from(round(amount.clamp(0.0, 1.0) * 255.0)).unwrap_or(u8::MAX);
+    Rgba {
+        red: mix(from.red, to.red, amount),
+        green: mix(from.green, to.green, amount),
+        blue: mix(from.blue, to.blue, amount),
+        alpha: mix(from.alpha, to.alpha, amount),
+    }
+}
+
+impl Spread {
+    fn place(&self, point: Point) -> f32 {
+        let distance = |center: Point| Point {
+            x: point.x - center.x,
+            y: point.y - center.y,
+        };
+        match *self {
+            Self::Linear { from, to } => {
+                let (along, away) = (
+                    Point {
+                        x: to.x - from.x,
+                        y: to.y - from.y,
+                    },
+                    distance(from),
+                );
+                let length = along.x * along.x + along.y * along.y;
+                (away.x * along.x + away.y * along.y) / length.max(f32::MIN_POSITIVE)
+            }
+            Self::Radial { center, from, to } => {
+                let away = distance(center);
+                (square_root(away.x * away.x + away.y * away.y) - from)
+                    / (to - from).max(f32::MIN_POSITIVE)
+            }
+            Self::Angular { center, start } => {
+                let away = distance(center);
+                let share = (angle(away.x, away.y) - start) / 360.0;
+                share - to_f32(crate::num::floor(share))
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn map(self, place: impl Fn(Point) -> Point, zoom: f32, turn: f32) -> Self {
+        match self {
+            Self::Linear { from, to } => Self::Linear {
+                from: place(from),
+                to: place(to),
+            },
+            Self::Radial { center, from, to } => Self::Radial {
+                center: place(center),
+                from: from * zoom,
+                to: to * zoom,
+            },
+            Self::Angular { center, start } => Self::Angular {
+                center: place(center),
+                start: start + turn,
+            },
+        }
+    }
+}
+
+impl Blend {
+    pub fn at(&self, x: i32, y: i32) -> Rgba {
+        let place = self.spread.place(Point {
+            x: to_f32(x) + 0.5,
+            y: to_f32(y) + 0.5,
+        });
+        let mut before = self.stops.first().copied().unwrap_or((0.0, Rgba::CLEAR));
+        for &(stop, color) in &self.stops {
+            if place <= stop {
+                let width = (stop - before.0).max(f32::MIN_POSITIVE);
+                return blend_colors(before.1, color, (place - before.0) / width);
+            }
+            before = (stop, color);
+        }
+        before.1
+    }
+}

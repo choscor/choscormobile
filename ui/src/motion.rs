@@ -6,7 +6,8 @@ use core::ops::Range;
 use crate::color::Rgba;
 use crate::geometry::{Point, Size};
 use crate::num::{ceil, round, to_f32};
-use crate::scene::{Mark, Shape};
+use crate::paint::Blend;
+use crate::scene::{Clip, Mark, Shape};
 use crate::view::Kind;
 
 const LONGEST: u32 = 10_000;
@@ -32,9 +33,17 @@ pub enum Pose {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Timing {
+    pub curve: Curve,
+    pub delay: u32,
+    pub repeats: u32,
+    pub reverses: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transition {
     pub pose: Pose,
-    pub curve: Curve,
+    pub timing: Timing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,6 +52,7 @@ pub struct Look {
     pub size: Size,
     pub shift: Point,
     pub zoom: f32,
+    pub turn: f32,
     pub opacity: f32,
     pub corner: f32,
     pub background: Rgba,
@@ -57,7 +67,7 @@ pub struct Seen {
     pub shown: Look,
     pub target: Look,
     pub transition: Option<Transition>,
-    pub animate: Option<Curve>,
+    pub animate: Option<Timing>,
     pub marks: Range<usize>,
     pub offstage: bool,
 }
@@ -70,7 +80,10 @@ struct Track {
 }
 
 struct Group {
-    curve: Curve,
+    timing: Timing,
+    delay: u32,
+    passes: u32,
+    backwards: bool,
     elapsed: u32,
     progress: f32,
     speed: f32,
@@ -142,6 +155,7 @@ impl Look {
             },
             shift: point_between(self.shift, to.shift, amount),
             zoom: between(self.zoom, to.zoom, amount).max(0.0),
+            turn: between(self.turn, to.turn, amount),
             opacity: between(self.opacity, to.opacity, amount).clamp(0.0, 1.0),
             corner: between(self.corner, to.corner, amount).max(0.0),
             background: color_between(self.background, to.background, amount),
@@ -192,8 +206,14 @@ impl Pose {
     }
 }
 
-impl Curve {
+impl Timing {
     pub fn is_sound(&self) -> bool {
+        self.delay <= LONGEST && self.curve.is_sound()
+    }
+}
+
+impl Curve {
+    fn is_sound(&self) -> bool {
         match *self {
             Self::Bezier {
                 points: [x1, y1, x2, y2],
@@ -219,10 +239,53 @@ fn bezier(first: f32, second: f32, at: f32) -> f32 {
     3.0 * left * left * at * first + 3.0 * left * at * at * second + at * at * at
 }
 
+impl From<Curve> for Timing {
+    fn from(curve: Curve) -> Self {
+        Self {
+            curve,
+            delay: 0,
+            repeats: 0,
+            reverses: false,
+        }
+    }
+}
+
 impl Group {
+    const fn new(timing: Timing) -> Self {
+        Self {
+            timing,
+            delay: timing.delay,
+            passes: 0,
+            backwards: false,
+            elapsed: 0,
+            progress: 0.0,
+            speed: 0.0,
+        }
+    }
+
+    fn amount(&self) -> f32 {
+        if self.backwards {
+            1.0 - self.progress
+        } else {
+            self.progress
+        }
+    }
+
     fn advance(&mut self, milliseconds: u32) {
+        let waited = self.delay.min(milliseconds);
+        self.delay -= waited;
+        self.run(milliseconds - waited);
+        let goes_on = self.timing.repeats == u32::MAX || self.passes < self.timing.repeats;
+        if goes_on && self.has_arrived() {
+            self.passes = self.passes.saturating_add(1);
+            self.backwards = self.timing.reverses && !self.backwards;
+            (self.elapsed, self.progress, self.speed) = (0, 0.0, 0.0);
+        }
+    }
+
+    fn run(&mut self, milliseconds: u32) {
         self.elapsed = self.elapsed.saturating_add(milliseconds);
-        match self.curve {
+        match self.timing.curve {
             Curve::Bezier {
                 points: [x1, y1, x2, y2],
                 milliseconds,
@@ -255,8 +318,8 @@ impl Group {
         }
     }
 
-    fn is_finished(&self) -> bool {
-        match self.curve {
+    fn has_arrived(&self) -> bool {
+        match self.timing.curve {
             Curve::Bezier { milliseconds, .. } => self.elapsed >= milliseconds,
             Curve::Spring { .. } => {
                 self.elapsed >= LONGEST
@@ -275,10 +338,7 @@ impl Motion {
         let Some(track) = self.tracks.get(&id) else {
             return target;
         };
-        let progress = self
-            .groups
-            .get(&track.group)
-            .map_or(1.0, |group| group.progress);
+        let progress = self.groups.get(&track.group).map_or(1.0, Group::amount);
         track.from.toward(&target, progress)
     }
 
@@ -286,7 +346,7 @@ impl Motion {
         for group in self.groups.values_mut() {
             group.advance(milliseconds);
         }
-        self.groups.retain(|_, group| !group.is_finished());
+        self.groups.retain(|_, group| !group.has_arrived());
         let groups = &self.groups;
         self.tracks
             .retain(|_, track| groups.contains_key(&track.group));
@@ -312,7 +372,7 @@ impl Motion {
                 Some(old) => (old.shown, seen.animate),
                 None => match seen.transition {
                     Some(transition) => {
-                        (seen.target.posed(transition.pose), Some(transition.curve))
+                        (seen.target.posed(transition.pose), Some(transition.timing))
                     }
                     None if before.contains_key(&seen.parent) => {
                         (seen.target.posed(Pose::Faded), seen.animate)
@@ -363,7 +423,7 @@ impl Motion {
         before: &Sight,
         marks: &[Mark],
         after: &Sight,
-        started: &mut Vec<(Curve, u32)>,
+        started: &mut Vec<(Timing, u32)>,
     ) {
         let gone = |id: &u64, seen: &Seen| {
             !seen.offstage
@@ -387,7 +447,7 @@ impl Motion {
                 };
                 (Pose::Still, group)
             } else if let Some(transition) = seen.transition {
-                (transition.pose, self.start(transition.curve, started))
+                (transition.pose, self.start(transition.timing, started))
             } else if let Some(curve) = highest.and_then(|parent| parent.animate) {
                 (Pose::Faded, self.start(curve, started))
             } else {
@@ -412,19 +472,14 @@ impl Motion {
         }
     }
 
-    fn start(&mut self, curve: Curve, started: &mut Vec<(Curve, u32)>) -> u32 {
-        if let Some(&(_, group)) = started.iter().find(|(known, _)| *known == curve) {
+    fn start(&mut self, timing: Timing, started: &mut Vec<(Timing, u32)>) -> u32 {
+        if let Some(&(_, group)) = started.iter().find(|(known, _)| *known == timing) {
             return group;
         }
         self.next_group = self.next_group.wrapping_add(1);
-        let group = Group {
-            curve,
-            elapsed: 0,
-            progress: 0.0,
-            speed: 0.0,
-        };
+        let group = Group::new(timing);
         self.groups.insert(self.next_group, group);
-        started.push((curve, self.next_group));
+        started.push((timing, self.next_group));
         self.next_group
     }
 
@@ -432,10 +487,7 @@ impl Motion {
         let ghosts = self.ghosts.iter().filter(|ghost| ghost.below == below);
         ghosts
             .flat_map(|ghost| {
-                let progress = self
-                    .groups
-                    .get(&ghost.group)
-                    .map_or(1.0, |group| group.progress);
+                let progress = self.groups.get(&ghost.group).map_or(1.0, Group::amount);
                 let away = ghost.pose.away(ghost.size);
                 let shift = Point {
                     x: away.x * progress,
@@ -458,6 +510,10 @@ impl Motion {
 
 fn moved(mark: &Mark, by: Point, opacity: f32, scale: f32) -> Mark {
     let (across, down) = (round(by.x * scale), round(by.y * scale));
+    let slide = |point: Point| Point {
+        x: point.x + to_f32(across),
+        y: point.y + to_f32(down),
+    };
     let shape = match &mark.shape {
         Shape::Glyphs { origin, glyphs } => Shape::Glyphs {
             origin: Point {
@@ -466,6 +522,7 @@ fn moved(mark: &Mark, by: Point, opacity: f32, scale: f32) -> Mark {
             },
             glyphs: glyphs.clone(),
         },
+        Shape::Path(path) => Shape::Path(path.map(slide)),
         shape => shape.clone(),
     };
     let alpha = ceil(f32::from(mark.color.alpha) * opacity);
@@ -477,5 +534,13 @@ fn moved(mark: &Mark, by: Point, opacity: f32, scale: f32) -> Mark {
             alpha: u8::try_from(alpha).unwrap_or(u8::MAX),
             ..mark.color
         },
+        blend: mark.blend.as_ref().map(|blend| Blend {
+            spread: blend.spread.map(slide, 1.0, 0.0),
+            stops: blend.stops.clone(),
+        }),
+        clip: mark.clip.map(|clip| Clip {
+            area: clip.area.translate(across, down),
+            ..clip
+        }),
     }
 }

@@ -3,7 +3,8 @@ use alloc::vec::Vec;
 
 use crate::color::Rgba;
 use crate::geometry::{PixelRect, Point};
-use crate::num::{index, round, to_f32};
+use crate::num::{coverage, index, round, square_root, to_f32};
+use crate::paint::Blend;
 use crate::path::{Mask, Path};
 use crate::scene::{Scene, Shape};
 use crate::text::{Glyph, Typesetter};
@@ -15,13 +16,19 @@ pub struct Canvas {
     pixels: Vec<u32>,
 }
 
+struct Ink<'a> {
+    color: Rgba,
+    blend: Option<&'a Blend>,
+    clip: Option<&'a RoundedRect>,
+}
+
 struct RoundedRect {
     area: PixelRect,
     corner: i32,
     mask: Mask,
 }
 
-const fn mix(under: u8, over: u8, amount: u8) -> u8 {
+pub const fn mix(under: u8, over: u8, amount: u8) -> u8 {
     let (under, over, amount) = (under as u32, over as u32, amount as u32);
     let mixed = (over * amount + under * (255 - amount) + 127) / 255;
     mixed.to_le_bytes()[0]
@@ -65,22 +72,38 @@ impl Canvas {
             if clip.is_empty() {
                 continue;
             }
+            let rounded = mark
+                .clip
+                .map(|clip| RoundedRect::new(clip.area, clip.corner));
+            let ink = Ink {
+                color: mark.color,
+                blend: mark.blend.as_ref(),
+                clip: rounded.as_ref(),
+            };
             match &mark.shape {
                 Shape::Fill { corner } => {
                     let outer = RoundedRect::new(mark.area, *corner);
-                    self.cover(mark.color, clip, |x, y| outer.coverage(x, y));
+                    self.cover(&ink, clip, |x, y| outer.coverage(x, y));
                 }
                 Shape::Border { corner, width } => {
                     let outer = RoundedRect::new(mark.area, *corner);
                     let inner = RoundedRect::new(mark.area.shrink(*width), corner - width);
-                    self.cover(mark.color, clip, |x, y| {
+                    self.cover(&ink, clip, |x, y| {
                         mix(0, outer.coverage(x, y), u8::MAX - inner.coverage(x, y))
                     });
                 }
                 Shape::Glyphs { origin, glyphs } => {
                     for glyph in glyphs {
-                        self.glyph(*glyph, *origin, mark.color, type_setter, scale, clip);
+                        self.glyph(*glyph, *origin, &ink, type_setter, scale, clip);
                     }
+                }
+                Shape::Path(path) => {
+                    let mask = path.rasterize_within(path.bounds().intersect(clip));
+                    self.cover(&ink, mask.bounds, |x, y| mask.at(x, y));
+                }
+                Shape::Shadow { corner, blur } => {
+                    let area = mark.area.shrink(*blur);
+                    self.cover(&ink, clip, |x, y| shade(area, *corner, *blur, x, y));
                 }
             }
         }
@@ -90,7 +113,7 @@ impl Canvas {
         &mut self,
         glyph: Glyph,
         origin: Point,
-        color: Rgba,
+        ink: &Ink<'_>,
         type_setter: &mut Typesetter,
         scale: f32,
         clip: PixelRect,
@@ -100,25 +123,18 @@ impl Canvas {
         };
         let left = round((origin.x + glyph.origin.x) * scale);
         let top = round((origin.y + glyph.origin.y) * scale);
-        let bounds = PixelRect {
-            left: mask.bounds.left + left,
-            top: mask.bounds.top + top,
-            right: mask.bounds.right + left,
-            bottom: mask.bounds.bottom + top,
-        };
-        let visible = bounds.intersect(clip);
-        for y in visible.top..visible.bottom {
-            for x in visible.left..visible.right {
-                let coverage = mask.at(x - left, y - top);
-                self.blend(x, y, color, coverage);
-            }
-        }
+        let visible = mask.bounds.translate(left, top).intersect(clip);
+        self.cover(ink, visible, |x, y| mask.at(x - left, y - top));
     }
 
-    fn cover(&mut self, color: Rgba, clip: PixelRect, coverage: impl Fn(i32, i32) -> u8) {
+    fn cover(&mut self, ink: &Ink<'_>, clip: PixelRect, coverage: impl Fn(i32, i32) -> u8) {
         for y in clip.top..clip.bottom {
             for x in clip.left..clip.right {
-                self.blend(x, y, color, coverage(x, y));
+                let coverage = coverage(x, y);
+                if coverage > 0 {
+                    let (color, coverage) = ink.at(x, y, coverage);
+                    self.blend(x, y, color, coverage);
+                }
             }
         }
     }
@@ -139,6 +155,37 @@ impl Canvas {
             ]);
         }
     }
+}
+
+impl Ink<'_> {
+    fn at(&self, x: i32, y: i32, coverage: u8) -> (Rgba, u8) {
+        let color = self
+            .blend
+            .map_or(self.color, |blend| blend.at(x, y).faded(self.color.alpha));
+        let clip = self.clip.map_or(u8::MAX, |clip| clip.coverage(x, y));
+        (color, mix(0, coverage, clip))
+    }
+}
+
+fn shade(area: PixelRect, corner: i32, blur: i32, x: i32, y: i32) -> u8 {
+    let most = area.width().min(area.height()) / 2;
+    let corner = (corner + blur / 2).min(most);
+    let outside =
+        |at: i32, low: i32, high: i32| to_f32((low + corner - at).max(at - (high - 1 - corner)));
+    let (across, down) = (
+        outside(x, area.left, area.right),
+        outside(y, area.top, area.bottom),
+    );
+    let beyond = Point {
+        x: across.max(0.0),
+        y: down.max(0.0),
+    };
+    let distance = square_root(beyond.x * beyond.x + beyond.y * beyond.y)
+        + across.max(down).min(0.0)
+        - to_f32(corner);
+    let reach = to_f32(blur.max(1));
+    let share = ((reach - distance) / (2.0 * reach)).clamp(0.0, 1.0);
+    coverage(share * share * (3.0 - 2.0 * share))
 }
 
 impl RoundedRect {

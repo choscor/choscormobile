@@ -11,10 +11,14 @@ const LIMITS: Limits = Limits {
 const LONGEST_GAP: u32 = 10_000;
 const MOST_ROUNDS: usize = 8;
 const RUNTIME: &str = "@choscormobile/runtime";
-const KIT: [(&str, &str); 7] = [
+const KIT: [(&str, &str); 8] = [
     (
         "@choscormobile/motion",
         include_str!("../../sdk/motion.luau"),
+    ),
+    (
+        "@choscormobile/drawing",
+        include_str!("../../sdk/drawing.luau"),
     ),
     ("@choscormobile/task", include_str!("../../sdk/task.luau")),
     (

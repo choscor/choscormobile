@@ -212,7 +212,7 @@ fn mistakes_are_explained() {
             "return function() return function() return {view} end end"
         ))
     };
-    assert!(view("ui.Text('a'):shadow()").contains("app:2: a view has no 'shadow'"));
+    assert!(view("ui.Text('a'):glow()").contains("app:2: a view has no 'glow'"));
     assert!(view("ui.Text('a'):padding('b')").contains("padding needs a number"));
     assert!(view("ui.Text('a'):color('teal')").contains("no color 'teal'"));
     assert!(view("ui.Text('a'):color({ hex = 'red' })").contains("like #RRGGBB"));
@@ -444,7 +444,7 @@ fn example_apps_look_right() {
     looks_like(
         &open(include_str!("../../apps/styles.luau")),
         "styles",
-        0xFE6D_5EBE_5901_F2EB,
+        0xCAE8_B469_B543_0746,
     );
     let mut notes = open(include_str!("../../apps/notes.luau"));
     for _ in 0..3 {
@@ -639,7 +639,7 @@ fn inbox_swipes_searches_and_zooms() {
     for letter in ["z", "z"] {
         app.type_key(&KeyPress::Text(letter.into())).expect("key");
     }
-    looks_like(&app, "inbox-searched", 0x9544_A23B_1C94_081F);
+    looks_like(&app, "inbox-searched", 0xA32F_4644_9C0B_FEB6);
 }
 
 #[test]
@@ -653,7 +653,7 @@ fn pictures_zoom_with_two_taps_or_two_fingers() {
         app.touch(Touch::Up(middle)).expect("up");
     }
     app.advance(5000).expect("settle");
-    looks_like(&app, "picture-zoomed", 0x626E_22EA_E872_72C6);
+    looks_like(&app, "picture-zoomed", 0xE50E_E615_C684_7453);
     for _ in 0..2 {
         app.touch(Touch::Down(middle)).expect("down");
         app.touch(Touch::Up(middle)).expect("up");
@@ -665,7 +665,7 @@ fn pictures_zoom_with_two_taps_or_two_fingers() {
         app.touch(Touch::Second(Point { x, y: 400.0 }))
             .expect("second");
     }
-    looks_like(&app, "picture-zoomed", 0x626E_22EA_E872_72C6);
+    looks_like(&app, "picture-zoomed", 0xE50E_E615_C684_7453);
     app.touch(Touch::SecondUp).expect("second up");
     app.advance(5000).expect("settle");
     assert_eq!(fingerprint(&app), plain);
@@ -808,4 +808,38 @@ fn waiting_in_the_wrong_place_is_explained() {
     );
     let late = app.advance(1000).expect_err("the error should arrive");
     assert!(late.to_string().contains("late"));
+}
+
+#[test]
+fn shapes_look_right() {
+    let source = include_str!("../../apps/shapes.luau");
+    let mut app = start(source);
+    looks_like(&app, "shapes", 0x7EC4_B3FF_9B8D_F7B5);
+    tap(&mut app, Point { x: 180.0, y: 660.0 });
+    looks_like(&app, "shapes-turned", 0x1DC9_BBB4_840D_C2DE);
+    looks_like(
+        &launch(source, Theme::Dark).expect("dark"),
+        "shapes-dark",
+        0x442F_AA67_5485_E04B,
+    );
+}
+
+#[test]
+fn wrong_drawings_are_explained() {
+    for (body, expected) in [
+        ("ui.linearGradient({ 'red' })", "needs 2 to 32 colors"),
+        ("ui.Text('a'):fill('accent')", "only a shape has a fill"),
+        ("ui.Grid(0, {})", "needs a number of columns"),
+        ("ui.Path({}, print)", "needs the width and height"),
+        ("ui.Text('a'):theme('blue')", "no theme 'blue'"),
+        (
+            "ui.Text('a'):color({ color = 'accent', opacity = 2 })",
+            "needs a color",
+        ),
+    ] {
+        let found = problem(&format!(
+            "return function() return function() return {body} end end"
+        ));
+        assert!(found.contains(expected), "{found}");
+    }
 }

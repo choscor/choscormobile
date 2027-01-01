@@ -1,5 +1,6 @@
 --!strict
 
+local drawing = require("@choscormobile/drawing")
 local reactive = require("@choscormobile/reactive")
 local motion = require("@choscormobile/motion")
 local task = require("@choscormobile/task")
@@ -46,6 +47,10 @@ end
 
 local function labelled(label: any): any
 	return if type(label) == "table" then label else text(label)
+end
+
+for name, make in drawing :: any do
+	(controls :: any)[name] = make
 end
 
 controls.Text = text
@@ -143,9 +148,20 @@ function controls.Toggle(label: any, on: any): any
 	return Toggle({ label = label, on = on })
 end
 
+local Spinner = component(function()
+	local turn = reactive.state(0)
+	return function()
+		return icon("refresh"):rotation(turn.value):onAppear(function()
+			motion.animate({ curve = "linear", duration = 1, repeats = math.huge }, function()
+				turn.value = 360
+			end)
+		end)
+	end
+end)
+
 local progressKey, ProgressStyle = styled("progress", function(parts)
 	if not parts.fraction then
-		return icon("refresh")
+		return Spinner({})
 	end
 	return row({
 		stack({}):grow(parts.fraction):height(4):background("text"),

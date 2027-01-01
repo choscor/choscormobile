@@ -6,12 +6,15 @@ use alloc::vec::Vec;
 use crate::color::{Color, Rgba, Theme};
 use crate::geometry::{Insets, Point, Rect, Size};
 use crate::icon::Icon;
-use crate::motion::{Curve, Look, Motion, Seen, Sight, child_id};
-use crate::num::{ceil, count_to_f32, round};
-use crate::scene::{Mark, Scene, Shape, Target, Use};
+use crate::motion::{Look, Motion, Seen, Sight, Timing, child_id};
+use crate::num::{ceil, cosine, count_to_f32, floor, index, round, sine, to_f32};
+use crate::paint::{Blend, Gradient};
+use crate::path::Path;
+use crate::scene::{Clip, Mark, Scene, Shape, Target, Use};
 use crate::text::{TextBlock, Typesetter, Typography};
 use crate::view::{
-    Align, Axis, Field, Font, Key, Kind, Layer, Limits, Style, TouchUse, View, Weight,
+    Align, Axis, Columns, Field, Font, Key, Kind, Layer, Limits, Shadow, Style, TouchUse, View,
+    Weight,
 };
 
 const ENDLESS: f32 = 1_000_000_000.0;
@@ -20,6 +23,10 @@ const CARET_WIDTH: f32 = 2.0;
 const BULLET: &str = "•";
 const FIRST_LAYER: usize = 1 << 41;
 pub const FURTHEST_PULL: f32 = 120.0;
+const UPRIGHT: Point = Point { x: 1.0, y: 0.0 };
+const MOST_COLUMNS: f32 = 1000.0;
+const SMALL_SHAPE: f32 = 10.0;
+const LARGEST_MASK: f32 = 400.0;
 const NAMED: u64 = 1 << 40;
 const ROUNDING: f32 = 0.01;
 
@@ -32,6 +39,8 @@ struct Inherited {
     line_limit: Option<u32>,
     opacity: f32,
     disabled: bool,
+    theme: Option<Theme>,
+    tint: Option<Color>,
 }
 
 #[derive(Clone, Copy)]
@@ -43,13 +52,16 @@ struct Place {
     rest: Map,
     id: u64,
     origin: Point,
-    animate: Option<Curve>,
+    animate: Option<Timing>,
+    clip: Option<Clip>,
     inherited: Inherited,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 struct Map {
     zoom: f32,
+    degrees: f32,
+    turn: Point,
     shift: Point,
 }
 
@@ -114,39 +126,85 @@ impl Axis {
 impl Map {
     const SAME: Self = Self {
         zoom: 1.0,
+        degrees: 0.0,
+        turn: UPRIGHT,
         shift: Point { x: 0.0, y: 0.0 },
     };
 
+    fn is_upright(self) -> bool {
+        self.turn == UPRIGHT
+    }
+
     fn point(self, point: Point) -> Point {
+        let turned = turned(point, self.turn);
         Point {
-            x: point.x * self.zoom + self.shift.x,
-            y: point.y * self.zoom + self.shift.y,
+            x: turned.x * self.zoom + self.shift.x,
+            y: turned.y * self.zoom + self.shift.y,
         }
     }
 
     fn rect(self, rect: Rect) -> Rect {
+        let Size { width, height } = rect.size;
+        if self.is_upright() {
+            return Rect {
+                origin: self.point(rect.origin),
+                size: Size {
+                    width: width * self.zoom,
+                    height: height * self.zoom,
+                },
+            };
+        }
+        let corners = [(0.0, 0.0), (width, 0.0), (0.0, height), (width, height)].map(|(x, y)| {
+            self.point(Point {
+                x: rect.origin.x + x,
+                y: rect.origin.y + y,
+            })
+        });
+        let least = |pick: fn(&Point) -> f32| corners.iter().map(pick).fold(f32::MAX, f32::min);
+        let most = |pick: fn(&Point) -> f32| corners.iter().map(pick).fold(f32::MIN, f32::max);
+        let origin = Point {
+            x: least(|point| point.x),
+            y: least(|point| point.y),
+        };
         Rect {
-            origin: self.point(rect.origin),
+            origin,
             size: Size {
-                width: rect.size.width * self.zoom,
-                height: rect.size.height * self.zoom,
+                width: most(|point| point.x) - origin.x,
+                height: most(|point| point.y) - origin.y,
             },
         }
     }
 
     fn inside(self, area: Rect, look: &Look, drift: Point) -> Self {
-        let keep = 1.0 - look.zoom;
         let center = Point {
             x: area.origin.x + look.size.width * 0.5,
             y: area.origin.y + look.size.height * 0.5,
         };
+        let turn = if look.turn.abs() > 0.0 {
+            Point {
+                x: cosine(look.turn),
+                y: sine(look.turn),
+            }
+        } else {
+            UPRIGHT
+        };
+        let moved = turned(center, turn);
         Self {
             zoom: self.zoom * look.zoom,
+            degrees: self.degrees + look.turn,
+            turn: turned(self.turn, turn),
             shift: self.point(Point {
-                x: drift.x + look.shift.x + center.x * keep,
-                y: drift.y + look.shift.y + center.y * keep,
+                x: drift.x + look.shift.x + center.x - moved.x * look.zoom,
+                y: drift.y + look.shift.y + center.y - moved.y * look.zoom,
             }),
         }
+    }
+}
+
+fn turned(point: Point, turn: Point) -> Point {
+    Point {
+        x: point.x * turn.x - point.y * turn.y,
+        y: point.x * turn.y + point.y * turn.x,
     }
 }
 
@@ -176,6 +234,8 @@ impl Inherited {
         line_limit: None,
         opacity: 1.0,
         disabled: false,
+        theme: None,
+        tint: None,
     };
 
     fn with(self, style: &Style) -> Self {
@@ -187,6 +247,8 @@ impl Inherited {
             line_limit: style.line_limit.or(self.line_limit),
             opacity: self.opacity * style.opacity.unwrap_or(1.0),
             disabled: self.disabled || style.disabled,
+            theme: style.theme.or(self.theme),
+            tint: style.tint.or(self.tint),
         }
     }
 
@@ -227,7 +289,8 @@ fn growth(view: &View, axis: Axis) -> Option<f32> {
         _ => None,
     };
     let flexes = || match view.kind {
-        Kind::Spacer | Kind::Scroll(_) => true,
+        Kind::Spacer | Kind::Scroll(_) | Kind::Shape(_) => true,
+        Kind::Grid(_) => axis == Axis::Across,
         Kind::Column | Kind::Row | Kind::Stack => view
             .children
             .iter()
@@ -268,6 +331,7 @@ impl Place {
             id: 0,
             origin: area.origin,
             animate: None,
+            clip: None,
             inherited: Inherited::BASE,
         }
     }
@@ -404,6 +468,23 @@ impl Layout<'_> {
                     height: side,
                 }
             }
+            Kind::Grid(columns) => {
+                let cells = self.cells(view, *columns, inner, inherited);
+                let bottom = |(_, cell): &(usize, Rect)| cell.origin.y + cell.size.height;
+                Size {
+                    width: inner.width,
+                    height: cells.last().map_or(0.0, bottom),
+                }
+            }
+            Kind::Shape(_) => {
+                let fill = |offer: f32| {
+                    if offer < ENDLESS { offer } else { SMALL_SHAPE }
+                };
+                Size {
+                    width: fill(inner.width),
+                    height: fill(inner.height),
+                }
+            }
             Kind::Spacer | Kind::Offstage => Size::default(),
         };
         let natural = content.expand(style.padding);
@@ -525,9 +606,19 @@ impl Layout<'_> {
         (axis.size(main, cross), sizes)
     }
 
+    fn resolve(&self, color: Color, inherited: &Inherited) -> Rgba {
+        let theme = inherited.theme.unwrap_or(self.theme);
+        match (color, inherited.tint) {
+            (Color::Accent, Some(tint)) => tint.resolve(theme),
+            (Color::FadedAccent(alpha), Some(tint)) => tint.resolve(theme).faded(alpha),
+            _ => color.resolve(theme),
+        }
+    }
+
     fn look(&self, style: &Style, place: &Place, inherited: &Inherited) -> Look {
-        let paint =
-            |color: Option<Color>| color.map_or(Rgba::CLEAR, |color| color.resolve(self.theme));
+        let paint = |color: Option<Color>| {
+            color.map_or(Rgba::CLEAR, |color| self.resolve(color, inherited))
+        };
         Look {
             origin: Point {
                 x: place.area.origin.x - place.origin.x,
@@ -536,12 +627,127 @@ impl Layout<'_> {
             size: place.area.size,
             shift: style.shift,
             zoom: style.zoom,
+            turn: style.turn,
             opacity: style.opacity.unwrap_or(1.0),
             corner: style.corner,
             background: paint(style.background),
             color: paint(Some(inherited.color)),
             border: paint(style.border.map(|border| border.color)),
         }
+    }
+
+    fn pixels(&self, length: f32, map: Map) -> i32 {
+        round(length * map.zoom * self.scale)
+    }
+
+    fn cast(&self, shadow: Shadow, place: Place, corner: f32, scene: &mut Scene) {
+        let blur = self.pixels(shadow.blur, place.map);
+        let bleed = to_f32(blur) / (self.scale * place.map.zoom).max(f32::MIN_POSITIVE);
+        let area = Rect {
+            origin: Point {
+                x: place.area.origin.x + shadow.shift.x - bleed,
+                y: place.area.origin.y + shadow.shift.y - bleed,
+            },
+            size: place.area.size.expand(Insets::all(bleed)),
+        };
+        let corner = self.pixels(corner, place.map);
+        let place = Place { area, ..place };
+        self.mark(
+            Shape::Shadow { corner, blur },
+            place,
+            shadow.color,
+            None,
+            scene,
+        );
+    }
+
+    fn clipped(&self, place: Place, corner: f32) -> Place {
+        let area = place.map.rect(place.area);
+        let corner = self.pixels(corner, place.map);
+        let clip = Clip {
+            area: area.to_pixels(self.scale),
+            corner,
+        };
+        Place {
+            visible: place.visible.intersect(area),
+            reach: place.reach.intersect(place.rest.rect(place.area)),
+            clip: if corner > 0 { Some(clip) } else { place.clip },
+            ..place
+        }
+    }
+
+    fn cells(
+        &self,
+        view: &View,
+        columns: Columns,
+        room: Size,
+        inherited: Inherited,
+    ) -> Vec<(usize, Rect)> {
+        let gap = view.style.gap;
+        let most = count_to_f32(view.children.len().max(1));
+        let fits = match columns {
+            Columns::Count(count) => to_f32(i32::try_from(count).unwrap_or(i32::MAX)),
+            Columns::AtLeast(width) => {
+                to_f32(floor((room.width + gap) / (width + gap).max(1.0))).min(most)
+            }
+        };
+        let count = fits.clamp(1.0, MOST_COLUMNS);
+        let width = ((room.width - gap * (count - 1.0)) / count).max(0.0);
+        let shown = view.children.iter().enumerate();
+        let shown: Vec<_> = shown
+            .filter(|(_, child)| child.kind != Kind::Offstage)
+            .collect();
+        let mut top = 0.0;
+        let mut cells = Vec::with_capacity(shown.len());
+        for row in shown.chunks(index(floor(count))) {
+            let offer = Size {
+                width,
+                height: ENDLESS,
+            };
+            let height = row
+                .iter()
+                .map(|(_, child)| self.measure(child, offer, inherited).height)
+                .fold(0.0, f32::max);
+            let mut left = 0.0;
+            for &(slot, _) in row {
+                let origin = Point { x: left, y: top };
+                let size = Size { width, height };
+                cells.push((slot, Rect { origin, size }));
+                left += width + gap;
+            }
+            top += height + gap;
+        }
+        cells
+    }
+
+    fn place_grid(&self, view: &View, room: Place, columns: Columns, scene: &mut Scene) {
+        for (slot, cell) in self.cells(view, columns, room.area.size, room.inherited) {
+            let Some(child) = view.children.get(slot) else {
+                continue;
+            };
+            let cell = Rect {
+                origin: Point {
+                    x: room.area.origin.x + cell.origin.x,
+                    y: room.area.origin.y + cell.origin.y,
+                },
+                ..cell
+            };
+            let size = self.measure_layer(child, cell.size, room.inherited);
+            let area = aligned(size, cell, view.style.align);
+            if self.may_show(child, area, &room) {
+                self.place(child, slot, Place { area, ..room }, scene);
+            }
+        }
+    }
+
+    fn may_show(&self, view: &View, area: Rect, room: &Place) -> bool {
+        let style = &view.style;
+        let steady = self.motion.is_idle()
+            && style.zoom <= 1.0
+            && style.turn.abs() <= 0.0
+            && style.shadow.is_none()
+            && style.shift == Point::default();
+        !steady || !room.map.rect(area).intersect(room.visible).is_empty()
     }
 
     fn place_layers(&self, view: &View, layer: Layer, place: Place, scene: &mut Scene) {
@@ -569,6 +775,61 @@ impl Layout<'_> {
                     wants,
                 });
             }
+        }
+    }
+
+    fn place_backing(&self, view: &View, body: Place, shown: &Look, scene: &mut Scene) {
+        let style = &view.style;
+        if let Some(shadow) = style.shadow {
+            self.cast(shadow, body, shown.corner, scene);
+        }
+        self.fill(body, Color::Exact(shown.background), shown.corner, scene);
+        if let Some(gradient) = &style.gradient
+            && !matches!(view.kind, Kind::Shape(_))
+        {
+            let shape = Shape::Fill {
+                corner: self.pixels(shown.corner, body.map),
+            };
+            self.mark(shape, body, Color::White, Some(gradient), scene);
+        }
+    }
+
+    fn place_content(&self, view: &View, inner: Place, scene: &mut Scene) {
+        let style = &view.style;
+        match &view.kind {
+            Kind::Column => self.place_line(view, inner, Axis::Down, 0.0, scene),
+            Kind::Row => self.place_line(view, inner, Axis::Across, 0.0, scene),
+            Kind::Stack => {
+                for (slot, child) in view.children.iter().enumerate() {
+                    let size = self.measure_layer(child, inner.area.size, inner.inherited);
+                    let area = aligned(size, inner.area, style.align);
+                    self.place(child, slot, Place { area, ..inner }, scene);
+                }
+            }
+            Kind::Text(text) => {
+                let width = inner.area.size.width + ROUNDING;
+                let block = self
+                    .type_setter
+                    .set(text, inner.inherited.typography(), width);
+                let area = aligned(block.size, inner.area, style.align);
+                self.write(block, Place { area, ..inner }, inner.inherited.color, scene);
+            }
+            Kind::Scroll(axis) => self.place_scroll(view, inner, *axis, scene),
+            Kind::Field(field) => self.place_field(field, style.key, inner, scene),
+            Kind::Icon(icon) => self.place_icon(*icon, inner, style.align, scene),
+            Kind::Shape(drawing) => {
+                let path = drawing.path(inner.area, style.corner);
+                let gradient = style.gradient.as_ref();
+                self.mark(
+                    Shape::Path(path),
+                    inner,
+                    inner.inherited.color,
+                    gradient,
+                    scene,
+                );
+            }
+            Kind::Grid(columns) => self.place_grid(view, inner, *columns, scene),
+            Kind::Spacer | Kind::Offstage => {}
         }
     }
 
@@ -626,45 +887,32 @@ impl Layout<'_> {
             },
             ..place
         };
-        self.fill(body, Color::Exact(shown.background), shown.corner, scene);
+        self.place_backing(view, body, &shown, scene);
+        let outer = place;
+        let place = if style.clip {
+            self.clipped(place, shown.corner)
+        } else {
+            place
+        };
         let inner = Place {
             area: place.area.shrink(style.padding),
             ..place
         };
         Self::add_target(view, &place, scene);
         self.place_layers(view, Layer::Behind, place, scene);
-        match &view.kind {
-            Kind::Column => self.place_line(view, inner, Axis::Down, 0.0, scene),
-            Kind::Row => self.place_line(view, inner, Axis::Across, 0.0, scene),
-            Kind::Stack => {
-                for (slot, child) in view.children.iter().enumerate() {
-                    let size = self.measure_layer(child, inner.area.size, inherited);
-                    let area = aligned(size, inner.area, style.align);
-                    self.place(child, slot, Place { area, ..inner }, scene);
-                }
-            }
-            Kind::Text(text) => {
-                let width = inner.area.size.width + ROUNDING;
-                let block = self.type_setter.set(text, inherited.typography(), width);
-                let area = aligned(block.size, inner.area, style.align);
-                self.write(block, Place { area, ..inner }, inherited.color, scene);
-            }
-            Kind::Scroll(axis) => self.place_scroll(view, inner, *axis, scene),
-            Kind::Field(field) => self.place_field(field, style.key, inner, scene),
-            Kind::Icon(icon) => self.place_icon(*icon, inner, style.align, scene),
-            Kind::Spacer | Kind::Offstage => {}
-        }
+        self.place_content(view, inner, scene);
         self.place_layers(view, Layer::Over, place, scene);
         if shown.border.alpha > 0 {
             let width = style.border.map_or(1.0, |border| border.width) * place.map.zoom;
-            let corner = round(shown.corner * place.map.zoom * self.scale);
-            let width = round(width * self.scale).max(1);
-            self.mark(
-                Shape::Border { corner, width },
-                body,
-                Color::Exact(shown.border),
-                scene,
-            );
+            let shape = Shape::Border {
+                corner: self.pixels(shown.corner, place.map),
+                width: round(width * self.scale).max(1),
+            };
+            let body = Place {
+                area: body.area,
+                ..outer
+            };
+            self.mark(shape, body, Color::Exact(shown.border), None, scene);
         }
         let end = scene.marks.len();
         if let Some(seen) = scene.sight.as_mut().and_then(|sight| sight.get_mut(&id)) {
@@ -697,10 +945,7 @@ impl Layout<'_> {
                 y: room.area.origin.y + shift.height,
             };
             let area = Rect { origin, size };
-            let steady = self.motion.is_idle()
-                && child.style.zoom <= 1.0
-                && child.style.shift == Point::default();
-            if !steady || !room.map.rect(area).intersect(room.visible).is_empty() {
+            if self.may_show(child, area, &room) {
                 self.place(child, slot, Place { area, ..room }, scene);
             }
             along += axis.main(size) + view.style.gap;
@@ -829,16 +1074,11 @@ impl Layout<'_> {
     }
 
     fn fill(&self, place: Place, color: Color, corner: f32, scene: &mut Scene) {
-        self.mark(
-            Shape::Fill {
-                corner: round(corner * place.map.zoom * self.scale),
-            },
-            place,
-            color,
-            scene,
-        );
+        let shape = Shape::Fill {
+            corner: self.pixels(corner, place.map),
+        };
+        self.mark(shape, place, color, None, scene);
     }
-
     fn write(&self, block: TextBlock, place: Place, color: Color, scene: &mut Scene) {
         let bleed = Insets::all(place.inherited.font.points() * 0.25);
         let area = Rect {
@@ -848,28 +1088,108 @@ impl Layout<'_> {
             },
             size: place.area.size.expand(bleed),
         };
-        let shape = Shape::Glyphs {
-            origin: place.map.point(place.area.origin),
-            glyphs: if place.map == Map::SAME {
-                block
-            } else {
-                block.zoomed(place.map.zoom)
-            }
-            .glyphs,
+        let block = if place.map == Map::SAME {
+            block
+        } else {
+            block.zoomed(place.map.zoom)
         };
-        self.mark(shape, Place { area, ..place }, color, scene);
+        let origin = place.map.point(place.area.origin);
+        let shape = if place.map.is_upright() && block.is_small(LARGEST_MASK) {
+            Shape::Glyphs {
+                origin,
+                glyphs: block.glyphs,
+            }
+        } else {
+            let path = self.type_setter.path(&block, |point| {
+                let turned = turned(point, place.map.turn);
+                Point {
+                    x: origin.x * self.scale + turned.x,
+                    y: origin.y * self.scale + turned.y,
+                }
+            });
+            Shape::Path(path)
+        };
+        self.push(shape, Place { area, ..place }, color, None, scene);
     }
 
-    fn mark(&self, shape: Shape, place: Place, color: Color, scene: &mut Scene) {
+    fn mark(
+        &self,
+        shape: Shape,
+        place: Place,
+        color: Color,
+        gradient: Option<&Gradient>,
+        scene: &mut Scene,
+    ) {
+        let on_screen = |point: Point| {
+            let point = place.map.point(point);
+            Point {
+                x: point.x * self.scale,
+                y: point.y * self.scale,
+            }
+        };
+        let length =
+            |pixels: i32| to_f32(pixels) / (place.map.zoom * self.scale).max(f32::MIN_POSITIVE);
+        let shape = match shape {
+            Shape::Path(path) => Shape::Path(path.map(on_screen)),
+            Shape::Fill { corner } if !place.map.is_upright() => {
+                Shape::Path(Path::rounded(place.area, length(corner)).map(on_screen))
+            }
+            Shape::Border { corner, width } if !place.map.is_upright() => {
+                let half = length(width) * 0.5;
+                let middle =
+                    Path::rounded(place.area.shrink(Insets::all(half)), length(corner) - half);
+                Shape::Path(middle.stroke(half).map(on_screen))
+            }
+            shape => shape,
+        };
+        let blend = gradient.map(|gradient| Blend {
+            spread: gradient.spread.map(
+                |share| {
+                    on_screen(Point {
+                        x: place.area.origin.x + share.x * place.area.size.width,
+                        y: place.area.origin.y + share.y * place.area.size.height,
+                    })
+                },
+                place.map.zoom * self.scale,
+                place.map.degrees,
+            ),
+            stops: gradient
+                .stops
+                .iter()
+                .map(|&(at, color)| (at, self.resolve(color, &place.inherited)))
+                .collect(),
+        });
+        self.push(shape, place, color, blend, scene);
+    }
+
+    fn push(
+        &self,
+        shape: Shape,
+        place: Place,
+        color: Color,
+        blend: Option<Blend>,
+        scene: &mut Scene,
+    ) {
         let area = place.map.rect(place.area).to_pixels(self.scale);
-        let visible = area.intersect(place.visible.to_pixels(self.scale));
-        let color = faded(color.resolve(self.theme), place.inherited.opacity);
+        let bounds = match &shape {
+            Shape::Path(path) => path.bounds(),
+            _ => area,
+        };
+        let visible = bounds.intersect(place.visible.to_pixels(self.scale));
+        let color = if blend.is_some() {
+            Rgba::from_hex(0xFFFF_FFFF)
+        } else {
+            self.resolve(color, &place.inherited)
+        };
+        let color = faded(color, place.inherited.opacity);
         if !visible.is_empty() && color.alpha > 0 {
             scene.marks.push(Mark {
                 shape,
                 area,
                 visible,
                 color,
+                blend,
+                clip: place.clip,
             });
         }
     }

@@ -3,19 +3,24 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::color::{Color, Rgba};
-use crate::geometry::{Insets, Point};
+use crate::color::{Color, Rgba, Theme};
+use crate::drawing::{Drawing, Outline, Step};
+use crate::geometry::{Insets, Point, Size};
 use crate::icon::Icon;
-use crate::motion::{Curve, Pose, Transition};
+use crate::motion::{Curve, Pose, Timing, Transition};
+use crate::paint::{Gradient, Spread};
 use crate::screen::{Event, Press};
 use crate::view::{
-    Align, Axis, Border, Field, Font, Key, Keyboard, Kind, Layer, Style, TouchUse, View, Weight,
+    Align, Axis, Border, Columns, Field, Font, Key, Keyboard, Kind, Layer, Shadow, Style, TouchUse,
+    View, Weight,
 };
 
 const DEEPEST_VIEW: usize = 64;
 const MOST_VIEWS: usize = 20_000;
 const LARGEST_LENGTH: f32 = 10_000_000.0;
 const LARGEST_FONT: f32 = 300.0;
+const LARGEST_BLUR: f32 = 200.0;
+const MOST_STEPS: usize = 20_000;
 const LARGEST_ZOOM: f32 = 10.0;
 pub const FIRST_SYSTEM_KEY: u32 = 1 << 31;
 
@@ -61,10 +66,15 @@ impl core::error::Error for WireError {}
 struct Reader<'a> {
     bytes: &'a [u8],
     views: usize,
+    steps: usize,
 }
 
 pub fn decode(bytes: &[u8]) -> Result<View, WireError> {
-    let mut reader = Reader { bytes, views: 0 };
+    let mut reader = Reader {
+        bytes,
+        views: 0,
+        steps: 0,
+    };
     let view = reader.view(0)?;
     if reader.bytes.is_empty() {
         Ok(view)
@@ -170,7 +180,7 @@ impl Reader<'_> {
         }
     }
 
-    fn curve(&mut self, property: u8) -> Result<Curve, WireError> {
+    fn timing(&mut self, property: u8) -> Result<Timing, WireError> {
         let curve = if self.choice(property, &[false, true])? {
             Curve::Spring {
                 stiffness: self.length(property)?,
@@ -186,8 +196,14 @@ impl Reader<'_> {
                 milliseconds: self.whole()?,
             }
         };
-        if curve.is_sound() {
-            Ok(curve)
+        let timing = Timing {
+            curve,
+            delay: self.whole()?,
+            repeats: self.whole()?,
+            reverses: self.choice(property, &[false, true])?,
+        };
+        if timing.is_sound() {
+            Ok(timing)
         } else {
             Err(WireError::BadLength { property })
         }
@@ -232,6 +248,12 @@ impl Reader<'_> {
                 Kind::Icon(Icon::named(&name).ok_or(WireError::UnknownIcon(name))?)
             }
             9 => Kind::Offstage,
+            10 => Kind::Shape(self.drawing()?),
+            11 => Kind::Grid(if self.choice(0, &[false, true])? {
+                Columns::AtLeast(self.length(0)?)
+            } else {
+                Columns::Count(self.whole()?)
+            }),
             kind => return Err(WireError::UnknownKind(kind)),
         };
         let mut style = Style::default();
@@ -295,20 +317,29 @@ impl Reader<'_> {
             29 => {
                 style.layer = self.choice(property, &LAYERS)?;
             }
+            30 => style.gradient = Some(self.gradient(property)?),
+            31 => {
+                style.shadow = Some(Shadow {
+                    color: self.color(property)?,
+                    blur: self.length(property)?.min(LARGEST_BLUR),
+                    shift: self.point(property)?,
+                });
+            }
+            32 => style.clip = self.choice(property, &[false, true])?,
+            33 => style.turn = self.signed(property)?,
+            34 => style.theme = Some(self.choice(property, &[Theme::Light, Theme::Dark])?),
+            35 => style.tint = Some(self.color(property)?),
             28 => style.order = Some(self.whole()?),
             24 => {
                 let pose = self.choice(property, &POSES)?;
                 style.transition = Some(Transition {
                     pose,
-                    curve: self.curve(property)?,
+                    timing: self.timing(property)?,
                 });
             }
-            25 => style.animate = Some(self.curve(property)?),
+            25 => style.animate = Some(self.timing(property)?),
             26 => {
-                style.shift = Point {
-                    x: self.signed(property)?,
-                    y: self.signed(property)?,
-                };
+                style.shift = self.point(property)?;
             }
             27 => style.zoom = self.length(property)?.min(LARGEST_ZOOM),
             22 => style.down.largest = Some(self.length(property)?),
@@ -345,11 +376,90 @@ impl Reader<'_> {
     }
 
     fn color(&mut self, property: u8) -> Result<Color, WireError> {
-        if self.choice(property, &[false, true])? {
-            self.whole().map(Rgba::from_hex).map(Color::Exact)
-        } else {
-            self.choice(property, &COLORS)
+        match self.byte()? {
+            0 => self.choice(property, &COLORS),
+            1 => self.whole().map(Rgba::from_hex).map(Color::Exact),
+            2 => {
+                let light = Rgba::from_hex(self.whole()?);
+                Ok(Color::Pair(light, Rgba::from_hex(self.whole()?)))
+            }
+            3 => {
+                let alpha = self.byte()?;
+                Ok(self.choice(property, &COLORS)?.faded(alpha))
+            }
+            value => Err(WireError::UnknownValue { property, value }),
         }
+    }
+
+    fn point(&mut self, property: u8) -> Result<Point, WireError> {
+        Ok(Point {
+            x: self.signed(property)?,
+            y: self.signed(property)?,
+        })
+    }
+
+    fn gradient(&mut self, property: u8) -> Result<Gradient, WireError> {
+        let spread = match self.byte()? {
+            0 => Spread::Linear {
+                from: self.point(property)?,
+                to: self.point(property)?,
+            },
+            1 => Spread::Radial {
+                center: self.point(property)?,
+                from: self.length(property)?,
+                to: self.length(property)?,
+            },
+            2 => Spread::Angular {
+                center: self.point(property)?,
+                start: self.signed(property)?,
+            },
+            value => return Err(WireError::UnknownValue { property, value }),
+        };
+        let stops = (0..self.byte()?)
+            .map(|_| Ok((self.length(property)?, self.color(property)?)))
+            .collect::<Result<_, _>>()?;
+        Ok(Gradient { spread, stops })
+    }
+
+    fn drawing(&mut self) -> Result<Drawing, WireError> {
+        let outline = match self.byte()? {
+            0 => Outline::Rectangle,
+            1 => Outline::Capsule,
+            2 => Outline::Circle,
+            3 => Outline::Ellipse,
+            4 => Outline::Path {
+                room: Size {
+                    width: self.length(0)?,
+                    height: self.length(0)?,
+                },
+                steps: (0..self.whole()?)
+                    .map(|_| self.step())
+                    .collect::<Result<_, _>>()?,
+            },
+            value => return Err(WireError::UnknownValue { property: 0, value }),
+        };
+        let stroke = Some(self.length(0)?).filter(|&width| width > 0.0);
+        let trim = (self.length(0)?.min(1.0), self.length(0)?.min(1.0));
+        Ok(Drawing {
+            outline,
+            stroke,
+            trim,
+        })
+    }
+
+    fn step(&mut self) -> Result<Step, WireError> {
+        self.steps += 1;
+        if self.steps > MOST_STEPS {
+            return Err(WireError::TooManyViews);
+        }
+        Ok(match self.byte()? {
+            0 => Step::Move(self.point(0)?),
+            1 => Step::Line(self.point(0)?),
+            2 => Step::Quad(self.point(0)?, self.point(0)?),
+            3 => Step::Curve(self.point(0)?, self.point(0)?, self.point(0)?),
+            4 => Step::Close,
+            value => return Err(WireError::UnknownValue { property: 0, value }),
+        })
     }
 }
 

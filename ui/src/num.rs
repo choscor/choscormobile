@@ -1,3 +1,5 @@
+use core::f32::consts::PI;
+
 #[expect(clippy::cast_possible_truncation)]
 pub fn floor(value: f32) -> i32 {
     let whole = value as i32;
@@ -41,9 +43,52 @@ pub fn square_root(value: f32) -> f32 {
     (0..3).fold(guess, |guess, _| f32::midpoint(guess, value / guess))
 }
 
+fn sine_near_zero(radians: f32) -> f32 {
+    let square = radians * radians;
+    radians
+        * (1.0
+            - square / 6.0
+                * (1.0
+                    - square / 20.0
+                        * (1.0 - square / 42.0 * (1.0 - square / 72.0 * (1.0 - square / 110.0)))))
+}
+
+pub fn sine(degrees: f32) -> f32 {
+    let turns = to_f32(round(degrees / 360.0));
+    let degrees = degrees - turns * 360.0;
+    let degrees = if degrees > 90.0 {
+        180.0 - degrees
+    } else if degrees < -90.0 {
+        -180.0 - degrees
+    } else {
+        degrees
+    };
+    sine_near_zero(degrees * (PI / 180.0))
+}
+
+pub fn cosine(degrees: f32) -> f32 {
+    sine(90.0 - degrees)
+}
+
+pub fn angle(x: f32, y: f32) -> f32 {
+    let (across, down) = (x.abs(), y.abs());
+    let most = across.max(down);
+    if most <= 0.0 {
+        return 0.0;
+    }
+    let share = across.min(down) / most;
+    let square = share * share;
+    let steep = share
+        * (0.999_215 + square * (-0.321_175_3 + square * (0.146_264_46 - square * 0.038_986_5)));
+    let first = steep * (180.0 / PI);
+    let first = if down > across { 90.0 - first } else { first };
+    let half = if x < 0.0 { 180.0 - first } else { first };
+    if y < 0.0 { 360.0 - half } else { half }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ceil, floor, round, square_root};
+    use super::{angle, ceil, cosine, floor, round, sine, square_root};
 
     #[test]
     fn rounds_both_ways() {
@@ -59,6 +104,21 @@ mod tests {
             [floor(f32::INFINITY), floor(f32::NEG_INFINITY)],
             [i32::MAX, i32::MIN]
         );
+    }
+
+    #[test]
+    fn turns_are_close() {
+        for step in -40..=40_i16 {
+            let degrees = f32::from(step) * 17.5;
+            let (found, expected) = (sine(degrees), degrees.to_radians().sin());
+            assert!(
+                (found - expected).abs() < 1e-4,
+                "{degrees}: {found} {expected}"
+            );
+            let back = angle(cosine(degrees), sine(degrees));
+            let apart = (back - degrees).rem_euclid(360.0);
+            assert!(apart.min(360.0 - apart) < 0.1, "{degrees}: {back}");
+        }
     }
 
     #[test]

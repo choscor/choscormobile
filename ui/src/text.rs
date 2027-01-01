@@ -5,7 +5,7 @@ use crate::font::{Face, GlyphId};
 use crate::geometry::{Point, Size};
 use crate::icon::Icon;
 use crate::num::{count_to_f32, index, round, to_f32};
-use crate::path::Mask;
+use crate::path::{Mask, Path};
 use crate::view::Weight;
 
 const REGULAR: &[u8] = include_bytes!("../fonts/BeVietnamPro-Regular.ttf");
@@ -81,7 +81,38 @@ impl TextBlock {
     }
 }
 
+impl TextBlock {
+    pub fn is_small(&self, pixels_per_em: f32) -> bool {
+        self.glyphs
+            .iter()
+            .all(|glyph| to_f32(glyph.key.pixels_per_em) <= pixels_per_em)
+    }
+}
+
 impl Typesetter {
+    pub fn path(&self, block: &TextBlock, place: impl Fn(Point) -> Point) -> Path {
+        let mut path = Path::default();
+        for glyph in &block.glyphs {
+            let size = to_f32(glyph.key.pixels_per_em);
+            if let Some(outline) = self.outline(glyph.key) {
+                path.append(&outline, |point| {
+                    place(Point {
+                        x: glyph.origin.x * self.scale + point.x * size,
+                        y: glyph.origin.y * self.scale + point.y * size,
+                    })
+                });
+            }
+        }
+        path
+    }
+
+    fn outline(&self, key: GlyphKey) -> Option<Path> {
+        Some(match key.outline {
+            Outline::Letter(weight, glyph) => self.face(weight)?.outline(glyph),
+            Outline::Icon(icon) => icon.outline(),
+        })
+    }
+
     pub fn new(scale: f32) -> Self {
         Self {
             regular: Face::parse(REGULAR),
@@ -188,10 +219,7 @@ impl Typesetter {
                 self.masks.clear();
             }
             let size = to_f32(key.pixels_per_em);
-            let outline = match key.outline {
-                Outline::Letter(weight, glyph) => self.face(weight)?.outline(glyph),
-                Outline::Icon(icon) => icon.outline(),
-            };
+            let outline = self.outline(key)?;
             let mask = outline.rasterize(|point| Point {
                 x: point.x * size,
                 y: point.y * size,

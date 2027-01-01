@@ -22,7 +22,7 @@ type Scope = reactive.Reader & {
 	visit: number,
 }
 
-local KINDS = { Column = 1, Row = 2, Stack = 3, Text = 4, Spacer = 5, Scroll = 6, Field = 7, Icon = 8, Offstage = 9 }
+local KINDS = { Column = 1, Row = 2, Stack = 3, Text = 4, Spacer = 5, Scroll = 6, Field = 7, Icon = 8, Offstage = 9, Shape = 10, Grid = 11 }
 local MOST_PASSES = 16
 local MOST_NAMES = 20000
 local LARGEST = 10000000
@@ -97,19 +97,43 @@ local function writeText(text: string)
 	buffer.writestring(bytes, at, text)
 end
 
+local function readHex(hex: string): number
+	local digits = string.match(hex, "^#(%x+)$")
+	if not digits or (#digits ~= 6 and #digits ~= 8) then
+		error(`'{hex}' is not a color like #RRGGBB or #RRGGBBAA`, 0)
+	end
+	local opacity = if #digits == 8 then string.sub(digits, 7) else "ff"
+	return tonumber(opacity .. string.sub(digits, 1, 6), 16) :: number
+end
+
+local function colorNumber(name: string): number
+	return COLORS[name] or error(`there is no color '{name}'`, 0)
+end
+
+local function fadeHex(hex: string, opacity: number): number
+	local value = readHex(hex)
+	return math.round(value // 0x1000000 * opacity) * 0x1000000 + value % 0x1000000
+end
+
 local function writeColor(color: any)
 	if type(color) == "string" then
 		writeByte(0)
-		writeByte(COLORS[color] or error(`there is no color '{color}'`, 0))
-		return
+		writeByte(colorNumber(color))
+	elseif color.hex then
+		writeByte(1)
+		writeWhole(readHex(color.hex))
+	elseif color.light then
+		writeByte(2)
+		writeWhole(readHex(color.light))
+		writeWhole(readHex(color.dark))
+	elseif type(color.color) == "table" then
+		writeByte(1)
+		writeWhole(fadeHex(color.color.hex, color.opacity))
+	else
+		writeByte(3)
+		writeByte(math.round(color.opacity * 255))
+		writeByte(colorNumber(color.color))
 	end
-	local digits = string.match(color.hex, "^#(%x+)$")
-	if not digits or (#digits ~= 6 and #digits ~= 8) then
-		error(`'{color.hex}' is not a color like #RRGGBB or #RRGGBBAA`, 0)
-	end
-	local opacity = if #digits == 8 then string.sub(digits, 7) else "ff"
-	writeByte(1)
-	writeWhole(tonumber(opacity .. string.sub(digits, 1, 6), 16) :: number)
 end
 
 local function choice(property: number, choices: { [string]: number }, name: string)
@@ -153,6 +177,44 @@ local function writeCurve(curve: any)
 		writeLength(curve.stiffness)
 		writeLength(curve.damping)
 	end
+	writeWhole(curve.delay)
+	writeWhole(curve.repeats)
+	writeByte(if curve.reverses then 1 else 0)
+end
+
+local function writePoint(point: any)
+	writeLength(point.x)
+	writeLength(point.y)
+end
+
+local function writeGradient(gradient: any)
+	writeByte(gradient.spread)
+	for _, place in gradient.places do
+		writeLength(place)
+	end
+	writeByte(#gradient.stops)
+	for _, stop in gradient.stops do
+		writeLength(stop.at)
+		writeColor(stop.color)
+	end
+end
+
+local function writeShape(made: any)
+	writeByte(made.outline)
+	if made.steps then
+		writeLength(made.room.width)
+		writeLength(made.room.height)
+		writeWhole(#made.steps)
+		for _, step in made.steps do
+			writeByte(step[1])
+			for index = 2, #step do
+				writeLength(step[index])
+			end
+		end
+	end
+	writeLength(made.line)
+	writeLength(made.from)
+	writeLength(made.to)
 end
 
 local writers: { [string]: (any) -> number? } = {
@@ -214,10 +276,29 @@ local writers: { [string]: (any) -> number? } = {
 	end,
 	offset = function(value)
 		writeByte(26)
-		writeLength(value.x)
-		writeLength(value.y)
+		writePoint(value)
 		return 1
 	end,
+	gradient = function(value)
+		writeByte(30)
+		writeGradient(value)
+		return 1
+	end,
+	shadow = function(value)
+		writeByte(31)
+		writeColor(value.color)
+		writeLength(value.radius)
+		writePoint(value)
+		return 1
+	end,
+	clip = function(value)
+		writeByte(32)
+		writeByte(if value then 1 else 0)
+		return 1
+	end,
+	rotation = measure(33),
+	theme = choice(34, { light = 0, dark = 1 }, "theme"),
+	tint = paint(35),
 	scale = measure(27),
 	layer = function(value)
 		writeByte(29)
@@ -625,6 +706,16 @@ local function writePlain(made: any, scope: Scope, path: string): number
 	writeByte(KINDS[if kind == "Component" then "Stack" else kind])
 	if kind == "Text" or kind == "Icon" then
 		writeText(made.text)
+	elseif kind == "Shape" then
+		writeShape(made)
+	elseif kind == "Grid" then
+		if type(made.columns) == "number" then
+			writeByte(0)
+			writeWhole(made.columns)
+		else
+			writeByte(1)
+			writeLength(made.columns.min)
+		end
 	elseif kind == "Scroll" then
 		writeByte(if made.axis == "horizontal" then 1 else 0)
 	elseif kind == "Field" then

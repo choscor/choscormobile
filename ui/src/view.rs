@@ -2,10 +2,12 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::Cell;
 
-use crate::color::Color;
+use crate::color::{Color, Theme};
+use crate::drawing::Drawing;
 use crate::geometry::{Insets, Point, Size};
 use crate::icon::Icon;
-use crate::motion::{Curve, Transition};
+use crate::motion::{Timing, Transition};
+use crate::paint::Gradient;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Key(pub u32);
@@ -78,6 +80,8 @@ pub enum Kind {
     Scroll(Axis),
     Field(Field),
     Icon(Icon),
+    Shape(Drawing),
+    Grid(Columns),
     Offstage,
 }
 
@@ -93,7 +97,7 @@ pub struct Border {
     pub width: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Style {
     pub padding: Insets,
     pub gap: f32,
@@ -116,12 +120,31 @@ pub struct Style {
     pub name: Option<u32>,
     pub order: Option<u32>,
     pub layer: Layer,
+    pub gradient: Option<Gradient>,
+    pub shadow: Option<Shadow>,
+    pub clip: bool,
+    pub turn: f32,
+    pub theme: Option<Theme>,
+    pub tint: Option<Color>,
     pub shift: Point,
     pub zoom: f32,
     pub transition: Option<Transition>,
-    pub animate: Option<Curve>,
+    pub animate: Option<Timing>,
     pub touch: TouchUse,
     pub disabled: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Columns {
+    Count(u32),
+    AtLeast(f32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadow {
+    pub color: Color,
+    pub blur: f32,
+    pub shift: Point,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -227,6 +250,12 @@ impl Style {
         name: None,
         order: None,
         layer: Layer::Inside,
+        gradient: None,
+        shadow: None,
+        clip: false,
+        turn: 0.0,
+        theme: None,
+        tint: None,
         shift: Point { x: 0.0, y: 0.0 },
         zoom: 1.0,
         transition: None,

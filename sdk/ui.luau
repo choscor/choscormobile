@@ -11,7 +11,8 @@ export type Key<T> = view.Key<T>
 
 export type Color = "text" | "secondary" | "tertiary" | "accent" | "danger" | "warning" | "success"
 	| "surface" | "background" | "separator" | "placeholder" | "white" | "black" | "clear"
-	| { hex: string }
+	| { read hex: string } | { read light: string, read dark: string }
+	| { read color: string | { read hex: string }, read opacity: number }
 export type Font = "largeTitle" | "title" | "heading" | "body" | "callout" | "footnote" | "caption" | number
 export type Align = "center" | "top" | "bottom" | "leading" | "trailing" | "topLeading" | "topTrailing"
 	| "bottomLeading" | "bottomTrailing"
@@ -36,7 +37,17 @@ export type Tab<T> = { value: T, label: string, icon: string, badge: (string | n
 export type ToolbarItem = { place: ("leading" | "trailing")?, view: View }
 
 export type CurveName = "default" | "linear" | "ease" | "easeIn" | "easeOut" | "easeInOut" | "spring" | "smooth" | "snappy" | "bouncy"
-export type Curve = CurveName | { curve: CurveName?, duration: number?, bounce: number? }
+export type Curve = CurveName | { curve: CurveName?, duration: number?, bounce: number?, delay: number?, repeats: number?, reverses: boolean? }
+export type Place = Align | Point
+export type Gradient = { read spread: number, read places: { number }, read stops: { { at: number, color: Color } } }
+export type Pen = {
+	move: (self: Pen, x: number, y: number) -> Pen,
+	line: (self: Pen, x: number, y: number) -> Pen,
+	quad: (self: Pen, controlX: number, controlY: number, x: number, y: number) -> Pen,
+	curve: (self: Pen, x1: number, y1: number, x2: number, y2: number, x: number, y: number) -> Pen,
+	arc: (self: Pen, x: number, y: number, radius: number, from: number, to: number) -> Pen,
+	close: (self: Pen) -> Pen,
+}
 export type Transition = "none" | "fade" | "leading" | "trailing" | "top" | "bottom" | "scale"
 
 export type Child = View | false
@@ -52,7 +63,15 @@ export type View = {
 	frame: (self: View, Frame) -> View,
 	grow: (self: View, number?) -> View,
 	align: (self: View, Align) -> View,
-	background: (self: View, Color | View, Align?) -> View,
+	background: (self: View, Color | Gradient | View, Align?) -> View,
+	shadow: (self: View, radius: number, { color: Color?, x: number?, y: number? }?) -> View,
+	clip: (self: View, boolean?) -> View,
+	rotation: (self: View, degrees: number) -> View,
+	theme: (self: View, "light" | "dark") -> View,
+	tint: (self: View, Color) -> View,
+	fill: (self: View, Color | Gradient) -> View,
+	stroke: (self: View, Color | Gradient, width: number?) -> View,
+	trim: (self: View, from: number, to: number) -> View,
 	color: (self: View, Color) -> View,
 	border: (self: View, Color, number?) -> View,
 	corner: (self: View, number) -> View,
@@ -134,6 +153,15 @@ type Ui = {
 	Divider: () -> View,
 	Scroll: ("vertical" | "horizontal", { Child }) -> View,
 	Each: <T>({ read T }, key: (T) -> string | number, (T) -> View) -> View,
+	Grid: (columns: number | { min: number }, { Child }) -> View,
+	Rectangle: () -> View,
+	Circle: () -> View,
+	Capsule: () -> View,
+	Ellipse: () -> View,
+	Path: (Size, (Pen) -> ()) -> View,
+	linearGradient: ({ read Color | { read at: number, read color: Color } }, from: Place?, to: Place?) -> Gradient,
+	radialGradient: ({ read Color | { read at: number, read color: Color } }, radius: number, center: Place?) -> Gradient,
+	angularGradient: ({ read Color | { read at: number, read color: Color } }, start: number?, center: Place?) -> Gradient,
 	Tabs: <T>(State<T>, { Tab<T> }) -> View,
 	List: <T>({ read T }, key: (T) -> string | number, row: (T) -> View) -> View,
 	Section: ({ title: string?, footer: string? }, { Child }) -> View,

@@ -84,9 +84,22 @@ end
 setter("blocks", "boolean", true)
 
 local function checkColor(name: string, color: any)
-	if type(color) ~= "string" and not (type(color) == "table" and type(color.hex) == "string") then
-		error(`{name} needs a color name or \{ hex = "#RRGGBB" }`, 3)
+	if type(color) == "string" then
+		return
 	end
+	if type(color) == "table" then
+		if type(color.hex) == "string" or (type(color.light) == "string" and type(color.dark) == "string") then
+			return
+		end
+		local opacity = color.opacity
+		if type(opacity) == "number" and opacity >= 0 and opacity <= 1 then
+			local base = color.color
+			if type(base) == "string" or (type(base) == "table" and type(base.hex) == "string") then
+				return
+			end
+		end
+	end
+	error(`{name} needs a color name or \{ hex = "#RRGGBB" }`, 3)
 end
 
 local function addLayer(self: any, depth: number, layer: any, align: string?)
@@ -105,10 +118,13 @@ function modifiers.overlay(self, layer, align)
 	return addLayer(self, 2, layer, align)
 end
 
-for _, name in { "background", "color" } do
+for _, name in { "background", "color", "tint" } do
 	modifiers[name] = function(self, color, align)
 		if name == "background" and type(color) == "table" and color.kind then
 			return addLayer(self, 1, color, align)
+		elseif name == "background" and type(color) == "table" and color.stops then
+			self.look.gradient = color
+			return self
 		end
 		checkColor(name, color)
 		self.look[name] = color
@@ -250,6 +266,20 @@ function modifiers.offset(self, x, y)
 end
 
 setter("scale", "number")
+setter("rotation", "number")
+setter("clip", "boolean", true)
+setter("theme", "string")
+
+function modifiers.shadow(self, radius, options)
+	if type(radius) ~= "number" or radius < 0 then
+		error("shadow needs a radius", 2)
+	end
+	local given: any = options or {}
+	local color = given.color or { color = "black", opacity = 0.3 }
+	checkColor("shadow", color)
+	self.look.shadow = { radius = radius, color = color, x = given.x or 0, y = given.y or 0 }
+	return self
+end
 
 function modifiers.present(self, overlay)
 	local presents = self.presents or {}
