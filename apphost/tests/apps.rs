@@ -3095,3 +3095,66 @@ fn text_sizes_stay_within_the_limits_of_a_view() {
     assert!(1.2f32.mul_add(-usual, height(&app, "held")).abs() < 1.0);
     assert!((height(&app, "fixed") - usual).abs() < 1.0);
 }
+
+#[test]
+fn an_app_cannot_pile_up_what_it_asks_for() {
+    let mut app = screen(
+        "local answers = 0
+            return function()
+                return ui.Button('Ask', function()
+                    for index = 1, 200 do
+                        ui.task(function()
+                            local file = ui.phone.pickFile()
+                            answers += 1
+                            if answers == 136 then print('refused', answers, file) end
+                        end)
+                    end
+                    local big = string.rep('x', 3_000_000)
+                    for index = 1, 3 do
+                        ui.task(function() print('saved', ui.phone.saveFile('a', big)) end)
+                    end
+                end)
+            end",
+    );
+    press(&mut app, "Ask");
+    assert_eq!(app.take_requests().len(), 64);
+    assert_eq!(
+        app.take_log(),
+        "refused 136 nil\nsaved false\nsaved false\nsaved false\n"
+    );
+    let mut app = screen(
+        "return function()
+                return ui.Button('Ask', function()
+                    local big = string.rep('x', 3_000_000)
+                    for index = 1, 3 do
+                        ui.task(function() print('saved', ui.phone.saveFile('a', big)) end)
+                    end
+                end)
+            end",
+    );
+    press(&mut app, "Ask");
+    assert_eq!(app.take_requests().len(), 1);
+    assert_eq!(app.take_log(), "saved false\nsaved false\n");
+}
+
+#[test]
+fn a_wrong_or_late_answer_changes_nothing() {
+    let mut app = screen(
+        "return function()
+                return ui.Button('Ask', function() print(ui.phone.clipboard()) end)
+            end",
+    );
+    app.answer(1, &[b"early"]).expect("early");
+    press(&mut app, "Ask");
+    let number = app.take_requests().pop().expect("a request").number;
+    app.answer(number + 1, &[b"wrong"]).expect("wrong");
+    assert_eq!(app.take_log(), "");
+    app.answer(number, &[b"right"]).expect("right");
+    app.answer(number, &[b"late"]).expect("late");
+    assert_eq!(app.take_log(), "right\n");
+    assert!(problem("ui.phone.saveFile('a', {})").contains("needs a name and the data"));
+    assert!(
+        problem("return function() return function() return ui.Text(ui.phone.clipboard()) end end")
+            .contains("can't wait")
+    );
+}
