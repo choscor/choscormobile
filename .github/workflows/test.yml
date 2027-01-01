@@ -52,7 +52,7 @@ jobs:
       - if: steps.changed.outputs.boot == 'true'
         run: STORM_SEED=1 ./sim.sh storm
       - if: steps.changed.outputs.apps == 'true'
-        run: cargo test --locked --target host-tuple --package choscormobile-app --package choscormobile-apphost --package choscormobile-clib --package choscormobile-luau --package choscormobile-shell --package choscormobile-ui
+        run: cargo test --locked --target host-tuple --package choscormobile-app --package choscormobile-apphost --package choscormobile-clib --package choscormobile-luau --package choscormobile-package --package choscormobile-shell --package choscormobile-ui
       - if: steps.changed.outputs.apps == 'true'
         run: cargo build --release --locked --target aarch64-unknown-none --package choscormobile-app --package choscormobile-shell
       - if: steps.changed.outputs.logic == 'true'

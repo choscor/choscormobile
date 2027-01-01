@@ -155,6 +155,10 @@ impl Icon {
             .map(Self)
     }
 
+    pub fn names() -> impl Iterator<Item = &'static str> {
+        ICONS.iter().map(|(name, _)| *name)
+    }
+
     pub fn name(self) -> &'static str {
         ICONS.get(self.0).map_or("", |(name, _)| name)
     }

@@ -11,7 +11,7 @@ use choscormobile_ui::{
     Canvas, Insets, KeyPress, Language, PixelRect, Point, Screen, Size, Theme, Touch,
 };
 
-use crate::app::{App, AppError, Bundle, Clock, HOME_KIT, KIT, Program, build};
+use crate::app::{About, App, AppError, Bundle, Clock, HOME_KIT, KIT, Program, build};
 use crate::device::Device;
 
 pub const SLOTS: usize = 6;
@@ -20,9 +20,7 @@ const STRIP: f32 = 24.0;
 const LONGEST_CATCH_UP: u32 = 61_000;
 
 pub struct Installed {
-    pub name: String,
-    pub icon: String,
-    pub color: String,
+    pub about: About,
     pub bundle: Bundle,
 }
 
@@ -568,11 +566,10 @@ fn pixels(length: f32, scale: f32) -> i32 {
 }
 
 pub fn list<'a>(installed: impl Iterator<Item = &'a Installed>) -> String {
-    let clean = |text: &str| text.replace(char::is_control, " ");
     let lines: Vec<String> = installed
         .enumerate()
         .map(|(id, app)| {
-            let (icon, color, name) = (clean(&app.icon), clean(&app.color), clean(&app.name));
+            let (icon, color, name) = (app.about.icon(), app.about.color(), app.about.name());
             format!("{id}\t{icon}\t{color}\t{name}")
         })
         .collect();
