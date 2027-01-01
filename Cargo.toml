@@ -1,9 +1,13 @@
 [workspace]
-members = ["kernel"]
+members = ["apphost", "kernel", "luau", "ui"]
+default-members = ["kernel"]
 resolver = "3"
 
 [profile.dev]
 panic = "abort"
+
+[profile.dev.package.ui]
+opt-level = 2
 
 [profile.release]
 panic = "abort"
