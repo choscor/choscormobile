@@ -165,9 +165,16 @@ dependencies = [
 [[package]]
 name = "choscormobile-package"
 version = "0.0.0"
+dependencies = [
+ "choscormobile-signature",
+]
 
 [[package]]
 name = "choscormobile-shell"
+version = "0.0.0"
+
+[[package]]
+name = "choscormobile-signature"
 version = "0.0.0"
 
 [[package]]
