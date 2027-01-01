@@ -2087,6 +2087,14 @@ fn own_slot(style: &Style, slot: usize) -> u64 {
 }
 
 fn let_out(style: &Style, place: Place, edges: &Edges) -> Place {
+    let mut place = place;
+    if let Some(Point { x, y }) = style.spot {
+        let Size { width, height } = place.area.size;
+        place.area.origin = Point {
+            x: place.origin.x + x - width / 2.0,
+            y: place.origin.y + y - height / 2.0,
+        };
+    }
     if style.spills == Spills(0) {
         return place;
     }

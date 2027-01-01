@@ -21,8 +21,11 @@ local menuKey, MenuStyle = styled("menu", function(parts)
 	local opensUp = below > env.values.height * 0.6
 	local left = math.clamp(anchor.x, MARGIN, math.max(env.values.width - WIDTH - MARGIN, MARGIN))
 	local lines = {}
-	for index, item in parts.items do
-		lines[index] = controls.Group({ item }):id(index)
+	local flips = opensUp and parts.nearestFirst
+	for place = 1, #parts.items do
+		local index = if flips then #parts.items - place + 1 else place
+		local item = parts.items[index]
+		lines[place] = controls.Group({ item }):id(index)
 	end
 	local content = controls
 		.Column(lines)
@@ -54,7 +57,9 @@ local function buttons(actions: { any }, close: () -> ()): { any }
 			.Button(
 				controls.Row({ controls.Text(action.label), controls.Spacer(), icon }):gap(8):frame(FILL):height(44),
 				function()
-					close()
+					if not action.keepOpen then
+						close()
+					end
 					if action.run then
 						action.run()
 					end
@@ -72,11 +77,12 @@ local Popup = component(function(props)
 			items = buttons(props.actions, props.close),
 			anchor = props.anchor(),
 			close = props.close,
+			nearestFirst = props.nearestFirst,
 		})
 	end
 end)
 
-local function presentMenu(made: any, shown: any, anchor: any, actions: { any }): any
+local function presentMenu(made: any, shown: any, anchor: any, actions: { any }, options: any): any
 	return made
 		:onResize(function(area)
 			anchor.area = area
@@ -86,6 +92,7 @@ local function presentMenu(made: any, shown: any, anchor: any, actions: { any })
 			draw = function(close)
 				return Popup({
 					actions = actions,
+					nearestFirst = options.nearestFirst or false,
 					close = close,
 					anchor = function()
 						return anchor.area
@@ -99,15 +106,19 @@ local Menu = component(function(props)
 	local shown = reactive.state(false)
 	local anchor = { area = { x = 0, y = 0, width = 0, height = 0 } }
 	return function()
-		local button = controls.Button(props.label, function()
+		local label = props.label
+		if props.options.indicator then
+			label = controls.Row({ if type(label) == "string" then controls.Text(label) else label, controls.Icon("down") }):gap(4)
+		end
+		local button = controls.Button(label, function()
 			shown.value = true
 		end)
-		return presentMenu(controls.Stack({ button }), shown, anchor, props.actions)
+		return presentMenu(controls.Stack({ button }), shown, anchor, props.actions, props.options)
 	end
 end)
 
-function menus.Menu(label: any, actions: { any }): any
-	return Menu({ label = label, actions = actions })
+function menus.Menu(label: any, actions: { any }, options: any): any
+	return Menu({ label = label, actions = actions, options = options or {} })
 end
 
 local ContextMenu = component(function(props)
@@ -117,7 +128,7 @@ local ContextMenu = component(function(props)
 		local made = controls.Stack({ props.content }):onLongPress(function()
 			shown.value = true
 		end)
-		return presentMenu(made, shown, anchor, props.actions)
+		return presentMenu(made, shown, anchor, props.actions, {})
 	end
 end)
 

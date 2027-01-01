@@ -505,6 +505,33 @@ function modifiers.offset(self, x, y)
 	return self
 end
 
+function modifiers.position(self, x, y)
+	if type(x) ~= "number" or type(y) ~= "number" then
+		error("position needs two numbers", 2)
+	end
+	self.look.spot = { x = x, y = y }
+	return self
+end
+
+local WEIGHTS: { [string]: boolean } = {
+	thin = false,
+	light = false,
+	regular = false,
+	medium = false,
+	semibold = true,
+	bold = true,
+	heavy = true,
+	black = true,
+}
+
+function modifiers.weight(self, name: string)
+	if WEIGHTS[name] == nil then
+		error(`there is no weight '{name}'`, 2)
+	end
+	self.look.bold = WEIGHTS[name]
+	return self
+end
+
 setter("scale", "number")
 setter("rotation", "number")
 setter("hidden", "boolean", true)

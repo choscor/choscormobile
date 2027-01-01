@@ -1,3 +1,4 @@
+use core::mem::take;
 use std::collections::VecDeque;
 use std::fmt::{Arguments, Write as _};
 use std::io;
@@ -51,6 +52,7 @@ struct Host {
     app: App,
     hand: Hand,
     idle: u32,
+    unanswered: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -148,7 +150,7 @@ impl Phone {
     }
 
     pub fn take_log(&mut self) -> String {
-        core::mem::take(&mut self.log)
+        take(&mut self.log)
     }
 
     fn note(&mut self, line: Arguments<'_>) {
@@ -232,6 +234,9 @@ impl Phone {
             host.app.take_requests(),
             host.app.take_damage(),
         );
+        let numbers = requests.iter().map(|request| request.number);
+        host.unanswered
+            .extend(numbers.filter(|&number| number != 0));
         let saved = host.app.take_saved().cloned();
         self.log.push_str(&log);
         if let (Surface::App(slot), Some(saved)) = (surface, saved)
@@ -347,7 +352,7 @@ impl Phone {
     fn resume(&mut self, slot: Slot) -> Vec<Effect> {
         let clock = self.clock;
         self.ask(Surface::App(slot), |host| {
-            let idle = core::mem::take(&mut host.idle);
+            let idle = take(&mut host.idle);
             host.app.advance(idle.min(LONGEST_CATCH_UP))?;
             host.app.set_clock(clock)?;
             host.app.set_active(true)
@@ -448,6 +453,9 @@ impl Device for Phone {
             if milliseconds > LONGEST_CATCH_UP {
                 host.app.set_clock(clock)?;
             }
+            for number in take(&mut host.unanswered) {
+                host.app.answer(number, &[])?;
+            }
             Ok(())
         };
         let mut effects = self.ask(Surface::Home, pass);
@@ -461,17 +469,24 @@ impl Device for Phone {
     }
 
     fn next_change(&self) -> Option<u32> {
-        let front = self.app(self.shell.in_front());
-        [front, self.app(Surface::Home)]
+        let front = match self.shell.in_front() {
+            Surface::Home => None,
+            Surface::App(slot) => self.slots[usize::from(slot.0)].as_ref(),
+        };
+        [front, self.home.as_ref()]
             .into_iter()
-            .filter_map(|app| app?.next_change())
+            .filter_map(|host| {
+                let waits = !host?.unanswered.is_empty();
+                let change = host?.app.next_change();
+                if waits { Some(0) } else { change }
+            })
             .chain(self.shell.next_change())
             .min()
     }
 
     fn take_damage(&mut self) -> PixelRect {
         self.compose();
-        let damage = core::mem::take(&mut self.damage);
+        let damage = take(&mut self.damage);
         PixelRect {
             left: damage.left,
             top: damage.top,
@@ -496,6 +511,7 @@ impl Host {
             app,
             hand: Hand::default(),
             idle: 0,
+            unanswered: Vec::new(),
         }
     }
 }

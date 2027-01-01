@@ -2,14 +2,83 @@
 
 local system = {}
 
+local task = require("@choscormobile/task")
+
 local asked: { string } = {}
+local waiting: { [number]: thread } = {}
+local asks = 0
 
 local function ask(kind: string, text: any)
 	if type(text) ~= "string" then
 		error(`{kind} needs text, not a {type(text)}`, 3)
 	end
-	table.insert(asked, string.pack("<s4s4", kind, text))
+	table.insert(asked, string.pack("<I4s4s4s4", 0, kind, text, ""))
 end
+
+local function request(kind: string, text: string, data: string?): { string }?
+	local number = asks % 0xFFFFFFFF + 1
+	asks = number
+	return (task.pause(function(thread)
+		waiting[number] = thread
+		table.insert(asked, string.pack("<I4s4s4s4", number, kind, text, data or ""))
+	end))
+end
+
+function system.answer(answered: string)
+	local number: any, place: any = string.unpack("<I4", answered)
+	local thread = waiting[number]
+	waiting[number] = nil
+	local parts: { string } = {}
+	while place <= #answered do
+		local part: any, after: any = string.unpack("<s4", answered, place)
+		table.insert(parts, part)
+		place = after
+	end
+	if thread then
+		task.continue(thread, if #parts > 0 then parts else nil)
+	end
+end
+
+local phone = {}
+
+function phone.clipboard(): string?
+	local found = request("clipboard", "")
+	return found and found[1]
+end
+
+function phone.pickFile(kinds: { string }?): any
+	local found = request("pickFile", table.concat(kinds or {}, " "))
+	return found and { name = found[1], data = found[2] }
+end
+
+function phone.saveFile(name: string, data: string): boolean
+	if type(name) ~= "string" or type(data) ~= "string" then
+		error("saveFile needs a name and the data as text", 2)
+	end
+	return request("saveFile", name, data) ~= nil
+end
+
+function phone.pickPhotos(most: number?): { string }
+	return request("pickPhotos", tostring(most or 1)) or {}
+end
+
+function phone.pickContact(): any
+	local found = request("pickContact", "")
+	return found and { name = found[1], phone = found[2], email = found[3] }
+end
+
+function phone.getPicture(address: string): string?
+	if type(address) ~= "string" then
+		error("getPicture needs an address", 2)
+	end
+	local found = request("getPicture", address)
+	return found and found[1]
+end
+
+function phone.forgetPicture(name: string)
+	ask("forgetPicture", name)
+end
+system.phone = table.freeze(phone)
 
 for name, kind in { copy = "copy", openLink = "open", share = "share", announce = "say" } :: { [string]: string } do
 	(system :: any)[name] = function(text: string)

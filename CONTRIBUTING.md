@@ -147,6 +147,8 @@ screen and who gets each touch:
 - Only the home screen can open and close apps, and only while it is in front itself.
 - Going home needs nothing from the app. An app that crashes is closed, and so is one that
   doesn't answer for 4 seconds.
+- An app that asks for a file, a photo, a contact or what was copied gets nothing, because the
+  phone has no permissions yet. `--give` works only for an app that runs alone.
 
 `shell/tests/every_state.rs` checks these rules in every state that 2 app slots, 3 apps and 2
 fingers can reach. That is a test at a small size, not a proof for all sizes. The phone mode runs all apps in one
@@ -207,6 +209,15 @@ text and more contrast by itself. `ui.effect` runs an action again whenever a st
 Built-in controls describe themselves to a screen reader, and `:describe` changes the words.
 Add `--speak` to print what a screen reader would read. `ui.copy`, `ui.openLink`, `ui.share`,
 `ui.announce` and `ui.buzz` ask the phone for something. The simulator only prints these.
+
+An action or a task can also wait for an answer. `ui.phone.pickFile`, `saveFile`, `pickPhotos`,
+`pickContact`, `clipboard` and `getPicture` return what the person chose, or nothing when they
+chose nothing. `ui.RemotePicture` shows a picture from an address. The simulator never uses the
+network: it answers with the files named by `--give FILE`.
+
+`ui.Chart` draws bars, lines, areas, points, rules and rings, and reads its values to a screen
+reader. `ui.Table` sorts by the column that was tapped, `ui.Canvas` draws freely with a brush,
+`ui.Split` has a divider that moves, and `ui.undo` remembers how to take back an action.
 
 `ui.Pages` turns pages sideways, `:snaps` makes any scroll view stop at pages or views, and
 `:pinned` keeps a header at the top of one. A sheet follows the finger, closes when it is

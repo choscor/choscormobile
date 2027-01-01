@@ -238,6 +238,31 @@ end"#;
 }
 
 #[test]
+fn an_app_gets_nothing_yet_when_it_asks_for_something_of_the_person() {
+    let curious = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	return function()
+		return ui.Rectangle():onTap(function()
+			while true do print(ui.phone.pickFile({}), ui.phone.pickContact()) end
+		end)
+	end
+end"#;
+    let mut phone = phone(&[("Curious", curious)]);
+    press(&mut phone, "Curious");
+    tap(&mut phone, MIDDLE);
+    assert_eq!(phone.next_change(), Some(0));
+    for _ in 0..10 {
+        phone.advance(16).expect("time passes");
+    }
+    let log = phone.take_log();
+    assert!(log.contains("nil nil\n"), "{log}");
+    assert!(is_open(&phone));
+    tap(&mut phone, STRIP);
+    assert_eq!(phone.shell().view(), View::Home);
+}
+
+#[test]
 fn an_app_cannot_load_the_home_module() {
     let hostile = "local home = require('@choscormobile/home')\nreturn function() home.open(1) end";
     let mut phone = phone(&[("Hostile", hostile), ("Victim", HONEST)]);

@@ -2,7 +2,7 @@ use choscormobile_luau::compile;
 use choscormobile_ui::Screen;
 
 pub use choscormobile_app::{
-    App, AppError, Clock, HOME_KIT, KIT, Program, Saved, Setting, pack, unpack_all,
+    App, AppError, Clock, HOME_KIT, KIT, Program, Request, Saved, Setting, pack, unpack_all,
 };
 
 #[derive(Clone, Debug, Default)]

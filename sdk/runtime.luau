@@ -381,6 +381,11 @@ local writers: { [string]: (any) -> number? } = {
 		writeWhole(flights[value])
 		return 1
 	end,
+	spot = function(value)
+		writeByte(67)
+		writePoint(value)
+		return 1
+	end,
 	offset = function(value)
 		writeByte(26)
 		writePoint(value)
@@ -1201,6 +1206,16 @@ function runtime.seed(bytes: string): string
 	return answer("")
 end
 
+function runtime.answer(answered: string): string
+	system.answer(answered)
+	return frame()
+end
+
+function runtime.know(name: string): string
+	pictures[name] = true
+	return answer("")
+end
+
 function runtime.surround(text: string): string
 	env.update(text)
 	return frame()
@@ -1218,7 +1233,7 @@ function runtime.wake(elapsed: string): string
 	return frame()
 end
 
-local function tap(entry: Entry?, count: number)
+local function tap(entry: Entry?, count: number, at: any)
 	local taps = entry and entry.style.onTap
 	if not entry or not taps then
 		return
@@ -1235,13 +1250,13 @@ local function tap(entry: Entry?, count: number)
 		goesOn = goesOn or type(more) == "number" and more > turn
 	end
 	if not goesOn or not action then
-		call(action)
+		call(action, at)
 		return
 	end
 	entry.waiting = task.run(function()
 		task.wait(TAP_PAUSE)
 		entry.waiting = nil
-		call(action)
+		call(action, at)
 	end)
 end
 
@@ -1252,7 +1267,7 @@ function runtime.receive(message: string): string
 	local entry = entries[id]
 	local style = if entry then entry.style else {}
 	if kind == 1 then
-		tap(entry, buffer.readu8(event, 5))
+		tap(entry, buffer.readu8(event, 5), { x = buffer.readf32(event, 6), y = buffer.readf32(event, 10) })
 	elseif kind == 2 then
 		call(style.onPress, buffer.readu8(event, 5) == 1)
 	elseif kind == 3 then
