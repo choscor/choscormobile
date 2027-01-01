@@ -3,12 +3,11 @@
 
 #include "text.h"
 
-#include <initializer_list>
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 
 using Print = void (*)(void* context, const char* text, size_t length);
+using Move = void* (*)(void* block, size_t old_size, size_t new_size);
 
 struct Engine
 {
@@ -16,6 +15,7 @@ struct Engine
     size_t memory_used;
     size_t memory_limit;
     uint64_t steps_left;
+    Move move;
     Print print;
     void* context;
 };
@@ -25,6 +25,27 @@ namespace
 
 constexpr const char* kModules = "choscormobile.modules";
 constexpr const char* kResults = "choscormobile.results";
+
+struct Library
+{
+    const char* name;
+    lua_CFunction open;
+};
+
+constexpr const char* kRemoved[] = {"getfenv", "setfenv", "newproxy", "gcinfo", "collectgarbage"};
+
+constexpr Library kLibraries[] = {
+    {"", luaopen_base},
+    {LUA_COLIBNAME, luaopen_coroutine},
+    {LUA_TABLIBNAME, luaopen_table},
+    {LUA_STRLIBNAME, luaopen_string},
+    {LUA_MATHLIBNAME, luaopen_math},
+    {LUA_DBLIBNAME, luaopen_debug},
+    {LUA_UTF8LIBNAME, luaopen_utf8},
+    {LUA_BITLIBNAME, luaopen_bit32},
+    {LUA_BUFFERLIBNAME, luaopen_buffer},
+    {LUA_VECLIBNAME, luaopen_vector},
+};
 
 struct AddRequest
 {
@@ -50,13 +71,13 @@ void* allocate(void* context, void* block, size_t old_size, size_t new_size)
     const size_t others = engine.memory_used - old_size;
     if (new_size == 0)
     {
-        free(block);
+        engine.move(block, old_size, 0);
         engine.memory_used = others;
         return nullptr;
     }
     if (new_size > old_size && (others > engine.memory_limit || new_size > engine.memory_limit - others))
         return nullptr;
-    void* moved = realloc(block, new_size);
+    void* moved = engine.move(block, old_size, new_size);
     if (moved)
         engine.memory_used = others + new_size;
     return moved;
@@ -176,12 +197,17 @@ int require(lua_State* state)
 
 int prepare(lua_State* state)
 {
-    luaL_openlibs(state);
+    for (const Library& library : kLibraries)
+    {
+        lua_pushcfunction(state, library.open, nullptr);
+        lua_pushstring(state, library.name);
+        lua_call(state, 1, 0);
+    }
     lua_pushcfunction(state, print, "print");
     lua_setglobal(state, "print");
     lua_pushcfunction(state, require, "require");
     lua_setglobal(state, "require");
-    for (const char* name : {"getfenv", "setfenv", "newproxy", "gcinfo", "collectgarbage"})
+    for (const char* name : kRemoved)
     {
         lua_pushnil(state);
         lua_setglobal(state, name);
@@ -249,15 +275,15 @@ extern "C" void choscormobile_engine_free(Engine* engine)
 {
     if (engine->state)
         lua_close(engine->state);
-    free(engine);
+    engine->move(engine, sizeof(Engine), 0);
 }
 
-extern "C" Engine* choscormobile_engine_new(size_t memory_limit, Print print_line, void* context)
+extern "C" Engine* choscormobile_engine_new(size_t memory_limit, Move move, Print print_line, void* context)
 {
-    Engine* engine = static_cast<Engine*>(malloc(sizeof(Engine)));
+    Engine* engine = static_cast<Engine*>(move(nullptr, 0, sizeof(Engine)));
     if (!engine)
         return nullptr;
-    *engine = {nullptr, 0, memory_limit, UINT64_MAX, print_line, context};
+    *engine = {nullptr, 0, memory_limit, UINT64_MAX, move, print_line, context};
     engine->state = lua_newstate(allocate, engine);
     if (engine->state)
     {
