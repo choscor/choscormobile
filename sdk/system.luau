@@ -8,11 +8,11 @@ local asked: { string } = {}
 local waiting: { [number]: thread } = {}
 local asks = 0
 
-local function ask(kind: string, text: any)
+local function ask(kind: string, text: any, data: string?)
 	if type(text) ~= "string" then
 		error(`{kind} needs text, not a {type(text)}`, 3)
 	end
-	table.insert(asked, string.pack("<I4s4s4s4", 0, kind, text, ""))
+	table.insert(asked, string.pack("<I4s4s4s4", 0, kind, text, data or ""))
 end
 
 local function request(kind: string, text: string, data: string?): { string }?

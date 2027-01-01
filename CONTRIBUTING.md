@@ -270,6 +270,36 @@ rows still reach the edge. `:ignoreSafeArea` fills the edge with the whole view,
 
 The keyboard writes Vietnamese with Telex after a press on its `EN` key.
 
+### Widgets
+
+`ui.widget` describes what an app shows on the home screen. Call it while the app starts:
+
+```luau
+ui.widget("next", {
+	title = "Next walk",
+	about = "When the dog goes out",
+	sizes = { "small", "medium" },
+	views = function(size)
+		return {
+			{ at = ui.now(), view = NextWalk({ size = size }), link = "walks/1" },
+			{ at = later, view = NextWalk({ size = size, rests = true }) },
+		}
+	end,
+})
+```
+
+`views` returns one view, or entries that each start at a time, rounded down to the minute. It runs
+again one second after a state it read has changed, and when the app leaves the front.
+
+No app code runs on the home screen. The app's own process turns the views into bytes, and the home
+screen's `home.Widget(name)` draws them inside its own frame. It removes touches and movement, and
+refuses scroll views, text fields, pictures, views nested deeper than 24, and anything past these
+limits for one entry: 200 views, 8 KiB of words, 500 steps in paths, 16 shadows or gradients, and 5
+blurs, masks or other effects. An app can have 16 widgets with 32 entries for each size, 64 KiB for a
+widget and 256 KiB together. `package/src/widget.rs` has the format and
+`apphost/tests/widgets.rs` attacks it. The limits are tested, not proved. The phone doesn't collect
+or show widgets yet.
+
 ### Wait and limits
 
 Any action can pause with `ui.wait(seconds)` without stopping the screen. `:task` runs an

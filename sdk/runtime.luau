@@ -8,6 +8,7 @@ local keys = require("@choscormobile/keys")
 local system = require("@choscormobile/system")
 local task = require("@choscormobile/task")
 local view = require("@choscormobile/view")
+local widgets = require("@choscormobile/widgets")
 
 type Environment = { key: any, value: any, parent: Environment? }
 type Entry = { id: number, visit: number, style: any, changing: any, moving: any, movedAt: number, pace: string?, waiting: thread?, thread: thread?, gone: boolean? }
@@ -21,6 +22,7 @@ type Scope = reactive.Reader & {
 	effects: { reactive.Reader },
 	heard: { [string]: { any } },
 	gone: boolean?,
+	widget: any,
 	number: number,
 	environment: Environment?,
 	used: { [any]: any },
@@ -31,7 +33,8 @@ type Scope = reactive.Reader & {
 
 local pictures: { [string]: boolean } = {}
 local FITS: { [string]: number } = { natural = 0, inside = 1, cover = 2, stretch = 3 }
-local KINDS = { Column = 1, Row = 2, Stack = 3, Text = 4, Spacer = 5, Scroll = 6, Field = 7, Icon = 8, Offstage = 9, Shape = 10, Grid = 11, Picture = 12, First = 13 }
+local KINDS = { Column = 1, Row = 2, Stack = 3, Text = 4, Spacer = 5, Scroll = 6, Field = 7, Icon = 8, Offstage = 9, Shape = 10, Grid = 11, Picture = 12, First = 13, Frame = 14 }
+local NOT_IN_WIDGETS: { [string]: string } = { Scroll = "a scroll view", Field = "a text field", Picture = "a picture", Frame = "another widget" }
 local TAP_PAUSE = 0.3
 local MOST_PASSES = 16
 local MOST_NAMES = 20000
@@ -78,6 +81,7 @@ local afterwards: { () -> () } = {}
 local visit = 0
 local frames = 0
 local stale = true
+local drawn: any = nil
 
 local function reserve(count: number): number
 	local start = length
@@ -675,7 +679,11 @@ end
 
 local function invalidate(scope: any)
 	scope.dirty = true
-	stale = true
+	if scope.widget then
+		widgets.invalidate(scope.widget)
+	else
+		stale = true
+	end
 end
 
 local function lookup(key: any, from: Environment?): any
@@ -707,6 +715,7 @@ local function newScope(setup: any, props: any): Scope
 		effects = {},
 		heard = {},
 		number = scopes,
+		widget = drawn,
 		environment = nil,
 		used = {},
 		use = use,
@@ -996,7 +1005,10 @@ local function writePlain(made: any, scope: Scope, path: string): number
 	if made.takes then
 		takeProps(made)
 	end
-	local entry = if handles(made) then track(made, scope, path) else nil
+	if drawn and NOT_IN_WIDGETS[kind] then
+		error(`a widget can't hold {NOT_IN_WIDGETS[kind]}`, 0)
+	end
+	local entry = if not drawn and handles(made) then track(made, scope, path) else nil
 	if kind == "Group" then
 		if hasLook(made) then
 			error("a Group only holds views; use a Column, Row or Stack to change how they look", 0)
@@ -1006,7 +1018,7 @@ local function writePlain(made: any, scope: Scope, path: string): number
 		return writeComponent(made, scope, path)
 	end
 	writeByte(KINDS[if kind == "Component" then "Stack" else kind])
-	if kind == "Text" or kind == "Icon" then
+	if kind == "Text" or kind == "Icon" or kind == "Frame" then
 		writeText(made.text)
 	elseif kind == "Picture" then
 		if not pictures[made.text] then
@@ -1160,7 +1172,41 @@ local runtime = {}
 
 local NEVER = 0xFFFFFFFF
 
+local function describeWidget(widget: any): { any }
+	if widget.scope then
+		dispose(widget.scope)
+	end
+	local scope = newScope(nil, nil)
+	scope.widget = widget
+	widget.scope = scope
+	return reactive.watch(scope, function()
+		local faces = {}
+		for _, size in widget.sizes do
+			table.insert(faces, widget.views(size))
+		end
+		return faces
+	end)
+end
+
+local function writeWidget(widget: any, made: any): string
+	local work = afterwards
+	afterwards = {}
+	drawn = widget
+	visit += 1
+	length = 0
+	seeking, slot, order = nil, nil, nil
+	emitted = 0
+	environment, surroundings = nil, nil
+	writeViews(made, widget.scope, tostring(visit))
+	table.clear(overlays)
+	table.clear(visited)
+	drawn = nil
+	afterwards = work
+	return buffer.readstring(bytes, 0, length)
+end
+
 local function answer(drawing: string): string
+	widgets.send(describeWidget, writeWidget)
 	local changes = saved.take()
 	local asked = system.take()
 	local head = buffer.create(8)
