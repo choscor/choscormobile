@@ -31,9 +31,9 @@ can be used in automation. `./sim.sh --help` lists the rest.
 
 | System | Status |
 |---|---|
-| Ubuntu 24.04 (x86-64, QEMU 8.2) | Tested, including a first install |
+| Ubuntu 24.04 (x86-64, QEMU 8.2) | Tested on every pull request, including a first install |
 | Other Ubuntu or Debian, Fedora, Arch | Supported by the script, not tested yet |
-| macOS with Homebrew | Supported by the script, not tested yet |
+| macOS 15 with Homebrew (Apple silicon) | Tested on every pull request |
 | Windows | Only inside WSL2, not tested yet |
 
 ## Measure it
