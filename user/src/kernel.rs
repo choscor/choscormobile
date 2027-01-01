@@ -117,8 +117,23 @@ pub fn wait_for_stop(process: Slot) -> Status {
     .status
 }
 
-pub fn restart(process: Slot) -> Status {
-    enter_kernel(KernelCall::Restart as u64, process.0, Message::default()).status
+pub fn restart(process: Slot, argument: u64) -> Status {
+    let message = Message([argument, 0, 0, 0]);
+    enter_kernel(KernelCall::Restart as u64, process.0, message).status
+}
+
+pub fn stop(process: Slot) -> Status {
+    enter_kernel(KernelCall::Stop as u64, process.0, Message::default()).status
+}
+
+pub fn is_stopped(process: Slot) -> bool {
+    let answer = enter_kernel(KernelCall::IsStopped as u64, process.0, Message::default());
+    answer.status == Status::Completed
+}
+
+pub fn wait_for_notice(endpoint: Slot, deadline: u64) -> Status {
+    let number = KernelCall::WaitForNotice as u64;
+    enter(number, endpoint.0, Message::default(), 0, deadline).status
 }
 
 pub fn enter_kernel(number: u64, first: u64, message: Message) -> Received {

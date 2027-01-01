@@ -1,7 +1,7 @@
 use super::{
     CONSOLE_PROCESS, DISPLAY_PROCESS, DRAWING, DRAWING_TO_WRITE, Entry, Region, SCREEN_PIXELS,
     SERVICES, TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED, View, ViewAccess,
-    console, display, receive_at, send_to, service, touch,
+    console, display, endpoint_of, receive_at, send_to, service, touch,
 };
 use crate::programs::{ATTACKER, ECHO, REFEREE};
 use choscormobile_kcore::capability::{Capability, ProcessId};
@@ -10,17 +10,20 @@ pub const PROCESSES: usize = FIRST_ATTACKER_PROCESS + ATTACKERS + 1;
 
 const ATTACKERS: usize = 17;
 const ECHO_PROCESS: usize = SERVICES;
-const FIRST_ATTACKER_PROCESS: usize = SERVICES + 1;
+const SPARE_PROCESS: usize = SERVICES + 1;
+const FIRST_ATTACKER_PROCESS: usize = SERVICES + 2;
 const REFEREE_PROCESS: usize = PROCESSES - 1;
-const REFEREE_RIGHTS: usize = 6 + 2 * ATTACKERS;
+const REFEREE_RIGHTS: usize = 8 + 2 * ATTACKERS;
 const REFEREE_QUOTA: u16 = 128;
 
 const SHARED_REGION: Region = Region::after(TOUCH_DESCRIPTORS, 2);
 const PRIVATE_REGION: Region = Region::after(SHARED_REGION, 1);
+const SPARE_REGION: Region = Region::after(PRIVATE_REGION, 1);
 const SHARED_VIEW_ADDRESS: u64 = 0x6000_0000;
 const PRIVATE_VIEW_ADDRESS: u64 = 0x6010_0000;
+const SPARE_VIEW_ADDRESS: u64 = 0x6020_0000;
 
-pub static SHARED_REGIONS: [Region; 7] = [
+pub static SHARED_REGIONS: [Region; 8] = [
     DRAWING,
     SCREEN_PIXELS,
     TOUCH_EVENTS,
@@ -28,26 +31,46 @@ pub static SHARED_REGIONS: [Region; 7] = [
     TOUCH_DESCRIPTORS,
     SHARED_REGION,
     PRIVATE_REGION,
+    SPARE_REGION,
 ];
 
-static VIEWS_OF_REFEREE: [View; 3] = [
+static VIEWS_OF_REFEREE: [View; 4] = [
     DRAWING_TO_WRITE,
     View {
         address: SHARED_VIEW_ADDRESS,
         region: SHARED_REGION,
         access: ViewAccess::ReadWrite,
+        is_cleared_on_start: false,
     },
     View {
         address: PRIVATE_VIEW_ADDRESS,
         region: PRIVATE_REGION,
         access: ViewAccess::ReadWrite,
+        is_cleared_on_start: false,
+    },
+    View {
+        address: SPARE_VIEW_ADDRESS,
+        region: SPARE_REGION,
+        access: ViewAccess::ReadWrite,
+        is_cleared_on_start: false,
     },
 ];
-static READ_ONLY_VIEW: [View; 1] = [View {
+static VIEWS_OF_SPARE: [View; 2] = [
+    SHARED_VIEW_TO_READ,
+    View {
+        address: SPARE_VIEW_ADDRESS,
+        region: SPARE_REGION,
+        access: ViewAccess::ReadWrite,
+        is_cleared_on_start: true,
+    },
+];
+static READ_ONLY_VIEW: [View; 1] = [SHARED_VIEW_TO_READ];
+const SHARED_VIEW_TO_READ: View = View {
     address: SHARED_VIEW_ADDRESS,
     region: SHARED_REGION,
     access: ViewAccess::ReadOnly,
-}];
+    is_cleared_on_start: false,
+};
 
 pub static MANIFEST: [Entry; PROCESSES] = every_entry();
 
@@ -70,6 +93,12 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[ECHO_PROCESS] = Entry {
         views: &READ_ONLY_VIEW,
         ..service("echo", &ECHO, &RECEIVE_RIGHTS[ECHO_PROCESS])
+    };
+    entries[SPARE_PROCESS] = Entry {
+        views: &VIEWS_OF_SPARE,
+        starts_stopped: true,
+        reports_to: Some(endpoint_of(REFEREE_PROCESS)),
+        ..service("spare", &ECHO, &RECEIVE_RIGHTS[SPARE_PROCESS])
     };
     entries[REFEREE_PROCESS] = Entry {
         quota: REFEREE_QUOTA,
@@ -96,15 +125,21 @@ const fn every_referee_right() -> [Capability; REFEREE_RIGHTS] {
     rights[2] = send_to(ECHO_PROCESS);
     rights[3] = send_to(DISPLAY_PROCESS);
     rights[4] = send_to(TOUCH_PROCESS);
+    rights[5] = send_to(SPARE_PROCESS);
+    rights[6] = supervise(SPARE_PROCESS);
     rights[REFEREE_RIGHTS - 1] = receive_at(REFEREE_PROCESS);
     let mut number = 0;
     while number < ATTACKERS {
         let attacker = FIRST_ATTACKER_PROCESS + number;
-        rights[5 + number] = send_to(attacker);
-        rights[5 + ATTACKERS + number] = Capability::Supervise {
-            process: ProcessId::from_index(attacker),
-        };
+        rights[7 + number] = send_to(attacker);
+        rights[7 + ATTACKERS + number] = supervise(attacker);
         number += 1;
     }
     rights
+}
+
+const fn supervise(process: usize) -> Capability {
+    Capability::Supervise {
+        process: ProcessId::from_index(process),
+    }
 }

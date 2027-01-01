@@ -85,6 +85,7 @@ pub struct View {
     pub address: u64,
     pub region: Region,
     pub access: ViewAccess,
+    pub is_cleared_on_start: bool,
 }
 
 const DRAWING: Region = Region::first(SCREEN_PAGES);
@@ -103,17 +104,20 @@ const DRAWING_TO_WRITE: View = View {
     address: DRAWING_ADDRESS,
     region: DRAWING,
     access: ViewAccess::ReadWrite,
+    is_cleared_on_start: false,
 };
 static VIEWS_OF_DISPLAY: [View; 2] = [
     View {
         address: DRAWING_ADDRESS,
         region: DRAWING,
         access: ViewAccess::ReadOnly,
+        is_cleared_on_start: false,
     },
     View {
         address: SCREEN_PIXELS_ADDRESS,
         region: SCREEN_PIXELS,
         access: ViewAccess::ReadWrite,
+        is_cleared_on_start: false,
     },
 ];
 static VIEWS_OF_TOUCH: [View; 2] = [
@@ -121,11 +125,13 @@ static VIEWS_OF_TOUCH: [View; 2] = [
         address: TOUCH_EVENTS_ADDRESS,
         region: TOUCH_EVENTS,
         access: ViewAccess::ReadOnly,
+        is_cleared_on_start: false,
     },
     View {
         address: TOUCH_RECYCLED_ADDRESS,
         region: TOUCH_RECYCLED,
         access: ViewAccess::ReadWrite,
+        is_cleared_on_start: false,
     },
 ];
 static RIGHTS_OF_TOUCH: [Capability; 2] = [receive_at(TOUCH_PROCESS), send_to(OWNER_PROCESS)];
@@ -141,6 +147,8 @@ pub struct Entry {
     pub device: Option<DeviceWindow>,
     pub views: &'static [View],
     pub granted: &'static [Capability],
+    pub starts_stopped: bool,
+    pub reports_to: Option<EndpointId>,
 }
 
 const fn console() -> Entry {
@@ -181,6 +189,8 @@ const fn service(
         device: None,
         views: &[],
         granted,
+        starts_stopped: false,
+        reports_to: None,
     }
 }
 

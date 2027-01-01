@@ -276,6 +276,9 @@ Drivers and services are ordinary processes, and so is the serial console.
 - A supervisor can wait until a process stops and restart it from its original image, with
   its original rights and empty memory. Callers of a stopped process get an error instead of
   waiting forever.
+- A supervisor can also stop a process that is still running, even one that never pauses. It
+  gets a notice when a process it watches stops, and chooses the number that a process starts
+  with. Memory that a process shares can be set to be cleared each time it starts.
 - Every 10 ms another process gets a turn, so one that never stops can't freeze the rest.
 - A process can wait for a message until a deadline. When nobody has work, the processor
   sleeps until the next deadline, without a periodic tick.
@@ -291,6 +294,7 @@ Drivers and services are ordinary processes, and so is the serial console.
   chooses the addresses it writes to. The touch process can't see or change them.
 - A process can notify another without waiting for it, if it may send to it. A notice carries
   no data.
+- A service can sleep until a notice or a deadline and still answer its caller afterwards.
 - Any process can ask for random numbers. The kernel derives them with ChaCha20 from a seed
   that the emulator or boot loader provides, and erases the seed. Without one, it refuses.
 - Processes can use floating point. Their registers are saved and cleared like all others.

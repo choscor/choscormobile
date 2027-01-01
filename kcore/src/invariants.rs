@@ -89,7 +89,7 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
                     .is_some_and(Process::is_live);
                 (!live).then_some(Violation::SupervisorWaitsForStoppedProcess)
             }
-            Activity::Absent | Activity::Ready | Activity::Stopped => None,
+            Activity::Absent | Activity::Ready | Activity::Paused | Activity::Stopped => None,
         }
     }
 

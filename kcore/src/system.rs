@@ -163,6 +163,7 @@ pub enum Activity {
     WaitingForStop {
         process: ProcessId,
     },
+    Paused,
     Stopped,
 }
 
@@ -1073,6 +1074,55 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
         #[cfg(verus_keep_ghost)]
         proof! {
             assert(self@ =~~= old(self)@.stop_receiving(server.0 as nat));
+            assert(is_tidy(self@, PROCESSES as nat, ENDPOINTS as nat));
+        }
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        requires
+            old(self).is_valid(),
+            old(self)@.may_act(process.0 as nat),
+            process.0 < PROCESSES,
+        ensures
+            final(self).is_valid(),
+            final(self)@ =~~= old(self)@.pause(process.0 as nat),
+            final(self).leaves_others_alone(old(self), seq![Some(process.0 as nat)]),
+    ))]
+    pub const fn pause(&mut self, process: ProcessId) {
+        #[cfg(verus_keep_ghost)]
+        proof! { messaging::pause_keeps_the_system_valid(self@, process.0 as nat); }
+        self.processes[process.0 as usize].activity = Activity::Paused;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(self@ =~~= old(self)@.pause(process.0 as nat));
+            assert(seq![Some(process.0 as nat)][0] == Some(process.0 as nat));
+            assert(is_tidy(self@, PROCESSES as nat, ENDPOINTS as nat));
+        }
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        requires
+            old(self).is_valid(),
+            process.0 < PROCESSES,
+        ensures
+            final(self).is_valid(),
+            final(self)@ =~~= old(self)@.resume(process.0 as nat),
+            final(self).leaves_others_alone(old(self), seq![Some(process.0 as nat)]),
+    ))]
+    pub const fn resume(&mut self, process: ProcessId, reason: Status) {
+        #[cfg(verus_keep_ghost)]
+        proof! { messaging::resume_keeps_the_system_valid(self@, process.0 as nat); }
+        if !matches!(
+            self.processes[process.0 as usize].activity,
+            Activity::Paused
+        ) {
+            return;
+        }
+        self.wake(process, Delivery::status_only(reason));
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(self@ =~~= old(self)@.resume(process.0 as nat));
+            assert(seq![Some(process.0 as nat)][0] == Some(process.0 as nat));
             assert(is_tidy(self@, PROCESSES as nat, ENDPOINTS as nat));
         }
     }

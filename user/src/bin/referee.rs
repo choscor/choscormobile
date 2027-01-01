@@ -4,14 +4,16 @@
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_user::attack::{Attack, CHECK_SCRATCH_IS_EMPTY};
 use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
-use choscormobile_user::echo::{OPEN_SESSION, READ_SHARED_WORD, REPORT_BADGE};
+use choscormobile_user::echo::{
+    ANSWER_LATE, OPEN_SESSION, READ_SHARED_WORD, REPORT_ARGUMENT, REPORT_BADGE, SPIN_FOREVER,
+};
 use choscormobile_user::kernel::{
-    Slot, call, call_with_right, create_send_right, drop_right, enter_kernel, map_memory,
-    map_pages, notify, power_off, random_words, receive, receive_until, reply, restart,
-    wait_for_stop, yield_now,
+    Slot, call, call_with_right, create_send_right, drop_right, enter_kernel, is_stopped,
+    map_memory, map_pages, notify, power_off, random_words, receive, receive_until, reply, restart,
+    stop, wait_for_notice, wait_for_stop, yield_now,
 };
 use choscormobile_user::layout::{
-    PAGE_SIZE, PRIVATE_VIEW, SCRATCH_PAGES, SECRET_PAGE, SHARED_VIEW, SHARED_VIEW_BYTES,
+    PAGE_SIZE, PRIVATE_VIEW, SCRATCH_PAGES, SECRET_PAGE, SHARED_VIEW, SHARED_VIEW_BYTES, SPARE_VIEW,
 };
 use choscormobile_user::registers::registers_survive_interruption;
 use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
@@ -25,7 +27,9 @@ const POWER: Slot = Slot(1);
 const ECHO: Slot = Slot(2);
 const DISPLAY: Slot = Slot(3);
 const TOUCH: Slot = Slot(4);
-const FIRST_ATTACKER: u64 = 5;
+const SPARE: Slot = Slot(5);
+const SPARE_SUPERVISION: Slot = Slot(6);
+const FIRST_ATTACKER: u64 = 7;
 const FIRST_SUPERVISED: u64 = FIRST_ATTACKER + Attack::ALL.len() as u64;
 const OWN_REQUESTS: Slot = Slot(FIRST_SUPERVISED + Attack::ALL.len() as u64);
 const EMPTY_SLOT: Slot = Slot(47);
@@ -96,6 +100,7 @@ fn main(_: u64) {
     check_mapping_many_pages(&mut checks);
     check_quota(&mut checks);
     check_notices(&mut checks);
+    check_supervision(&mut checks);
     check_randomness(&mut checks);
     check_touch(&mut checks);
     let verdict = checks.all_passed;
@@ -246,6 +251,60 @@ fn check_notices(checks: &mut Checks) {
     );
 }
 
+fn check_supervision(checks: &mut Checks) {
+    let long_ago = 1;
+    let empty = Message::default();
+    let notice = || wait_for_notice(OWN_REQUESTS, long_ago);
+    let argument_of_spare = || call(SPARE, Message([REPORT_ARGUMENT, 0, 0, 0]));
+    checks.record(
+        "a process can start stopped",
+        is_stopped(SPARE_SUPERVISION) && call(SPARE, empty).status == Status::PeerStopped,
+    );
+    checks.record(
+        "only a supervisor can stop a process or ask whether it stopped",
+        stop(SPARE) == Status::Denied && stop(EMPTY_SLOT) == Status::Denied && !is_stopped(SPARE),
+    );
+    checks.record(
+        "a supervisor chooses what a process starts with",
+        restart(SPARE_SUPERVISION, 41) == Status::Completed
+            && !is_stopped(SPARE_SUPERVISION)
+            && argument_of_spare().message.0[0] == 41,
+    );
+    let late = call(SPARE, Message([ANSWER_LATE, 0, 0, 0]));
+    checks.record(
+        "a service can wait and still answer its caller",
+        late.status == Status::Completed && late.message.0[0] == Status::DeadlinePassed as u64,
+    );
+    checks.record(
+        "nobody can wait for notices without the right to receive them",
+        wait_for_notice(SPARE, long_ago) == Status::Denied,
+    );
+    unsafe { (SPARE_VIEW as *mut u64).write_volatile(SECRET) };
+    let was_quiet = notice() == Status::DeadlinePassed;
+    let is_busy = call(SPARE, Message([SPIN_FOREVER, 0, 0, 0])).status == Status::Completed;
+    yield_now();
+    checks.record(
+        "a supervisor can stop a process that never pauses",
+        is_busy
+            && stop(SPARE_SUPERVISION) == Status::Completed
+            && is_stopped(SPARE_SUPERVISION)
+            && call(SPARE, empty).status == Status::PeerStopped,
+    );
+    checks.record(
+        "a supervisor gets one notice when a process stops",
+        was_quiet
+            && notice() == Status::Notified
+            && stop(SPARE_SUPERVISION) == Status::Completed
+            && notice() == Status::DeadlinePassed,
+    );
+    checks.record(
+        "a restarted process gets its new argument and an empty picture",
+        restart(SPARE_SUPERVISION, 42) == Status::Completed
+            && argument_of_spare().message.0[0] == 42
+            && unsafe { (SPARE_VIEW as *const u64).read_volatile() } == 0,
+    );
+}
+
 fn check_randomness(checks: &mut Checks) {
     let samples = [random_words(), random_words()];
     checks.record(
@@ -308,7 +367,7 @@ fn check_restart(checks: &mut Checks) {
     let order = Message([CHECK_SCRATCH_IS_EMPTY, 0, 0, 0]);
     checks.record(
         "only a supervisor can restart a process",
-        restart(service) == Status::Denied,
+        restart(service, 0) == Status::Denied,
     );
     checks.record(
         "a crashed service is unreachable",
@@ -316,11 +375,12 @@ fn check_restart(checks: &mut Checks) {
     );
     checks.record(
         "a supervisor can restart it",
-        wait_for_stop(supervised) == Status::Completed && restart(supervised) == Status::Completed,
+        wait_for_stop(supervised) == Status::Completed
+            && restart(supervised, attack) == Status::Completed,
     );
     checks.record(
         "a running process cannot be restarted",
-        restart(supervised) == Status::NotStopped,
+        restart(supervised, attack) == Status::NotStopped,
     );
     checks.record(
         "the restarted service answers, without its old memory",
@@ -328,13 +388,13 @@ fn check_restart(checks: &mut Checks) {
     );
     let again = Slot(FIRST_SUPERVISED + Attack::ReadKernelCode as u64);
     let crashing = Slot(FIRST_ATTACKER + Attack::ReadKernelCode as u64);
-    let restarted = restart(again) == Status::Completed
+    let restarted = restart(again, Attack::ReadKernelCode as u64) == Status::Completed
         && call(crashing, Message::default()).status == Status::Completed;
     checks.record(
         "a waiting supervisor is woken when a service crashes",
         restarted
             && wait_for_stop(again) == Status::Completed
-            && restart(again) == Status::Completed,
+            && restart(again, Attack::ReadKernelCode as u64) == Status::Completed,
     );
 }
 
