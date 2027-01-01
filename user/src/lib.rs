@@ -16,6 +16,7 @@ pub mod shell;
 pub mod sound;
 pub mod store;
 pub mod text;
+pub mod texts;
 pub mod thread;
 pub mod touch;
 

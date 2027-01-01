@@ -156,6 +156,21 @@ export type Files = {
 	read delete: (name: string) -> boolean,
 	read list: () -> { { name: string, bytes: number } },
 }
+export type TextState = "waiting" | "sent" | "delivered" | "failed" | "unsure"
+export type ArrivedText = {
+	read key: number,
+	read from: string,
+	read at: Date,
+	read text: string,
+	read isWhole: boolean,
+}
+export type Texts = {
+	read send: (number: string, text: string) -> number?,
+	read state: (sent: number) -> TextState?,
+	read next: () -> ArrivedText?,
+	read keep: (key: number) -> boolean,
+	read change: () -> boolean,
+}
 export type PictureOptions = { fit: ("natural" | "inside" | "cover" | "stretch")?, density: number? }
 export type RemoteOptions = PictureOptions & { placeholder: View?, failed: View? }
 export type Child = View | false
@@ -479,6 +494,7 @@ type Ui = {
 	undo: Undo,
 	phone: Phone,
 	files: Files,
+	texts: Texts,
 	query: <T>(List<T> | State<{ T }>, { where: ((T) -> boolean)?, sort: (string | (T, T) -> boolean)?, most: number? }) -> Computed<{ T }>,
 	parts: (View) -> { View },
 	computed: <T>(() -> T) -> Computed<T>,

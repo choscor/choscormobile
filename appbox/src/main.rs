@@ -30,9 +30,13 @@ use core::mem::take;
 
 extern crate alloc;
 
+mod texts;
+
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+
+use crate::texts::TextService;
 
 static SYSTEM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/system.pack"));
 
@@ -68,8 +72,11 @@ struct Running {
     picking: Option<Request>,
     is_picking: bool,
     about_files: Vec<Request>,
+    about_texts: Vec<Request>,
+    texts: Option<TextService>,
     store: Option<StoreService>,
     unsaved_since: Option<u64>,
+    did_not_save: bool,
 }
 
 fn main(argument: u64) {
@@ -77,8 +84,8 @@ fn main(argument: u64) {
     let argument = argument & !PICKING;
     let mut console = Console(CONSOLE);
     let shell = ShellService(SHELL);
-    let (store, saved, is_paused) = if argument == HOME {
-        (None, Saved::new(), false)
+    let (store, texts, saved, is_paused) = if argument == HOME {
+        (None, None, Saved::new(), false)
     } else {
         open_store(&shell, &mut console)
     };
@@ -98,8 +105,11 @@ fn main(argument: u64) {
                 picking: None,
                 is_picking,
                 about_files: Vec::new(),
+                about_texts: Vec::new(),
+                texts: texts.filter(|_| !is_picking),
                 store,
                 unsaved_since: None,
+                did_not_save: false,
             }
             .run()
         }
@@ -112,7 +122,10 @@ fn close_another_app() -> bool {
     ShellService(SHELL).ask(MAKE_ROOM, NO_APP)
 }
 
-fn open_store(shell: &ShellService, console: &mut Console) -> (Option<StoreService>, Saved, bool) {
+fn open_store(
+    shell: &ShellService,
+    console: &mut Console,
+) -> (Option<StoreService>, Option<TextService>, Saved, bool) {
     let mut is_paused = false;
     loop {
         match shell.next_event() {
@@ -122,12 +135,13 @@ fn open_store(shell: &ShellService, console: &mut Console) -> (Option<StoreServi
                 let Some(right) = claim_store(KEEPER, ticket) else {
                     continue;
                 };
+                let texts = TextService::claim(KEEPER, ticket.0);
                 let mut store = StoreService::new(right, STORE_WINDOW);
                 match read_saved(&mut store) {
-                    Ok(saved) => return (Some(store), saved, is_paused),
+                    Ok(saved) => return (Some(store), texts, saved, is_paused),
                     Err(Answer::Damaged) => {
                         let _ = writeln!(console, "what the app saved is damaged");
-                        return (Some(store), Saved::new(), is_paused);
+                        return (Some(store), texts, Saved::new(), is_paused);
                     }
                     Err(_) => {
                         drop_right(right);
@@ -318,6 +332,10 @@ impl Running {
                 self.about_files.push(request);
                 continue;
             }
+            if request.is_about_texts() && self.texts.is_some() {
+                self.about_texts.push(request);
+                continue;
+            }
             if let Some(picker) = request.picker()
                 && self.ask_picker(picker, &request)
             {
@@ -329,7 +347,7 @@ impl Running {
                 self.unanswered.push(request.number);
             }
         }
-        let is_answered = self.use_files()?;
+        let is_answered = self.use_files()? | self.use_texts()?;
         let saves_in = self.keep_saved();
         let waits = match self.app.next_change() {
             _ if has_more || is_answered => 0,
@@ -368,6 +386,35 @@ impl Running {
         Ok(true)
     }
 
+    fn use_texts(&mut self) -> Result<bool, AppError> {
+        let mut is_answered = false;
+        for request in take(&mut self.about_texts) {
+            let may_keep = request.kind != "text keep" || self.save_now();
+            let Some(texts) = self.texts.as_mut().filter(|_| may_keep) else {
+                self.app.answer(request.number, &[])?;
+                continue;
+            };
+            if request.waits_for_texts() && !take(&mut texts.has_changed) {
+                self.about_texts.push(request);
+                continue;
+            }
+            self.app.answer_about_texts(&request, texts)?;
+            is_answered = true;
+        }
+        Ok(is_answered)
+    }
+
+    fn save_now(&mut self) -> bool {
+        if self.app.take_saved().is_some() {
+            self.unsaved_since.get_or_insert(0);
+        }
+        if self.unsaved_since.is_some() {
+            self.unsaved_since = Some(0);
+            self.keep_saved();
+        }
+        self.unsaved_since.is_none() && !self.did_not_save
+    }
+
     fn keep_saved(&mut self) -> Option<u32> {
         if self.is_picking {
             return None;
@@ -382,13 +429,17 @@ impl Running {
             return u32::try_from(MILLISECONDS_BEFORE_SAVING - waited).ok();
         }
         match store.save(SAVED, &pack(self.app.saved())) {
-            Ok(()) => self.unsaved_since = None,
+            Ok(()) => {
+                self.unsaved_since = None;
+                self.did_not_save = false;
+            }
             Err(Answer::Locked | Answer::DiskFailed | Answer::NoReply) => {
                 self.store = None;
                 self.shell.ask(STORE_CLOSED, NO_APP);
             }
             Err(problem) => {
                 self.unsaved_since = None;
+                self.did_not_save = true;
                 let _ = writeln!(self.console, "the app could not save: {problem:?}");
             }
         }
@@ -480,6 +531,17 @@ impl Running {
             Event::Storage(ticket) => {
                 self.store =
                     claim_store(KEEPER, ticket).map(|right| StoreService::new(right, STORE_WINDOW));
+                if let Some(texts) = TextService::claim(KEEPER, ticket.0)
+                    && let Some(old) = self.texts.replace(texts)
+                {
+                    old.let_go();
+                }
+                Ok(())
+            }
+            Event::Texts => {
+                if let Some(texts) = &mut self.texts {
+                    texts.has_changed = true;
+                }
                 Ok(())
             }
             Event::List => {

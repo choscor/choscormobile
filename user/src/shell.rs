@@ -38,6 +38,7 @@ pub const SET_ALARM: u64 = 23;
 pub const CANCEL_ALARM: u64 = 24;
 pub const SILENCE: u64 = 25;
 pub const MAKE_ROOM: u64 = 26;
+pub const TEXTS_WAITING: u64 = 28;
 pub const READ_OFFERED: u64 = 27;
 pub const GIVES_FILE: u64 = 1;
 pub const KEEPS_FILE: u64 = 2;
@@ -47,7 +48,8 @@ pub const TAKEN: &[u8] = b"taken";
 pub const LONGEST_PICKED: usize = 256;
 pub const PICKING: u64 = 1 << 32;
 pub const KEEPER: u64 = SURFACES as u64;
-pub const STORE_WINDOWS_IN_USE: u64 = SURFACES as u64;
+pub const TEXTS: u64 = KEEPER + 1;
+pub const STORE_WINDOWS_IN_USE: u64 = SURFACES as u64 + 1;
 pub const NO_APP: u64 = u64::MAX;
 
 const NOTHING: u64 = 0;
@@ -57,6 +59,7 @@ const PLACE: u64 = 7;
 const STORAGE: u64 = 8;
 const LIST: u64 = 9;
 const PICKED: u64 = 10;
+const TEXTS_CHANGED: u64 = 11;
 const GIVEN_WORDS: usize = MESSAGE_WORDS - 2;
 const ORDER_CREATE: u64 = 1;
 const ORDER_UNLOCK: u64 = 2;
@@ -90,6 +93,7 @@ pub enum Event {
     Storage(Ticket),
     List,
     Picked,
+    Texts,
 }
 
 impl Event {
@@ -102,6 +106,7 @@ impl Event {
             Some(Self::Place) => Message([PLACE, 0, 0, 0]),
             Some(Self::List) => Message([LIST, 0, 0, 0]),
             Some(Self::Picked) => Message([PICKED, 0, 0, 0]),
+            Some(Self::Texts) => Message([TEXTS_CHANGED, 0, 0, 0]),
             Some(Self::Storage(Ticket(ticket))) => Message([STORAGE, ticket, 0, 0]),
         }
     }
@@ -113,6 +118,7 @@ impl Event {
             PLACE => Some(Self::Place),
             LIST => Some(Self::List),
             PICKED => Some(Self::Picked),
+            TEXTS_CHANGED => Some(Self::Texts),
             STORAGE => Some(Self::Storage(Ticket(message.0[1]))),
             _ => TimedTouch::from_message(message).map(Self::Touch),
         }
@@ -367,6 +373,10 @@ pub fn outcome_from(number: u64) -> Option<Outcome> {
     OUTCOMES
         .into_iter()
         .find(|outcome| *outcome as u64 == number)
+}
+
+pub fn tell_about_texts(shell: Slot, waiting: u64) {
+    call(shell, Message([TEXTS_WAITING, waiting, 0, 0]));
 }
 
 pub fn claim_store(keeper: Slot, ticket: Ticket) -> Option<Slot> {

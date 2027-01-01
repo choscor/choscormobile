@@ -258,6 +258,14 @@ An action or a task can also wait for an answer. `ui.phone.pickFile`, `saveFile`
 chose nothing. `ui.RemotePicture` shows a picture from an address. The simulator never uses the
 network: it answers with the files named by `--give FILE`.
 
+`ui.texts` sends and receives SMS, and only the built-in Messages gets an answer from it.
+`send(number, text)` gives the text a number, or nothing if it was refused. `state(number)` is
+`waiting`, `sent`, `delivered`, `failed` or `unsure`, which means that the modem stopped before it
+answered. `next()` gives a text that arrived, and `keep(key)` says that the app has it: the phone
+first saves what the app saved, and only then forgets its own copy. `change()` waits until there is
+something new. In the simulator, 0900 000 001 answers with the same words, 0900 000 002 doesn't
+exist, and 0900 000 003 is never reached.
+
 An app keeps files of its own with `ui.files.save(name, data)`, `read(name)`, `picture(name)` for
 `ui.Picture`, `delete(name)` and `list()`. They wait for an answer too. A name has 1 to 59 bytes, a
 file at most 4 MiB, and an app at most 8 MiB in all. An app that was opened
@@ -453,7 +461,8 @@ QEMU's `virt` board is a generic ARM64 computer, not a model of any phone.
 It can show that processes are isolated from each other and from the kernel on an emulated ARM64
 processor. Later it can also stand in for a display, touch input, storage and a network.
 
-It can't show that the system runs on a real phone. It has no cellular modem (so no SMS), Wi-Fi or
+It can't show that the system runs on a real phone. It has no cellular modem (SMS goes to a
+simulated network), Wi-Fi or
 Bluetooth chip, phone bootloader or phone drivers. Its speed and battery use say nothing about real
 hardware.
 
@@ -593,13 +602,14 @@ tools:
 | Alarms | `cargo test --release -p choscormobile-shell --test alarms --target <your computer>`, and `./sim.sh app` | Who can set and silence an alarm, and that it rings on time and once. On the real kernel in the emulator, a timer of one minute in Clock lights the dark phone, rings on the lock screen and is stopped there. It doesn't cover a wait of more than a minute on the kernel |
 | Files and picking them | `cargo test --release -p choscormobile-apphost --test phone --target <your computer>` | On this computer: each app reaches only its own files, an app installed later finds none of a removed one, an app gets only the photo or file that the person picks, and a file is saved into Photos or Files only after a yes, without replacing another. On the kernel, `./sim.sh app` checks that the file of an installed app is there after a restart. Handing a picked or saved file over on the kernel has no test that runs by itself until Photos or Files is built |
 | Picking a contact | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a contact is typed in, Messages asks for one, and after a tap in Contacts both screens have exactly the pixels drawn on this computer. When the person asks again and leaves, Messages gets nothing. Cancelling and a Contacts that crashes are tested only on this computer |
-| Apps that attack | `./sim.sh app`, and as part of `./sim.sh test` | Six hostile programs in place of the apps: one asks the shell and the keeper for everything that only the home screen or the keeper may ask, and five reach for pictures, the screen and packages that aren't theirs. All are stopped and the home screen goes on |
+| Texting | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: two texts typed in Messages reach a number that answers, the second while the phone is locked. Both are delivered, Messages takes both answers, and after a restart the phone still knows what it sent. The network is simulated, so nothing here shows that a real modem works |
+| Apps that attack | `./sim.sh app`, and as part of `./sim.sh test` | Six hostile programs in place of the apps: one asks the shell and the keeper for everything that only the home screen, the keeper or Messages may ask, and five reach for pictures, the screen and packages that aren't theirs. All are stopped and the home screen goes on |
 | Idle phone | `./sim.sh app`, and as part of `./sim.sh test` | The whole phone in the emulator with the home screen open and nobody touching it: programs enter the kernel at most 3 times in 15 seconds that don't include a change of the clock. It doesn't measure battery use, and it doesn't see a wake-up that the kernel handles alone |
 | Dark screen | `./sim.sh app`, and as part of `./sim.sh test` | The whole phone in the emulator: the button and 30 seconds without a touch both turn the screen black and lock the phone with an app open or the home screen open, a touch in the dark does nothing, 20 pictures taken while it lights up show only the lock or black, and programs enter the kernel at most 3 times in 15 dark seconds. A test of every state checks that no finger stays down. The top of the screen with the clock is compared only on this computer |
 | Much memory | `./sim.sh app`, and as part of `./sim.sh test` | Four programs in place of the apps, each taking 50 MiB and reading all of it back. The one in front always gets its memory, because the shell closes the app in the background that was used longest ago, and nothing else stops |
 | Storage tests | `cargo test --release -p choscormobile-store --target <your computer>` | The store that runs on the phone, on a simulated disk: a power cut at every write of eleven different steps, and for large files at the first, last and some middle writes, with the unfinished writes kept, lost or torn. Also thousands of cuts, restarts and disk errors in a row, changed, moved and outdated blocks, a full disk, wear, random requests, and a power cut at every write of counting a wrong or right passcode, and of leaving or clearing messages on a locked phone |
 | Storage on the phone | `./sim.sh storage`, and as part of `./sim.sh test` | The store, disk driver and kernel in the emulator: files survive a restart, apps can't reach each other's files, a stopped driver loses nothing, and killing the emulator while it saves loses no finished save. Killing it doesn't lose what the computer still holds in memory, so only the tests above cover that |
-| Text messages | `cargo test --release -p choscormobile-sms --target <your computer>` | Reading and writing SMS: every letter of the basic alphabet, every Vietnamese letter, where a long text is cut, Vietnamese numbers in every usual form, company names, delivery reports, and 800,000 random or damaged messages. `every_delivery.rs` runs the SMS service through every order of events for one text in and one text out, of two parts each, with a full disk, a phone that locks and unlocks, and up to two power cuts, modem restarts or app crashes: no text is lost, and neither the network nor the app gets anything twice. With locking, it tries at most one busy network answer, and eight without. The service remembers the last 16 parts the app took, so an older one that the network repeats would show again. No phone process uses the service yet |
+| Text messages | `cargo test --release -p choscormobile-sms --target <your computer>` | Reading and writing SMS: every letter of the basic alphabet, every Vietnamese letter, where a long text is cut, Vietnamese numbers in every usual form, company names, delivery reports, and 800,000 random or damaged messages. `every_delivery.rs` runs the SMS service through every order of events for one text in and one text out, of two parts each, with a full disk, a phone that locks and unlocks, and up to two power cuts, modem restarts or app crashes: no text is lost, and neither the network nor the app gets anything twice. With locking, it tries at most one busy network answer, and eight without. The service remembers the last 16 parts the app took, so an older one that the network repeats would show again. |
 | Simulated mobile network | `cargo test --release -p choscormobile-modem --target <your computer>` | The same service against a small mobile network that answers, refuses, is busy, and repeats what the phone didn't confirm. Also a flood of texts, a missing part, and two long texts with the same number |
 | Every valid state | `cargo test --release -p choscormobile-kcore --target <your computer>` | Rights and messages: every step from every valid state of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, delivers only to the process that the right names, and gives a process a new right only if the sender held it, the process created it for its own endpoint, or a supervisor restarted it. Message contents are fixed, and a waiting message carries one of 3 rights |
 | Proofs of the design | `./prove.sh` ([Verus](https://github.com/verus-lang/verus)) | Rights and messages, for any number of processes, endpoints and rights: each step keeps the system valid, calls, replies and received messages give away only the right that was attached, and nobody keeps waiting for a stopped process |
@@ -669,6 +679,7 @@ What this leaves open:
 | `sound/` | The notes of each sound, the orders to the sound device, and the memory it shares with its driver |
 | `store/` | Encrypted files that survive power cuts, without unsafe code |
 | `store-api/` | The requests and answers between the store and its clients |
+| `textbox/` | Two processes: the SMS service, which reads bytes from strangers and is the only one that talks to the modem, and the simulated modem |
 | `storebox/` | The store's process: its memory, and how it reaches the disk driver and its clients |
 | `touch/` | Turns the touch screen's raw events into fingers |
 | `user/` | The processes: console, disk, display, touch, button, speaker, echo, attacker and the referee that checks the result |

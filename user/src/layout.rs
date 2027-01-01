@@ -23,6 +23,7 @@ pub const SURFACE: usize = 0x6700_0000;
 pub const SURFACES_TO_READ: usize = 0x6800_0000;
 pub const STORE_WINDOW: usize = 0x6500_0000;
 pub const STORE_WINDOWS: usize = 0x6600_0000;
+pub const MODEM_PAGE: usize = 0x6B00_0000;
 pub const PACKAGE: usize = 0x6900_0000;
 pub const PACKAGES: usize = 0x6A00_0000;
 pub const LIST_BYTES: usize = 5 * PAGE_SIZE;

@@ -2,6 +2,7 @@
 
 local system = {}
 
+local dates = require("@choscormobile/dates")
 local task = require("@choscormobile/task")
 
 local asked: { string } = {}
@@ -165,6 +166,42 @@ function files.list(): { { name: string, bytes: number } }
 	return listed
 end
 system.files = table.freeze(files)
+
+local texts = {}
+
+function texts.send(number: string, text: string): number?
+	if type(number) ~= "string" or type(text) ~= "string" then
+		error("a text needs a number and words", 2)
+	end
+	local found = request("text send", number, text)
+	return found and tonumber(found[1])
+end
+
+function texts.state(sent: number): string?
+	local found = request("text state", string.format("%d", sent))
+	return found and found[1]
+end
+
+function texts.next(): any
+	local found = request("text next", "")
+	return found
+		and {
+			key = tonumber(found[1]),
+			from = found[2],
+			at = dates.fromClock(tonumber(found[3]) or 0),
+			text = found[4],
+			isWhole = found[5] == "whole",
+		}
+end
+
+function texts.keep(key: number): boolean
+	return request("text keep", string.format("%d", key)) ~= nil
+end
+
+function texts.change(): boolean
+	return request("text change", "") ~= nil
+end
+system.texts = table.freeze(texts)
 
 for name, kind in { copy = "copy", openLink = "open", share = "share", announce = "say" } :: { [string]: string } do
 	(system :: any)[name] = function(text: string)

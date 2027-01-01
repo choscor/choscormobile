@@ -34,8 +34,8 @@ and some of the kernel's rules also have formal proofs.
 
 ## Status
 
-ChoscorMobile runs in a simulator. It has never run on a real phone, and it has no SMS, Wi-Fi or
-Bluetooth yet. Apps run on a computer for now, because the kernel can't host them yet.
+ChoscorMobile runs in a simulator. It has never run on a real phone. Its SMS reaches only a
+simulated network, and it has no Wi-Fi or Bluetooth yet.
 
 Every boot test starts hostile processes that try to read or change memory that isn't theirs, and
 fails if one succeeds. Proofs cover the messaging rules and the code that

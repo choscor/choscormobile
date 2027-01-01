@@ -41,6 +41,18 @@ pub enum State {
     Unsure,
 }
 
+impl State {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Sent => "sent",
+            Self::Delivered => "delivered",
+            Self::Failed => "failed",
+            Self::Unsure => "unsure",
+        }
+    }
+}
+
 impl Sending {
     pub fn new(to: Address, parts: u8) -> Option<Self> {
         (1..=MOST_PARTS).contains(&parts).then_some(Self {

@@ -2,6 +2,7 @@ use crate::area::{Area, Edges};
 use crate::motion::{Fade, Motion};
 
 pub const CONTACTS: AppId = AppId(3);
+pub const MESSAGES: AppId = AppId(5);
 pub const PHOTOS: AppId = AppId(6);
 pub const FILES: AppId = AppId(7);
 pub const WAIT_FOR_ANSWER: u32 = 4000;
