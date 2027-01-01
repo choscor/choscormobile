@@ -112,11 +112,7 @@ jobs:
           submodules: true
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
-          path: |
-            ~/.kani
-            ~/.cargo/bin/cargo-kani
-            ~/.cargo/bin/kani
-            target/proof-tools
+          path: target/proof-tools
           key: proof-tools-${{ hashFiles('prove.sh') }}
       - run: ./prove.sh
 

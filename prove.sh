@@ -22,7 +22,7 @@ install_verus() {
 }
 
 install_kani() {
-    cargo +stable install --locked kani-verifier --version "$KANI_VERSION"
+    cargo +stable install --locked --force kani-verifier --version "$KANI_VERSION"
     cargo +stable kani setup
 }
 
@@ -37,7 +37,7 @@ every_cover_is_reached() {
 [ -x "$VERUS" ] || install_verus
 "$VERUS" --triggers-mode silent proofs/messaging.rs
 
-[ "$(cargo +stable kani --version 2>/dev/null)" = "cargo-kani $KANI_VERSION" ] || install_kani
+[[ "$(cargo +stable kani --version 2>/dev/null)" =~ (^|[[:space:]])"$KANI_VERSION"([[:space:]]|$) ]] || install_kani
 cargo +stable kani -p choscormobile-kcore --output-format terse -j "$(getconf _NPROCESSORS_ONLN)" | tee "$LOG"
 every_cover_is_reached || die 'a proof never reached the case it is about'
 echo 'Every proof passed'
