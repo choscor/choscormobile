@@ -3014,3 +3014,65 @@ fn a_preview_shows_one_view_without_the_app() {
     assert!(bundle.clone().show_preview("\"] or error(\"").is_err());
     assert!(Bundle::default().show_preview("card").is_err());
 }
+
+#[test]
+fn a_held_button_repeats_and_a_tapped_one_does_not() {
+    let mut app = screen(
+        "local count = ui.state(0)
+            return function()
+                return ui.Button(count.value, function() count.value += 1 end):repeats():padding(40)
+            end",
+    );
+    let middle = |app: &App, label: &str| {
+        let area = find(app, label).area;
+        at(area.origin.x + 5.0, area.origin.y + 5.0)
+    };
+    let point = middle(&app, "0");
+    tap(&mut app, point);
+    assert_eq!(labels(&app), "1\n");
+    app.touch(Touch::Down(point)).expect("down");
+    app.advance(750).expect("hold");
+    app.touch(Touch::Up(point)).expect("up");
+    assert_eq!(labels(&app), "5\n");
+    app.advance(2000).expect("rest");
+    assert_eq!(labels(&app), "5\n");
+    tap(&mut app, point);
+    assert_eq!(labels(&app), "6\n");
+}
+
+#[test]
+fn views_know_what_is_around_them_and_where_they_are() {
+    let mut app = screen(
+        "local Inside = ui.component(function()
+                return function()
+                    local around = ui.around
+                    return ui.Text(`{around.enabled} {around.editing} {around.controlSize}`)
+                end
+            end)
+            return function()
+                local rows = { Inside {}:disabled():controlSize('small') }
+                for index = 1, 30 do
+                    rows[index + 1] = ui.Text(index):height(60):effect(function(view, place)
+                        if index == 9 then print(math.round(place.y)) end
+                        return view:opacity(math.clamp(place.y / 400, 0, 1))
+                    end)
+                end
+                return ui.Scroll('vertical', rows)
+            end",
+    );
+    assert!(
+        labels(&app).contains("false false small"),
+        "{}",
+        labels(&app)
+    );
+    let places =
+        |log: String| -> Vec<f32> { log.lines().filter_map(|line| line.parse().ok()).collect() };
+    app.advance(100).expect("settle");
+    let before = places(app.take_log());
+    flick(&mut app, at(180.0, 600.0), at(180.0, 400.0));
+    let after = places(app.take_log());
+    assert!(
+        after.last().expect("a place") < before.last().expect("a place"),
+        "{after:?}"
+    );
+}

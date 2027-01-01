@@ -445,6 +445,24 @@ function modifiers.findBar(self, finder)
 	return Findable({ view = self, finder = finder })
 end
 
+local Effect = component(function(props)
+	local place = reactive.state(nil :: any)
+	return function()
+		local made = stack({ props.view })
+		local change: (any, any) -> any = props.change
+		return stack({ if place.value then change(made, place.value) else made }):onResize(function(area)
+			place.value = area
+		end)
+	end
+end)
+
+function modifiers.effect(self, change)
+	if type(change) ~= "function" then
+		error("effect needs a function that gets the view and its place on the screen", 2)
+	end
+	return Effect({ view = self, change = change })
+end
+
 local containerKey = view.key("container", nil :: any)
 
 local Container = component(function(props)
