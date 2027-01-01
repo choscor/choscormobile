@@ -665,7 +665,7 @@ prepare_packages() {
     rm -rf "$NEWER_TALLY.app"
     cp -R apps/tally "$NEWER_TALLY.app"
     echo 'version = 2' >>"$NEWER_TALLY.app/about.toml"
-    sed -i.old 's/One more/Count on/' "$NEWER_TALLY.app/main.luau"
+    sed -i.old 's/One more/Count on/; s/:gap(16)/:gap(16):systemBars("dark")/' "$NEWER_TALLY.app/main.luau"
     ./app.sh "$NEWER_TALLY.app" --pack "$STOLEN_TALLY" --key "$keys/thief"
     ./app.sh "$NEWER_TALLY.app" --pack "$NEWER_TALLY" --key "$keys/maker"
     for package in "$TALLY" "$DOLLY" "$CUT_OFF_DOLLY"; do

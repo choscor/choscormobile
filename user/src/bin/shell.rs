@@ -15,8 +15,8 @@ use choscormobile_user::kernel::{
 use choscormobile_user::layout::SURFACES_TO_READ;
 use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
 use choscormobile_user::shell::{
-    APPS, BAR, CANCEL_ALARM, CANT_OPEN, CLOSE, COPIED, DECLINE, DISMISS, DREW, END_PICK, Event,
-    GIVE, GIVES_FILE, GO_HOME, Grant, INSTALL, KEEPER, KEEPS_FILE, LAUNCH, LISTED, LOCK,
+    APPS, BAR, CANCEL_ALARM, CANT_OPEN, CLOSE, COPIED, DARK_BARS, DECLINE, DISMISS, DREW, END_PICK,
+    Event, GIVE, GIVES_FILE, GO_HOME, Grant, INSTALL, KEEPER, KEEPS_FILE, LAUNCH, LISTED, LOCK,
     LONGEST_PICKED, MAKE_ROOM, NEXT, NEXT_ORDER, Order, PICK, PICKING, PLACE_BYTES_PER_MESSAGE,
     Passcode, READ_OFFERED, READ_PICKED, READ_PLACE, READY, REMOVE, REPORT, SET_ALARM, SILENCE,
     STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, TEXTS, Ticket, UNLOCK, outcome_from,
@@ -565,6 +565,7 @@ impl System {
             }
             PICK => self.wanted_picker(from, first, second),
             MAKE_ROOM => Some(Request::MakeRoom),
+            DARK_BARS => Some(Request::DarkBars(first == 1)),
             LAUNCH => app.map(Request::Open),
             CLOSE => app.map(Request::Close),
             GO_HOME => Some(Request::GoHome),

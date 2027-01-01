@@ -187,8 +187,8 @@ local function bar(name: string?, place: home.Place): ui.View
 		:height(ui.env.safeTop)
 end
 
-local function strip(): ui.View
-	return ui.Stack { ui.Capsule():fill("text"):opacity(0.35):width(96):height(4) }
+local function strip(color: string): ui.View
+	return ui.Stack { ui.Capsule():fill(color):opacity(0.35):width(96):height(4) }
 		:height(ui.env.safeBottom)
 		:frame({ maxWidth = math.huge })
 		:describe(HIDDEN)
@@ -557,8 +557,9 @@ return function()
 		local place = home.place()
 		local app = if place.view == "app" then appWith(place.front) else nil
 		local asker = appWith(place.asker)
-		local paper: any = if app
-			then "background"
+		local paper: any = if app and place.dark
+			then "black"
+			elseif app then "background"
 			else ui.linearGradient({ PAPER, PAPER_BELOW }, "top", "bottom")
 		return ui.Stack {
 			if place.view == "home"
@@ -569,8 +570,8 @@ return function()
 			ui.Column {
 				bar(if app and asker then string.format(word("picking"), nameOf(app), nameOf(asker)) elseif app then nameOf(app) elseif place.view == "switcher" then word("running") else nil, place),
 				ui.Spacer(),
-				strip(),
-			}:color(if app then "text" else INK),
+				strip(if app and place.dark then "white" else "text"),
+			}:color(if app and place.dark then "white" elseif app then "text" else INK),
 		}
 			:frame({ maxWidth = math.huge, maxHeight = math.huge })
 			:background(paper)

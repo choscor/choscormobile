@@ -39,6 +39,7 @@ pub const CANCEL_ALARM: u64 = 24;
 pub const SILENCE: u64 = 25;
 pub const MAKE_ROOM: u64 = 26;
 pub const TEXTS_WAITING: u64 = 28;
+pub const DARK_BARS: u64 = 29;
 pub const READ_OFFERED: u64 = 27;
 pub const GIVES_FILE: u64 = 1;
 pub const KEEPS_FILE: u64 = 2;

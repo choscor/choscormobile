@@ -54,6 +54,7 @@ pub enum Request {
     Pick(AppId),
     EndPick,
     MakeRoom,
+    DarkBars(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -89,6 +90,7 @@ struct Running {
     app: AppId,
     picks_for: Option<Slot>,
     has_picture: bool,
+    has_dark_bars: bool,
     unanswered: Option<u32>,
 }
 
@@ -184,6 +186,14 @@ impl<const SLOTS: usize> Shell<SLOTS> {
             .filter_map(|slot| Some((*slot, self.app_in(*slot)?)))
     }
 
+    #[must_use]
+    pub fn has_dark_bars(&self) -> bool {
+        match self.view {
+            View::App(slot) => self.slot(slot).is_some_and(|running| running.has_dark_bars),
+            View::Home | View::Switcher => false,
+        }
+    }
+
     pub(crate) fn has_picture(&self, slot: Slot) -> bool {
         self.slot(slot).is_some_and(|running| running.has_picture)
     }
@@ -249,6 +259,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
             Request::Pick(app) => return self.pick(from, app, &mut effect),
             Request::EndPick => return self.end_pick(from, &mut effect),
             Request::MakeRoom => return self.close_another(from, &mut effect),
+            Request::DarkBars(are_dark) => return self.turn_bars(from, are_dark, &mut effect),
             _ => {}
         }
         if self.is_locked || from != Surface::Home || self.in_front() != Surface::Home {
@@ -272,7 +283,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
                 effect(Effect::Report);
                 true
             }
-            Request::Pick(_) | Request::EndPick | Request::MakeRoom => false,
+            Request::Pick(_) | Request::EndPick | Request::MakeRoom | Request::DarkBars(_) => false,
         }
     }
 
@@ -490,6 +501,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
             app,
             picks_for,
             has_picture: false,
+            has_dark_bars: false,
             unanswered: Some(WAIT_FOR_ANSWER),
         });
     }
@@ -507,6 +519,25 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     fn oldest_except(&self, kept: [Option<Slot>; 2]) -> Option<Slot> {
         let mut oldest_first = self.recent.iter().rev().flatten().copied();
         oldest_first.find(|slot| !kept.contains(&Some(*slot)))
+    }
+
+    fn turn_bars(
+        &mut self,
+        from: Surface,
+        are_dark: bool,
+        effect: &mut impl FnMut(Effect),
+    ) -> bool {
+        let Surface::App(slot) = from else {
+            return false;
+        };
+        let Some(running) = self.slot_mut(slot) else {
+            return false;
+        };
+        let were_dark = core::mem::replace(&mut running.has_dark_bars, are_dark);
+        if were_dark != are_dark && self.view == View::App(slot) {
+            effect(Effect::Report);
+        }
+        true
     }
 
     fn close_another(&mut self, from: Surface, effect: &mut impl FnMut(Effect)) -> bool {
