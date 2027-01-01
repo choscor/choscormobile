@@ -2323,6 +2323,21 @@ fn words_and_numbers_follow_the_language() {
     }
 }
 
+#[test]
+fn a_date_picker_names_its_weekdays_in_the_language() {
+    let mut app = screen(
+        "local day = ui.state(ui.date({ year = 2026, month = 9, day = 2 }))
+            local named = ui.DatePickerStyle(function(parts) return ui.Text(table.concat(parts.weekdays, ' ')) end)
+            return function()
+                return ui.Column { ui.DatePicker(day), ui.DatePicker(day):style(named) }
+            end",
+    );
+    assert!(labels(&app).contains("M T W T F S S\n"));
+    app.set_language(Language::Vietnamese).expect("language");
+    assert!(labels(&app).contains("T2 T3 T4 T5 T6 T7 CN\n"));
+    looks_like(&app, "weekdays", 0x606C_5C69_3A8D_0873);
+}
+
 fn labels(app: &App) -> String {
     let labels = app.spoken().into_iter().map(|item| item.label + "\n");
     labels.collect()

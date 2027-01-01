@@ -239,7 +239,7 @@ end
 
 local dateKey, DatePickerStyle = styled("date picker", function(parts)
 	local cells = {}
-	for index, name in { "M", "T", "W", "T", "F", "S", "S" } do
+	for index, name in parts.weekdays do
 		cells[index] = text(name):font("caption"):frame(FILL):describe({ hidden = true })
 	end
 	for _ = 1, parts.skipped do
@@ -319,6 +319,7 @@ local DatePicker = component(function(props)
 		end
 		return view.use(dateKey)({
 			month = shown,
+			weekdays = dates.weekdayLetters(),
 			skipped = dates.weekday(shown) - 1,
 			days = days,
 			before = turn(-1),
@@ -358,6 +359,7 @@ local DatesPicker = component(function(props)
 		end
 		return view.use(dateKey)({
 			month = shown,
+			weekdays = dates.weekdayLetters(),
 			skipped = dates.weekday(shown) - 1,
 			days = days,
 			before = function()

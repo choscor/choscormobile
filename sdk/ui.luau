@@ -425,6 +425,7 @@ export type ChoicesParts = { title: View?, message: View?, items: { View }, clos
 export type Day = { day: number, chosen: boolean, today: boolean, disabled: boolean, choose: () -> () }
 export type DatePickerParts = {
 	month: Date,
+	weekdays: { string },
 	skipped: number,
 	days: { Day },
 	before: () -> (),

@@ -107,6 +107,10 @@ function dates.weekday(date: Date): number
 	return (dayNumber(date.year, date.month, date.day) + 3) % 7 + 1
 end
 
+function dates.weekdayLetters(): { string }
+	return if isVietnamese() then SHORT_THU else { "M", "T", "W", "T", "F", "S", "S" }
+end
+
 function dates.add(date: Date, change: any): Date
 	local months = date.year * 12 + date.month - 1 + (change.years or 0) * 12 + (change.months or 0)
 	local year, month = months // 12, months % 12 + 1
