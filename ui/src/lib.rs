@@ -14,6 +14,7 @@ mod frame;
 mod geometry;
 mod icon;
 mod inflate;
+mod jpeg;
 mod keyboard;
 mod layout;
 mod motion;

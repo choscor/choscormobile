@@ -904,6 +904,18 @@ fn an_app_can_be_a_folder_with_pictures() {
 }
 
 #[test]
+fn a_folder_brings_its_photos() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("photos");
+    fs::create_dir_all(&folder).expect("folder");
+    for name in ["main.luau", "beach.jpg", "forest.jpeg", "notes.txt"] {
+        fs::write(folder.join(name), name).expect("file");
+    }
+    let bundle = folder::read(&folder).expect("folder");
+    let names: Vec<&str> = bundle.pictures.iter().map(|(name, _)| &**name).collect();
+    assert_eq!(names, ["beach", "forest"]);
+}
+
+#[test]
 fn surroundings_reach_the_app() {
     let mut app = screen(
         "return function()
