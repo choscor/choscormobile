@@ -20,6 +20,7 @@ impl ProcessId {
         Self(index as u8)
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(index => ensures index == self.0))]
     pub const fn index(self) -> usize {
         self.0 as usize
     }
@@ -43,6 +44,7 @@ impl EndpointId {
         Self(index as u8)
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(index => ensures index == self.0))]
     pub const fn index(self) -> usize {
         self.0 as usize
     }

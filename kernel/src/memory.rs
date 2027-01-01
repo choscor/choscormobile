@@ -4,12 +4,12 @@ use crate::board::{
 };
 use choscormobile_kcore::frames::FrameIndex;
 use choscormobile_kcore::paging::{
-    Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelPage, PAGE_BYTES, PAGE_SIZE,
-    PhysicalPage, TableMemory, map_kernel,
+    BLOCK_SIZE, Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelBlock, KernelPage,
+    PAGE_BYTES, PAGE_SIZE, PhysicalPage, TableMemory, map_kernel, map_kernel_block,
 };
 use core::ptr::addr_of;
 
-const KERNEL_TABLES: usize = 88;
+const KERNEL_TABLES: usize = 16;
 
 #[repr(C, align(4096))]
 struct TablePool([[u64; ENTRIES_PER_TABLE]; KERNEL_TABLES]);
@@ -165,21 +165,29 @@ struct KernelTableBuilder {
 
 impl KernelTableBuilder {
     fn map_range(&mut self, start: u64, end: u64, access: KernelAccess) {
-        for address in (start..end).step_by(PAGE_BYTES) {
-            let page = KernelPage::new(address + KERNEL_START).expect("a kernel address");
-            map_kernel(
-                &mut PhysicalMemory,
-                kernel_table(0),
-                page,
-                page_at(address),
-                access,
-                |_| {
-                    let table = kernel_table(self.used);
-                    self.used += 1;
-                    Ok::<_, ()>(table)
-                },
-            )
-            .expect("kernel ranges do not overlap");
+        let mut address = start;
+        while address < end {
+            let block = KernelBlock::new(address + KERNEL_START, page_at(address))
+                .filter(|_| end - address >= BLOCK_SIZE);
+            let new_table = |_: &mut PhysicalMemory| {
+                let table = kernel_table(self.used);
+                self.used += 1;
+                Ok::<_, ()>(table)
+            };
+            let root = kernel_table(0);
+            let mapped = if let Some(block) = block {
+                map_kernel_block(&mut PhysicalMemory, root, block, access, new_table)
+            } else {
+                let page = KernelPage::new(address + KERNEL_START).expect("a kernel address");
+                let target = page_at(address);
+                map_kernel(&mut PhysicalMemory, root, page, target, access, new_table)
+            };
+            mapped.expect("kernel ranges do not overlap");
+            address += if block.is_some() {
+                BLOCK_SIZE
+            } else {
+                PAGE_SIZE
+            };
         }
     }
 }

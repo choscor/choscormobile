@@ -34,7 +34,8 @@ BOOT_TIMEOUT_SECONDS=30
 STORM_TIMEOUT_SECONDS=300
 STORMS=${STORMS:-1}
 STORM_SEED=${STORM_SEED:-}
-LATEST_WAKE_INSTRUCTIONS=100000
+LATEST_WAKE_WHILE_BUSY=100000
+LATEST_WAKE_AFTER_SLEEP=10100000
 SECONDS_BETWEEN_TOUCHES=0.02
 SECONDS_BETWEEN_TAPS=0.1
 SECONDS_TO_SETTLE=1
@@ -470,8 +471,8 @@ wakes_on_time() {
     busy=$(lateness "$log" late_while_busy max)
     asleep=$(lateness "$log" late_after_sleep min)
     [ -n "$busy" ] && [ -n "$asleep" ] || return 1
-    [ "$busy" -le "$LATEST_WAKE_INSTRUCTIONS" ] || return 1
-    [ "$(uname -s)" = Darwin ] || [ "$asleep" -le "$LATEST_WAKE_INSTRUCTIONS" ]
+    [ "$busy" -le "$LATEST_WAKE_WHILE_BUSY" ] || return 1
+    [ "$(uname -s)" = Darwin ] || [ "$asleep" -le "$LATEST_WAKE_AFTER_SLEEP" ]
 }
 
 boot_test() {

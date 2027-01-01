@@ -18,7 +18,7 @@ use core::arch::global_asm;
 use core::fmt::Write as _;
 use core::panic::PanicInfo;
 use core::ptr::addr_of_mut;
-use kernel::{Context, Kernel};
+use kernel::{Context, Frames, Kernel};
 
 global_asm!(include_str!("boot.s"));
 global_asm!(include_str!("copy.s"));
@@ -27,7 +27,8 @@ global_asm!(include_str!("exceptions.s"));
 const SYNCHRONOUS: u64 = 0;
 const INTERRUPT: u64 = 1;
 
-static mut KERNEL: Kernel = Kernel::new();
+static mut FRAMES: Frames = Frames::new();
+static mut KERNEL: Kernel = Kernel::new(unsafe { &mut *addr_of_mut!(FRAMES) });
 
 unsafe extern "C" {
     fn enter_first_process(context: *const Context) -> !;

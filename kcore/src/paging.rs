@@ -1,6 +1,7 @@
 pub const PAGE_BYTES: usize = 4096;
 pub const PAGE_SIZE: u64 = PAGE_BYTES as u64;
 pub const ENTRIES_PER_TABLE: usize = 512;
+pub const BLOCK_SIZE: u64 = PAGE_SIZE * ENTRIES_PER_TABLE as u64;
 pub const ADDRESS_BITS: u32 = 39;
 pub const USER_START: u64 = 0x1_0000;
 pub const USER_END: u64 = 1 << (ADDRESS_BITS - 1);
@@ -8,8 +9,11 @@ pub const KERNEL_START: u64 = !((1 << ADDRESS_BITS) - 1);
 pub const MEMORY_ATTRIBUTES: u64 = 0xFF_04;
 
 const LEVELS: u32 = 3;
+const BLOCK_LEVEL: u32 = LEVELS - 1;
 const PHYSICAL_ADDRESS_MASK: u64 = 0x0000_FFFF_FFFF_F000;
+const KIND: u64 = 0b11;
 const VALID_TABLE_OR_PAGE: u64 = 0b11;
+const VALID_BLOCK: u64 = 0b01;
 const ATTRIBUTE_DEVICE: u64 = 0 << 2;
 const ATTRIBUTE_NORMAL: u64 = 1 << 2;
 const USER_ACCESSIBLE: u64 = 1 << 6;
@@ -69,6 +73,32 @@ impl KernelPage {
 
     pub const fn address(self) -> u64 {
         self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct KernelBlock {
+    address: u64,
+    target: u64,
+}
+
+impl KernelBlock {
+    pub const fn new(address: u64, target: PhysicalPage) -> Option<Self> {
+        if address.is_multiple_of(BLOCK_SIZE)
+            && address >= KERNEL_START
+            && target.0.is_multiple_of(BLOCK_SIZE)
+        {
+            Some(Self {
+                address,
+                target: target.0,
+            })
+        } else {
+            None
+        }
+    }
+
+    pub const fn address(self) -> u64 {
+        self.address
     }
 }
 
@@ -159,6 +189,14 @@ impl Descriptor {
         self.is_valid() && self.0 & KERNEL_MAY_NOT_EXECUTE == 0
     }
 
+    const fn is_block(self) -> bool {
+        self.0 & KIND == VALID_BLOCK
+    }
+
+    const fn page_in_block(self, address: u64) -> Self {
+        Self(self.0 | KIND | (address % BLOCK_SIZE) & PHYSICAL_ADDRESS_MASK)
+    }
+
     const fn to_table(table: PhysicalPage) -> Self {
         Self(table.0 | VALID_TABLE_OR_PAGE)
     }
@@ -187,7 +225,25 @@ pub fn map_user<Memory: TableMemory, AllocationError>(
         memory,
         root,
         page.0,
+        LEVELS,
         access.descriptor(target),
+        zeroed_table,
+    )
+}
+
+pub fn map_kernel_block<Memory: TableMemory, AllocationError>(
+    memory: &mut Memory,
+    root: PhysicalPage,
+    block: KernelBlock,
+    access: KernelAccess,
+    zeroed_table: impl FnMut(&mut Memory) -> Result<PhysicalPage, AllocationError>,
+) -> Result<(), MapError<AllocationError>> {
+    map(
+        memory,
+        root,
+        block.address,
+        BLOCK_LEVEL,
+        Descriptor(block.target | access.bits() | VALID_BLOCK),
         zeroed_table,
     )
 }
@@ -204,6 +260,7 @@ pub fn map_kernel<Memory: TableMemory, AllocationError>(
         memory,
         root,
         page.0,
+        LEVELS,
         access.descriptor(target),
         zeroed_table,
     )
@@ -216,6 +273,9 @@ pub fn lookup(memory: &impl TableMemory, root: PhysicalPage, address: u64) -> Op
         if !descriptor.is_valid() {
             return None;
         }
+        if level == BLOCK_LEVEL && descriptor.is_block() {
+            return Some(descriptor.page_in_block(address));
+        }
         table = descriptor.target();
     }
     let descriptor = memory.read(table, index_at(LEVELS, address));
@@ -226,13 +286,17 @@ fn map<Memory: TableMemory, AllocationError>(
     memory: &mut Memory,
     root: PhysicalPage,
     address: u64,
-    page: Descriptor,
+    last_level: u32,
+    last: Descriptor,
     mut zeroed_table: impl FnMut(&mut Memory) -> Result<PhysicalPage, AllocationError>,
 ) -> Result<(), MapError<AllocationError>> {
     let mut table = root;
-    for level in 1..LEVELS {
+    for level in 1..last_level {
         let index = index_at(level, address);
         let existing = memory.read(table, index);
+        if existing.is_block() {
+            return Err(MapError::AlreadyMapped);
+        }
         table = if existing.is_valid() {
             existing.target()
         } else {
@@ -241,11 +305,11 @@ fn map<Memory: TableMemory, AllocationError>(
             created
         };
     }
-    let index = index_at(LEVELS, address);
+    let index = index_at(last_level, address);
     if memory.read(table, index).is_valid() {
         return Err(MapError::AlreadyMapped);
     }
-    memory.write(table, index, page);
+    memory.write(table, index, last);
     Ok(())
 }
 
