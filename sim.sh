@@ -40,6 +40,7 @@ BYTES_ABOVE_KEYS=$((15 + 360 * 200 * 3))
 BYTES_ABOVE_CARD=$((15 + 360 * 180 * 3))
 BYTES_ABOVE_ICONS=$((15 + 360 * 400 * 3))
 FIRST_APP=52,450
+FIRST_APP_OF_NINE=52,342
 CLOCK_APP=138,450
 SET_TIMER=("300,595" "67,339" "180,523")
 STOP_ALARM=288,189
@@ -56,7 +57,7 @@ WRONG_PASSCODE=('97,346' '97,346' '97,346' '97,346' '97,346' '97,346' '263,568')
 APP_PICTURE_AFTER_RESTART=target/app-after-restart.ppm
 INTRUDERS=('52,450' '137,450' '222,450' '308,450' '52,545' '137,545')
 APP_TAPS=3
-INSTALLED_APP=222,545
+INSTALLED_APP=52,545
 CONTACTS_APP=308,450
 MESSAGES_APP=137,545
 PLUS=325,70
@@ -86,7 +87,9 @@ LEFT_PICTURE=target/pick-left.ppm
 PICKER_PICTURE=target/pick.ppm
 PICKED_PICTURE=target/picked.ppm
 ANSWER_YES=290,359
-REMOVE_IN_MENU=200,460
+REMOVE_IN_MENU=70,460
+YES_REMOVE=282,320
+OK_STOPPED=306,257
 TALLY_BUTTON=180,338
 TALLY=target/tally.pack
 DAMAGED_TALLY=target/tally-damaged.pack
@@ -791,7 +794,7 @@ remove_installed_app() {
     hold "$INSTALLED_APP"
     tap "$REMOVE_IN_MENU"
     sleep "$SECONDS_TO_SETTLE"
-    tap "$ANSWER_YES"
+    tap "$YES_REMOVE"
     shows "$HOME_PICTURE" "$BYTES_ABOVE_CARD"
 }
 
@@ -815,7 +818,7 @@ install_again() {
     shows "$OFFERED_PICTURE" "$BYTES_ABOVE_CARD"
     tap "$ANSWER_YES"
     shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
-    tap "$FIRST_APP"
+    tap "$FIRST_APP_OF_NINE"
     wait_for_line 'app 1 is open\|app 1 stopped\|PANIC' "$log"
     sleep "$SECONDS_TO_SETTLE"
     tap "$HOME_STRIP"
@@ -845,7 +848,7 @@ open_cut_off() {
     tap "$INSTALLED_APP"
     wait_for_line 'app 1002 is open\|app 1002 stopped\|PANIC' "$log"
     shows "$STOPPED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
-    tap "$ANSWER_YES"
+    tap "$OK_STOPPED"
     shows "$INSTALLED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
     remove_installed_app
     echo '{"execute":"quit"}'

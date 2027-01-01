@@ -167,9 +167,9 @@ screen and who gets each touch:
   `ui.phone.isPicking()` that it was opened to pick, answers with `ui.phone.finishPicking`, and
   what it saves meanwhile is dropped.
 - `ui.phone.pickPhotos` and `pickFile` work the same way with Photos, built-in number 6, and Files,
-  number 7. Those two apps aren't built yet, so until then the answer is nothing. The app that was
-  opened to pick answers with `finishPicking({ name = "Cat", file = "cat.png" })`, the keeper copies
-  that one file, and the app that asked gets the copy. One photo can be picked at a time.
+  number 7. The app that was opened to pick answers with
+  `finishPicking({ name = "Cat", file = "cat.png" })`, the keeper copies that one file, and the app
+  that asked gets the copy. One photo can be picked at a time.
 - `ui.phone.setAlarm(seconds)` rings once, also when the app is closed by then or the phone is
   locked, and `setAlarm()` cancels it. It lights a dark screen. The home and lock screens show the app's name and a button
   that stops it. Over another app the bar shows a bell. Nothing sounds yet. Each app has one alarm,
