@@ -5,7 +5,7 @@ description: Check unsafe Rust, inline assembly and .s files in the kernel. Use 
 
 # Verify unsafe code
 
-No proof covers this code. Kani and Miri can't run our assembly, so the evidence is small size, tests in the simulator, and planted faults.
+No proof covers this code. Kani, Verus and Miri can't run our assembly, so the evidence is small size, tests in the simulator, and planted faults.
 
 1. Move every decision out. Address arithmetic, permission bits and limits belong in `kcore`, where `verify-kernel-rules` applies. Leave only the access itself.
 2. If pointer code can run on a computer, give it a Kani proof with any index and any length. Kani doesn't find data races.
@@ -22,6 +22,7 @@ No proof covers this code. Kani and Miri can't run our assembly, so the evidence
 The simulator can't show these, so a `MISSED` there is expected and the line stays assumed:
 
 - **Missing cache cleaning and barriers.** The simulator has no caches and runs one processor.
+- **Missing address-entry clearing (`tlbi`).** The simulator clears entries by itself when the address space changes. At most, `./sim.sh test` can show that the instruction ran. Its effect stays assumed.
 - **Other starting levels.** `sim.sh` starts at EL1 only. Some phones start at EL2.
 
 A missing register in save or restore code is different: a test can find it. Add one that gives every register its own value in two processes.
