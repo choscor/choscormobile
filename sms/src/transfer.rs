@@ -34,6 +34,12 @@ impl Encoded {
         }
     }
 
+    pub fn from_octets(octets: &[u8]) -> Option<Self> {
+        let mut all = [0; MOST_OCTETS];
+        all.get_mut(..octets.len())?.copy_from_slice(octets);
+        Some(Self::new(all, octets.len()))
+    }
+
     pub fn octets(&self) -> &[u8] {
         self.octets.get(..self.length.into()).unwrap_or_default()
     }

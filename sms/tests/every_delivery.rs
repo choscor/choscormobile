@@ -1,24 +1,29 @@
 use choscormobile_sms::address::Address;
+use choscormobile_sms::desk::Desk;
+use choscormobile_sms::journal::Files;
 use choscormobile_sms::line::{Arrival, Event, Kept, Line};
 use choscormobile_sms::outbox::{Answer, State};
 use choscormobile_sms::outgoing::Outgoing;
-use choscormobile_sms::service::{Records, Sent, Service};
 use choscormobile_sms::text::characters;
 use choscormobile_sms::time::Moment;
 use choscormobile_sms::transfer::{Deliver, Delivery, Encoded, Report, Submit};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::num::NonZero;
+use std::thread::{available_parallelism, scope};
 
 const NOW: i64 = 1_798_813_820;
+const TWO_DAYS: i64 = 2 * 24 * 60 * 60;
 const PARTS: usize = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
 struct Outside {
     steps_before_power_fails: Option<usize>,
     is_disk_full: bool,
-    arrived: BTreeMap<u32, Encoded>,
-    first_unused: u32,
-    sent: BTreeMap<u32, Sent>,
+    is_store_open: bool,
+    can_deposit: bool,
+    files: BTreeMap<String, Vec<u8>>,
+    deposits: Vec<Vec<u8>>,
     waiting: BTreeMap<u32, Encoded>,
     offered: BTreeSet<u32>,
     asked: Option<Encoded>,
@@ -29,10 +34,12 @@ struct Outside {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct World {
     outside: Outside,
-    service: Service,
+    desk: Desk,
     seen: Vec<String>,
     app_has: BTreeSet<u32>,
+    forgotten: BTreeSet<u32>,
     failures: u8,
+    busy_answers_left: Option<u8>,
 }
 
 const MOST_FAILURES: u8 = 2;
@@ -49,6 +56,10 @@ enum Happening {
     AppStopsAfterSaving,
     PowerFailsAtWork(usize),
     PowerFailsAtTaking(usize),
+    PowerFailsAtUnlocking(usize),
+    Locks,
+    Unlocks,
+    UnlocksWithFullDisk,
     LineRestarts,
     OffersAgain,
 }
@@ -74,41 +85,63 @@ impl Reach<'_> {
         outside.has_power().then(|| change(&mut outside))
     }
 
-    fn with_space(&self, change: impl FnOnce(&mut Outside)) -> bool {
+    fn saves(&self, is_open: bool, change: impl FnOnce(&mut Outside)) -> bool {
         self.with_power(|outside| {
-            if !outside.is_disk_full {
+            let has_key = is_open || outside.can_deposit;
+            let is_possible = !outside.is_disk_full && outside.is_store_open == is_open && has_key;
+            if is_possible {
                 change(outside);
             }
-            !outside.is_disk_full
+            is_possible
         })
         .unwrap_or(false)
     }
+
+    fn reads<T>(&self, read: impl FnOnce(&Outside) -> Option<T>) -> Option<T> {
+        let outside = self.0.borrow();
+        outside.is_store_open.then(|| read(&outside))?
+    }
 }
 
-impl Records for Reach<'_> {
-    fn keep_arrived(&mut self, record: u32, message: &Encoded) -> bool {
-        self.with_space(|outside| {
-            let replaced = outside.arrived.insert(record, *message);
-            assert_eq!(replaced, None, "a record was written over");
+impl Files for Reach<'_> {
+    fn names(&mut self) -> Option<Vec<String>> {
+        self.reads(|outside| Some(outside.files.keys().cloned().collect()))
+    }
+
+    fn load(&mut self, name: &str) -> Option<Vec<u8>> {
+        self.reads(|outside| outside.files.get(name).cloned())
+    }
+
+    fn save(&mut self, name: &str, contents: &[u8]) -> bool {
+        self.saves(true, |outside| {
+            let replaced = outside.files.insert(name.to_owned(), contents.to_vec());
+            let is_arrived = name.starts_with("in-");
+            assert!(!is_arrived || replaced.is_none(), "{name} was written over");
         })
     }
 
-    fn drop_arrived(&mut self, record: u32) {
-        self.with_power(|outside| outside.arrived.remove(&record));
+    fn remove(&mut self, name: &str) {
+        self.saves(true, |outside| {
+            outside.files.remove(name);
+        });
     }
 
-    fn keep_first_unused(&mut self, record: u32) -> bool {
-        self.with_space(|outside| outside.first_unused = record)
+    fn deposit(&mut self, contents: &[u8]) -> bool {
+        self.saves(false, |outside| outside.deposits.push(contents.to_vec()))
     }
 
-    fn keep_sent(&mut self, sent: &Sent) -> bool {
-        self.with_space(|outside| {
-            outside.sent.insert(sent.number, sent.clone());
+    fn deposits(&mut self) -> Option<Vec<Vec<u8>>> {
+        self.reads(|outside| Some(outside.deposits.clone()))
+    }
+
+    fn clear_deposits(&mut self) -> bool {
+        self.with_power(|outside| {
+            if outside.is_store_open {
+                outside.deposits.clear();
+            }
+            outside.is_store_open
         })
-    }
-
-    fn drop_sent(&mut self, number: u32) {
-        self.with_power(|outside| outside.sent.remove(&number));
+        .unwrap_or(false)
     }
 }
 
@@ -153,7 +186,7 @@ fn sender() -> Address {
 }
 
 fn incoming_text() -> String {
-    "Chào".repeat(20)
+    "Tiếng Việt".repeat(8)
 }
 
 const fn now() -> Moment {
@@ -171,51 +204,44 @@ fn parts_of_incoming_text() -> Vec<Encoded> {
         .collect()
 }
 
-fn restarted(outside: &mut Outside) -> Service {
-    let cell = RefCell::new(std::mem::take(outside));
-    let (arrived, first_unused, sent) = {
-        let outside = cell.borrow();
-        (
-            outside.arrived.clone(),
-            outside.first_unused,
-            outside.sent.clone(),
-        )
-    };
-    let service = Service::start(arrived, first_unused, sent.into_values(), &mut Reach(&cell));
-    *outside = cell.into_inner();
-    service
-}
-
 impl World {
-    fn first() -> Self {
-        let mut outside = Outside {
+    fn first(busy_answers_left: Option<u8>) -> Self {
+        let outside = Outside {
             waiting: (0..).zip(parts_of_incoming_text()).collect(),
             ..Outside::default()
         };
-        let service = restarted(&mut outside);
         let mut world = Self {
             outside,
-            service,
+            desk: Desk::default(),
             seen: Vec::new(),
             app_has: BTreeSet::new(),
+            forgotten: BTreeSet::new(),
             failures: 0,
+            busy_answers_left,
         };
         let text = "a".repeat(200);
-        let sent = world.reach(|service, reach| service.send(sender(), &text, reach));
+        assert!(world.unlock());
+        let sent = world.reach(|desk, reach| desk.send(sender(), &text, reach));
         assert_eq!(sent, Ok(0));
         world
     }
 
-    fn reach<T>(&mut self, work: impl FnOnce(&mut Service, &mut Reach<'_>) -> T) -> T {
+    fn reach<T>(&mut self, work: impl FnOnce(&mut Desk, &mut Reach<'_>) -> T) -> T {
         let cell = RefCell::new(std::mem::take(&mut self.outside));
-        let result = work(&mut self.service, &mut Reach(&cell));
+        let result = work(&mut self.desk, &mut Reach(&cell));
         self.outside = cell.into_inner();
         result
     }
 
+    fn unlock(&mut self) -> bool {
+        self.outside.is_store_open = true;
+        self.outside.can_deposit = true;
+        self.reach(|desk, reach| desk.unlock(reach))
+    }
+
     fn work(&mut self) {
-        let now = self.service.wakes_at().unwrap_or(NOW);
-        self.reach(|service, reach| service.work(now, &mut Reach(reach.0), reach));
+        let now = self.desk.wakes_at().unwrap_or(NOW);
+        self.reach(|desk, reach| desk.work(now, &mut Reach(reach.0), reach));
     }
 
     fn answer(&mut self, answer: Answer) -> bool {
@@ -235,16 +261,21 @@ impl World {
     }
 
     fn take(&mut self, forgets: bool) -> bool {
-        let Some(text) = self.service.next_text(NOW) else {
+        let Some(text) = self.desk.next_text(NOW) else {
             return false;
         };
         assert!(text.is_whole);
-        if self.app_has.insert(text.parts[0].record) {
+        let record = text.parts[0].record;
+        assert!(
+            !self.forgotten.contains(&record),
+            "a forgotten text came back"
+        );
+        if self.app_has.insert(record) {
             let bodies = text.parts.iter().map(|part| &part.message.body);
             self.seen.push(characters(bodies).collect());
         }
-        if forgets {
-            self.reach(|service, reach| service.forget(&text, reach));
+        if forgets && self.reach(|desk, reach| desk.forget(&text, reach)) {
+            self.forgotten.insert(record);
         }
         true
     }
@@ -255,7 +286,9 @@ impl World {
         self.outside.offered.clear();
         self.outside.asked = None;
         self.outside.answer = None;
-        self.service = restarted(&mut self.outside);
+        self.outside.is_store_open = false;
+        self.outside.can_deposit = false;
+        self.desk = Desk::default();
     }
 
     fn after(&self, happening: Happening) -> Option<Self> {
@@ -265,7 +298,11 @@ impl World {
                 let reference = next.outside.accepted.iter().sum();
                 next.answer(Answer::Accepted { reference })
             }
-            Happening::IsBusy => next.answer(Answer::TryLater),
+            Happening::IsBusy => {
+                let is_allowed = next.busy_answers_left != Some(0);
+                next.busy_answers_left = next.busy_answers_left.map(|left| left.saturating_sub(1));
+                is_allowed && next.answer(Answer::TryLater)
+            }
             Happening::Refuses => next.answer(Answer::Refused),
             Happening::Works => {
                 next.work();
@@ -282,7 +319,29 @@ impl World {
                 next.outside.offered.clear();
                 true
             }
+            Happening::Locks => {
+                let was_open = next.outside.is_store_open;
+                next.outside.is_store_open = false;
+                next.desk.lock();
+                was_open
+            }
+            Happening::Unlocks => !self.outside.is_store_open && next.unlock(),
+            Happening::UnlocksWithFullDisk => {
+                next.outside.is_disk_full = true;
+                let was_unlocked = next.unlock();
+                next.outside.is_disk_full = false;
+                if !was_unlocked {
+                    next.outside.is_store_open = false;
+                }
+                !self.outside.is_store_open
+            }
             _ if self.failures == MOST_FAILURES => false,
+            Happening::PowerFailsAtUnlocking(steps) => {
+                next.outside.steps_before_power_fails = Some(steps);
+                next.unlock();
+                next.restart();
+                !self.outside.is_store_open
+            }
             Happening::AppStopsAfterSaving => {
                 next.failures += 1;
                 next.take(false)
@@ -304,15 +363,15 @@ impl World {
                 next.outside.asked = None;
                 next.outside.answer = None;
                 next.outside.offered.clear();
-                next.reach(|service, reach| service.lost_the_line(reach));
+                next.reach(|desk, reach| desk.lost_the_line(reach));
                 true
             }
         };
         is_possible.then_some(next)
     }
 
-    fn state(&self) -> State {
-        self.service.state_of(0).unwrap()
+    fn state(&self) -> Option<State> {
+        self.desk.state_of(0)
     }
 
     fn broken_rule(&self) -> Option<&'static str> {
@@ -320,12 +379,17 @@ impl World {
             return Some("the network got a part twice");
         }
         let has_every_part = self.outside.accepted.iter().all(|count| *count == 1);
-        if matches!(self.state(), State::Sent | State::Delivered) && !has_every_part {
+        if matches!(self.state(), Some(State::Sent | State::Delivered)) && !has_every_part {
             return Some("a text counts as sent, but the network lacks a part");
         }
         let is_lost = |(arrival, part): (u32, Encoded)| {
             !self.outside.waiting.contains_key(&arrival)
-                && !self.outside.arrived.values().any(|kept| *kept == part)
+                && !self
+                    .outside
+                    .files
+                    .values()
+                    .chain(&self.outside.deposits)
+                    .any(|kept| kept.ends_with(part.octets()))
                 && self.seen.is_empty()
         };
         if (0..).zip(parts_of_incoming_text()).any(is_lost) {
@@ -334,16 +398,24 @@ impl World {
         if self.seen.iter().any(|text| *text != incoming_text()) {
             return Some("the app got a changed text");
         }
-        if self.failures < MOST_FAILURES && self.seen.len() > 1 {
-            return Some("the app got a text twice after a single failure");
+        if self.seen.len() > 1 {
+            return Some("the app got a text twice");
         }
         None
+    }
+
+    fn is_same_after_restart(&self) -> bool {
+        let is_asking = self.outside.asked.is_some() || self.outside.answer.is_some();
+        let mut restarted = self.clone();
+        restarted.restart();
+        restarted.unlock() && (is_asking || restarted.state() == self.state())
     }
 
     fn finishes(&self) -> bool {
         let mut world = self.clone();
         for _ in 0..20 {
             for happening in [
+                Happening::Unlocks,
                 Happening::Works,
                 Happening::Accepts,
                 Happening::OffersAgain,
@@ -354,14 +426,36 @@ impl World {
         }
         let outside = &world.outside;
         outside.waiting.is_empty()
-            && outside.arrived.is_empty()
+            && outside.deposits.is_empty()
+            && world.desk.next_text(NOW + TWO_DAYS).is_none()
             && !world.seen.is_empty()
-            && world.state() != State::Waiting
+            && !matches!(world.state(), None | Some(State::Waiting))
     }
 }
 
-#[test]
-fn every_order_of_events_keeps_every_text() {
+fn all_after(worlds: &[World], happenings: &[Happening]) -> HashSet<World> {
+    let mut found = HashSet::new();
+    for world in worlds {
+        assert!(world.finishes(), "stuck in {world:?}");
+        for happening in happenings {
+            let Some(next) = world.after(*happening) else {
+                continue;
+            };
+            let is_kept = !matches!(happening, Happening::Unlocks) || next.is_same_after_restart();
+            assert!(
+                is_kept,
+                "unlocking left old progress on the disk in {world:?}"
+            );
+            if let Some(rule) = next.broken_rule() {
+                panic!("{rule} after {happening:?} in {world:?}");
+            }
+            found.insert(next);
+        }
+    }
+    found
+}
+
+fn try_every_order(locks: Option<Happening>, busy_answers: Option<u8>) {
     let happenings: Vec<Happening> = [
         Happening::Accepts,
         Happening::IsBusy,
@@ -370,33 +464,50 @@ fn every_order_of_events_keeps_every_text() {
         Happening::WorksWithFullDisk,
         Happening::AppTakes,
         Happening::AppStopsAfterSaving,
+        Happening::Unlocks,
+        Happening::UnlocksWithFullDisk,
         Happening::LineRestarts,
         Happening::OffersAgain,
     ]
     .into_iter()
+    .chain(locks)
     .chain((0..MOST_STEPS_OF_WORK).map(Happening::PowerFailsAtWork))
     .chain((0..4).map(Happening::PowerFailsAtTaking))
+    .chain((0..8).map(Happening::PowerFailsAtUnlocking))
     .collect();
-    let first = World::first();
+    let first = World::first(busy_answers);
     let mut known = HashSet::from([first.clone()]);
-    let mut waiting = vec![first];
+    let mut newest = vec![first];
     let mut reached = HashSet::new();
-    while let Some(world) = waiting.pop() {
-        reached.insert(world.state());
-        assert!(world.finishes(), "stuck in {world:?}");
-        for happening in &happenings {
-            let Some(next) = world.after(*happening) else {
-                continue;
-            };
-            if let Some(rule) = next.broken_rule() {
-                panic!("{rule} after {happening:?} in {world:?}");
-            }
-            if known.insert(next.clone()) {
-                waiting.push(next);
-            }
-        }
+    let workers = available_parallelism().map_or(1, NonZero::get);
+    while !newest.is_empty() {
+        reached.extend(newest.iter().map(World::state));
+        let share = newest.len().div_ceil(workers);
+        let found: Vec<World> = scope(|scope| {
+            let running: Vec<_> = newest
+                .chunks(share)
+                .map(|worlds| scope.spawn(|| all_after(worlds, &happenings)))
+                .collect();
+            running
+                .into_iter()
+                .flat_map(|worker| worker.join().unwrap())
+                .collect()
+        });
+        newest = found
+            .into_iter()
+            .filter(|world| known.insert(world.clone()))
+            .collect();
     }
     println!("{} states", known.len());
-    assert_eq!(reached.len(), 5, "only {reached:?} were reached");
-    assert!(known.iter().any(|world| world.seen.len() > 1));
+    assert_eq!(reached.len(), 6, "only {reached:?} were reached");
+}
+
+#[test]
+fn every_order_of_events_keeps_every_text() {
+    try_every_order(None, None);
+}
+
+#[test]
+fn every_order_with_locking_keeps_every_text() {
+    try_every_order(Some(Happening::Locks), Some(1));
 }

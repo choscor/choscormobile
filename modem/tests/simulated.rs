@@ -4,6 +4,7 @@ use choscormobile_modem::simulated::{
 };
 use choscormobile_sms::address::Address;
 use choscormobile_sms::body::Body;
+use choscormobile_sms::journal::Loaded;
 use choscormobile_sms::line::{Event, Kept, Line as _};
 use choscormobile_sms::outbox::{Answer, State};
 use choscormobile_sms::outgoing::Outgoing;
@@ -29,7 +30,7 @@ impl Records for Memory {
 
     fn drop_arrived(&mut self, _: u32) {}
 
-    fn keep_first_unused(&mut self, _: u32) -> bool {
+    fn keep_taken(&mut self, _: &[u32], _: u32) -> bool {
         true
     }
 
@@ -53,7 +54,7 @@ impl Phone {
         Self {
             now: NOW,
             network: Network::new(NOW),
-            service: Service::start([], 0, [], &mut records),
+            service: Service::start(Loaded::default(), &mut records),
             records,
         }
     }

@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 pub const MOST_KEPT: usize = 500;
 pub const SECONDS_UNTIL_SHOWN_WITH_GAPS: i64 = 24 * 60 * 60;
 const MOST_SECONDS_BETWEEN_PARTS: u64 = 60 * 60;
-const REMEMBERED: usize = 16;
+pub const MOST_REMEMBERED: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Kept {
@@ -25,23 +25,33 @@ pub struct Text {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Pile {
     kept: Vec<Kept>,
-    taken: VecDeque<Deliver>,
+    taken: VecDeque<Kept>,
     next_record: u32,
 }
 
 impl Pile {
-    pub fn new(kept: Vec<Kept>, first_unused: u32) -> Self {
-        let after_kept = kept.iter().map(|kept| kept.record + 1).max();
+    pub fn new(kept: Vec<Kept>, taken: VecDeque<Kept>, first_unused: u32) -> Self {
+        let known = kept.iter().chain(&taken);
+        let after_kept = known.map(|kept| kept.record + 1).max();
         Self {
             next_record: after_kept.unwrap_or(0).max(first_unused),
             kept,
-            taken: VecDeque::new(),
+            taken,
         }
     }
 
+    pub fn hide(&mut self) {
+        self.kept = Vec::new();
+        self.taken = VecDeque::new();
+    }
+
+    pub fn show(&mut self, kept: Vec<Kept>, taken: VecDeque<Kept>, first_unused: u32) {
+        *self = Self::new(kept, taken, first_unused.max(self.next_record));
+    }
+
     pub fn knows(&self, message: &Deliver) -> bool {
-        let kept = self.kept.iter().map(|kept| &kept.message);
-        kept.chain(&self.taken).any(|known| known == message)
+        let mut known = self.kept.iter().chain(&self.taken);
+        known.any(|known| known.message == *message)
     }
 
     pub const fn has_room(&self) -> bool {
@@ -81,15 +91,21 @@ impl Pile {
             .find(|text| text.is_whole)
     }
 
+    pub fn make_room_to_remember(&mut self, text: &Text) -> Vec<u32> {
+        let extra = (self.taken.len() + text.parts.len()).saturating_sub(MOST_REMEMBERED);
+        let oldest = extra.min(self.taken.len());
+        self.taken.drain(..oldest).map(|kept| kept.record).collect()
+    }
+
+    pub fn taken_with(&self, text: &Text) -> Vec<u32> {
+        let taken = self.taken.iter().chain(&text.parts);
+        taken.map(|kept| kept.record).collect()
+    }
+
     pub fn forget(&mut self, text: &Text) {
         self.kept
             .retain(|kept| text.parts.iter().all(|part| part.record != kept.record));
-        for part in &text.parts {
-            if self.taken.len() == REMEMBERED {
-                self.taken.pop_front();
-            }
-            self.taken.push_back(part.message);
-        }
+        self.taken.extend(&text.parts);
     }
 
     fn text_with(&self, one: &Kept) -> Text {

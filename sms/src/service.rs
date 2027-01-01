@@ -1,10 +1,12 @@
 use crate::address::Address;
+use crate::journal::Loaded;
 use crate::line::{Event, Kept as Outcome, Line};
 use crate::outbox::{Answer, Progress, Sending, State};
 use crate::outgoing::{Outgoing, Refused};
 use crate::pile::{Kept, Pile, Text};
 use crate::transfer::{Deliver, Encoded, Incoming, Purpose, Report, Submit};
 use alloc::borrow::ToOwned as _;
+use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -24,7 +26,7 @@ pub trait Records {
     fn keep_arrived(&mut self, record: u32, message: &Encoded) -> bool;
     fn drop_arrived(&mut self, record: u32);
     #[must_use]
-    fn keep_first_unused(&mut self, record: u32) -> bool;
+    fn keep_taken(&mut self, taken: &[u32], first_unused: u32) -> bool;
     #[must_use]
     fn keep_sent(&mut self, sent: &Sent) -> bool;
     fn drop_sent(&mut self, number: u32);
@@ -35,6 +37,7 @@ pub enum NotSent {
     Empty,
     TooLong,
     Busy,
+    Locked,
     NotKept,
 }
 
@@ -44,23 +47,18 @@ pub struct Service {
     sent: Vec<Sent>,
     next_number: u32,
     wait_until: Option<i64>,
+    is_locked: bool,
 }
 
 impl Service {
-    pub fn start(
-        arrived: impl IntoIterator<Item = (u32, Encoded)>,
-        first_unused: u32,
-        sent: impl IntoIterator<Item = Sent>,
-        records: &mut impl Records,
-    ) -> Self {
-        let mut kept = Vec::new();
-        for (record, message) in arrived {
-            match Incoming::decode(message.octets()) {
-                Some(Incoming::Deliver(message)) => kept.push(Kept { record, message }),
-                _ => records.drop_arrived(record),
-            }
-        }
-        let mut sent: Vec<Sent> = sent.into_iter().collect();
+    pub fn start(loaded: Loaded, records: &mut impl Records) -> Self {
+        let Loaded {
+            arrived,
+            taken,
+            first_unused,
+            mut sent,
+        } = loaded;
+        let (kept, taken) = readable(arrived, &taken, records);
         sent.sort_by_key(|sent| sent.number);
         for sent in &mut sent {
             if matches!(sent.sending.progress(), Progress::Asked { .. }) {
@@ -69,11 +67,32 @@ impl Service {
             }
         }
         Self {
-            pile: Pile::new(kept, first_unused),
+            pile: Pile::new(kept, taken, first_unused),
             next_number: sent.last().map_or(0, |last| last.number + 1),
             sent,
             wait_until: None,
+            is_locked: false,
         }
+    }
+
+    pub fn lock(&mut self) {
+        self.pile.hide();
+        self.is_locked = true;
+    }
+
+    pub fn unlock(&mut self, loaded: Loaded, records: &mut impl Records) {
+        let (kept, taken) = readable(loaded.arrived, &loaded.taken, records);
+        self.pile.show(kept, taken, loaded.first_unused);
+        self.is_locked = false;
+        for sent in &self.sent {
+            if !loaded.sent.contains(sent) {
+                let _ = records.keep_sent(sent);
+            }
+        }
+    }
+
+    pub const fn is_locked(&self) -> bool {
+        self.is_locked
     }
 
     pub fn send(
@@ -82,6 +101,9 @@ impl Service {
         text: &str,
         records: &mut impl Records,
     ) -> Result<u32, NotSent> {
+        if self.is_locked {
+            return Err(NotSent::Locked);
+        }
         let outgoing = Outgoing::new(text).map_err(|refused| match refused {
             Refused::Empty => NotSent::Empty,
             Refused::TooLong => NotSent::TooLong,
@@ -121,14 +143,18 @@ impl Service {
     }
 
     pub fn forget(&mut self, text: &Text, records: &mut impl Records) -> bool {
-        if !records.keep_first_unused(self.pile.next_record()) {
+        if self.is_locked {
             return false;
         }
-        self.pile.forget(text);
-        for part in &text.parts {
-            records.drop_arrived(part.record);
+        for record in self.pile.make_room_to_remember(text) {
+            records.drop_arrived(record);
         }
-        true
+        let taken = self.pile.taken_with(text);
+        let is_kept = records.keep_taken(&taken, self.pile.next_record());
+        if is_kept {
+            self.pile.forget(text);
+        }
+        is_kept
     }
 
     pub const fn wakes_at(&self) -> Option<i64> {
@@ -199,7 +225,9 @@ impl Service {
         if !self.pile.has_room() || !records.keep_arrived(record, encoded) {
             return Outcome::NoRoom;
         }
-        self.pile.add(Kept { record, message });
+        if !self.is_locked {
+            self.pile.add(Kept { record, message });
+        }
         Outcome::Yes
     }
 
@@ -248,4 +276,35 @@ impl Service {
             let _ = records.keep_sent(sent);
         }
     }
+}
+
+fn readable(
+    arrived: Vec<(u32, Encoded)>,
+    taken_records: &[u32],
+    records: &mut impl Records,
+) -> (Vec<Kept>, VecDeque<Kept>) {
+    let mut kept: Vec<Kept> = Vec::new();
+    let mut taken = VecDeque::new();
+    let (before, waiting): (Vec<_>, Vec<_>) = arrived
+        .into_iter()
+        .partition(|(record, _)| taken_records.contains(record));
+    for (record, message) in before {
+        if let Some(Incoming::Deliver(message)) = Incoming::decode(message.octets()) {
+            taken.push_back(Kept { record, message });
+        }
+    }
+    for (record, message) in waiting {
+        match Incoming::decode(message.octets()) {
+            Some(Incoming::Deliver(message))
+                if kept
+                    .iter()
+                    .chain(&taken)
+                    .all(|known| known.message != message) =>
+            {
+                kept.push(Kept { record, message });
+            }
+            _ => records.drop_arrived(record),
+        }
+    }
+    (kept, taken)
 }

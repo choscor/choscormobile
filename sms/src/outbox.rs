@@ -1,8 +1,10 @@
 use crate::address::Address;
 use crate::outgoing::MOST_PARTS;
+use crate::reader::Reader;
 use crate::transfer::{Delivery, Report};
 
 pub const MOST_TRIES: u8 = 8;
+pub const SENDING_BYTES: usize = 7 + 2 * MOST_PARTS as usize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Answer {
@@ -49,6 +51,56 @@ impl Sending {
             delivered: 0,
             is_undeliverable: false,
         })
+    }
+
+    pub(crate) fn to_bytes(self) -> [u8; SENDING_BYTES] {
+        let (kind, part, tries) = match self.progress {
+            Progress::Waiting { part, tries } => (0, part, tries),
+            Progress::Asked { part, tries } => (1, part, tries),
+            Progress::Sent => (2, 0, 0),
+            Progress::Failed => (3, 0, 0),
+            Progress::Unsure => (4, 0, 0),
+        };
+        let [low, high] = self.delivered.to_le_bytes();
+        let first = [
+            self.parts,
+            kind,
+            part,
+            tries,
+            low,
+            high,
+            self.is_undeliverable.into(),
+        ];
+        let references = self
+            .references
+            .iter()
+            .flat_map(|reference| [reference.is_some().into(), reference.unwrap_or(0)]);
+        let mut bytes = [0; SENDING_BYTES];
+        for (place, byte) in bytes.iter_mut().zip(first.into_iter().chain(references)) {
+            *place = byte;
+        }
+        bytes
+    }
+
+    pub(crate) fn from_bytes(to: Address, bytes: &[u8; SENDING_BYTES]) -> Option<Self> {
+        let mut reader = Reader(bytes);
+        let [parts, kind, part, tries, low, high, is_undeliverable] = reader.array()?;
+        let mut sending = Self::new(to, parts).filter(|_| part < parts)?;
+        sending.progress = match kind {
+            0 => Progress::Waiting { part, tries },
+            1 => Progress::Asked { part, tries },
+            2 => Progress::Sent,
+            3 => Progress::Failed,
+            4 => Progress::Unsure,
+            _ => return None,
+        };
+        sending.delivered = u16::from_le_bytes([low, high]);
+        sending.is_undeliverable = is_undeliverable != 0;
+        for place in &mut sending.references {
+            let [is_known, reference] = reader.array()?;
+            *place = (is_known != 0).then_some(reference);
+        }
+        Some(sending)
     }
 
     pub const fn progress(&self) -> Progress {
