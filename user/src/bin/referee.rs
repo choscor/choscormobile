@@ -23,6 +23,7 @@ const FIRST_SUPERVISED: u64 = FIRST_ATTACKER + Attack::ALL.len() as u64;
 const OWN_REQUESTS: Slot = Slot(FIRST_SUPERVISED + Attack::ALL.len() as u64);
 const EMPTY_SLOT: Slot = Slot(39);
 const SECRET: u64 = 0x5345_4352_4554_2121;
+const ATTEMPTS_ON_A_BUSY_HOST: usize = 10;
 const SAMPLES: usize = 200;
 const ROUND_TRIPS_PER_SAMPLE: u64 = 64;
 
@@ -174,16 +175,22 @@ fn check_restart(checks: &mut Checks) {
 
 fn check_deadline(checks: &mut Checks, name: &str) {
     let wait = ticks_per_second() / 50;
-    let start = ticks();
-    let status = receive_until(OWN_REQUESTS, start + wait).status;
-    let waited = ticks() - start;
-    let passed = receive_until(OWN_REQUESTS, start).status;
+    let mut never_early = true;
+    let mut once_on_time = false;
+    for _ in 0..ATTEMPTS_ON_A_BUSY_HOST {
+        let start = ticks();
+        let status = receive_until(OWN_REQUESTS, start + wait).status;
+        let waited = ticks() - start;
+        never_early &= status == Status::DeadlinePassed && waited >= wait;
+        once_on_time |= waited < 2 * wait;
+        if once_on_time || !never_early {
+            break;
+        }
+    }
+    let already_passed = receive_until(OWN_REQUESTS, ticks()).status;
     checks.record(
         name,
-        status == Status::DeadlinePassed
-            && waited >= wait
-            && waited < 5 * wait
-            && passed == Status::DeadlinePassed,
+        never_early && once_on_time && already_passed == Status::DeadlinePassed,
     );
 }
 
