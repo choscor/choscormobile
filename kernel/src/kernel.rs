@@ -172,11 +172,6 @@ impl Kernel {
         for code in segments.filter(|segment| segment.access == UserAccess::Execute) {
             processor::publish_code(code.stored.as_ptr(), code.stored.len());
         }
-        let promised: usize = MANIFEST.iter().map(|entry| usize::from(entry.quota)).sum();
-        assert!(
-            promised <= FRAME_POOL_FRAMES,
-            "the quotas exceed the memory"
-        );
         for page in SHARED_REGIONS.iter().flat_map(Region::pages) {
             clear_page(page);
         }

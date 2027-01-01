@@ -98,6 +98,10 @@ const fn process_of(surface: usize) -> usize {
     KEEPER_PROCESS + 1 + surface
 }
 
+pub const fn is_app(process: usize) -> bool {
+    process_of(0) <= process && process < process_of(SURFACES)
+}
+
 const fn every_region() -> [Region; FIXED_REGIONS + SURFACES] {
     let mut regions = [DRAWING; FIXED_REGIONS + SURFACES];
     regions[1] = SCREEN_PIXELS;
