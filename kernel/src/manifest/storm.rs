@@ -1,8 +1,7 @@
 use super::{
-    BUTTON_PROCESS, CONSOLE_PROCESS, DISK_DATA, DISK_DESCRIPTORS, DISK_PROCESS, DISK_REQUESTS,
-    DISK_RESULTS, DISPLAY_PROCESS, DRAWING, Entry, Region, SCREEN_PIXELS, SERVICES,
-    TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED, URGENCY_OF_APPS, button,
-    console, disk, display, endpoint_of, receive_at, send_to, service, touch,
+    BUTTON_PROCESS, CONSOLE_PROCESS, DISK_PROCESS, DISPLAY_PROCESS, Entry, Region, SERVICES,
+    SHARED_BY_SERVICES, SPEAKER_PROCESS, TOUCH_PROCESS, URGENCY_OF_APPS, button, console, disk,
+    display, endpoint_of, receive_at, send_to, service, speaker, touch, with_regions_of_services,
 };
 use crate::programs::{WATCHER, WILD};
 use choscormobile_kcore::capability::{Capability, ProcessId};
@@ -19,17 +18,7 @@ const URGENCY_OF_WATCHER: Urgency = Urgency(1);
 
 pub const DELIVERY: Option<Region> = None;
 
-pub static SHARED_REGIONS: [Region; 9] = [
-    DRAWING,
-    SCREEN_PIXELS,
-    TOUCH_EVENTS,
-    TOUCH_RECYCLED,
-    TOUCH_DESCRIPTORS,
-    DISK_REQUESTS,
-    DISK_RESULTS,
-    DISK_DESCRIPTORS,
-    DISK_DATA,
-];
+pub static SHARED_REGIONS: [Region; SHARED_BY_SERVICES] = with_regions_of_services([]);
 
 static RIGHTS_OF_WILD: [[Capability; RIGHTS_PER_WILD]; WILD_PROCESSES] = every_wild_right();
 static RIGHTS_OF_WATCHER: [Capability; WATCHER_RIGHTS] = every_watcher_right();
@@ -52,6 +41,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[TOUCH_PROCESS] = touch();
     entries[BUTTON_PROCESS] = button();
     entries[DISK_PROCESS] = disk();
+    entries[SPEAKER_PROCESS] = speaker();
     entries[WATCHER_PROCESS] = Entry {
         urgency: URGENCY_OF_WATCHER,
         ..service("watcher", &WATCHER, &RIGHTS_OF_WATCHER)

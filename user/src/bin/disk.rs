@@ -9,7 +9,7 @@ use choscormobile_disk::request::{DESCRIBE, Transfer};
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_user::clock::{ticks, ticks_per_second};
 use choscormobile_user::kernel::{
-    Slot, exit, receive, reply_and_receive, start_disk, wait_for_notice,
+    Slot, exit, receive, reply_and_receive, start_device, wait_for_notice,
 };
 use choscormobile_user::layout::{DISK_REQUESTS, DISK_RESULTS};
 use core::sync::atomic::{Ordering, fence};
@@ -55,7 +55,7 @@ fn carry_out(transfer: &Transfer, submitted: &mut u16) -> bool {
     }
     fence(Ordering::Release);
     store(DISK_REQUESTS + AVAILABLE_INDEX_OFFSET, *submitted);
-    if start_disk() != Status::Completed {
+    if start_device() != Status::Completed {
         exit();
     }
     wait_until_finished(*submitted);

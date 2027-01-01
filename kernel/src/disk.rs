@@ -7,6 +7,7 @@ use choscormobile_disk::layout::{
 };
 
 const CAN_FLUSH: u32 = 1 << 9;
+const ONLY_QUEUE: u32 = 0;
 const OUTCOME_BYTES: usize = 1;
 
 static DISK: Device = Device::absent();
@@ -25,7 +26,7 @@ pub fn restart() {
     for (slot, data) in (0..SLOTS).zip(DISK_DATA.pages()) {
         describe_slot(&queue, slot, data.address());
     }
-    DISK.start(Kind::Disk, CAN_FLUSH, &queue);
+    DISK.start(Kind::Disk, CAN_FLUSH, &[(ONLY_QUEUE, &queue)]);
     let blocks = DISK.first_setting() / SECTORS_PER_BLOCK;
     store(queue.used + BLOCKS_OFFSET as u64, blocks);
 }
@@ -65,7 +66,7 @@ pub fn stop() {
 }
 
 pub fn look_at_requests() -> bool {
-    DISK.look_at_queue()
+    DISK.look_at_queue(ONLY_QUEUE)
 }
 
 pub fn take_interrupt(slot: usize) -> bool {

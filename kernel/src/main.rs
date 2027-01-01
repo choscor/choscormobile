@@ -12,6 +12,7 @@ mod processor;
 mod programs;
 mod screen;
 mod seed;
+mod sound;
 mod touch;
 mod vectors;
 mod virtio;

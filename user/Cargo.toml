@@ -9,6 +9,7 @@ publish = false
 choscormobile-disk = { path = "../disk" }
 choscormobile-kcore = { path = "../kcore" }
 choscormobile-shell = { path = "../shell" }
+choscormobile-sound = { path = "../sound" }
 choscormobile-store-api = { path = "../store-api" }
 choscormobile-touch = { path = "../touch" }
 
@@ -80,6 +81,12 @@ bench = false
 [[bin]]
 name = "choscormobile-intruder"
 path = "src/bin/intruder.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "choscormobile-speaker"
+path = "src/bin/speaker.rs"
 test = false
 bench = false
 

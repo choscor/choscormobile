@@ -24,6 +24,8 @@ MOST_DELIVERED_BYTES_IN_TEST=4096
 RAM_MIB=512
 INSTRUCTIONS_RUN=target/instructions-run.log
 SCREENSHOT=target/screen.ppm
+SOUND_HEARD=target/sound.wav
+SOUND_TO_FILE="driver=wav,path=$SOUND_HEARD,out.frequency=48000,out.channels=1,out.format=s16"
 APP_PICTURE=target/app.ppm
 EXPECTED_APP_PICTURE=target/app-expected.ppm
 NEW_APP_PICTURE=target/app-new.ppm
@@ -199,6 +201,8 @@ setup() {
 
     have qemu-system-aarch64 || install_qemu
     have qemu-system-aarch64 || die 'QEMU was installed but qemu-system-aarch64 is not on your PATH.'
+    grep virtio-sound-device >/dev/null < <(qemu-system-aarch64 -device help 2>&1) ||
+        die 'this QEMU has no sound device. Install QEMU 8.2 or newer.'
 
     have cc || install_linker
     have cc || die 'a C compiler was installed but cc is not on your PATH.'
@@ -299,6 +303,7 @@ emulate() {
         -object "memory-backend-file,id=ram,size=${RAM_MIB}M,mem-path=$DIRTY_RAM,share=off" \
         -drive "file=$DISK,if=none,id=disk,format=raw" -device virtio-blk-device,drive=disk \
         ${DELIVER:+-fw_cfg "name=opt/choscormobile/delivery,file=$DELIVER"} \
+        -audiodev "${SOUND:-driver=none},id=sound" -device virtio-sound-device,audiodev=sound \
         -nic none -device ramfb -display none -no-reboot \
         -kernel "$IMAGE_WITHOUT_ZERO_FILL" "$@"
 }
@@ -382,7 +387,7 @@ screen_test() {
     local log=target/screen-test.log
     : >"$log"
     rm -f "$SCREENSHOT"
-    use_screen "$log" | (emulate -device virtio-multitouch-device -no-shutdown -monitor none \
+    use_screen "$log" | (SOUND="$SOUND_TO_FILE" emulate -device virtio-multitouch-device -no-shutdown -monitor none \
         -qmp stdio -serial "file:$log") >target/screen-test-control.log
     if ! tr -d '\r' <"$log" | grep -x 'BOOT OK' >/dev/null ||
         ! grep 'two fingers on the screen reach the app' "$log" >/dev/null ||
@@ -390,8 +395,23 @@ screen_test() {
         cat "$log"
         die 'the screen and touch test failed'
     fi
+    both_sounds_are_heard ||
+        die "the alarm or the message sound has wrong notes, listen to $SOUND_HEARD"
     screen_shows_the_drawing ||
         die "the screen does not show what the referee drew, see $SCREENSHOT"
+}
+
+both_sounds_are_heard() {
+    tail -c +45 "$SOUND_HEARD" | od -An -v -td2 | tr -s ' ' '\n' | awk '
+        $1 == "" { next }
+        { sample += 1 }
+        before <= 0 && $1 > 0 { waves[sample - rise] += 1; rise = sample }
+        { before = $1 }
+        END {
+            alarm = waves[54] + waves[55] > 200 && waves[43] + waves[44] > 150
+            message = waves[61] + waves[62] > 90 && waves[45] + waves[46] > 300
+            exit !(alarm && message)
+        }'
 }
 
 screen_shows_the_drawing() {

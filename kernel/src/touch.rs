@@ -5,6 +5,7 @@ use choscormobile_touch::layout::{
 };
 
 const NO_FEATURES: u32 = 0;
+const ONLY_QUEUE: u32 = 0;
 
 static SCREEN: Device = Device::absent();
 
@@ -18,8 +19,8 @@ pub fn start() {
         used: TOUCH_EVENTS.first_page().address(),
     };
     offer_every_buffer(&queue);
-    if SCREEN.start(Kind::Input, NO_FEATURES, &queue) {
-        SCREEN.look_at_queue();
+    if SCREEN.start(Kind::Input, NO_FEATURES, &[(ONLY_QUEUE, &queue)]) {
+        SCREEN.look_at_queue(ONLY_QUEUE);
     } else {
         store(queue.available + AVAILABLE_INDEX_OFFSET as u64, 0_u16);
     }
@@ -39,5 +40,5 @@ fn offer_every_buffer(queue: &Queue) {
 }
 
 pub fn take_interrupt(slot: usize) -> bool {
-    SCREEN.take_interrupt(slot) && SCREEN.look_at_queue()
+    SCREEN.take_interrupt(slot) && SCREEN.look_at_queue(ONLY_QUEUE)
 }

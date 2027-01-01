@@ -143,6 +143,7 @@ version = "0.0.0"
 dependencies = [
  "choscormobile-disk",
  "choscormobile-kcore",
+ "choscormobile-sound",
  "choscormobile-touch",
 ]
 
@@ -170,6 +171,10 @@ version = "0.0.0"
 
 [[package]]
 name = "choscormobile-sms"
+version = "0.0.0"
+
+[[package]]
+name = "choscormobile-sound"
 version = "0.0.0"
 
 [[package]]
@@ -212,6 +217,7 @@ dependencies = [
  "choscormobile-disk",
  "choscormobile-kcore",
  "choscormobile-shell",
+ "choscormobile-sound",
  "choscormobile-store-api",
  "choscormobile-touch",
 ]
