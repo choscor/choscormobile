@@ -4,6 +4,15 @@ use vstd::prelude::*;
 
 verus! {
 
+pub trait FrameMemory: Sized {
+    spec fn holds_only_zeros(&self, frame: nat) -> bool;
+
+    fn clear(&mut self, frame: FrameIndex)
+        ensures
+            final(self).holds_only_zeros(frame.0 as nat),
+    ;
+}
+
 pub struct Lists {
     pub free: Seq<nat>,
     pub held: Seq<Seq<nat>>,
