@@ -6,6 +6,7 @@ use choscormobile_store::disk::BLOCK_BYTES;
 use choscormobile_store::error::StoreError;
 use choscormobile_store::root::CHECKED_BYTES;
 use choscormobile_store::seal::checksum;
+use choscormobile_store::tries::FIRST_FREE_BLOCK;
 
 const BLOCKS: usize = 600;
 
@@ -89,7 +90,7 @@ fn one_changed_bit_in_any_block_is_noticed_or_harmless() {
     let (good, _, expected) = filled_store();
     let mut numbers = Numbers(1);
     let mut noticed = 0;
-    for block in 32..BLOCKS {
+    for block in FIRST_FREE_BLOCK as usize..BLOCKS {
         let mut medium = good.clone();
         let place = numbers.below(BLOCK_BYTES);
         medium.durable[block][place] ^= 1 << numbers.below(8);
@@ -105,7 +106,7 @@ fn one_changed_bit_in_any_block_is_noticed_or_harmless() {
     let free = open(&disk, 1, PASSCODE).unwrap().free_blocks() as usize;
     assert_eq!(
         noticed,
-        BLOCKS - 32 - free,
+        BLOCKS - FIRST_FREE_BLOCK as usize - free,
         "a used block was changed unnoticed"
     );
 }

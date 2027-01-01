@@ -114,6 +114,7 @@ fn check_other_apps(checks: &mut Checks, store: &mut StoreService) {
         "an app can't manage the store",
         thief.erase() == Err(Answer::NotAllowed)
             && thief.unlock(PASSCODE) == Err(Answer::NotAllowed)
+            && thief.wrong_tries() == Err(Answer::NotAllowed)
             && thief.remove_app(NOTES) == Err(Answer::NotAllowed)
             && thief.grant(NOTES, 1).err() == Some(Answer::NotAllowed),
     );
@@ -141,10 +142,18 @@ fn later_start(checks: &mut Checks, store: &mut StoreService) {
         "a wrong passcode is refused",
         store.unlock(b"lake at ten") == Err(Answer::WrongPasscode),
     );
+    checks.record(
+        "the wrong try was counted on the disk",
+        store.wrong_tries() == Ok(1),
+    );
     let start = ticks();
     let opened = store.unlock(PASSCODE);
     let taken = ticks_to_ns(ticks() - start);
     checks.record("the passcode opens the store", opened == Ok(()));
+    checks.record(
+        "the right passcode clears the count",
+        store.wrong_tries() == Ok(0),
+    );
     let _ = writeln!(
         checks.console,
         "METRIC store_unlock_ns median={taken} samples=1"

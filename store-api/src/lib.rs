@@ -45,10 +45,11 @@ pub enum Operation {
     RemoveApp = 20,
     Erase = 21,
     Grant = 22,
+    WrongTries = 23,
 }
 
 impl Operation {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::State,
         Self::Read,
         Self::Start,
@@ -63,6 +64,7 @@ impl Operation {
         Self::RemoveApp,
         Self::Erase,
         Self::Grant,
+        Self::WrongTries,
     ];
 
     pub fn from_number(number: u64) -> Option<Self> {

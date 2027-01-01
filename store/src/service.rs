@@ -1,7 +1,7 @@
 use crate::disk::{Disk, Randomness};
 use crate::error::StoreError;
 use crate::seal::Effort;
-use crate::store::{FileWriter, Limits, Store, erase, exists};
+use crate::store::{FileWriter, Limits, Store, erase, exists, wrong_tries};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use choscormobile_store_api::{Answer, Client, Operation, WINDOW_BYTES};
@@ -150,6 +150,9 @@ impl<D: Disk + Clone, R: Randomness + Clone> Service<D, R> {
             Operation::Erase => {
                 self.lock();
                 erase(&mut self.disk)?;
+            }
+            Operation::WrongTries => {
+                return Ok(Reply::done(wrong_tries(&mut self.disk)?, 0));
             }
             Operation::Grant => {
                 let app = u32::try_from(first).map_err(|_| Answer::BadRequest)?;

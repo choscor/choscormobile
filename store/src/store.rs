@@ -7,11 +7,12 @@ use crate::object::{Kind, Object, Writer, blocks_for};
 use crate::root::{Candidate, Lock, Root, SLOTS, Unlocked, candidates, unlock_newest};
 use crate::seal::{Effort, Key};
 use crate::space::Space;
+use crate::tries::{FIRST_FREE_BLOCK, Tries};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
-pub const LEAST_BLOCKS: u32 = 2 * (SLOTS + KEPT_FOR_REMOVING);
+pub const LEAST_BLOCKS: u32 = 2 * (FIRST_FREE_BLOCK + KEPT_FOR_REMOVING);
 pub const MOST_BLOCKS: u32 = 1 << 24;
 
 const KEPT_FOR_REMOVING: u32 = 40;
@@ -66,6 +67,14 @@ pub fn exists(disk: &mut impl Disk) -> Result<bool, StoreError> {
     Ok(!candidates(disk)?.is_empty())
 }
 
+pub fn wrong_tries(disk: &mut impl Disk) -> Result<u64, StoreError> {
+    if exists(disk)? {
+        Ok(Tries::load(disk)?.wrong)
+    } else {
+        Err(StoreError::NoStore)
+    }
+}
+
 pub fn erase(disk: &mut impl Disk) -> Result<(), StoreError> {
     let nothing = Box::new([0; BLOCK_BYTES]);
     let newest = match candidates(disk) {
@@ -94,9 +103,10 @@ impl<D: Disk, R: Randomness> Store<D, R> {
             return Err(StoreError::DiskTooSmall);
         }
         erase(&mut disk)?;
+        Tries::load(&mut disk)?.save(&mut disk, 0)?;
         let master = Key::new(random.bytes());
         let lock = Lock::new(&master, passcode, effort, &mut random)?;
-        let space = Space::new(SLOTS, blocks, SLOTS)?;
+        let space = Space::new(FIRST_FREE_BLOCK, blocks, FIRST_FREE_BLOCK)?;
         let mut store = Self {
             disk,
             random,
@@ -120,13 +130,12 @@ impl<D: Disk, R: Randomness> Store<D, R> {
         limits: Limits,
     ) -> Result<Self, StoreError> {
         let found = candidates(&mut disk)?;
-        let Unlocked { root, lock, master } = unlock_newest(&found, passcode)?;
-        disk.flush()?;
+        let Unlocked { root, lock, master } = unlock_counted(&mut disk, &found, passcode)?;
         forget_other_locks(&mut disk, &found, &lock)?;
         if root.blocks > disk.blocks() || root.blocks > MOST_BLOCKS {
             return Err(StoreError::Damaged);
         }
-        let mut space = Space::new(SLOTS, root.blocks, root.cursor)?;
+        let mut space = Space::new(FIRST_FREE_BLOCK, root.blocks, root.cursor)?;
         let sealed_as = (Kind::Table, &master);
         root.table
             .visit_blocks(&mut disk, sealed_as, &mut |block| space.claim(block))?;
@@ -462,6 +471,23 @@ impl<D: Disk, R: Randomness> Store<D, R> {
         }
         result
     }
+}
+
+fn unlock_counted(
+    disk: &mut impl Disk,
+    found: &[Box<Candidate>],
+    passcode: &[u8],
+) -> Result<Unlocked, StoreError> {
+    if found.is_empty() {
+        return Err(StoreError::NoStore);
+    }
+    let before = Tries::load(disk)?;
+    let counted = before.save(disk, before.wrong.saturating_add(1))?;
+    let unlocked = unlock_newest(found, passcode);
+    if matches!(unlocked, Ok(_) | Err(StoreError::Damaged)) {
+        counted.save(disk, 0)?;
+    }
+    unlocked
 }
 
 fn load_files(
