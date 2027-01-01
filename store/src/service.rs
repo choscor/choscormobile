@@ -4,11 +4,13 @@ use crate::disk::{Disk, Randomness};
 use crate::error::StoreError;
 use crate::seal::Effort;
 use crate::store::{
-    FileWriter, Limits, Store, erase, exists, keep_open_word, open_word, wrong_tries,
+    FileWriter, Limits, Store, erase, exists, keep_open_word, open_words, wrong_tries,
 };
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
-use choscormobile_store_api::{Answer, Client, MOST_DEPOSITED_BYTES, Operation, WINDOW_BYTES};
+use choscormobile_store_api::{
+    Answer, Client, MOST_DEPOSITED_BYTES, OPEN_WORDS, Operation, WINDOW_BYTES,
+};
 use zeroize::Zeroizing;
 
 pub trait Window {
@@ -172,9 +174,12 @@ impl<D: Disk + Clone, R: Randomness + Clone> Service<D, R> {
                 return Ok(Reply::done(wrong_tries(&mut self.disk)?, 0));
             }
             Operation::OpenWord => {
-                return Ok(Reply::done(open_word(&mut self.disk)?, 0));
+                let words = open_words(&mut self.disk)?;
+                return Ok(Reply::done(words[open_place(first)?], 0));
             }
-            Operation::KeepOpenWord => keep_open_word(&mut self.disk, first)?,
+            Operation::KeepOpenWord => {
+                keep_open_word(&mut self.disk, open_place(first)?, second)?;
+            }
             Operation::Space => {
                 let store = self.opened()?;
                 let (free, all) = (store.free_blocks(), store.blocks());
@@ -323,6 +328,13 @@ impl<D: Disk + Clone, R: Randomness + Clone> Service<D, R> {
             store.cancel_file(file);
         }
     }
+}
+
+fn open_place(number: u64) -> Result<usize, Answer> {
+    usize::try_from(number)
+        .ok()
+        .filter(|place| *place < OPEN_WORDS)
+        .ok_or(Answer::BadRequest)
 }
 
 fn app_number(number: u64) -> Result<u32, Answer> {

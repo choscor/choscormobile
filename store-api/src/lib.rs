@@ -2,6 +2,7 @@
 
 pub const WINDOW_BYTES: usize = 64 * 1024;
 
+pub const OPEN_WORDS: usize = 17;
 pub const MOST_DEPOSITED_BYTES: usize = 1024;
 
 const MANAGES: u64 = 1 << 63;

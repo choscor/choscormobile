@@ -175,8 +175,9 @@ screen and who gets each touch:
   that stops it. Over another app the bar shows a bell. It sounds for
   at most 10 minutes or until the power button mutes it, and stays on the screen. Each app has one alarm,
   up to 30 days ahead, and 16 apps can have one at a time. Only the app in front can set it, so an
-  app that was silenced can't ring again until the person opens it. The phone forgets alarms when it
-  restarts.
+  app that was silenced can't ring again until the person opens it. After a restart it rings at
+  its time even before the passcode is typed, or at once if the phone was off by then, unless the phone
+  lost its power within moments of setting it.
 - `ui.phone.saveFile(name, data)` offers a file to Photos when it is a PNG or JPEG picture, and to
   Files otherwise. That app opens as it does for picking, `ui.phone.offeredFile()` gives it the
   name, and it answers with `ui.phone.finishSaving(true)` or `false`. Only after a yes does the
@@ -654,6 +655,8 @@ app, and it can't change that name.
 - **Settings.** The language, colors and other settings are stored next to that count without
   encryption, because the lock screen needs them before the passcode is typed. Only the process with
   the manager right can read or change them there.
+- **Alarms.** The time of each alarm and the number of its app are stored there too, so that an alarm
+  rings after a restart before the passcode is typed.
 - **While locked.** One process can hold the right to leave short messages, at most 256 of them, for
   texts that arrive on a locked phone. They get a place of their own at the end of the disk. The store
   encrypts each with a key that it replaces afterwards, so what is saved can't be read again before
@@ -667,8 +670,8 @@ What it doesn't protect against:
 - A weak passcode. The simulator has no security chip, so someone with a copy of the disk can guess
   as fast as their computers allow. A six-digit code falls quickly. A phone has to add a key that
   never leaves its hardware.
-- Resetting the count of wrong tries, or reading and changing the settings. Anyone who can write to
-  the disk can change both.
+- Resetting the count of wrong tries, or reading and changing the settings and alarms. Anyone who can
+  write to the disk can change them.
 - Putting back an older copy of the whole disk. Noticing that needs a counter in hardware.
 - Recovering deleted data. Old encrypted blocks stay until they are written over, and anyone with
   the passcode could still read them. Flash storage may also keep copies that no software can
@@ -700,7 +703,7 @@ tools:
 | Installing apps | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a delivered app is installed after the person agrees, keeps its data after a restart and an update, and is removed. An update from another maker is refused. Installed again, it gets a new number and no old data. A damaged file is refused, and a package that was cut off after its first entries stops only its own app and can be removed. It doesn't cover a power cut (see the next row), and doesn't look at the disk to see that the files of a removed app are gone |
 | Power cuts while apps change | `cargo test --release -p choscormobile-catalog --test every_cut --target <your computer>` | The steps that the phone uses to install, update and remove an app, on a simulated disk. In every order of four changes with two apps, each step is cut, refused, or done but reported as failed. The list always names apps that are there, data stays with its app, and a second try finishes. It counts a single save as all or nothing, which the storage tests check |
 | New texts | `cargo test --release -p choscormobile-shell --test new_texts --target <your computer>` | How the home and lock screens count new texts, that only Messages in front clears the count, and that the screens learn the number alone. The phone forgets the count when it restarts, except for texts that Messages hasn't taken |
-| Alarms | `cargo test --release -p choscormobile-shell --test alarms --test ringer --target <your computer>`, and `./sim.sh app` | Who can set and silence an alarm, that it rings on time and once, and that its sound ends after 10 minutes. On the real kernel in the emulator, a timer of one minute in Clock lights the dark phone, sounds until the power button mutes it, stays on the lock screen and is stopped there. In a second test, the kernel stops the speaker process 0.3 seconds into the alarm, and the alarm has to be heard all the same. Neither test checks that Stop ends a sound that wasn't muted, or covers a speaker that still runs but whose device no longer answers: that one stays silent. They don't cover a wait of more than a minute on the kernel |
+| Alarms | `cargo test --release -p choscormobile-shell --test alarms --test ringer --target <your computer>`, and `./sim.sh app` | Who can set and silence an alarm, that it rings on time and once, and that its sound ends after 10 minutes. On the real kernel in the emulator, a timer of one minute in Clock lights the dark phone, sounds until the power button mutes it, stays on the lock screen and is stopped there. Another timer rings at its time after a restart, before the passcode is typed, and once it is stopped it doesn't ring after the next restart. That an alarm rings at once when the phone was off at its time is tested only on this computer. In a further test, the kernel stops the speaker process 0.3 seconds into the alarm, and the alarm has to be heard all the same. No test checks that Stop ends a sound that wasn't muted, or covers a speaker that still runs but whose device no longer answers: that one stays silent. They don't cover a wait of more than a minute on the kernel |
 | Settings | `cargo test --release -p choscormobile-shell --test preferences --target <your computer>`, and the phone test of the row below | Every choice comes back from its saved form, and only Settings in front can change one. On this computer the home screen and open apps follow a change at once, another app changes nothing, a new passcode needs the old one, only Settings learns which apps are installed, and an app it wants to remove stays until the person agrees. On the kernel, `./sim.sh app` checks that an app other than Settings is refused. There, dark colors and Vietnamese change Settings and the home screen at once and are still there after a restart. The other settings, a new passcode, and removing an app from Settings have no test on the kernel |
 | Widgets | `cargo test --release -p choscormobile-catalog --test board --target <your computer>`, and the phone test of the row below | What the phone keeps about widgets comes back from its saved form, damaged forms are refused, and a removed app takes its widgets along. On this computer a widget follows its app and the time, opens its app at its link, and no other app can place, remove or open one. On the kernel, `./sim.sh app` places one of Calendar, finds it after a restart with exactly the pixels drawn on this computer, sees only the lock while the phone is locked, and opens Calendar with a tap. Links, several widgets and the change at a later time have no test on the kernel |
 | Live cards | `cargo test --release -p choscormobile-catalog --test live --target <your computer>`, and the phone test of the row below | Which cards are shown and in which order, and that damaged forms are refused. On this computer a card appears at home, above another app and on the lock screen, leaves when the app, the person or its end says so, and a tap on it while the phone is locked opens nothing. On the kernel, `./sim.sh app` checks that a timer in Clock puts something on the lock screen, but not what it says |

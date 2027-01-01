@@ -11,6 +11,7 @@ use crate::tries::{FIRST_FREE_BLOCK, Tries};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+use choscormobile_store_api::OPEN_WORDS;
 
 pub const LEAST_BLOCKS: u32 = 2 * (FIRST_FREE_BLOCK + KEPT_FOR_REMOVING);
 pub const MOST_BLOCKS: u32 = 1 << 24;
@@ -71,12 +72,12 @@ pub fn wrong_tries(disk: &mut impl Disk) -> Result<u64, StoreError> {
     Ok(tries(disk)?.wrong)
 }
 
-pub fn open_word(disk: &mut impl Disk) -> Result<u64, StoreError> {
-    Ok(tries(disk)?.open_word)
+pub fn open_words(disk: &mut impl Disk) -> Result<[u64; OPEN_WORDS], StoreError> {
+    Ok(tries(disk)?.open_words)
 }
 
-pub fn keep_open_word(disk: &mut impl Disk, word: u64) -> Result<(), StoreError> {
-    tries(disk)?.keep(disk, word).map(|_| ())
+pub fn keep_open_word(disk: &mut impl Disk, place: usize, word: u64) -> Result<(), StoreError> {
+    tries(disk)?.keep(disk, place, word).map(|_| ())
 }
 
 fn tries(disk: &mut impl Disk) -> Result<Tries, StoreError> {

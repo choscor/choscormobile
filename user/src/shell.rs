@@ -51,6 +51,7 @@ pub const PLACE_WIDGET: u64 = 36;
 pub const TAKE_WIDGET: u64 = 37;
 pub const OPEN_WIDGET: u64 = 38;
 pub const HIDE_LIVE: u64 = 39;
+pub const KNOWN_ALARM: u64 = 40;
 pub const LIVE: &[u8] = b"live";
 pub const WIDGETS: &[u8] = b"widgets";
 pub const GIVES_FILE: u64 = 1;
@@ -94,6 +95,7 @@ const ORDER_KEEP_SETTINGS: u64 = 12;
 const ORDER_PLACE_WIDGET: u64 = 13;
 const ORDER_TAKE_WIDGET: u64 = 14;
 const ORDER_HIDE_LIVE: u64 = 15;
+const ORDER_KEEP_ALARM: u64 = 16;
 const NEEDS_PACKAGE: u64 = 1 << 32;
 const OUTCOMES: [Outcome; 5] = [
     Outcome::Missing,
@@ -315,6 +317,7 @@ pub enum Order {
     Unlock(Passcode),
     Renew(Passcode),
     KeepSettings(u64),
+    KeepAlarm { place: u64, word: u64 },
     Lock,
     Check,
     Grant(Grant),
@@ -337,6 +340,7 @@ impl Order {
             Some(Self::Unlock(passcode)) => with(ORDER_UNLOCK, passcode.to_words()),
             Some(Self::Renew(passcode)) => with(ORDER_RENEW, passcode.to_words()),
             Some(Self::KeepSettings(word)) => with(ORDER_KEEP_SETTINGS, [word, 0, 0]),
+            Some(Self::KeepAlarm { place, word }) => with(ORDER_KEEP_ALARM, [place, word, 0]),
             Some(Self::Lock) => with(ORDER_LOCK, [0; 3]),
             Some(Self::Check) => with(ORDER_CHECK, [0; 3]),
             Some(Self::Grant(grant)) => {
@@ -370,6 +374,10 @@ impl Order {
             ORDER_UNLOCK => passcode().map(Self::Unlock),
             ORDER_RENEW => passcode().map(Self::Renew),
             ORDER_KEEP_SETTINGS => Some(Self::KeepSettings(first)),
+            ORDER_KEEP_ALARM => Some(Self::KeepAlarm {
+                place: first,
+                word: second,
+            }),
             ORDER_LOCK => Some(Self::Lock),
             ORDER_CHECK => Some(Self::Check),
             ORDER_GRANT => Some(Self::Grant(Grant {
@@ -418,6 +426,10 @@ impl KeeperService {
 
     pub fn knows_settings(&self, word: u64) {
         call(self.0, Message([KNOWN_SETTINGS, word, 0, 0]));
+    }
+
+    pub fn knows_alarm(&self, place: u64, word: u64) {
+        call(self.0, Message([KNOWN_ALARM, place, word, 0]));
     }
 
     pub fn is_ready(&self, slot: u8, ticket: Ticket) {
