@@ -92,6 +92,14 @@ SECONDS_BETWEEN_TAPS=0.1
 SECONDS_TO_SETTLE=1
 IDLE_SECONDS=15
 MOST_IDLE_KERNEL_ENTRIES=3
+DARK_RECORD=target/dark-exceptions.log
+DARK_ENTRIES=target/dark-entries
+BLACK_PICTURE=target/black.ppm
+DARK_PICTURE=target/dark.ppm
+STILL_LIT_PICTURE=target/dark-not-yet.ppm
+WAKING_PICTURES=target/dark-waking
+SECONDS_STILL_LIT=20
+BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
 KEEPS_DISK=0
@@ -498,7 +506,7 @@ run_phone() {
     : >"$log"
     "$2" "$log" | (emulate -device virtio-multitouch-device -monitor none \
         -qmp stdio -chardev "file,id=serial,path=$log,append=on" \
-        -serial chardev:serial) >"${log%.log}-control.log"
+        -serial chardev:serial "${@:3}") >"${log%.log}-control.log"
     cat "$log"
 }
 
@@ -772,6 +780,60 @@ idle_test() {
     [ "$entries" -le "$MOST_IDLE_KERNEL_ENTRIES" ] ||
         die "programs on the idle phone entered the kernel $entries times in $IDLE_SECONDS seconds, see $record"
     say "Idle test passed: with the home screen open, programs entered the kernel $entries times in $IDLE_SECONDS seconds"
+}
+
+use_dark_phone() {
+    local log=$1 touches=0 before picture
+    wait_for_phone "$log"
+    choose_passcode
+    wait_for_home "$DARK_PICTURE"
+    tap "$FIRST_APP"
+    wait_for_line 'app 1 is open\|app 1 stopped\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    press_button
+    wait_for_picture "$DARK_PICTURE" "$BLACK_PICTURE" "$BYTES_OF_HEADER"
+    tap "${PASSCODE[0]}"
+    sleep "$SECONDS_TO_SETTLE"
+    before=$(entries_into_kernel "$DARK_RECORD")
+    sleep "$IDLE_SECONDS"
+    echo $(($(entries_into_kernel "$DARK_RECORD") - before)) >"$DARK_ENTRIES"
+    press_button
+    for picture in $(seq 20); do
+        take_picture "$WAKING_PICTURES-$picture.ppm"
+        sleep 0.05
+    done
+    wait_for_lock "$DARK_PICTURE" "$LOCKED_PICTURE"
+    enter "${PASSCODE[@]}"
+    wait_for_home "$DARK_PICTURE"
+    sleep "$SECONDS_STILL_LIT"
+    take_picture "$STILL_LIT_PICTURE"
+    wait_for_picture "$DARK_PICTURE" "$BLACK_PICTURE" "$BYTES_OF_HEADER"
+    echo '{"execute":"quit"}'
+}
+
+has_only_lit_part_of() {
+    { cmp -l -i "$BYTES_ABOVE_KEYS" "$1" "$2" || true; } | awk '$2 != 0 { exit 1 }'
+}
+
+dark_test() {
+    local log=target/dark-test.log entries picture
+    rm -f "$DARK_PICTURE" "$STILL_LIT_PICTURE" "$WAKING_PICTURES"-*.ppm "$DARK_ENTRIES"
+    { printf 'P6\n360 640\n255\n'; head -c $((360 * 640 * 3)) /dev/zero; } >"$BLACK_PICTURE"
+    : >"$DARK_RECORD"
+    draw_expected
+    run_phone "$log" use_dark_phone -d int -D "$DARK_RECORD"
+    ! grep 'stopped' "$log" || die 'a part of the phone stopped while the screen was dark'
+    entries=$(cat "$DARK_ENTRIES")
+    [ "$entries" -le "$MOST_IDLE_KERNEL_ENTRIES" ] ||
+        die "programs on the dark phone entered the kernel $entries times in $IDLE_SECONDS seconds, see $DARK_RECORD"
+    for picture in "$WAKING_PICTURES"-*.ppm; do
+        has_only_lit_part_of "$picture" "$LOCKED_PICTURE" ||
+            die "the screen showed something other than the lock while it lit up, see $picture"
+    done
+    cmp -i "$BYTES_ABOVE_ICONS" "$STILL_LIT_PICTURE" "$HOME_PICTURE" ||
+        die "the phone did not open, or went dark too soon, see $STILL_LIT_PICTURE"
+    cmp "$DARK_PICTURE" "$BLACK_PICTURE" || die 'the screen stayed lit although nobody touched it'
+    say "Dark screen test passed: the button and waiting both turn the screen off and lock the phone, a touch in the dark does nothing, the button lights up only the lock, and programs entered the kernel $entries times in $IDLE_SECONDS dark seconds"
 }
 
 intruder_test() {
@@ -1068,9 +1130,9 @@ done
 setup
 case ${COMMAND:-run} in
     setup) say 'Everything is installed. Start with ./sim.sh' ;;
-    test) build; boot_test; build_with_storage; storage_test; build_with_app; app_test; install_test; pick_test; idle_test; build_with_app intruder; intruder_test ;;
+    test) build; boot_test; build_with_storage; storage_test; build_with_app; app_test; install_test; pick_test; idle_test; dark_test; build_with_app intruder; intruder_test ;;
     boot) build; boot_test ;;
-    app) build_with_app; app_test; install_test; pick_test; idle_test; build_with_app intruder; intruder_test ;;
+    app) build_with_app; app_test; install_test; pick_test; idle_test; dark_test; build_with_app intruder; intruder_test ;;
     storage) build_with_storage; storage_test ;;
     storm) build_storm; storm ;;
     measure) build; measure ;;

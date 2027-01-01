@@ -22,7 +22,7 @@ const APP_STACK_PAGES: usize = 128;
 const URGENCY_OF_SHELL: Urgency = Urgency(1);
 const SHELL_QUOTA: u16 = 128;
 const SHELL_STACK_PAGES: usize = 32;
-const SHELL_RIGHTS: usize = 5 + 2 * SURFACES;
+const SHELL_RIGHTS: usize = 6 + 2 * SURFACES;
 const STORE_PROCESS: usize = SERVICES;
 const KEEPER_PROCESS: usize = SERVICES + 1;
 const STORE_QUOTA: u16 = 6500;
@@ -250,6 +250,7 @@ const fn every_right_of_the_shell() -> [Capability; SHELL_RIGHTS] {
     }
     rights[3 + 2 * SURFACES] = send_to(KEEPER_PROCESS);
     rights[4 + 2 * SURFACES] = supervise(KEEPER_PROCESS);
+    rights[5 + 2 * SURFACES] = send_to(BUTTON_PROCESS);
     rights
 }
 
