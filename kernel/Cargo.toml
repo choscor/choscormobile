@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 choscormobile-kcore = { path = "../kcore" }
+choscormobile-touch = { path = "../touch" }
 
 [[bin]]
 name = "choscormobile-kernel"

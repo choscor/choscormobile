@@ -13,10 +13,12 @@ pub enum KernelCall {
     DropRight = 9,
     WaitForStop = 10,
     Restart = 11,
+    Notify = 12,
+    Random = 13,
 }
 
 impl KernelCall {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::Call,
         Self::Receive,
         Self::Reply,
@@ -29,6 +31,8 @@ impl KernelCall {
         Self::DropRight,
         Self::WaitForStop,
         Self::Restart,
+        Self::Notify,
+        Self::Random,
     ];
 
     pub fn from_number(number: u64) -> Option<Self> {

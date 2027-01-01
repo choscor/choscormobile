@@ -7,6 +7,9 @@ mod manifest;
 mod memory;
 mod processor;
 mod programs;
+mod screen;
+mod seed;
+mod touch;
 mod vectors;
 
 use core::arch::global_asm;
@@ -44,6 +47,7 @@ extern "C" fn kernel_main(start_ticks: u64, starting_level: u64) -> ! {
 
     let kernel = the_kernel();
     kernel.set_empty_user_root(tables.empty_user_root);
+    kernel.set_randomness(seed::take());
     kernel.start_every_process();
     let first = kernel.first_context();
     let boot_ns = processor::ticks_to_ns(processor::clock_ticks() - start_ticks);
@@ -64,6 +68,7 @@ extern "C" fn kernel_main(start_ticks: u64, starting_level: u64) -> ! {
     );
 
     board::enable_timer_interrupt();
+    touch::start();
     processor::interrupt_at(processor::end_of_time_slice());
     unsafe { enter_first_process(&raw const first) }
 }

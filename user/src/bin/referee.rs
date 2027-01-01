@@ -4,30 +4,56 @@
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_user::attack::{Attack, CHECK_SCRATCH_IS_EMPTY};
 use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
-use choscormobile_user::echo::{OPEN_SESSION, REPORT_BADGE};
+use choscormobile_user::echo::{OPEN_SESSION, READ_SHARED_WORD, REPORT_BADGE};
 use choscormobile_user::kernel::{
     Slot, call, call_with_right, create_send_right, drop_right, enter_kernel, map_memory,
-    map_pages, power_off, receive, receive_until, reply, restart, wait_for_stop, yield_now,
+    map_pages, notify, power_off, random_words, receive, receive_until, reply, restart,
+    wait_for_stop, yield_now,
 };
-use choscormobile_user::layout::{PAGE_SIZE, SCRATCH_PAGES, SECRET_PAGE};
+use choscormobile_user::layout::{
+    PAGE_SIZE, PRIVATE_VIEW, SCRATCH_PAGES, SECRET_PAGE, SHARED_VIEW, SHARED_VIEW_BYTES,
+};
 use choscormobile_user::registers::registers_survive_interruption;
+use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
 use choscormobile_user::text::Console;
 use choscormobile_user::thread::{set_thread_pointer, thread_pointer};
+use choscormobile_user::touch::{Phase, Touch, TouchService};
 use core::fmt::Write as _;
 
 const CONSOLE: Slot = Slot(0);
 const POWER: Slot = Slot(1);
 const ECHO: Slot = Slot(2);
-const FIRST_ATTACKER: u64 = 3;
+const DISPLAY: Slot = Slot(3);
+const TOUCH: Slot = Slot(4);
+const FIRST_ATTACKER: u64 = 5;
 const FIRST_SUPERVISED: u64 = FIRST_ATTACKER + Attack::ALL.len() as u64;
 const OWN_REQUESTS: Slot = Slot(FIRST_SUPERVISED + Attack::ALL.len() as u64);
-const EMPTY_SLOT: Slot = Slot(39);
+const EMPTY_SLOT: Slot = Slot(47);
+const TOP_COLORS: [u32; 3] = [0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF];
+const BOTTOM_COLOR: u32 = 0xFFFF_C020;
+const TOUCH_SECONDS: u64 = 10;
+const EXPECTED_TOUCHES: [Touch; 5] = [
+    touch(0, Phase::Down, 90, 160),
+    touch(1, Phase::Down, 270, 480),
+    touch(0, Phase::Move, 180, 320),
+    touch(1, Phase::Up, 270, 480),
+    touch(0, Phase::Up, 180, 320),
+];
 const SECRET: u64 = 0x5345_4352_4554_2121;
 const DEADLINES: usize = 5;
 const SAMPLES: usize = 200;
 const ROUND_TRIPS_PER_SAMPLE: u64 = 64;
 
 choscormobile_user::program!(main);
+
+const fn touch(finger: u8, phase: Phase, x: u32, y: u32) -> Touch {
+    Touch {
+        finger,
+        phase,
+        x,
+        y,
+    }
+}
 
 struct Checks {
     console: Console,
@@ -50,6 +76,8 @@ fn main(_: u64) {
     check_messages(&mut checks);
     check_refusals(&mut checks);
     check_passing_rights(&mut checks);
+    check_shared_memory(&mut checks);
+    check_screen(&mut checks);
     check_deadline(
         &mut checks,
         "a deadline wakes a process while all others wait",
@@ -57,6 +85,7 @@ fn main(_: u64) {
     );
     measure_round_trip(&mut checks);
     check_attacks(&mut checks);
+    check_shared_memory_is_intact(&mut checks);
     check_reused_memory_is_empty(&mut checks);
     check_restart(&mut checks);
     check_deadline(
@@ -66,6 +95,9 @@ fn main(_: u64) {
     );
     check_mapping_many_pages(&mut checks);
     check_quota(&mut checks);
+    check_notices(&mut checks);
+    check_randomness(&mut checks);
+    check_touch(&mut checks);
     let verdict = checks.all_passed;
     power_off(POWER, verdict);
 }
@@ -136,6 +168,137 @@ fn check_passing_rights(checks: &mut Checks) {
         "a right to send does not allow creating more",
         create_send_right(ECHO, 1).is_none(),
     );
+}
+
+fn check_shared_memory(checks: &mut Checks) {
+    let words = SHARED_VIEW_BYTES / 8;
+    let shared = SHARED_VIEW as *mut u64;
+    checks.record(
+        "shared memory starts empty",
+        (0..words).all(|word| unsafe { shared.add(word).read_volatile() } == 0)
+            && unsafe { (PRIVATE_VIEW as *const u64).read_volatile() } == 0,
+    );
+    for word in 0..words {
+        unsafe { shared.add(word).write_volatile(SECRET + word as u64) };
+    }
+    checks.record(
+        "two processes see the same shared memory",
+        shared_memory_is_intact(),
+    );
+    checks.record(
+        "shared memory cannot be replaced by other memory",
+        map_memory(SHARED_VIEW) == Status::AlreadyMapped,
+    );
+}
+
+fn check_screen(checks: &mut Checks) {
+    let mut screen = Screen(DISPLAY);
+    checks.record(
+        "the display reports its size",
+        screen.size_and_scale() == (WIDTH as u64, HEIGHT as u64, 100),
+    );
+    for row in 0..HEIGHT {
+        for column in 0..WIDTH {
+            screen.draw(column, row, TOP_COLORS[column * TOP_COLORS.len() / WIDTH]);
+        }
+    }
+    let shown = screen.show(Rectangle::WHOLE);
+    for row in 0..HEIGHT {
+        for column in 0..WIDTH {
+            screen.draw(column, row, BOTTOM_COLOR);
+        }
+    }
+    let bottom_half = Rectangle {
+        top: HEIGHT / 2,
+        ..Rectangle::WHOLE
+    };
+    checks.record(
+        "the display accepts a drawing",
+        shown && screen.show(bottom_half),
+    );
+    let [start, end] = Rectangle::WHOLE.to_words();
+    checks.record(
+        "the display refuses an area outside the screen",
+        [
+            (start, end + 1),
+            (start, end + (1 << 32)),
+            (end, start),
+            (u64::MAX, u64::MAX),
+        ]
+        .into_iter()
+        .all(|(start, end)| screen.show_words(start, end) == Some(false)),
+    );
+}
+
+fn check_notices(checks: &mut Checks) {
+    checks.record(
+        "nobody can be notified without a right to send",
+        notify(EMPTY_SLOT) == Status::Denied && notify(OWN_REQUESTS) == Status::Denied,
+    );
+    let long_ago = 1;
+    let receives = || receive_until(OWN_REQUESTS, long_ago).status;
+    let to_self = create_send_right(OWN_REQUESTS, 0);
+    checks.record(
+        "a notice waits for its receiver and arrives once",
+        to_self.is_some_and(|own| notify(own) == Status::Completed)
+            && receives() == Status::Notified
+            && receives() == Status::DeadlinePassed,
+    );
+}
+
+fn check_randomness(checks: &mut Checks) {
+    let samples = [random_words(), random_words()];
+    checks.record(
+        "every request for random numbers gets new ones",
+        samples[0].is_some() && samples[1].is_some() && samples[0] != samples[1],
+    );
+    if let Some([word, ..]) = samples[0] {
+        let _ = writeln!(checks.console, "  random sample {word:016x}");
+    }
+}
+
+fn check_touch(checks: &mut Checks) {
+    let service = TouchService(TOUCH);
+    if !service.is_present() {
+        return;
+    }
+    let _ = writeln!(checks.console, "  waiting for a touch");
+    let mut seen = [None; EXPECTED_TOUCHES.len()];
+    let mut count = 0;
+    let give_up = ticks() + TOUCH_SECONDS * ticks_per_second();
+    while count < seen.len() {
+        if let Some(timed) = service.next_touch() {
+            let moves_on = count > 0
+                && timed.touch.phase == Phase::Move
+                && seen[count - 1].is_some_and(|last: Touch| {
+                    last.phase == Phase::Move && last.finger == timed.touch.finger
+                });
+            count += usize::from(!moves_on);
+            seen[count - 1] = Some(timed.touch);
+        } else if receive_until(OWN_REQUESTS, give_up).status != Status::Notified {
+            break;
+        }
+    }
+    let expected = seen == EXPECTED_TOUCHES.map(Some);
+    if !expected {
+        let _ = writeln!(checks.console, "  saw {seen:?}");
+    }
+    checks.record("two fingers on the screen reach the app", expected);
+}
+
+fn check_shared_memory_is_intact(checks: &mut Checks) {
+    checks.record(
+        "attackers that could only read shared memory left it unchanged",
+        shared_memory_is_intact(),
+    );
+}
+
+fn shared_memory_is_intact() -> bool {
+    let words = SHARED_VIEW_BYTES / 8;
+    [0, 1, words / 2, words - 1].into_iter().all(|word| {
+        let request = Message([READ_SHARED_WORD, word as u64 * 8, 0, 0]);
+        call(ECHO, request).message.0[0] == SECRET + word as u64
+    })
 }
 
 fn check_restart(checks: &mut Checks) {

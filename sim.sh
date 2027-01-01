@@ -9,13 +9,15 @@ APP_TARGET=aarch64-unknown-none
 IMAGE=target/$TARGET/release/choscormobile-kernel
 IMAGE_WITHOUT_ZERO_FILL=target/kernel-without-zero-fill
 DIRTY_RAM=target/dirty-ram
-DIRTY_RAM_MIB=64
+DIRTY_RAM_MIB=96
 RAM_MIB=512
 INSTRUCTIONS_RUN=target/instructions-run.log
+SCREENSHOT=target/screen.ppm
 RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
 BOOT_TIMEOUT_SECONDS=30
 LATEST_WAKE_INSTRUCTIONS=10100000
+SECONDS_BETWEEN_TOUCHES=0.02
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
 
@@ -126,16 +128,17 @@ create_dirty_ram() {
 }
 
 emulate() {
-    exec qemu-system-aarch64 -machine virt,memory-backend=ram -cpu cortex-a76 -smp 1 -m "${RAM_MIB}M" \
+    exec qemu-system-aarch64 -global virtio-mmio.force-legacy=false \
+        -machine virt,memory-backend=ram -cpu cortex-a76 -smp 1 -m "${RAM_MIB}M" \
         -object "memory-backend-file,id=ram,size=${RAM_MIB}M,mem-path=$DIRTY_RAM,share=off" \
-        -nic none -display none -monitor none -serial stdio -no-reboot \
+        -nic none -device ramfb -display none -no-reboot \
         -kernel "$IMAGE_WITHOUT_ZERO_FILL" "$@"
 }
 
 boot_logged() {
     local log=$1 pid waited=0 status=0
     shift
-    (emulate "$@") >"$log" 2>&1 </dev/null &
+    (emulate -monitor none -serial stdio "$@") >"$log" 2>&1 </dev/null &
     pid=$!
     trap 'kill "$pid" 2>/dev/null || true' EXIT
     while kill -0 "$pid" 2>/dev/null; do
@@ -158,6 +161,72 @@ stale_translations_are_cleared() {
     grep -Eq '^OBJD-T: ([0-9a-f]{8})*[45][0-9a-f]8308d5|d50883[45][0-9a-f]' "$1"
 }
 
+finger() {
+    local slot=$1 state=$2 identity=$3 position=$4
+    printf '{"type":"mtt","data":{"type":"%s","slot":%d,"tracking-id":%d,"axis":"x","value":0}},' \
+        "$state" "$slot" "$identity"
+    printf '{"type":"mtt","data":{"type":"data","slot":%d,"tracking-id":%d,"axis":"x","value":%d}},' \
+        "$slot" "$identity" "$position"
+    printf '{"type":"mtt","data":{"type":"data","slot":%d,"tracking-id":%d,"axis":"y","value":%d}}' \
+        "$slot" "$identity" "$position"
+}
+
+touch_screen() {
+    printf '{"execute":"input-send-event","arguments":{"events":[%s]}}\n' "$1"
+}
+
+lift_finger() {
+    touch_screen "{\"type\":\"mtt\",\"data\":{\"type\":\"end\",\"slot\":$1,\"tracking-id\":-1,\"axis\":\"x\",\"value\":0}}"
+}
+
+wait_for_line() {
+    for _ in $(seq $((BOOT_TIMEOUT_SECONDS * 10))); do
+        ! grep "$1" "$2" >/dev/null || return 0
+        sleep 0.1
+    done
+}
+
+use_screen() {
+    local log=$1 position quarter=8192 half=16384 three_quarters=24576
+    local finished='BOOT OK\|CHECKS FAILED\|PANIC'
+    echo '{"execute":"qmp_capabilities"}'
+    wait_for_line "waiting for a touch\|$finished" "$log"
+    touch_screen "$(finger 0 begin 7 $quarter),$(finger 1 begin 8 $three_quarters)"
+    for position in $(seq 8200 200 16200) $half; do
+        touch_screen "$(finger 0 update 7 "$position")"
+        sleep "$SECONDS_BETWEEN_TOUCHES"
+    done
+    lift_finger 1
+    lift_finger 0
+    wait_for_line "$finished" "$log"
+    printf '{"execute":"screendump","arguments":{"filename":"%s"}}\n' "$SCREENSHOT"
+    echo '{"execute":"quit"}'
+}
+
+screen_test() {
+    local log=target/screen-test.log
+    : >"$log"
+    rm -f "$SCREENSHOT"
+    use_screen "$log" | (emulate -device virtio-multitouch-device -no-shutdown -monitor none \
+        -qmp stdio -serial "file:$log") >target/screen-test-control.log
+    if ! tr -d '\r' <"$log" | grep -x 'BOOT OK' >/dev/null ||
+        ! grep 'two fingers on the screen reach the app' "$log" >/dev/null; then
+        cat "$log"
+        die 'the screen and touch test failed'
+    fi
+    screen_shows_the_drawing ||
+        die "the screen does not show what the referee drew, see $SCREENSHOT"
+}
+
+screen_shows_the_drawing() {
+    local colors expected='1 115200 ffc020 320 120 0000ff 320 120 00ff00 320 120 ff0000'
+    colors=$(tail -c $((360 * 640 * 3)) "$SCREENSHOT" | od -An -v -tx1 | tr -d ' \n' | fold -w 6 |
+        uniq -c | awk '{ print $1, $2 }' | sort | uniq -c | awk '{ print $1, $2, $3 }' | LC_ALL=C sort | xargs)
+    [ "$colors" = "$expected" ]
+}
+
+random_sample() { grep -a 'random sample' "$1" || die "no random sample in $1"; }
+
 lateness() {
     tr -d '\r' <"$1" | sed -n "s/^METRIC $2_ns .*$3=\([0-9]*\) .*/\1/p"
 }
@@ -176,6 +245,10 @@ boot_test() {
     cat target/boot-test.log
     stale_translations_are_cleared "$INSTRUCTIONS_RUN" ||
         die 'the kernel never ran "tlbi aside1is", so a restarted process could reach old memory'
+    say 'Touching the screen and taking a picture of it'
+    screen_test
+    [ "$(random_sample target/boot-test.log)" != "$(random_sample target/screen-test.log)" ] ||
+        die 'two boots gave the same random numbers'
     say 'Checking that deadlines are met, by counting instructions'
     boot_logged target/deadline-test.log -icount "$ONE_NS_PER_INSTRUCTION"
     wakes_on_time target/deadline-test.log || {
@@ -336,5 +409,5 @@ case ${COMMAND:-run} in
     setup) say 'Everything is installed. Start with ./sim.sh' ;;
     test) build; boot_test ;;
     measure) build; measure ;;
-    run) build; say 'Booting (Ctrl-C stops it)'; emulate ;;
+    run) build; say 'Booting (Ctrl-C stops it)'; emulate -monitor none -serial stdio ;;
 esac

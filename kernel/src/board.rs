@@ -5,14 +5,29 @@ use core::fmt;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 pub const SERIAL_PORT: PhysicalPage = device_page(0x0900_0000);
-pub const DEVICE_PAGES: [PhysicalPage; 3] = [
+pub const DEVICE_PAGES: [PhysicalPage; 8] = [
     SERIAL_PORT,
     device_page(INTERRUPT_DISTRIBUTOR),
     device_page(INTERRUPT_CPU_INTERFACE),
+    device_page(FIRMWARE_SETTINGS),
+    device_page(FIRST_DEVICE_SLOT),
+    device_page(FIRST_DEVICE_SLOT + PAGE_SIZE),
+    device_page(FIRST_DEVICE_SLOT + 2 * PAGE_SIZE),
+    device_page(FIRST_DEVICE_SLOT + 3 * PAGE_SIZE),
 ];
+pub const DEVICE_TREE: u64 = 0x4000_0000;
+pub const MOST_DEVICE_TREE_BYTES: usize = 0x20_0000;
 pub const FRAME_POOL_START: u64 = 0x4100_0000;
 pub const FRAME_POOL_FRAMES: usize = 16384;
 pub const FRAME_POOL_END: u64 = FRAME_POOL_START + FRAME_POOL_FRAMES as u64 * PAGE_SIZE;
+pub const SHARED_MEMORY_START: u64 = FRAME_POOL_END;
+pub const SHARED_MEMORY_PAGES: u64 = 512;
+pub const SHARED_MEMORY_END: u64 = SHARED_MEMORY_START + SHARED_MEMORY_PAGES * PAGE_SIZE;
+
+pub const FIRST_DEVICE_SLOT: u64 = 0x0A00_0000;
+pub const DEVICE_SLOT_BYTES: u64 = 0x200;
+pub const DEVICE_SLOTS: usize = 32;
+pub const FIRMWARE_SETTINGS: u64 = 0x0902_0000;
 
 const SERIAL_DATA: u64 = 0x0900_0000;
 const SERIAL_FLAGS: u64 = 0x0900_0018;
@@ -21,6 +36,8 @@ const SERIAL_TRANSMIT_FULL: u32 = 1 << 5;
 const INTERRUPT_DISTRIBUTOR: u64 = 0x0800_0000;
 const DISTRIBUTOR_CONTROL: u64 = INTERRUPT_DISTRIBUTOR;
 const DISTRIBUTOR_ENABLE: u64 = INTERRUPT_DISTRIBUTOR + 0x100;
+const DISTRIBUTOR_TARGETS: u64 = INTERRUPT_DISTRIBUTOR + 0x800;
+const FIRST_PROCESSOR_ONLY: u8 = 1;
 const INTERRUPT_CPU_INTERFACE: u64 = 0x0801_0000;
 const CPU_CONTROL: u64 = INTERRUPT_CPU_INTERFACE;
 const CPU_PRIORITY_MASK: u64 = INTERRUPT_CPU_INTERFACE + 0x4;
@@ -29,6 +46,7 @@ const CPU_END_OF_INTERRUPT: u64 = INTERRUPT_CPU_INTERFACE + 0x10;
 const ACCEPT_EVERY_PRIORITY: u32 = 0xFF;
 const INTERRUPT_NUMBER_MASK: u32 = 0x3FF;
 const TIMER_INTERRUPT: u32 = 30;
+const FIRST_DEVICE_INTERRUPT: u32 = 48;
 
 const PSCI_SYSTEM_OFF: u64 = 0x8400_0008;
 
@@ -81,18 +99,32 @@ pub fn enable_timer_interrupt() {
     write_register(CPU_CONTROL, 1);
 }
 
+#[expect(clippy::cast_possible_truncation)]
+pub fn enable_device_interrupt(slot: usize) {
+    assert!(slot < DEVICE_SLOTS);
+    let number = FIRST_DEVICE_INTERRUPT + slot as u32;
+    let target = kernel_register::<u8>(DISTRIBUTOR_TARGETS + u64::from(number));
+    unsafe { target.write_volatile(FIRST_PROCESSOR_ONLY) };
+    let enable = DISTRIBUTOR_ENABLE + u64::from(number / 32) * 4;
+    write_register(enable, 1 << (number % 32));
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Interrupt {
     Timer,
+    Device { slot: usize },
     Unexpected,
 }
 
 pub fn handle_interrupt(action: impl FnOnce(Interrupt)) {
     let acknowledged = read_register(CPU_ACKNOWLEDGE);
-    action(if acknowledged & INTERRUPT_NUMBER_MASK == TIMER_INTERRUPT {
-        Interrupt::Timer
-    } else {
-        Interrupt::Unexpected
+    let number = acknowledged & INTERRUPT_NUMBER_MASK;
+    action(match number.checked_sub(FIRST_DEVICE_INTERRUPT) {
+        _ if number == TIMER_INTERRUPT => Interrupt::Timer,
+        Some(slot) if (slot as usize) < DEVICE_SLOTS => Interrupt::Device {
+            slot: slot as usize,
+        },
+        _ => Interrupt::Unexpected,
     });
     write_register(CPU_END_OF_INTERRUPT, acknowledged);
 }

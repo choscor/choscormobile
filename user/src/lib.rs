@@ -6,8 +6,10 @@ pub mod echo;
 pub mod kernel;
 pub mod layout;
 pub mod registers;
+pub mod screen;
 pub mod text;
 pub mod thread;
+pub mod touch;
 
 use core::panic::PanicInfo;
 

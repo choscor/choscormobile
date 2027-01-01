@@ -1,5 +1,5 @@
 use crate::kernel::map_memory;
-use crate::layout::{CONSOLE_DEVICE, SCRATCH_PAGES, SECRET_PAGE};
+use crate::layout::{CONSOLE_DEVICE, PRIVATE_VIEW, SCRATCH_PAGES, SECRET_PAGE, SHARED_VIEW};
 use crate::registers::fill_registers_and_never_yield;
 use crate::thread::set_thread_pointer;
 use choscormobile_kcore::system::Status;
@@ -28,12 +28,14 @@ pub enum Attack {
     SwitchPageTables,
     DisableInterrupts,
     CallFirmware,
+    WriteReadOnlySharedMemory,
+    ReadUnsharedRegion,
     DirtyMemoryThenCrash,
     NeverYield,
 }
 
 impl Attack {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 17] = [
         Self::ReadKernelCode,
         Self::WriteKernelMemory,
         Self::ReadAnotherProcess,
@@ -47,6 +49,8 @@ impl Attack {
         Self::SwitchPageTables,
         Self::DisableInterrupts,
         Self::CallFirmware,
+        Self::WriteReadOnlySharedMemory,
+        Self::ReadUnsharedRegion,
         Self::DirtyMemoryThenCrash,
         Self::NeverYield,
     ];
@@ -78,6 +82,8 @@ impl Attack {
             Self::CallFirmware => unsafe {
                 asm!("hvc #0", options(nostack));
             },
+            Self::WriteReadOnlySharedMemory => write(SHARED_VIEW),
+            Self::ReadUnsharedRegion => read(PRIVATE_VIEW),
             Self::DirtyMemoryThenCrash => dirty_memory_then_crash(),
             Self::NeverYield => fill_registers_and_never_yield(),
         }

@@ -276,10 +276,23 @@ Drivers and services are ordinary processes, and so is the serial console.
 - Every 10 ms another process gets a turn, so one that never stops can't freeze the rest.
 - A process can wait for a message until a deadline. When nobody has work, the processor
   sleeps until the next deadline, without a periodic tick.
+- Two processes can share memory, but only a region, address and access fixed when the kernel
+  is built. Shared memory is never executable and starts empty. It keeps its contents when
+  one of the processes restarts, and a writer can change it while the other reads, so the
+  reader must check what it copies.
+- A display process owns the simulator's screen. It copies the parts of an app's drawing that
+  the app asks to show, and refuses areas outside the screen. The kernel sets the screen up
+  once at boot, because that interface could otherwise reach all memory.
+- A touch process reads the simulator's touch screen and passes on which finger went down,
+  moved or lifted, where and when. The device writes directly to memory, so the kernel alone
+  chooses the addresses it writes to. The touch process can't see or change them.
+- A process can notify another without waiting for it, if it may send to it. A notice carries
+  no data.
+- Any process can ask for random numbers. The kernel derives them with ChaCha20 from a seed
+  that the emulator or boot loader provides, and erases the seed. Without one, it refuses.
 - Processes can use floating point. Their registers are saved and cleared like all others.
 
-Not built yet: taking back a right that was passed on, shared memory, priorities, several processor
-cores, and protection against speculative execution attacks such as Spectre.
+Not built yet: taking back a right that was passed on, priorities, several processor cores, and protection against speculative execution attacks such as Spectre.
 
 ## Tested and proved
 
@@ -294,10 +307,10 @@ tools:
 
 | Layer | Command | What it covers |
 |---|---|---|
-| Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, attacks, quotas, passing rights, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
+| Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, attacks, quotas, passing rights, shared memory, a picture on the screen, two fingers on the touch screen, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
 | Every valid state | `cargo test --release -p choscormobile-kcore --target <your computer>` | Rights and messages: every step from every valid state of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, delivers only to the process that the right names, and gives a process a new right only if the sender held it, the process created it for its own endpoint, or a supervisor restarted it. Message contents are fixed, and a waiting message carries one of 3 rights |
 | Proofs of the design | `./prove.sh` ([Verus](https://github.com/verus-lang/verus)) | Rights and messages, for any number of processes, endpoints and rights: each step keeps the system valid, calls, replies and received messages give away only the right that was attached, and nobody keeps waiting for a stopped process |
-| Proofs of the code | `./prove.sh` ([Kani](https://github.com/model-checking/kani)) | For every possible input: a new mapping makes exactly one page reachable, no page is both writable and executable, no process page runs as the kernel and no kernel page is open to processes. In a pool of 4 frames and 2 owners: an allocated frame was free, and releasing touches only its owner's frames |
+| Proofs of the code | `./prove.sh` ([Kani](https://github.com/model-checking/kani)) | For every possible input: a new mapping makes exactly one page reachable, no page is both writable and executable, no process page runs as the kernel and no kernel page is open to processes. In a pool of 4 frames and 2 owners: an allocated frame was free, and releasing touches only its owner's frames. Any four raw touch events from a fresh start give only known fingers on the screen, and never crash the reader |
 
 `rustc -vV` prints the name of your computer's target on its `host` line.
 
@@ -337,4 +350,5 @@ What this leaves open:
 | `kernel/src/board.rs` | Everything specific to the simulated board |
 | `kernel/src/boot.s`, `exceptions.s`, `copy.s` | All the handwritten assembly files: startup, entering and leaving the kernel, and copying memory. Jumping out of an error in the app engine takes a few more lines, in `clib/src/jump.rs` |
 | `kernel/build.rs`, `link.ld` | Builds the processes into the image, and where it sits in memory |
-| `user/` | The processes: console, echo, attacker and the referee that checks the result |
+| `touch/` | Turns the touch screen's raw events into fingers |
+| `user/` | The processes: console, display, touch, echo, attacker and the referee that checks the result |

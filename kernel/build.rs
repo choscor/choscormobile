@@ -4,7 +4,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const PROGRAMS: [&str; 4] = ["attacker", "console", "echo", "referee"];
+const PROGRAMS: [&str; 6] = [
+    "attacker",
+    "console",
+    "display",
+    "echo",
+    "referee",
+    "touch-driver",
+];
 const USER_TARGET: &str = "aarch64-unknown-none";
 const LOADABLE: u32 = 1;
 const EXECUTABLE: u32 = 1;
@@ -28,6 +35,10 @@ fn main() {
     println!(
         "cargo:rerun-if-changed={}",
         workspace.join("kcore/src").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        workspace.join("touch/src").display()
     );
 
     let programs = build_programs(workspace, &output);
@@ -100,7 +111,7 @@ fn describe_program(name: &str, file: &[u8], output: &Path, source: &mut String)
     writeln!(
         source,
         "pub static {}: Program = Program {{ entry: {entry}, segments: &[{segments}] }};",
-        name.to_uppercase()
+        name.to_uppercase().replace('-', "_")
     )
     .expect("writing to a string works");
 }

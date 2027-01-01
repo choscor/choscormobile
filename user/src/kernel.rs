@@ -50,6 +50,15 @@ pub fn reply(message: Message) -> Status {
     enter_kernel(KernelCall::Reply as u64, 0, message).status
 }
 
+pub fn notify(endpoint: Slot) -> Status {
+    enter_kernel(KernelCall::Notify as u64, endpoint.0, Message::default()).status
+}
+
+pub fn random_words() -> Option<[u64; 4]> {
+    let answer = enter_kernel(KernelCall::Random as u64, 0, Message::default());
+    (answer.status == Status::Completed).then_some(answer.message.0)
+}
+
 pub fn yield_now() {
     enter_kernel(KernelCall::Yield as u64, 0, Message::default());
 }
