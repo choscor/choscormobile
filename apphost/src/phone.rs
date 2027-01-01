@@ -360,6 +360,7 @@ impl Phone {
             "close" => app.map(Request::Close),
             "home" => Some(Request::GoHome),
             "dismiss" => Some(Request::Dismiss),
+            "dark bars" => Some(Request::DarkBars(text == "1")),
             _ => None,
         };
         if let Some(wanted) = wanted {

@@ -16,9 +16,9 @@ use choscormobile_user::layout::{
 use choscormobile_user::screen::{HEIGHT, Rectangle, SCALE_PERCENT, WIDTH};
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
-    BAR, CANCEL_ALARM, CLOSE, DECLINE, DISMISS, Event, FILE, GIVEN, GIVES_FILE, GO_HOME, INSTALL,
-    KEEPS_FILE, LAUNCH, LOCK, LONGEST_PICKED, MAKE_ROOM, NO_APP, PICK, PICKING, REMOVE, SET_ALARM,
-    SILENCE, STORE_CLOSED, STRIP, ShellService, TAKEN, claim_store,
+    BAR, CANCEL_ALARM, CLOSE, DARK_BARS, DECLINE, DISMISS, Event, FILE, GIVEN, GIVES_FILE, GO_HOME,
+    INSTALL, KEEPS_FILE, LAUNCH, LOCK, LONGEST_PICKED, MAKE_ROOM, NO_APP, PICK, PICKING, REMOVE,
+    SET_ALARM, SILENCE, STORE_CLOSED, STRIP, ShellService, TAKEN, claim_store,
 };
 use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
@@ -504,6 +504,7 @@ impl Running {
             "silence" => SILENCE,
             "alarm" if request.text.is_empty() => CANCEL_ALARM,
             "alarm" => SET_ALARM,
+            "dark bars" => DARK_BARS,
             _ => return,
         };
         let app = request.text.parse().unwrap_or(NO_APP);

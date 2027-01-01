@@ -317,6 +317,11 @@ Screens keep clear of the camera cut-out and the rounded corners, while backgrou
 rows still reach the edge. `:ignoreSafeArea` fills the edge with the whole view, and
 `:safeAreaInset` keeps a bar in view while the content scrolls behind it.
 
+`:systemBars("dark")` makes the clock line and the home strip black while the view is on screen, for
+photos and video. An app can't hide them. Without them it could draw a lock screen of its own and
+collect the passcode. An app never has to avoid a camera cut-out or the home gesture, because its area
+ends where the two bars begin.
+
 The keyboard writes Vietnamese with Telex after a press on its `EN` key.
 
 ### Widgets
@@ -429,9 +434,8 @@ checks the signature before it reads any entry. Apps that are built into the sys
   keeps the app's data. Another maker can't update the app, and can't install one with a name that looks like it.
 - A signature shows that two files come from the same maker. It doesn't show who that is, or that the
   app is harmless. The first time, the phone has nothing to compare with.
-- An update is saved beside the old package, and then one write to the list of apps switches to it. So
-  after a power cut the phone should have the old app or the new one. This is by design and not
-  tested.
+- An update is saved beside the old package, and then one write to the list of apps switches to it. A
+  power cut or a disk error between any two steps leaves the old app or the new one, with its data.
 - Removing an app also forgets its maker and its version.
 - The key file isn't encrypted. Whoever has it can update your apps, and without it nobody can. There is
   no way yet to change a key or to take one back. `--new-key` makes the file readable only by you, never
@@ -631,7 +635,8 @@ tools:
 | Random attacks | `./sim.sh storm`, 40 boots every night and 1 for each change to what boots | Six programs make random kernel calls, with random rights, addresses and deadlines, while a watcher stops and restarts them, 5,000 rounds for each boot. The kernel is built with its own checks on, so after every call it tests all its messaging rules, and that stopped programs keep no memory or deadline. `STORM_SEED` repeats the same random choices, but the timing can differ slightly |
 | Long use | `./sim.sh long`, for three hours every night | The whole phone in the emulator, used again and again: six apps open, a seventh stops at once, and the button turns the screen off and on. Every screen has to appear, the first app has to count every tap, and no part of the phone may keep more rights, get more than 10% slower, or take more than 10% and two pages more memory in the second half than in the first. A slower leak goes unnoticed. The kernel is built with a counter that prints this at each press of the button. It installs one app once, and doesn't restart the phone |
 | App test | `./sim.sh app`, and at the end of `./sim.sh test` | The home screen, the shell, the store and two apps as separate processes of the real kernel in the emulator: the first app keeps its state while the other is open and while the phone is locked. After a restart a wrong passcode opens nothing, and with the right one the app finds what it saved. After 5 wrong ones, a restart doesn't end the wait, so even the right passcode opens nothing. Below the clock the phone's screen has exactly the same pixels as the picture drawn on this computer |
-| Installing apps | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a delivered app is installed after the person agrees, keeps its data after a restart and an update, and is removed. An update from another maker is refused. Installed again, it gets a new number and no old data. A damaged file is refused, and a package that was cut off after its first entries stops only its own app and can be removed. It doesn't cover a power cut while an app is installed or removed, and doesn't look at the disk to see that the files of a removed app are gone |
+| Installing apps | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a delivered app is installed after the person agrees, keeps its data after a restart and an update, and is removed. An update from another maker is refused. Installed again, it gets a new number and no old data. A damaged file is refused, and a package that was cut off after its first entries stops only its own app and can be removed. It doesn't cover a power cut (see the next row), and doesn't look at the disk to see that the files of a removed app are gone |
+| Power cuts while apps change | `cargo test --release -p choscormobile-catalog --test every_cut --target <your computer>` | The steps that the phone uses to install, update and remove an app, on a simulated disk. In every order of four changes with two apps, each step is cut, refused, or done but reported as failed. The list always names apps that are there, data stays with its app, and a second try finishes. It counts a single save as all or nothing, which the storage tests check |
 | New texts | `cargo test --release -p choscormobile-shell --test new_texts --target <your computer>` | How the home and lock screens count new texts, that only Messages in front clears the count, and that the screens learn the number alone. The phone forgets the count when it restarts, except for texts that Messages hasn't taken |
 | Alarms | `cargo test --release -p choscormobile-shell --test alarms --test ringer --target <your computer>`, and `./sim.sh app` | Who can set and silence an alarm, that it rings on time and once, and that its sound ends after 10 minutes. On the real kernel in the emulator, a timer of one minute in Clock lights the dark phone, sounds until the power button mutes it, stays on the lock screen and is stopped there. That test doesn't check that Stop ends a sound that wasn't muted. It doesn't cover a wait of more than a minute on the kernel |
 | Files and picking them | `cargo test --release -p choscormobile-apphost --test phone --target <your computer>` | On this computer: each app reaches only its own files, an app installed later finds none of a removed one, an app gets only the photo or file that the person picks, and a file is saved into Photos or Files only after a yes, without replacing another. On the kernel, `./sim.sh app` checks that the file of an installed app is there after a restart. Handing a picked or saved file over on the kernel has no test that runs by itself until Photos or Files is built |
