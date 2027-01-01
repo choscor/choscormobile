@@ -75,10 +75,10 @@ return function()
 				{
 					value = "stopwatch",
 					label = say({ en = "Stopwatch", vi = "Bấm giờ" }),
-					icon = "refresh",
+					icon = "stopwatch",
 					view = drawStopwatch,
 				},
-				{ value = "timer", label = say({ en = "Timer", vi = "Hẹn giờ" }), icon = "bell", view = countdown.view },
+				{ value = "timer", label = say({ en = "Timer", vi = "Hẹn giờ" }), icon = "timer", view = countdown.view },
 			})
 				:task(countdown.watch, countdown.ends.value)
 				:alert(countdown.rang, { title = say({ en = "Time is up", vi = "Hết giờ" }) }),

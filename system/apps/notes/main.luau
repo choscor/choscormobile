@@ -79,7 +79,7 @@ return function()
 		local title, rest = titleAndRest(item.note.text)
 		return ui.Column({
 			ui.Row({
-				if item.note.pinned then ui.Icon("star"):font(14):color("accent") else false,
+				if item.note.pinned then ui.Icon("pin"):font(14):color("accent") else false,
 				ui.Text(if title == "" then say({ en = "New note", vi = "Ghi chú mới" }) else title)
 					:font("heading")
 					:lineLimit(1),
@@ -99,7 +99,7 @@ return function()
 						label = if item.note.pinned
 							then say({ en = "Unpin", vi = "Bỏ ghim" })
 							else say({ en = "Pin", vi = "Ghim" }),
-						icon = "star",
+						icon = "pin",
 						run = function()
 							pin(item.key)
 						end,

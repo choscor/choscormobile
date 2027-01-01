@@ -14,7 +14,7 @@ return function()
 	local rang = ui.state(false)
 
 	local function remaining(): number
-		return if ends.value > 0 then math.max(ends.value - lengths.clock(), 0) else left.value
+		return if ends.value > 0 then math.max(ends.value - ui.clock(), 0) else left.value
 	end
 
 	local function stop()
@@ -22,7 +22,7 @@ return function()
 	end
 
 	local function start(seconds: number)
-		ends.value, left.value = lengths.clock() + seconds, 0
+		ends.value, left.value = ui.clock() + seconds, 0
 	end
 
 	local function pause()
@@ -44,7 +44,7 @@ return function()
 	end
 
 	local function time(): ui.View
-		return ui.Text(lengths.show(remaining())):font(64):weight("light"):evenDigits():lineLimit(1):shrinkText(0.5)
+		return ui.Text(lengths.show(math.ceil(remaining()))):font(64):weight("light"):evenDigits():lineLimit(1):shrinkText(0.5)
 	end
 
 	local function ring(): ui.View
