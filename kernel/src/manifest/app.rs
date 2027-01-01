@@ -26,7 +26,7 @@ const APP_STACK_PAGES: usize = 128;
 const URGENCY_OF_SHELL: Urgency = Urgency(1);
 const SHELL_QUOTA: u16 = 128;
 const SHELL_STACK_PAGES: usize = 32;
-const SHELL_RIGHTS: usize = 7 + 2 * SURFACES;
+const SHELL_RIGHTS: usize = 8 + 2 * SURFACES;
 const STORE_PROCESS: usize = SERVICES;
 const KEEPER_PROCESS: usize = SERVICES + 1;
 const TEXTS_PROCESS: usize = SERVICES + 2;
@@ -293,6 +293,7 @@ const fn every_right_of_the_shell() -> [Capability; SHELL_RIGHTS] {
     rights[4 + 2 * SURFACES] = supervise(KEEPER_PROCESS);
     rights[5 + 2 * SURFACES] = send_to(BUTTON_PROCESS);
     rights[6 + 2 * SURFACES] = send_to(SPEAKER_PROCESS);
+    rights[7 + 2 * SURFACES] = supervise(SPEAKER_PROCESS);
     rights
 }
 
@@ -302,7 +303,10 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[TOUCH_PROCESS] = touch();
     entries[BUTTON_PROCESS] = button();
     entries[DISK_PROCESS] = disk();
-    entries[SPEAKER_PROCESS] = speaker();
+    entries[SPEAKER_PROCESS] = Entry {
+        reports_to: Some(endpoint_of(SHELL_PROCESS)),
+        ..speaker()
+    };
     let mut surface = 0;
     while surface < SURFACES {
         let is_home = surface == 0;
