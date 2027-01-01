@@ -42,7 +42,7 @@ jobs:
           changed boot . ':!*.md' ':!.claude' ':!check.sh' ':!deny.toml' ':!tools' ':!proofs' ':!prove.sh' ':!app.sh' ':!.luaurc' ':!apphost' ':!apps' ':!luau' ':!sdk' ':!third_party' ':!ui'
           changed apps app.sh apphost apps luau sdk third_party ui Cargo.toml Cargo.lock rust-toolchain.toml .github
           changed logic kcore proofs prove.sh Cargo.lock rust-toolchain.toml .github
-      - run: ./check.sh
+      - run: exit 1
       - if: steps.changed.outputs.checker == 'true'
         run: ./check.sh planted
       - if: steps.changed.outputs.boot == 'true'
@@ -71,7 +71,7 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
-      - run: ./check.sh
+      - run: exit 1
       - run: ./sim.sh test --yes
       - run: ./sim.sh measure
 
