@@ -98,6 +98,7 @@ TALLY_BUTTON=180,338
 TALLY=target/tally.pack
 DAMAGED_BYTE=8000
 DAMAGED_TALLY=target/tally-damaged.pack
+POSTCARD=target/postcard.pack
 DOLLY=target/dolly.pack
 CUT_OFF_DOLLY=target/dolly-cut-off.pack
 NEWER_TALLY=target/tally-newer.pack
@@ -125,6 +126,7 @@ LATEST_WAKE_WHILE_BUSY=100000
 LATEST_WAKE_AFTER_SLEEP=10100000
 SECONDS_BETWEEN_TOUCHES=0.02
 SECONDS_BETWEEN_TAPS=0.1
+PHOTO_TAPS=("$ANSWER_YES" "$INSTALLED_APP" '180,456' '180,510' '180,502' '60,150' "$HOME_STRIP" '222,443' '60,150')
 SECONDS_TO_SETTLE=1
 MILLISECONDS_TO_ANSWER=10000
 IDLE_SECONDS=15
@@ -139,7 +141,7 @@ SECONDS_STILL_LIT=20
 BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
-PHONE_TESTS=(install_test dark_test app_test idle_test pick_test text_test alarm_test intruder_test hoarder_test)
+PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test intruder_test hoarder_test)
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
 KEEPS_DISK=0
@@ -766,6 +768,46 @@ pick_test() {
         die "picking a contact went wrong, see $log and $INSTALL_PICTURE"
     [ "$(grep -c 'app 4 is open to pick' "$log")" = 2 ] || die 'Contacts did not open to pick'
     say 'Pick test passed: Contacts opened in a place of its own, and Messages got the contact that was picked, and nothing when the person left'
+}
+
+draw_photo_steps() {
+    local keys taps=(--deliver "$POSTCARD") key step=0
+    keys=$(mktemp -d)
+    ./app.sh --new-key "$keys/maker" >/dev/null
+    ./app.sh apps/postcard --pack "$POSTCARD" --key "$keys/maker"
+    rm -r "$keys"
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}"; do taps+=(--tap "$key"); done
+    for key in "${PHOTO_TAPS[@]}"; do
+        step=$((step + 1))
+        taps+=(--tap "$key")
+        draw_here "target/photo-step-$step.ppm" "${taps[@]}" --after 1000
+    done
+}
+
+save_and_choose_photo() {
+    local log=$1 touches=0 key step=0 above
+    wait_for_phone "$log"
+    choose_passcode
+    for key in "${PHOTO_TAPS[@]}"; do
+        step=$((step + 1))
+        tap "$key"
+        above=$BYTES_ABOVE_APP
+        case $key in "$ANSWER_YES" | "$HOME_STRIP") above=$BYTES_ABOVE_CARD ;; esac
+        shows "target/photo-step-$step.ppm" "$above"
+    done
+    echo '{"execute":"quit"}'
+}
+
+photo_test() {
+    local log=target/photo-test.log
+    say 'Saving a photo of 12 megapixels in Photos and choosing it'
+    draw_photo_steps
+    ! cmp -s -i "$BYTES_ABOVE_APP" target/photo-step-4.ppm target/photo-step-6.ppm ||
+        die 'the chosen photo did not open on this computer'
+    DELIVER=$POSTCARD run_phone "$log" save_and_choose_photo
+    ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped' "$log" ||
+        die "saving or choosing a photo went wrong, see $log and $INSTALL_PICTURE"
+    say 'Photo test passed: an app saved a photo of 12 megapixels in Photos, got it back when it was chosen, and Photos showed it'
 }
 
 draw_text_steps() {
