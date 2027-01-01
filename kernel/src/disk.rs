@@ -71,7 +71,3 @@ pub fn look_at_requests() -> bool {
 pub fn take_interrupt(slot: usize) -> bool {
     DISK.take_interrupt(slot)
 }
-
-pub fn is_running() -> bool {
-    DISK.is_running()
-}

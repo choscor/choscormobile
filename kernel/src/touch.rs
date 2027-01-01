@@ -41,7 +41,3 @@ fn offer_every_buffer(queue: &Queue) {
 pub fn take_interrupt(slot: usize) -> bool {
     SCREEN.take_interrupt(slot) && SCREEN.look_at_queue()
 }
-
-pub fn is_running() -> bool {
-    SCREEN.is_running()
-}

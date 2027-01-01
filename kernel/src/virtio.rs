@@ -91,10 +91,6 @@ impl Device {
         Some(self.0.load(Ordering::Relaxed)).filter(|slot| *slot != NO_DEVICE)
     }
 
-    pub fn is_running(&self) -> bool {
-        self.slot().is_some()
-    }
-
     pub fn start(&self, kind: Kind, features: u32, queue: &Queue) -> bool {
         let Some(slot) = (0..DEVICE_SLOTS).find(|slot| is_present(*slot, kind)) else {
             return false;
