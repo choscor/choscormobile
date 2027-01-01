@@ -31,10 +31,21 @@ can be used in automation. `./sim.sh --help` lists the rest.
 
 | System | Status |
 |---|---|
-| Ubuntu 24.04 (x86-64, QEMU 8.2) | Tested on every pull request, including a first install |
+| Ubuntu 24.04 (x86-64, QEMU 8.2) | Tested on every pull request that can affect the boot, including a first install |
 | Other Ubuntu or Debian, Fedora, Arch | Supported by the script, not tested yet |
-| macOS 15 with Homebrew (Apple silicon) | Tested on every pull request |
+| macOS 15 with Homebrew (Apple silicon) | Tested daily, and when `sim.sh` or the Rust setup changes |
 | Windows | Only inside WSL2, not tested yet |
+
+## Check it
+
+```sh
+./check.sh
+```
+
+This runs every code check in a few seconds: no comments, only the allowed documents, no
+outside crates in the kernel, formatting, lints, shell scripts, known vulnerabilities,
+licences, unused dependencies and workflow safety. `./check.sh planted` breaks each rule in
+a copy and fails unless the checks notice.
 
 ## Measure it
 
@@ -81,6 +92,7 @@ The boot test is a test, not a proof. Nothing is formally verified yet.
 | Path | Purpose |
 |---|---|
 | `sim.sh` | Installs, builds, boots, tests and measures |
+| `check.sh`, `deny.toml`, `tools/check` | The code checks and their rules |
 | `kernel/src/boot.s` | All the handwritten startup assembly: note the time, set the stack, clear memory, enter Rust |
 | `kernel/src/main.rs` | The boot message and memory check |
 | `kernel/src/board.rs` | Everything specific to the simulated board: serial port and power-off |

@@ -4,23 +4,80 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "23 19 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: test-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  EVERYTHING: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+
 jobs:
-  boot:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      boot: ${{ steps.changed.outputs.boot }}
+      setup: ${{ steps.changed.outputs.setup }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+          submodules: true
+      - id: changed
+        run: |
+          changed() {
+              if [ "$EVERYTHING" = true ] || ! git diff --quiet HEAD^1 -- "${@:2}"; then
+                  echo "$1=true" >>"$GITHUB_OUTPUT"
+              fi
+          }
+          changed checker check.sh deny.toml tools rust-toolchain.toml .github
+          changed setup sim.sh rust-toolchain.toml .cargo .github
+          changed boot . ':!*.md' ':!.claude' ':!check.sh' ':!deny.toml' ':!tools'
+      - run: ./check.sh
+      - if: steps.changed.outputs.checker == 'true'
+        run: ./check.sh planted
+
+  boot:
+    needs: checks
+    if: needs.checks.outputs.boot == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
       - run: ./sim.sh test --yes
       - run: ./sim.sh measure
-      - run: cargo fmt --check
-      - run: cargo clippy --release --locked -- -D warnings
-      - if: runner.os == 'Linux'
-        run: shellcheck sim.sh
+
+  boot-macos:
+    needs: checks
+    if: needs.checks.outputs.setup == 'true'
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - run: ./check.sh
+      - run: ./sim.sh test --yes
+      - run: ./sim.sh measure
+
+  gate:
+    needs: [checks, boot, boot-macos]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    env:
+      FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.checks.result != 'success' }}
+    steps:
+      - run: test "$FAILED" = false

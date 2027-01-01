@@ -10,7 +10,7 @@ const PSCI_SYSTEM_OFF: u64 = 0x8400_0008;
 pub struct Serial;
 
 impl Serial {
-    fn write_byte(&mut self, byte: u8) {
+    fn write_byte(byte: u8) {
         unsafe {
             while UART_FLAGS.read_volatile() & UART_TX_FULL != 0 {}
             UART_DATA.write_volatile(u32::from(byte));
@@ -22,9 +22,9 @@ impl fmt::Write for Serial {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         for byte in text.bytes() {
             if byte == b'\n' {
-                self.write_byte(b'\r');
+                Self::write_byte(b'\r');
             }
-            self.write_byte(byte);
+            Self::write_byte(byte);
         }
         Ok(())
     }
