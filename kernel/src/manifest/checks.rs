@@ -127,6 +127,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     };
     entries[REFEREE_PROCESS] = Entry {
         urgency: URGENCY_OF_REFEREE,
+        guaranteed: REFEREE_QUOTA,
         quota: REFEREE_QUOTA,
         views: &VIEWS_OF_REFEREE,
         ..service("referee", &REFEREE, &RIGHTS_OF_REFEREE)

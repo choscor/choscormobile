@@ -64,6 +64,7 @@ fn every_input() -> Vec<Input> {
         }
         inputs.push(Input::Request(surface, Request::Pick(AppId(0))));
         inputs.push(Input::Request(surface, Request::EndPick));
+        inputs.push(Input::Request(surface, Request::MakeRoom));
         inputs.push(Input::Request(surface, Request::GoHome));
         inputs.push(Input::Request(surface, Request::Dismiss));
         inputs.push(Input::Stopped(surface));
@@ -93,8 +94,14 @@ fn apply(shell: &mut Small, input: Input) -> Vec<Effect> {
             let may_ask = match request {
                 Request::Pick(_) => from != Surface::Home && !is_picker,
                 Request::EndPick => is_picker,
+                Request::MakeRoom => from != Surface::Home,
                 _ => from == Surface::Home,
             };
+            if matches!(request, Request::MakeRoom) {
+                assert_eq!(shell.view(), before.view(), "the app that needs room stays");
+                let running = |shell: &Small| shell.recent().count();
+                assert_eq!(running(&before) - running(shell), usize::from(is_allowed));
+            }
             if before.is_locked() || !may_ask || before.in_front() != from {
                 assert!(
                     !is_allowed,
