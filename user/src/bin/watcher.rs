@@ -6,8 +6,7 @@ use choscormobile_user::clock::{ticks, ticks_per_second};
 use choscormobile_user::dice::Dice;
 use choscormobile_user::disk::Disk;
 use choscormobile_user::kernel::{
-    Slot, drop_right, is_stopped, map_pages, power_off, random_words, receive_until, reply,
-    restart, stop,
+    Slot, is_stopped, map_pages, power_off, random_words, receive_until, reply, restart, stop,
 };
 use choscormobile_user::layout::{PAGE_SIZE, SECRET_PAGE};
 use choscormobile_user::screen::{HEIGHT, Screen, WIDTH};
@@ -42,12 +41,12 @@ fn main(_: u64) {
     fill_own_memory();
     let mut restarts = 0_u64;
     let mut stops = 0_u64;
-    let mut served = 0_u64;
+    let mut served = Served::default();
     let mut latest = 0;
     let mut services_answer = true;
     for round in 0..ROUNDS {
         let deadline = ticks() + dice.below(2 * ticks_per_second() / ROUNDS_PER_SECOND);
-        served += answer_until(deadline);
+        answer_until(deadline, &mut served);
         latest = latest.max(ticks() - deadline);
         let wild = Slot(FIRST_SUPERVISED + dice.below(WILD_PROCESSES));
         if is_stopped(wild) {
@@ -70,34 +69,38 @@ fn main(_: u64) {
         "no memory of another process changed",
         own_memory_is_intact(),
     );
+    record("no request brought a right", served.with_rights == 0);
     record(
         "a more urgent process never waited for a whole turn",
         latest < ticks_per_second() / 100,
     );
     record(
         "programs were stopped, restarted and answered many times",
-        restarts > ROUNDS / 20 && stops > ROUNDS / 20 && served > ROUNDS / 50,
+        restarts > ROUNDS / 20 && stops > ROUNDS / 20 && served.requests > ROUNDS / 50,
     );
     let milliseconds = (ticks() - started) * 1000 / ticks_per_second();
     let _ = writeln!(
         console,
-        "  storm: {restarts} restarts, {stops} stops, {served} requests, {milliseconds} ms"
+        "  storm: {restarts} restarts, {stops} stops, {} requests, {milliseconds} ms",
+        served.requests
     );
     power_off(POWER, all_passed);
 }
 
-fn answer_until(deadline: u64) -> u64 {
-    let mut served = 0;
+#[derive(Default)]
+struct Served {
+    requests: u64,
+    with_rights: u64,
+}
+
+fn answer_until(deadline: u64, served: &mut Served) {
     while ticks() < deadline {
         let request = receive_until(OWN_REQUESTS, deadline);
         if request.status == Status::Completed {
-            if let Some(right) = request.right() {
-                drop_right(right);
-            }
-            served += u64::from(reply(request.message) == Status::Completed);
+            served.with_rights += u64::from(request.right().is_some());
+            served.requests += u64::from(reply(request.message) == Status::Completed);
         }
     }
-    served
 }
 
 fn every_service_answers() -> bool {

@@ -313,6 +313,8 @@ Drivers and services are ordinary processes, and so is the serial console.
 - A disk driver reads and writes the simulator's disk in blocks of 4 KiB, up to eight at once.
   The kernel chooses which memory the disk may touch, and the driver can't change that or see
   the data that passes through. The disk stops before its driver is stopped or restarted.
+- A service can give a right to a process that asks it, in its answer. A request can't carry a
+  right, so nobody can fill a service's table of rights.
 - A process can notify another without waiting for it, if it may send to it. A notice carries
   no data.
 - A service can sleep until a notice or a deadline and still answer its caller afterwards.

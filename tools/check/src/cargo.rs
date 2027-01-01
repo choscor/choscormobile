@@ -169,14 +169,13 @@ pub fn unused(repository: &Repository) -> Result<(), String> {
 }
 
 pub fn own_tests(repository: &Repository) -> Result<(), String> {
-    finish(cargo(repository).args([
-        "test",
-        "--quiet",
-        "--locked",
-        "--target",
-        HOST,
-        "--manifest-path",
-        OWN_MANIFEST,
-    ]))
+    let output = std::path::absolute(repository.root.join("target/check/own"))
+        .map_err(|error| error.to_string())?;
+    finish(
+        cargo(repository)
+            .env("CARGO_TARGET_DIR", output)
+            .args(["test", "--quiet", "--locked", "--target", HOST])
+            .args(["--manifest-path", OWN_MANIFEST]),
+    )
     .map(drop)
 }

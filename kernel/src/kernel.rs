@@ -509,6 +509,10 @@ impl Kernel {
         let first = context.registers[0];
         let message = context.message();
         let number = KernelCall::from_number(context.registers[8]);
+        if number == Some(KernelCall::Call) && context.attached(number) != 0 {
+            context.deliver(Delivery::status_only(Status::Denied));
+            return None;
+        }
         let Some(parcel) = self.system.pack(caller, message, context.attached(number)) else {
             context.deliver(Delivery::status_only(Status::Denied));
             return None;

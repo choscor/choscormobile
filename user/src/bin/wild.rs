@@ -38,7 +38,8 @@ fn main(argument: u64) {
         let number = call_number(&mut dice);
         let first = first_argument(&mut dice, number);
         let message = Message([(); 4].map(|()| word(&mut dice)));
-        let attached = if dice.is_one_in(2) {
+        let is_call = number == KernelCall::Call as u64;
+        let attached = if dice.is_one_in(if is_call { 10 } else { 2 }) {
             slot(&mut dice) + 1
         } else {
             0
