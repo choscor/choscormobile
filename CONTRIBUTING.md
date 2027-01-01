@@ -1,0 +1,195 @@
+# Contributing to ChoscorMobile
+
+You can [create an issue](https://github.com/choscor/choscormobile/issues) to report a bug or to
+suggest a change. ChoscorMobile does not accept external pull requests. The maintainer directs
+the changes, and AI writes them and opens the pull requests.
+
+A good report names the commit, the command you ran, and what you saw. The most useful one shows
+that something we call proved, tested or contained isn't.
+
+## Pull requests
+
+These rules are for the project's own changes:
+
+- Keep each change small enough to explain and verify alone.
+- Add tests for the behavior, and never weaken a test to make it pass.
+- Run `./check.sh` before every push. Its output names the file and the rule. After a change in
+  `tools/check`, also run `./check.sh planted`.
+- Say what is proved, what is tested and what is neither.
+- The automated checks are the required review.
+
+## Source of truth
+
+The code is the only source of truth. Put the meaning in names, types, error messages and tests,
+and the reason for a change in the commit message. `./check.sh` rejects code comments, and every
+document except the README, this file, CLAUDE.md, a security file, licence files and the Claude
+skills.
+
+## Supported computers
+
+| System | Status |
+|---|---|
+| Ubuntu 24.04 (x86-64, QEMU 8.2) | Tested on every pull request that can affect the boot, including a first install |
+| Other Ubuntu or Debian, Fedora, Arch | Supported by the script, not tested yet |
+| macOS 15 with Homebrew (Apple silicon) | Tested daily, and when `sim.sh` or the Rust setup changes. One deadline check still fails on some runs |
+| Windows | Only inside WSL2, not tested yet |
+
+`./sim.sh` builds and boots the system. `./sim.sh test` does the same but fails unless the
+system reports a good boot, so it can be used in automation. `./sim.sh --help` lists the rest.
+
+## Check it
+
+```sh
+./check.sh
+```
+
+This runs every code check in a few seconds: no comments, only the allowed documents, no
+outside crates in the kernel, formatting, lints, shell scripts, known vulnerabilities,
+licences, unused dependencies and workflow safety. `./check.sh planted` breaks each rule in
+a copy and fails unless the checks notice.
+
+## Write and style apps
+
+`./app.sh apps/counter.luau` runs an app on your computer, and `./app.sh --help` lists the
+options. `sdk/ui.luau` has the type of everything an app can use. In `apps/`, `controls.luau`
+shows every control, `notes.luau` has a list and pages, and `styles.luau` shows styling.
+
+Controls start plain. A style is a function that gets the parts of a control and returns how
+it looks. Set it on any view, and every control of that kind inside uses it, unless a closer
+view sets another:
+
+```luau
+local Filled = ui.ButtonStyle(function(button)
+	return button.label
+		:color("background")
+		:padding(12)
+		:background("accent")
+		:corner(12)
+		:opacity(if button.pressed then 0.6 else 1)
+end)
+
+ui.Column { ui.Button("Save", save), ui.Button("Send", send) }:style(Filled)
+```
+
+Toggles, sliders, steppers, pickers, text fields, progress bars, labels, lists, sections,
+screens, sheets and alerts work the same way. To reuse a set of changes on any view, write a
+function and pass it to `:apply`. To hand your own values down to the views inside, use
+`ui.key`, `:provide` and `ui.use`.
+
+An app can use up to 64 MiB of memory and a limited number of steps for each touch. It is
+stopped when it goes over either limit. Both limits are tested, not proved.
+
+## Measure it
+
+```sh
+./sim.sh measure
+```
+
+This reports the kernel's size and boot speed, and saves the numbers to
+`target/metrics.tsv` together with the commit and the board.
+
+| Result | Use it to |
+|---|---|
+| Lines of code (without blank lines), image size, memory, boot instructions | Compare versions. They repeat exactly with the same code, Rust and QEMU versions |
+| Boot time in microseconds | Compare runs on the same computer. It says nothing about a phone |
+
+If a repeatable number changed since your last run, the change is shown beside it. There
+are no limits: `measure` fails only if the system doesn't boot or report. Battery use, heat and processor cycles can only
+be measured on a real phone.
+
+Boot instructions are counted with QEMU's `-icount shift=0`, which moves the emulated clock
+forward 1 ns per instruction, so the kernel's nanoseconds are instructions in that run.
+
+To add a timing, print this line from the kernel, in whole nanoseconds. `measure` picks it
+up without changes, and also reports it in instructions:
+
+```
+METRIC message_round_trip_ns median=900 p99=1200 max=4000 samples=10000
+```
+
+## What the simulator shows, and what it doesn't
+
+QEMU's `virt` board is a generic ARM64 computer, not a model of any phone.
+
+- **It shows** that processes run isolated from each other and from the kernel on an
+  emulated ARM64 processor.
+  Later it can also stand in for a display, touch input, storage and a network.
+- **It doesn't show** that the system runs on a real phone. It has no cellular modem
+  (so no SMS), Wi-Fi or Bluetooth chip, no phone bootloader, and none of a phone's own
+  drivers. Its speed and battery use say nothing about real hardware.
+
+The first 64 MiB of simulated memory start filled with junk instead of zeros, because a real
+phone's memory isn't cleared either. Code that forgets to clear its memory fails here too.
+
+## The kernel
+
+The kernel is a microkernel. It does only what must be privileged: memory, processes,
+messages between them, and time. Drivers and services are ordinary processes; even the
+serial console is one.
+
+- A process can use only what it was given. Each right is a capability in the process's
+  own table, and processes name rights by position in that table.
+- Each process has its own address space and a fixed memory quota. Memory is cleared
+  before it is handed out. No memory is ever both writable and executable.
+- Messages are four 64-bit words. A caller waits for its reply, and the kernel switches
+  straight to the receiver.
+- A message can carry a right. The receiver gets a copy in a free slot, and the sender must
+  hold the right itself. A service can create new rights to call it, each with its own
+  badge, so it knows which client is calling.
+- A supervisor can wait until a process stops and restart it from its original image, with
+  its original rights and empty memory. Callers of a stopped process get an error instead of
+  waiting forever.
+- Every 10 ms another process gets a turn, so one that never stops can't freeze the rest.
+- A process can wait for a message until a deadline. When nobody has work, the processor
+  sleeps until the next deadline, without a periodic tick.
+- Processes can use floating point. Their registers are saved and cleared like all others.
+
+Not built yet: taking back a right that was passed on, shared memory, priorities, several processor cores, and protection against speculative execution
+attacks such as Spectre.
+
+## Tested and proved
+
+| Layer | Command | What it covers |
+|---|---|---|
+| Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, attacks, quotas, passing rights, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
+| Every valid state | `cargo test --release -p choscormobile-kcore --target <your computer>` | Rights and messages: every step from every valid state of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, delivers only to the process that the right names, and gives a process a new right only if the sender held it, the process created it for its own endpoint, or a supervisor restarted it. Message contents are fixed, and a waiting message carries one of 3 rights |
+| Proofs of the design | `./prove.sh` ([Verus](https://github.com/verus-lang/verus)) | Rights and messages, for any number of processes, endpoints and rights: each step keeps the system valid, calls, replies and received messages give away only the right that was attached, and nobody keeps waiting for a stopped process |
+| Proofs of the code | `./prove.sh` ([Kani](https://github.com/model-checking/kani)) | For every possible input: a new mapping makes exactly one page reachable, no page is both writable and executable, no process page runs as the kernel and no kernel page is open to processes. In a pool of 4 frames and 2 owners: an allocated frame was free, and releasing touches only its owner's frames |
+
+`rustc -vV` prints the name of your computer's target on its `host` line.
+
+What this leaves open:
+
+- The Verus proof is about `proofs/messaging.rs`, a description of the messaging rules, not
+  about the code in `kcore/src/system.rs`. No tool checks that the two agree. The code itself
+  is covered by the check of every valid state, at its small size.
+- Kani can't check that code yet: versions 0.67 and 0.69 wrongly report that a value just
+  written to an array of processes reads back differently.
+- The assembly and unsafe code in `kernel` is only tested. QEMU clears stale address
+  translations by itself, so `./sim.sh test` checks that the kernel ran the instruction that
+  clears them, not its effect.
+- Everything assumes that the compiler, the processor and the proof tools are correct.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `app.sh` | Builds and runs an app on this computer |
+| `apps/` | Example apps |
+| `sdk/` | What apps are written with: `ui.luau` is the public part |
+| `ui/` | Layout, text and drawing, without unsafe code or outside crates |
+| `luau/` | The safe Rust side of the Luau engine, with its memory and time limits |
+| `third_party/luau/` | The Luau engine itself, in C++. The only other C++ is its small wrapper, `luau/src/shim.cpp` |
+| `apphost/` | Runs an app in a browser page on a computer |
+| `sim.sh` | Installs, builds, boots, tests and measures |
+| `.claude/skills/` | How Claude proves, tests and measures each part, and reports what is not proved |
+| `prove.sh`, `proofs/` | Runs every proof, and the proved description of the messaging rules |
+| `check.sh`, `deny.toml`, `tools/check` | The code checks and their rules |
+| `kcore/` | The kernel's decisions, without unsafe code or hardware access: rights, messages, memory ownership, page tables |
+| `kernel/src/kernel.rs` | Carries out kernel calls and switches between processes |
+| `kernel/src/manifest.rs` | The fixed list of processes, and what each may do |
+| `kernel/src/memory.rs`, `processor.rs` | Access to physical memory and processor registers |
+| `kernel/src/board.rs` | Everything specific to the simulated board |
+| `kernel/src/boot.s`, `exceptions.s`, `copy.s` | All the handwritten assembly files: startup, entering and leaving the kernel, and copying memory |
+| `kernel/build.rs`, `link.ld` | Builds the processes into the image, and where it sits in memory |
+| `user/` | The processes: console, echo, attacker and the referee that checks the result |
