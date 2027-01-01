@@ -1,9 +1,10 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use choscormobile_apphost::app::{App, Bundle, Clock, Request, Saved, Widget, open};
-use choscormobile_apphost::folder;
+use choscormobile_apphost::app::{App, Bundle, Clock, KIT, Request, Saved, Widget, build, open};
 use choscormobile_apphost::texts::SimulatedTexts;
+use choscormobile_apphost::{folder, png};
 use choscormobile_ui::{KeyPress, Language, Point, Screen, Size, Spoken, Theme, Touch};
 
 const SIZE: Size = Size {
@@ -15,14 +16,17 @@ const SMALL: Size = Size {
     height: 640.0,
 };
 const NEW_YEAR: u64 = 1_798_794_000_000;
+const MOST_ANSWERS: usize = 200;
 const DAY: u32 = 86_400_000;
-const APPS: [&str; 6] = [
+const APPS: [&str; 8] = [
     "calculator",
     "clock",
     "notes",
     "contacts",
     "calendar",
     "messages",
+    "photos",
+    "files",
 ];
 
 fn apps() -> PathBuf {
@@ -34,12 +38,13 @@ struct Person {
     texts: Option<Network>,
     name: &'static str,
     kept: Saved,
+    files: BTreeMap<String, Vec<u8>>,
+    asked: Vec<Request>,
 }
 
 struct Network {
     now: u64,
     texts: SimulatedTexts,
-    asked: Vec<Request>,
     has_news: bool,
 }
 
@@ -79,6 +84,8 @@ impl Person {
             texts: None,
             name,
             kept: bundle.saved.clone(),
+            files: BTreeMap::new(),
+            asked: Vec::new(),
         };
         person.waits(1000);
         person
@@ -99,7 +106,7 @@ impl Person {
     }
 
     fn shows_outside(&mut self, kind: &str) -> Vec<Widget> {
-        let requests = self.app.take_requests();
+        let requests = core::mem::take(&mut self.asked);
         let sent = requests.iter().rfind(|request| request.kind == kind);
         let data = &sent.unwrap_or_else(|| panic!("no {kind}")).data;
         let read = if kind == "live" {
@@ -112,33 +119,52 @@ impl Person {
 
     fn waits(&mut self, milliseconds: u32) {
         self.app.advance(milliseconds).expect("time passes");
+        self.answer_about_files();
         let Some(mut network) = self.texts.take() else {
             return;
         };
         network.now += u64::from(milliseconds);
         network.has_news |= network.texts.pass_time(network.now);
         loop {
-            network.asked.extend(self.app.take_requests());
-            let next = network.asked.iter().position(|request| {
+            let next = self.asked.iter().position(|request| {
                 request.is_about_texts() && (network.has_news || !request.waits_for_texts())
             });
             let Some(next) = next else {
                 break;
             };
-            let request = network.asked.remove(next);
+            let request = self.asked.remove(next);
             network.has_news &= !request.waits_for_texts();
             self.app
                 .answer_about_texts(&request, &mut network.texts)
                 .expect("an answer");
+            self.answer_about_files();
         }
         self.texts = Some(network);
+    }
+
+    fn answer_about_files(&mut self) {
+        for _ in 0..MOST_ANSWERS {
+            let (files, others): (Vec<_>, Vec<_>) = self
+                .app
+                .take_requests()
+                .into_iter()
+                .partition(Request::is_about_files);
+            self.asked.extend(others);
+            if files.is_empty() {
+                return;
+            }
+            for request in files {
+                let answered = self.app.answer_about_files(&request, &mut self.files, true);
+                answered.expect("an answer");
+            }
+        }
+        panic!("{} never stops asking for files", self.name);
     }
 
     fn joins_the_network(&mut self) {
         self.texts = Some(Network {
             now: NEW_YEAR,
             texts: SimulatedTexts::new(NEW_YEAR),
-            asked: Vec::new(),
             has_news: true,
         });
         self.waits(0);
@@ -207,6 +233,8 @@ fn every_app_opens_in_both_languages_and_themes() {
         "Danh bạ",
         "Lịch",
         "Tin nhắn",
+        "Ảnh",
+        "Tệp",
     ];
     for (name, title) in APPS.into_iter().zip(titles) {
         for (size, theme) in [(SIZE, Theme::Light), (SMALL, Theme::Dark)] {
@@ -517,7 +545,7 @@ fn a_running_timer_and_stopwatch_have_live_cards() {
     assert_eq!(counts, [2, 0], "the timer alone, in both sizes");
     assert!(shows(&running[0].faces[0].moments[0].view, "until "));
     person.waits(10_000);
-    assert!(person.app.take_requests().is_empty(), "no work each second");
+    assert!(person.asked.is_empty(), "no work each second");
     person.taps("Pause");
     let paused = person.shows_outside("live");
     assert!(shows(&paused[0].faces[0].moments[0].view, "paused "));
@@ -563,6 +591,222 @@ fn a_row_reacts_to_taps_up_to_its_edges() {
         "Lunch",
         "Delete event",
     );
+}
+
+fn photo(width: usize, height: usize, color: [u8; 3]) -> Vec<u8> {
+    png::encode_pixels(width, &vec![color; width * height])
+}
+
+#[derive(Clone, Copy)]
+enum AskedBy {
+    Nobody,
+    Picking,
+    Saving(&'static str),
+}
+
+fn opens_with_files(name: &'static str, files: &[(&str, Vec<u8>)], asked_by: AskedBy) -> Person {
+    let bundle = Person::bundle(name, None, Saved::new(), NEW_YEAR);
+    let mut program = build(&bundle, &KIT).expect("the app's code");
+    program.is_picking = !matches!(asked_by, AskedBy::Nobody);
+    if let AskedBy::Saving(name) = asked_by {
+        program.offered = Some(name.to_owned());
+    }
+    let app = App::open(&program, Screen::new(SIZE, 1.0, Theme::Light)).expect("the app");
+    let files = files
+        .iter()
+        .map(|(name, file)| ((*name).to_owned(), file.clone()));
+    let mut person = Person {
+        app,
+        texts: None,
+        name,
+        kept: Saved::new(),
+        files: files.collect(),
+        asked: Vec::new(),
+    };
+    person.waits(1000);
+    person.waits(1000);
+    person
+}
+
+fn area_of(person: &Person, [red, green, blue]: [u8; 3]) -> usize {
+    let wanted = u32::from_be_bytes([0xFF, red, green, blue]);
+    let pixels = person.app.canvas().pixels().iter();
+    pixels.filter(|pixel| **pixel == wanted).count()
+}
+
+fn swipes(person: &mut Person, from: Point, to: Point) {
+    person.app.touch(Touch::Down(from)).expect("down");
+    for step in 1..=8_u8 {
+        let part = f32::from(step) / 8.0;
+        let point = Point {
+            x: from.x + (to.x - from.x) * part,
+            y: from.y + (to.y - from.y) * part,
+        };
+        person.app.touch(Touch::Move(point)).expect("move");
+        person.waits(16);
+    }
+    person.app.touch(Touch::Up(to)).expect("up");
+    person.waits(1000);
+}
+
+fn answer(person: &mut Person) -> (String, String, Vec<u8>) {
+    let asked = core::mem::take(&mut person.asked);
+    let [request] = &asked[..] else {
+        panic!("one answer, not {asked:?}")
+    };
+    let (kind, text) = (request.kind.clone(), request.text.clone());
+    (kind, text, request.data.clone())
+}
+
+const RED: [u8; 3] = [200, 10, 20];
+const GREEN: [u8; 3] = [10, 200, 30];
+const BLUE: [u8; 3] = [20, 30, 200];
+const LEFT: Point = Point { x: 60.0, y: 400.0 };
+const RIGHT: Point = Point { x: 300.0, y: 400.0 };
+
+#[test]
+fn photos_are_shown_turned_and_deleted() {
+    let files = [
+        ("ant.png", photo(400, 300, RED)),
+        ("bee.png", photo(300, 400, GREEN)),
+        ("cat.jpg", photo(50, 50, BLUE)),
+        ("damaged.png", vec![1, 2, 3]),
+    ];
+    let mut person = opens_with_files("photos", &files, AskedBy::Nobody);
+    for color in [RED, GREEN, BLUE] {
+        let area = area_of(&person, color);
+        assert!((13_000..15_000).contains(&area), "a square: {area}");
+    }
+    person.taps("ant");
+    assert!(area_of(&person, RED) > 90_000, "the whole photo");
+    swipes(&mut person, RIGHT, LEFT);
+    assert!(area_of(&person, GREEN) > 90_000, "the next photo");
+    assert_eq!(area_of(&person, RED), 0);
+    swipes(&mut person, LEFT, RIGHT);
+    assert!(area_of(&person, RED) > 90_000, "the photo before");
+    swipes(&mut person, LEFT, RIGHT);
+    assert!(area_of(&person, RED) > 90_000, "nothing before the first");
+    person.taps("Delete");
+    assert_eq!(person.files.len(), 4, "asks first");
+    person.taps("Delete photo");
+    person.waits(1000);
+    assert!(!person.files.contains_key("ant.png"));
+    assert_eq!(person.files.len(), 3);
+    assert!(!person.sees("ant"), "{:#?}", person.words());
+    assert!(area_of(&person, GREEN) > 13_000);
+    person.taps("damaged");
+    assert!(person.sees("Can't show"), "{:#?}", person.words());
+}
+
+#[test]
+fn hundreds_of_photos_can_be_scrolled_and_opened() {
+    let names: Vec<String> = (0..240).map(|number| format!("{number:03}.png")).collect();
+    let red = photo(8, 8, RED);
+    let files: Vec<_> = names
+        .iter()
+        .map(|name| (name.as_str(), red.clone()))
+        .collect();
+    let mut person = opens_with_files("photos", &files, AskedBy::Nobody);
+    let full = area_of(&person, RED);
+    assert!(full > 200_000, "{full}");
+    let (low, high) = (Point { x: 180.0, y: 700.0 }, Point { x: 180.0, y: 200.0 });
+    for _ in 0..10 {
+        swipes(&mut person, low, high);
+    }
+    assert!(!person.sees("000"), "{:#?}", person.words());
+    for _ in 0..300 {
+        person.waits(16);
+    }
+    assert!(area_of(&person, RED) > 200_000);
+    let label = person.words().swap_remove(12);
+    for _ in 0..70 {
+        person.taps(&label);
+        person.waits(1000);
+        assert!(area_of(&person, RED) > 100_000, "the whole photo");
+        person.taps("Back");
+    }
+    person.waits(1000);
+    assert!(area_of(&person, RED) > 200_000);
+}
+
+#[test]
+fn a_large_photo_opens_beside_a_full_grid() {
+    let names: Vec<String> = (0..30).map(|number| format!("{number:02}.png")).collect();
+    let small = photo(300, 300, RED);
+    let mut files: Vec<_> = names
+        .iter()
+        .map(|name| (name.as_str(), small.clone()))
+        .collect();
+    files.push(("00 large.png", photo(4000, 3480, GREEN)));
+    let mut person = opens_with_files("photos", &files, AskedBy::Nobody);
+    person.taps("00 large");
+    person.waits(1000);
+    assert!(area_of(&person, GREEN) > 90_000, "the whole photo");
+    person.taps("Back");
+    person.waits(1000);
+    assert!(area_of(&person, RED) > 200_000, "the grid is there again");
+}
+
+#[test]
+fn another_app_gets_the_one_photo_or_file_that_was_chosen() {
+    let files = [
+        ("ant.png", photo(4, 4, RED)),
+        ("bee.png", photo(4, 4, BLUE)),
+    ];
+    for (name, label, called) in [("photos", "bee", "bee"), ("files", "bee.png", "bee.png")] {
+        let mut person = opens_with_files(name, &files, AskedBy::Picking);
+        person.taps(label);
+        let wanted = ("picked file".into(), called.into(), b"bee.png".to_vec());
+        assert_eq!(answer(&mut person), wanted);
+        let mut person = opens_with_files(name, &files, AskedBy::Picking);
+        person.taps("Cancel");
+        assert_eq!(
+            answer(&mut person),
+            ("picked".into(), String::new(), vec![])
+        );
+    }
+}
+
+#[test]
+fn another_app_saves_only_after_a_yes() {
+    for name in ["photos", "files"] {
+        for (choice, told) in [("Save", "keep"), ("Don't save", "picked")] {
+            let mut person = opens_with_files(name, &[], AskedBy::Saving("Lan.png"));
+            assert!(person.sees("Lan.png"), "{:#?}", person.words());
+            assert!(person.asked.is_empty(), "nothing before the answer");
+            person.taps(choice);
+            assert_eq!(answer(&mut person), (told.into(), String::new(), vec![]));
+        }
+    }
+}
+
+#[test]
+fn files_are_listed_found_read_and_deleted() {
+    let files = [
+        ("Hóa đơn.txt", "Tiền điện: 200 nghìn".into()),
+        ("bee.png", photo(400, 300, GREEN)),
+        ("long.txt", vec![b'a'; 70_000]),
+        ("zeros", vec![0; 2_000]),
+    ];
+    let mut person = opens_with_files("files", &files, AskedBy::Nobody);
+    assert!(area_of(&person, GREEN) > 1_000, "a small picture");
+    assert!(person.sees("2 KB"), "{:#?}", person.words());
+    person.taps("bee.png");
+    assert!(area_of(&person, GREEN) > 90_000, "the whole picture");
+    person.taps("Back");
+    for unknown in ["long.txt", "zeros"] {
+        person.taps(unknown);
+        assert!(person.sees("Can't show"), "{unknown}");
+        person.taps("Back");
+    }
+    person.writes("File name", "hoa don");
+    assert!(!person.sees("zeros"), "{:#?}", person.words());
+    person.taps("Hóa đơn.txt");
+    assert!(person.sees("Tiền điện: 200 nghìn"), "{:#?}", person.words());
+    person.taps_all(&["Delete", "Delete file"]);
+    assert!(person.sees("Nothing found"), "{:#?}", person.words());
+    assert_eq!(person.files.len(), 3);
+    assert!(!person.files.contains_key("Hóa đơn.txt"));
 }
 
 fn starts_message(person: &mut Person, number: &str) {
