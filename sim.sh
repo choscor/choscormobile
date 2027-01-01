@@ -479,6 +479,9 @@ both_sounds_are_heard() {
         END {
             alarm = waves[54] + waves[55] > 200 && waves[43] + waves[44] > 150
             message = waves[61] + waves[62] > 90 && waves[45] + waves[46] > 300
+            if (!alarm || !message)
+                printf "heard %.1f seconds of sound, waves of the alarm: %d and %d, of the message: %d and %d\n", \
+                    sample / 48000, waves[54] + waves[55], waves[43] + waves[44], waves[61] + waves[62], waves[45] + waves[46]
             exit !(alarm && message)
         }'
 }
