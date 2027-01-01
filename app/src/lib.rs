@@ -21,7 +21,7 @@ use choscormobile_ui::{
 mod hand;
 mod program;
 
-pub use choscormobile_package::{About, Extent, Package, Saved, Widget, pack, unpack_all};
+pub use choscormobile_package::{About, Control, Extent, Package, Saved, Widget, pack, unpack_all};
 pub use hand::{Contact, Hand};
 
 const LIMITS: Limits = Limits {
@@ -33,7 +33,6 @@ const MOST_SAVED: usize = 1 << 20;
 const MOST_REQUESTS: usize = 64;
 const MOST_GIVEN: usize = 64;
 const MOST_REQUEST_BYTES: usize = 4 << 20;
-const WIDGETS: &str = "widgets";
 const MOST_ROUNDS: usize = 8;
 const RUNTIME: &str = "@choscormobile/runtime";
 pub const HOME_KIT: (&str, &str) = ("@choscormobile/home", include_str!("../../sdk/home.luau"));
@@ -93,6 +92,7 @@ pub struct Program {
     pub saved: Saved,
     pub clock: Clock,
     pub seed: u32,
+    pub is_picking: bool,
 }
 
 const CODE: &str = "code:";
@@ -193,6 +193,7 @@ pub struct App {
     given: BTreeSet<String>,
     gifts: u32,
     notes: String,
+    drawn: Vec<(u32, Option<Picture>)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -267,10 +268,14 @@ impl App {
             given: BTreeSet::new(),
             gifts: 0,
             notes: String::new(),
+            drawn: Vec::new(),
         };
         let saved = pack(&app.saved);
         app.run("restore", &saved)?;
         app.run("seed", &program.seed.to_le_bytes())?;
+        if program.is_picking {
+            app.run("pick", &[])?;
+        }
         app.surround()?;
         app.run("start", names.as_bytes())?;
         app.settle()?;
@@ -338,6 +343,16 @@ impl App {
         self.settle()
     }
 
+    pub fn open_link(&mut self, link: &str) -> Result<(), AppError> {
+        self.run("link", link.as_bytes())?;
+        self.settle()
+    }
+
+    pub fn use_control(&mut self, name: &str) -> Result<(), AppError> {
+        self.run("control", name.as_bytes())?;
+        self.settle()
+    }
+
     fn surround(&mut self) -> Result<(), AppError> {
         let Size { width, height } = self.screen.size();
         let theme = match self.screen.theme() {
@@ -402,6 +417,11 @@ impl App {
         self.deliver(&events)
     }
 
+    pub fn listen(&mut self, place: Option<Key>) -> Result<(), AppError> {
+        let events = self.screen.listen(place);
+        self.deliver(&events)
+    }
+
     pub fn adjust(&mut self, key: Key, up: bool) -> Result<(), AppError> {
         let events = self.screen.adjust(key, up);
         self.deliver(&events)
@@ -411,10 +431,26 @@ impl App {
         while !asked.is_empty() {
             let (mut request, rest) =
                 read_request(asked).ok_or(AppError::Screen(WireError::CutShort))?;
-            if request.kind == WIDGETS {
-                request.data = self.check_widgets(&request.data);
+            match request.kind.as_str() {
+                "widgets" => {
+                    let widgets = Widget::read_all(&request.data).unwrap_or_default();
+                    request.data = self.check_widgets(widgets);
+                }
+                "live" => {
+                    let cards = Widget::read_live(&request.data).unwrap_or_default();
+                    request.data = self.check_widgets(cards);
+                }
+                "controls" if Control::read_all(&request.data).is_none() => {
+                    self.notes
+                        .push_str("the quick controls need icons that the system has\n");
+                    request.data.clear();
+                }
+                _ => {}
             }
-            if request.kind == "forgetPicture" {
+            if request.kind == "render" {
+                let picture = self.render(&request.text, &request.data)?;
+                self.drawn.push((request.number, picture));
+            } else if request.kind == "forgetPicture" {
                 if self.given.remove(&request.text) {
                     self.screen.remove_picture(&request.text);
                 }
@@ -428,8 +464,7 @@ impl App {
         Ok(())
     }
 
-    fn check_widgets(&mut self, bytes: &[u8]) -> Vec<u8> {
-        let mut widgets = Widget::read_all(bytes).unwrap_or_default();
+    fn check_widgets(&mut self, mut widgets: Vec<Widget>) -> Vec<u8> {
         for widget in &mut widgets {
             for face in &mut widget.faces {
                 face.moments.retain(|moment| {
@@ -487,18 +522,52 @@ impl App {
             let Ok(picture) = Picture::decode(file) else {
                 continue;
             };
-            if self.given.len() >= MOST_GIVEN {
+            let Some(name) = self.keep_picture(picture)? else {
                 break;
-            }
-            self.gifts = self.gifts.wrapping_add(1);
-            let name = format!("given picture {}", self.gifts);
-            self.screen.add_picture(&name, picture);
-            self.run("know", name.as_bytes())?;
-            self.given.insert(name.clone());
+            };
             names.push(name);
         }
         let parts: Vec<&[u8]> = names.iter().map(String::as_bytes).collect();
         self.answer(number, &parts)
+    }
+
+    fn keep_picture(&mut self, picture: Picture) -> Result<Option<String>, AppError> {
+        if self.given.len() >= MOST_GIVEN {
+            return Ok(None);
+        }
+        self.gifts = self.gifts.wrapping_add(1);
+        let name = format!("given picture {}", self.gifts);
+        self.screen.add_picture(&name, picture);
+        self.run("know", name.as_bytes())?;
+        self.given.insert(name.clone());
+        Ok(Some(name))
+    }
+
+    fn render(&self, size: &str, view: &[u8]) -> Result<Option<Picture>, AppError> {
+        let view = choscormobile_ui::decode(view)?;
+        let size = size.split_once(' ').and_then(|(width, height)| {
+            Some(Size {
+                width: width.parse().ok()?,
+                height: height.parse().ok()?,
+            })
+        });
+        Ok(size.and_then(|size| self.screen.render(view, size)))
+    }
+
+    fn give_drawn(&mut self) -> Result<(), AppError> {
+        for (number, picture) in core::mem::take(&mut self.drawn) {
+            let name = match picture {
+                Some(picture) => self.keep_picture(picture)?,
+                None => None,
+            };
+            let mut answered = number.to_le_bytes().to_vec();
+            if let Some(name) = name {
+                answered.extend(u32::try_from(name.len()).unwrap_or(0).to_le_bytes());
+                answered.extend(name.as_bytes());
+            }
+            self.run("answer", &answered)?;
+        }
+        Ok(())
     }
 
     pub fn type_key(&mut self, key: &KeyPress) -> Result<(), AppError> {
@@ -518,6 +587,19 @@ impl App {
     }
 
     pub fn press(&mut self, keys: &str) -> Result<(), AppError> {
+        if matches!(keys, "tab" | "shift+tab") {
+            let events = self.screen.step(keys == "tab");
+            return self.deliver(&events);
+        }
+        if let Some(place) = self.screen.ringed()
+            && let Some(key) = place.key
+        {
+            match keys {
+                "return" | "space" => return self.activate(key),
+                "left" | "right" if place.adjusts => return self.adjust(key, keys == "right"),
+                _ => {}
+            }
+        }
         self.run("press", keys.as_bytes())?;
         self.settle()
     }
@@ -630,8 +712,9 @@ impl App {
             for number in core::mem::take(&mut self.refused) {
                 self.run("answer", &number.to_le_bytes())?;
             }
+            self.give_drawn()?;
             let reports = self.screen.take_reports();
-            if reports.is_empty() && self.refused.is_empty() {
+            if reports.is_empty() && self.refused.is_empty() && self.drawn.is_empty() {
                 break;
             }
             for report in &reports {

@@ -7,8 +7,9 @@ use choscormobile_user::kernel::{Slot, call, exit, is_stopped, stop};
 use choscormobile_user::layout::{DRAWING, PACKAGE, PACKAGE_BYTES, SURFACE, SURFACES_TO_READ};
 use choscormobile_user::screen::{DESCRIBE, HEIGHT, Rectangle, WIDTH};
 use choscormobile_user::shell::{
-    CANT_OPEN, CLOSE, DECLINE, DISMISS, GO_HOME, INSTALL, KeeperService, LAUNCH, LISTED, LOCK,
-    NEXT_ORDER, READ_PLACE, REMOVE, SURFACE_SPACING, ShellService, Ticket, claim_store,
+    CANT_OPEN, CLOSE, DECLINE, DISMISS, END_PICK, GIVE, GO_HOME, INSTALL, KeeperService, LAUNCH,
+    LISTED, LOCK, NEXT_ORDER, READ_PICKED, READ_PLACE, REMOVE, SURFACE_SPACING, ShellService,
+    Ticket, claim_store,
 };
 use choscormobile_user::text::Console;
 use core::fmt::Write as _;
@@ -62,6 +63,11 @@ fn freeze(console: &mut Console) {
     if place.message != Message::default() {
         let _ = writeln!(console, "FAILED an app learned which apps run");
     }
+    call(SHELL, Message([GIVE, 0, GUESSES, GUESSES]));
+    let picked = call(SHELL, Message([READ_PICKED, 0, 0, 0]));
+    if picked.message != Message::default() {
+        let _ = writeln!(console, "FAILED an app read what another one picked");
+    }
     let order = call(SHELL, Message([NEXT_ORDER, 0, 0, 0]));
     if order.message != Message::default() {
         let _ = writeln!(console, "FAILED an app got an order for the keeper");
@@ -86,6 +92,7 @@ fn freeze(console: &mut Console) {
 fn ask_for_everything(shell: &mut ShellService, console: &mut Console) {
     for request in [
         LAUNCH, CLOSE, GO_HOME, DISMISS, LOCK, INSTALL, DECLINE, REMOVE, LISTED, CANT_OPEN,
+        END_PICK,
     ] {
         if shell.ask(request, 1) {
             let _ = writeln!(console, "FAILED the shell did what an app asked");

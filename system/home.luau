@@ -35,6 +35,7 @@ local WORDS = {
 		name = "This app can't be installed, because its name isn't allowed.",
 		taken = "This app can't be installed, because its name looks like an app that you have.",
 		full = "This app can't be installed, because there are too many apps.",
+		picking = "%s for %s",
 		damaged = "This app can't be installed, because it is damaged.",
 		space = "There was not enough space to install this app.",
 		remove = "Remove",
@@ -66,6 +67,7 @@ local WORDS = {
 		name = "Không thể cài ứng dụng này vì tên không hợp lệ.",
 		taken = "Không thể cài ứng dụng này vì tên giống một ứng dụng bạn đã có.",
 		full = "Không thể cài ứng dụng này vì đã có quá nhiều ứng dụng.",
+		picking = "%s cho %s",
 		damaged = "Không thể cài ứng dụng này vì tệp bị hỏng.",
 		space = "Không đủ chỗ trống để cài ứng dụng này.",
 		remove = "Gỡ",
@@ -447,6 +449,7 @@ return function()
 	return function()
 		local place = home.place()
 		local app = if place.view == "app" then appWith(place.front) else nil
+		local asker = appWith(place.asker)
 		local paper: any = if app
 			then "background"
 			else ui.linearGradient({ PAPER, PAPER_BELOW }, "top", "bottom")
@@ -457,7 +460,7 @@ return function()
 			if place.view == "switcher" then switcher(place) else false,
 			if place.view == "lock" then locked(place) else false,
 			ui.Column {
-				bar(if app then nameOf(app) elseif place.view == "switcher" then word("running") else nil),
+				bar(if app and asker then string.format(word("picking"), nameOf(app), nameOf(asker)) elseif app then nameOf(app) elseif place.view == "switcher" then word("running") else nil),
 				ui.Spacer(),
 				strip(),
 			}:color(if app then "text" else INK),

@@ -135,7 +135,7 @@ pub struct Layout<'a> {
 }
 
 impl Axis {
-    const fn main(self, size: Size) -> f32 {
+    pub const fn main(self, size: Size) -> f32 {
         match self {
             Self::Across => size.width,
             Self::Down => size.height,

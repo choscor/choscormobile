@@ -28,6 +28,10 @@ impl<const SLOTS: usize> Display for Report<'_, SLOTS> {
                 if let Some(app) = shell.app_in(slot) {
                     write!(formatter, " front={}", app.0)?;
                 }
+                let asker = shell.picks_for(slot).and_then(|asker| shell.app_in(asker));
+                if let Some(asker) = asker {
+                    write!(formatter, " asker={}", asker.0)?;
+                }
             }
         }
         if guard.key() == Key::Open {

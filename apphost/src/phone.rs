@@ -5,8 +5,8 @@ use std::io;
 
 use choscormobile_catalog::{Catalog, Offer};
 use choscormobile_shell::{
-    AppId, Area, Attempt, Edges, Effect, Guard, Outcome, Phase, Report, Request, Shell, Slot,
-    Surface, Touch as FingerTouch, is_passcode,
+    AppId, Area, Attempt, CONTACTS, Edges, Effect, Guard, Outcome, Phase, Report, Request, Shell,
+    Slot, Surface, Touch as FingerTouch, is_passcode,
 };
 use choscormobile_ui::{
     Canvas, Insets, KeyPress, Language, PixelRect, Point, Screen, Size, Theme, Touch,
@@ -40,6 +40,7 @@ pub struct Phone {
     fingers: [Option<Point>; 2],
     clock: Clock,
     clipboard: String,
+    picked: String,
     guard: Guard,
     passcode: Option<String>,
     canvas: Canvas,
@@ -52,6 +53,7 @@ struct Host {
     hand: Hand,
     idle: u32,
     unanswered: Vec<u32>,
+    picking: Option<u32>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -125,6 +127,7 @@ impl Phone {
             fingers: [None; 2],
             clock,
             clipboard: String::new(),
+            picked: String::new(),
             guard: Guard::WITHOUT_LOCK,
             passcode: None,
             canvas,
@@ -235,7 +238,7 @@ impl Phone {
         effects
     }
 
-    fn open_app(&self, id: AppId) -> Result<Host, AppError> {
+    fn open_app(&self, id: AppId, is_picking: bool) -> Result<Host, AppError> {
         let Look { size, scale, .. } = self.look;
         let size = Size {
             width: size.width,
@@ -243,6 +246,7 @@ impl Phone {
         };
         let mut program = self.programs.get(&id.0).cloned().unwrap_or_default();
         program.clock = self.clock;
+        program.is_picking = is_picking;
         let mut app = App::open(&program, Screen::new(size, scale, self.look.theme))?;
         app.set_language(self.look.language)?;
         Ok(Host::new(app))
@@ -293,6 +297,7 @@ impl Phone {
         let saved = host.app.take_saved().cloned();
         self.log.push_str(&log);
         if let (Surface::App(slot), Some(saved)) = (surface, saved)
+            && self.shell.picks_for(slot).is_none()
             && let Some(id) = self.shell.app_in(slot)
             && let Some(program) = self.programs.get_mut(&id.0)
         {
@@ -309,7 +314,12 @@ impl Phone {
                 .drew(surface, changed, |effect| effects.push(effect));
         }
         for request in requests {
-            effects.extend(self.respond(surface, &request.kind, &request.text));
+            let more = match request.kind.as_str() {
+                "pickContact" => self.pick_contact(surface, request.number),
+                "picked" => self.finish_picking(surface, request.text),
+                kind => self.respond(surface, kind, &request.text),
+            };
+            effects.extend(more);
         }
         effects
     }
@@ -365,6 +375,52 @@ impl Phone {
         effects
     }
 
+    fn pick_contact(&mut self, surface: Surface, number: u32) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        let wanted = Request::Pick(CONTACTS);
+        let push = |effect| effects.push(effect);
+        if self.programs.contains_key(&CONTACTS.0)
+            && self.shell.request(surface, wanted, push)
+            && let Some(host) = self.host(surface)
+        {
+            host.unanswered.retain(|waiting| *waiting != number);
+            host.picking = Some(number);
+        }
+        effects
+    }
+
+    fn finish_picking(&mut self, surface: Surface, picked: String) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        let is_picker =
+            matches!(surface, Surface::App(slot) if self.shell.picks_for(slot).is_some());
+        if is_picker {
+            self.picked = picked;
+            self.shell
+                .request(surface, Request::EndPick, |effect| effects.push(effect));
+        } else {
+            self.note(format_args!("{surface:?} was not asked to pick"));
+        }
+        effects
+    }
+
+    fn end_pick(&mut self, asker: Slot) -> Vec<Effect> {
+        let picked = take(&mut self.picked);
+        self.ask(Surface::App(asker), |host| {
+            let Some(number) = host.picking.take() else {
+                return Ok(());
+            };
+            let parts: Vec<&[u8]> = picked.split_terminator('\n').map(str::as_bytes).collect();
+            host.app.answer(number, &parts)
+        })
+    }
+
+    fn start_app(&mut self, slot: Slot, id: AppId, is_picking: bool) -> Vec<Effect> {
+        let outcome = self
+            .open_app(id, is_picking)
+            .map(|host| self.slots[usize::from(slot.0)] = Some(host));
+        self.settle(Surface::App(slot), outcome)
+    }
+
     fn try_passcode(&mut self, passcode: &str) {
         if !is_passcode(passcode.as_bytes()) {
             return;
@@ -391,13 +447,12 @@ impl Phone {
 
     fn apply(&mut self, effect: Effect) -> Vec<Effect> {
         match effect {
-            Effect::Start(slot, id) => match self.open_app(id) {
-                Ok(host) => {
-                    self.slots[usize::from(slot.0)] = Some(host);
-                    self.settle(Surface::App(slot), Ok(()))
-                }
-                Err(error) => self.settle(Surface::App(slot), Err(error)),
-            },
+            Effect::Start(slot, id) => self.start_app(slot, id, false),
+            Effect::StartPicker(slot, id) => {
+                self.picked.clear();
+                self.start_app(slot, id, true)
+            }
+            Effect::PickEnded(asker) => self.end_pick(asker),
             Effect::Stop(slot) => {
                 self.slots[usize::from(slot.0)] = None;
                 Vec::new()
@@ -613,6 +668,7 @@ impl Host {
             hand: Hand::default(),
             idle: 0,
             unanswered: Vec::new(),
+            picking: None,
         }
     }
 }

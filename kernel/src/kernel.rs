@@ -357,21 +357,18 @@ impl Kernel {
         let mut woken = None;
         board::handle_interrupt(|interrupt| match interrupt {
             Interrupt::Timer => slice_is_over = self.handle_timer(),
-            Interrupt::Button => woken = self.notify(BUTTON_ENDPOINT),
-            Interrupt::Device { slot } => woken = self.handle_device(slot),
-            Interrupt::Unexpected => {}
+            other => woken = self.handle_device(other),
         });
         let next = self.system.next_to_run_after(self.current, &URGENCIES);
         self.resume(context, woken.or_else(|| next.filter(|_| slice_is_over)));
     }
 
-    fn handle_device(&mut self, slot: usize) -> Option<ProcessId> {
-        let endpoint = if touch::take_interrupt(slot) {
-            TOUCH_ENDPOINT
-        } else if disk::take_interrupt(slot) {
-            DISK_ENDPOINT
-        } else {
-            return None;
+    fn handle_device(&mut self, interrupt: Interrupt) -> Option<ProcessId> {
+        let endpoint = match interrupt {
+            Interrupt::Button => BUTTON_ENDPOINT,
+            Interrupt::Device { slot } if touch::take_interrupt(slot) => TOUCH_ENDPOINT,
+            Interrupt::Device { slot } if disk::take_interrupt(slot) => DISK_ENDPOINT,
+            Interrupt::Device { .. } | Interrupt::Timer | Interrupt::Unexpected => return None,
         };
         self.notify(endpoint)
     }
@@ -492,16 +489,10 @@ impl Kernel {
 
     fn sleep_until_a_process_is_ready(&mut self) -> ProcessId {
         loop {
-            let deadline = self.earliest_deadline();
-            if deadline == NEVER && !touch::is_running() && !disk::is_running() {
-                stall();
-            }
-            processor::interrupt_at(deadline);
+            processor::interrupt_at(self.earliest_deadline());
             processor::sleep_until_interrupt();
             board::handle_interrupt(|interrupt| {
-                if let Interrupt::Device { slot } = interrupt {
-                    self.handle_device(slot);
-                }
+                self.handle_device(interrupt);
             });
             self.wake_receivers_past_their_deadline();
             if let Some(ready) = self.system.next_to_run_after(self.current, &URGENCIES) {
@@ -734,11 +725,6 @@ impl Kernel {
         processor::use_user_tables(next, root);
         self.current = next;
     }
-}
-
-fn stall() -> ! {
-    let _ = writeln!(Serial, "STALLED: every process waits for another");
-    board::power_off()
 }
 
 fn finish(every_check_passed: bool) -> ! {

@@ -1,6 +1,7 @@
 use crate::area::{Area, Edges};
 use crate::motion::{Fade, Motion};
 
+pub const CONTACTS: AppId = AppId(3);
 pub const WAIT_FOR_ANSWER: u32 = 4000;
 const REST_OF_HOME: u32 = 1000;
 const FINGERS: usize = 10;
@@ -47,6 +48,8 @@ pub enum Request {
     Close(AppId),
     GoHome,
     Dismiss,
+    Pick(AppId),
+    EndPick,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -58,6 +61,8 @@ pub enum Trouble {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Effect {
     Start(Slot, AppId),
+    StartPicker(Slot, AppId),
+    PickEnded(Slot),
     Stop(Slot),
     Pause(Slot),
     Resume(Slot),
@@ -78,6 +83,7 @@ enum Grip {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Running {
     app: AppId,
+    picks_for: Option<Slot>,
     has_picture: bool,
     unanswered: Option<u32>,
 }
@@ -162,6 +168,11 @@ impl<const SLOTS: usize> Shell<SLOTS> {
         self.slot(slot).map(|running| running.app)
     }
 
+    #[must_use]
+    pub fn picks_for(&self, slot: Slot) -> Option<Slot> {
+        self.slot(slot)?.picks_for
+    }
+
     pub fn recent(&self) -> impl Iterator<Item = (Slot, AppId)> {
         self.recent
             .iter()
@@ -212,6 +223,11 @@ impl<const SLOTS: usize> Shell<SLOTS> {
         request: Request,
         mut effect: impl FnMut(Effect),
     ) -> bool {
+        match request {
+            Request::Pick(app) => return self.pick(from, app, &mut effect),
+            Request::EndPick => return self.end_pick(from, &mut effect),
+            _ => {}
+        }
         if self.is_locked || from != Surface::Home || self.in_front() != Surface::Home {
             return false;
         }
@@ -233,6 +249,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
                 effect(Effect::Report);
                 true
             }
+            Request::Pick(_) | Request::EndPick => false,
         }
     }
 
@@ -409,24 +426,60 @@ impl<const SLOTS: usize> Shell<SLOTS> {
             self.show(View::App(slot), effect);
             return true;
         }
-        let free = (0..SLOTS)
-            .map(slot)
-            .find(|slot| self.slot(*slot).is_none())
-            .or_else(|| {
-                let oldest = self.recent.iter().rev().flatten().next().copied()?;
-                effect(Effect::Stop(oldest));
-                self.forget(oldest, effect);
-                Some(oldest)
-            });
-        let Some(free) = free else { return false };
-        self.running[usize::from(free.0)] = Some(Running {
-            app,
-            has_picture: false,
-            unanswered: Some(WAIT_FOR_ANSWER),
-        });
+        let Some(free) = self.make_room(None, effect) else {
+            return false;
+        };
+        self.place(free, app, None);
         effect(Effect::Start(free, app));
         self.show(View::App(free), effect);
         true
+    }
+
+    fn pick(&mut self, from: Surface, app: AppId, effect: &mut impl FnMut(Effect)) -> bool {
+        let Surface::App(asker) = from else {
+            return false;
+        };
+        if self.is_locked || self.in_front() != from || self.picks_for(asker).is_some() {
+            return false;
+        }
+        let Some(free) = self.make_room(Some(asker), effect) else {
+            return false;
+        };
+        self.place(free, app, Some(asker));
+        effect(Effect::StartPicker(free, app));
+        self.show(View::App(free), effect);
+        true
+    }
+
+    fn end_pick(&mut self, from: Surface, effect: &mut impl FnMut(Effect)) -> bool {
+        let Surface::App(picker) = from else {
+            return false;
+        };
+        let Some(asker) = self.picks_for(picker) else {
+            return false;
+        };
+        self.show(View::App(asker), effect);
+        true
+    }
+
+    const fn place(&mut self, slot: Slot, app: AppId, picks_for: Option<Slot>) {
+        self.running[slot.0 as usize] = Some(Running {
+            app,
+            picks_for,
+            has_picture: false,
+            unanswered: Some(WAIT_FOR_ANSWER),
+        });
+    }
+
+    fn make_room(&mut self, kept: Option<Slot>, effect: &mut impl FnMut(Effect)) -> Option<Slot> {
+        let free = (0..SLOTS).map(slot).find(|slot| self.slot(*slot).is_none());
+        if free.is_some() {
+            return free;
+        }
+        let mut oldest_first = self.recent.iter().rev().flatten().copied();
+        let oldest = oldest_first.find(|slot| Some(*slot) != kept)?;
+        self.close(oldest, effect);
+        Some(oldest)
     }
 
     fn close(&mut self, slot: Slot, effect: &mut impl FnMut(Effect)) {
@@ -440,8 +493,15 @@ impl<const SLOTS: usize> Shell<SLOTS> {
                 *grip = Grip::Nobody;
             }
         }
+        let asker = self.picks_for(slot);
         self.running[usize::from(slot.0)] = None;
         self.leave_recent(slot);
+        let picker = (0..SLOTS)
+            .map(self::slot)
+            .find(|picker| self.picks_for(*picker) == Some(slot));
+        if picker.is_some() {
+            self.show(View::Home, effect);
+        }
         if self.motion.is_some_and(|motion| motion.slot == slot) {
             self.motion = None;
         }
@@ -451,6 +511,10 @@ impl<const SLOTS: usize> Shell<SLOTS> {
         }
         effect(Effect::Report);
         effect(Effect::Draw(self.edges.screen));
+        if let Some(asker) = asker {
+            effect(Effect::PickEnded(asker));
+            self.show(View::App(asker), effect);
+        }
     }
 
     fn show(&mut self, view: View, effect: &mut impl FnMut(Effect)) {
@@ -465,17 +529,28 @@ impl<const SLOTS: usize> Shell<SLOTS> {
                 self.deliver(by, finger as u8, Phase::Cancel, (x, y), effect);
             }
         }
-        if let View::App(slot) = before {
-            self.ask(Surface::App(slot));
-            effect(Effect::Pause(slot));
-        }
         self.motion = self.motion_between(before, view);
+        if let View::App(slot) = before {
+            if let Some(asker) = self.picks_for(slot) {
+                self.motion = None;
+                self.running[usize::from(slot.0)] = None;
+                effect(Effect::Stop(slot));
+                if self.slot(asker).is_some() {
+                    effect(Effect::PickEnded(asker));
+                }
+            } else {
+                self.ask(Surface::App(slot));
+                effect(Effect::Pause(slot));
+            }
+        }
         self.view = view;
         if let View::App(slot) = view {
             self.trouble = None;
-            self.leave_recent(slot);
-            self.recent.rotate_right(1);
-            self.recent[0] = Some(slot);
+            if self.picks_for(slot).is_none() {
+                self.leave_recent(slot);
+                self.recent.rotate_right(1);
+                self.recent[0] = Some(slot);
+            }
             self.ask(Surface::App(slot));
             effect(Effect::Resume(slot));
         }
@@ -578,7 +653,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     fn slot_of(&self, app: AppId) -> Option<Slot> {
         (0..SLOTS)
             .map(slot)
-            .find(|slot| self.app_in(*slot) == Some(app))
+            .find(|slot| self.app_in(*slot) == Some(app) && self.picks_for(*slot).is_none())
     }
 }
 

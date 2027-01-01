@@ -2,10 +2,11 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::canvas::mix;
+use crate::canvas::{Canvas, mix};
 use crate::color::Rgba;
 use crate::geometry::{Point, Size};
 use crate::inflate::inflate;
+use crate::jpeg;
 use crate::num::{floor, round, to_f32};
 
 const SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
@@ -14,9 +15,9 @@ const MOST_PIXELS: usize = 1 << 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PictureError {
-    NotPng,
+    Unknown,
     TooLarge,
-    Interlaced,
+    Unusual,
     Damaged,
 }
 
@@ -62,9 +63,9 @@ impl core::error::Error for PictureError {}
 impl fmt::Display for PictureError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
-            Self::NotPng => "the picture is not a PNG file",
+            Self::Unknown => "the picture is not a PNG or JPEG file",
             Self::TooLarge => "the picture is larger than 16 million pixels",
-            Self::Interlaced => "interlaced pictures are not supported",
+            Self::Unusual => "this kind of PNG or JPEG is not supported",
             Self::Damaged => "the picture is damaged",
         })
     }
@@ -72,7 +73,11 @@ impl fmt::Display for PictureError {
 
 impl Picture {
     pub fn decode(file: &[u8]) -> Result<Self, PictureError> {
-        let mut rest = file.strip_prefix(&SIGNATURE).ok_or(PictureError::NotPng)?;
+        if file.starts_with(&jpeg::SIGNATURE) {
+            let photo = jpeg::decode(file)?;
+            return Self::whole(photo.width, photo.height, photo.pixels);
+        }
+        let mut rest = file.strip_prefix(&SIGNATURE).ok_or(PictureError::Unknown)?;
         let mut header = None;
         let (mut palette, mut clear, mut packed) = (&[][..], &[][..], Vec::new());
         while let Some((name, body, next)) = chunk(rest) {
@@ -90,18 +95,39 @@ impl Picture {
         let pixels = header
             .pixels(&packed, palette, clear)
             .ok_or(PictureError::Damaged)?;
+        Self::whole(header.width, header.height, pixels)
+    }
+
+    fn whole(width: usize, height: usize, pixels: Vec<[u8; 4]>) -> Result<Self, PictureError> {
         let side = |length: usize| i32::try_from(length).map_err(|_| PictureError::TooLarge);
-        let first = Level {
-            width: side(header.width)?,
-            height: side(header.height)?,
+        Ok(Self::of(Level {
+            width: side(width)?,
+            height: side(height)?,
             pixels,
-        };
+        }))
+    }
+
+    #[must_use]
+    pub fn drawn(canvas: &Canvas) -> Self {
+        let bounds = canvas.bounds();
+        let pixels = canvas.pixels().iter().map(|pixel| {
+            let [alpha, red, green, blue] = pixel.to_be_bytes();
+            [red, green, blue, alpha]
+        });
+        Self::of(Level {
+            width: bounds.width(),
+            height: bounds.height(),
+            pixels: pixels.collect(),
+        })
+    }
+
+    fn of(first: Level) -> Self {
         let mut levels = Vec::new();
         levels.push(first);
         while let Some(smaller) = levels.last().and_then(Level::half) {
             levels.push(smaller);
         }
-        Ok(Self(levels.into()))
+        Self(levels.into())
     }
 
     #[must_use]
@@ -153,7 +179,7 @@ impl Header {
             return Err(PictureError::Damaged);
         }
         if interlace != 0 {
-            return Err(PictureError::Interlaced);
+            return Err(PictureError::Unusual);
         }
         let side = |length: u32| {
             usize::try_from(length)
@@ -437,6 +463,9 @@ mod tests {
             assert!(Picture::decode(short).is_err() || place > SMALL.len() - 13);
         }
         assert!(opened > 0);
-        assert_eq!(Picture::decode(b"GIF89a").err(), Some(PictureError::NotPng));
+        assert_eq!(
+            Picture::decode(b"GIF89a").err(),
+            Some(PictureError::Unknown)
+        );
     }
 }

@@ -2,6 +2,7 @@ use crate::files::Repository;
 use crate::yaml;
 
 const WORKFLOWS: &str = ".github/workflows/";
+const FIELD_OF_AN_ANSWER: &str = ".workflow_run.";
 
 pub fn check(repository: &Repository) -> Result<(), String> {
     let mut problems = Vec::new();
@@ -29,7 +30,11 @@ fn problems_in(text: &str) -> Vec<String> {
                 action.trim()
             ));
         }
-        if line.contains("pull_request_target") || line.contains("workflow_run") {
+        if line.contains("pull_request_target")
+            || line
+                .replace(FIELD_OF_AN_ANSWER, "")
+                .contains("workflow_run")
+        {
             problems.push(format!(
                 "{} gives outside code our permissions",
                 line.trim()
@@ -82,6 +87,7 @@ mod tests {
             ("3d3c42e5aac5ba805825da76410c181273ba90b1", "v7"),
             ("actions/checkout", "someone/checkout"),
             ("pull_request:", "pull_request_target:"),
+            ("pull_request:", "workflow_run:"),
             ("contents: read", "contents: write"),
             ("permissions:\n  contents: read\n", ""),
             ("          persist-credentials: false\n", ""),

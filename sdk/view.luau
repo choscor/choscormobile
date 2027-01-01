@@ -48,6 +48,7 @@ end
 
 view.starting = nil :: any
 view.effect = nil :: any
+view.render = nil :: any
 view.Overlay = nil :: any
 view.disabledKey = view.key("disabled", false)
 view.directionKey = view.key("direction", "leftToRight")
@@ -95,7 +96,7 @@ setter("grow", "number", 1)
 setter("align", "string")
 setter("textAlign", "string")
 setter("bold", "boolean", true)
-for _, name in { "onPress", "onRefresh", "onResize", "onVisible", "onScroll", "onScrollPhase", "onAdjust", "onLongPress", "onPinch", "onSubmit", "onText" } do
+for _, name in { "onPress", "onRefresh", "onResize", "onVisible", "onScroll", "onScrollPhase", "onAdjust", "onHeard", "onLongPress", "onPinch", "onSubmit", "onText" } do
 	setter(name, "function")
 end
 setter("blocks", "boolean", true)
@@ -340,11 +341,24 @@ function modifiers.font(self, font)
 	return self
 end
 
+local EDGES: { [string]: boolean } = { top = true, trailing = true, bottom = true, leading = true }
+local LENGTHS: { [string]: boolean } = { width = true, height = true, minWidth = true, maxWidth = true, minHeight = true, maxHeight = true, align = true }
+
+local function checkNames(name: string, given: any, known: { [string]: boolean })
+	for key in given do
+		if not known[key] then
+			error(`{name} has no '{key}'`, 3)
+		end
+	end
+end
+
 function modifiers.padding(self, amount)
 	if type(amount) == "number" then
 		amount = { top = amount, trailing = amount, bottom = amount, leading = amount }
 	elseif type(amount) ~= "table" then
 		error("padding needs a number or a table of edges", 2)
+	else
+		checkNames("padding", amount, EDGES)
 	end
 	self.look.padding = amount
 	return self
@@ -354,6 +368,7 @@ function modifiers.frame(self, frame)
 	if type(frame) ~= "table" then
 		error("frame needs a table of sizes", 2)
 	end
+	checkNames("frame", frame, LENGTHS)
 	self.look.frame = frame
 	if frame.width then
 		self.look.width = frame.width
@@ -654,6 +669,38 @@ function modifiers.describe(self, words)
 		all[name] = value
 	end
 	self.look.describe = all
+	return self
+end
+
+function modifiers.language(self, code)
+	if type(code) ~= "string" or not string.match(code, "^%l%l$") then
+		error("language needs two small letters, such as 'vi'", 2)
+	end
+	return self:describe({ language = code })
+end
+
+function modifiers.screenReaderFocus(self, state)
+	if type(state) ~= "table" or type(state.value) ~= "boolean" then
+		error("screenReaderFocus needs a state that holds true or false", 2)
+	end
+	self.look.wantsReader = state.value
+	return self:onHeard(function(on)
+		state.value = on
+	end)
+end
+
+function modifiers.focusable(self, on)
+	local isState = type(on) == "table" and type(on.value) == "boolean"
+	if on ~= nil and type(on) ~= "boolean" and not isState then
+		error("focusable needs true, false, or a state that holds one of them", 2)
+	end
+	self.look.focusable = on ~= false
+	if isState then
+		self.look.focused = on.value
+		self.look.onFocus = function(now)
+			on.value = now
+		end
+	end
 	return self
 end
 

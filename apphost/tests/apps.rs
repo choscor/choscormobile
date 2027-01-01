@@ -219,6 +219,8 @@ fn mistakes_are_explained() {
     };
     assert!(view("ui.Text('a'):glow()").contains("app:2: a view has no 'glow'"));
     assert!(view("ui.Text('a'):padding('b')").contains("padding needs a number"));
+    assert!(view("ui.Text('a'):padding({ left = 4 })").contains("padding has no 'left'"));
+    assert!(view("ui.Text('a'):frame({ size = 4 })").contains("frame has no 'size'"));
     assert!(view("ui.Text('a'):color('teal')").contains("no color 'teal'"));
     assert!(view("ui.Text('a'):color({ hex = 'red' })").contains("like #RRGGBB"));
     assert!(view("ui.Text('a'):width(0/0)").contains("needs a length"));
@@ -899,6 +901,18 @@ fn an_app_can_be_a_folder_with_pictures() {
         problem("return function() return function() return ui.Picture('x') end end")
             .contains("there is no picture 'x'")
     );
+}
+
+#[test]
+fn a_folder_brings_its_photos() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("photos");
+    fs::create_dir_all(&folder).expect("folder");
+    for name in ["main.luau", "beach.jpg", "forest.jpeg", "notes.txt"] {
+        fs::write(folder.join(name), name).expect("file");
+    }
+    let bundle = folder::read(&folder).expect("folder");
+    let names: Vec<&str> = bundle.pictures.iter().map(|(name, _)| &**name).collect();
+    assert_eq!(names, ["beach", "forest"]);
 }
 
 #[test]
@@ -3530,4 +3544,210 @@ fn views_seen_from_the_edge_or_behind_the_eye_are_not_drawn() {
         ));
         assert!(found.contains(expected), "{found}");
     }
+}
+
+#[test]
+fn a_screen_reader_moves_to_a_view_and_back() {
+    let mut app = start(&app("return function()
+        local wanted = ui.state(false)
+        return function() return ui.Column({
+            ui.Button('Check', function() wanted.value = true end),
+            ui.Text('Wrong number'):screenReaderFocus(wanted),
+            ui.Text(if wanted.value then 'reading' else 'elsewhere'),
+        }) end end"));
+    let place = find(&app, "Wrong number").listens;
+    assert!(place.is_some());
+    assert_eq!(find(&app, "Check").listens, None);
+    let button = find(&app, "Check").key.expect("button");
+    app.activate(button).expect("press");
+    let asked = app.take_requests();
+    let asked: Vec<_> = asked.iter().map(|one| (&*one.kind, &*one.text)).collect();
+    let number = place.expect("place").0.to_string();
+    assert_eq!(asked, [("listen", &*number)]);
+    app.listen(place).expect("listen");
+    assert!(find(&app, "reading").key.is_none());
+    app.listen(None).expect("leave");
+    find(&app, "elsewhere");
+    app.listen(place).expect("listen");
+    find(&app, "reading");
+    assert_eq!(app.take_requests().len(), 0);
+}
+
+#[test]
+fn a_keyboard_moves_a_ring_between_controls() {
+    let mut app = start(&app("return function()
+        local name, level, there = ui.state(''), ui.state(0.5), ui.state(false)
+        return function() return ui.Column({
+            ui.Button('First', function() print('first') end),
+            ui.Button('Out', function() print('out') end):focusable(false),
+            ui.Button('Off', function() print('off') end):disabled(),
+            ui.TextField('Name', name),
+            ui.Slider(level):describe({ label = 'Level' }),
+            ui.Button('Last', function() there.value = true end):width(100),
+            ui.Text(`card {there.value}`):focusable(there),
+            ui.Text('plain'),
+        }) end end"));
+    let plain = fingerprint(&app);
+    let press = |app: &mut App, keys: &str| {
+        app.press(keys).expect("press");
+        app.take_log()
+    };
+    press(&mut app, "tab");
+    assert_ne!(fingerprint(&app), plain);
+    assert_eq!(press(&mut app, "return"), "first\n");
+    press(&mut app, "tab");
+    app.type_key(&KeyPress::Text("Lan".into())).expect("type");
+    assert_eq!(find(&app, "Name").value, "Lan");
+    let before = find(&app, "Level").value;
+    press(&mut app, "tab");
+    app.type_key(&KeyPress::Right).expect("right");
+    assert_ne!(find(&app, "Level").value, before);
+    assert_eq!(find(&app, "Name").value, "Lan");
+    press(&mut app, "tab");
+    find(&app, "card false");
+    press(&mut app, "space");
+    find(&app, "card true");
+    press(&mut app, "shift+tab");
+    find(&app, "card false");
+    press(&mut app, "tab");
+    find(&app, "card true");
+    press(&mut app, "tab");
+    find(&app, "card false");
+    assert_eq!(press(&mut app, "space"), "first\n");
+    press(&mut app, "shift+tab");
+    find(&app, "card true");
+    tap(&mut app, Point { x: 350.0, y: 790.0 });
+    find(&app, "card false");
+    assert_eq!(press(&mut app, "return"), "");
+}
+
+#[test]
+fn the_ring_scrolls_to_what_it_reaches_and_stays_in_a_sheet() {
+    let mut app = start(&app("return function()
+        local open = ui.state(false)
+        return function()
+            local rows = {}
+            for index = 1, 60 do
+                rows[index] = ui.Button(`Row {index}`, function()
+                    print(`row {index}`)
+                    open.value = true
+                end)
+            end
+            return ui.Scroll('vertical', rows):sheet(open, function()
+                return ui.Button('Inside', function() print('inside') end)
+            end)
+        end end"));
+    assert!(!app.spoken().iter().any(|item| item.label == "Row 60"));
+    for _ in 0..59 {
+        app.press("tab").expect("tab");
+    }
+    let area = find(&app, "Row 59").area;
+    assert!(area.origin.y > 0.0 && area.origin.y + area.size.height < 800.0);
+    app.press("shift+tab").expect("back");
+    app.press("return").expect("return");
+    assert_eq!(app.take_log(), "row 58\n");
+    app.advance(1000).expect("time");
+    for _ in 0..5 {
+        app.press("tab").expect("tab");
+    }
+    app.press("return").expect("return");
+    assert_eq!(app.take_log(), "inside\n");
+}
+
+#[test]
+fn groups_and_languages_reach_the_screen_reader() {
+    let mail = screen(
+        "return function() return ui.Column({
+            ui.Text('Xin chào'):language('vi'),
+            ui.Text('Lan'):describe({ group = 'Unread' }),
+            ui.Text('Minh'),
+        }) end",
+    );
+    let words = |label| {
+        let found = find(&mail, label);
+        (found.language, found.group)
+    };
+    assert_eq!(words("Xin chào"), ("vi".to_owned(), String::new()));
+    assert_eq!(words("Lan"), (String::new(), "Unread".to_owned()));
+    assert_eq!(words("Minh"), (String::new(), String::new()));
+    let wrong =
+        problem("return function() return function() return ui.Text('a'):language('viet') end end");
+    assert!(wrong.contains("two small letters"));
+}
+
+#[test]
+fn names_and_codes_are_written_without_telex() {
+    let typed = |change: &str| {
+        let source = app(&format!(
+            "return function()
+                local name = ui.state('')
+                return function() return ui.Column({{
+                    ui.TextField('Name', name){change},
+                    ui.Text('[' .. name.value .. ']'),
+                }}) end end"
+        ));
+        let mut app = start(&source);
+        app.set_setting(Setting::Telex, true).expect("telex");
+        let field = find(&app, "Name").key.expect("field");
+        app.activate(field).expect("open");
+        for letter in ["a", "a", "s"] {
+            app.type_key(&KeyPress::Text(letter.to_owned()))
+                .expect("type");
+        }
+        let spoken = app.spoken();
+        let found = spoken.iter().find(|item| item.label.starts_with('['));
+        found.expect("text").label.clone()
+    };
+    assert_eq!(typed(""), "[ấ]");
+    assert_eq!(typed(":autocorrect(false)"), "[aas]");
+    assert_eq!(typed(":contentType('username')"), "[aas]");
+    assert_eq!(typed(":contentType('name')"), "[ấ]");
+    let wrong = problem(
+        "return function() return function()
+        return ui.TextField('a', ui.state('')):contentType('shoe') end end",
+    );
+    assert!(wrong.contains("no content type 'shoe'"));
+}
+
+#[test]
+fn a_view_becomes_a_picture() {
+    let mut app = start(&app("return function()
+        local found = ui.state('')
+        local Inner = ui.component(function()
+            return function() return ui.Text('7'):font(30):color('white') end
+        end)
+        local function card()
+            return ui.Stack({ Inner({}) }):frame({ width = 60, height = 40 }):background('danger')
+        end
+        return function() return ui.Column({
+            ui.Button('Draw', function()
+                found.value = ui.render(card(), { width = 60, height = 40 }) or 'nothing'
+            end),
+            ui.Button('Huge', function()
+                found.value = ui.render(card(), { width = 6000, height = 4000 }) or 'nothing'
+            end),
+            ui.Text(found.value),
+            string.find(found.value, 'picture') and ui.Picture(found.value, { density = 2 }),
+            card(),
+        }):gap(10) end end"));
+    let button = find(&app, "Draw").key.expect("button");
+    app.activate(button).expect("press");
+    app.advance(1000).expect("settle");
+    looks_like(&app, "rendered-view", 0x8289_61B3_F3FF_BB82);
+    let button = find(&app, "Huge").key.expect("button");
+    app.activate(button).expect("press");
+    find(&app, "nothing");
+    assert_eq!(app.take_requests().len(), 0);
+}
+
+#[test]
+fn letters_are_drawn_one_by_one() {
+    let app = screen(
+        "return function() return ui.Letters('Chào buổi sáng, hôm nay thế nào?', function(letter, index, count)
+            return letter:offset(0, 6 * math.sin(index)):opacity(index / count)
+        end):font('title'):padding(20) end",
+    );
+    looks_like(&app, "letters", 0xEDE4_0BB5_C4A1_1711);
+    let words: Vec<_> = app.spoken().into_iter().map(|item| item.label).collect();
+    assert_eq!(words, ["Chào buổi sáng, hôm nay thế nào?"]);
 }

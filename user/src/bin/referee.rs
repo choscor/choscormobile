@@ -116,6 +116,7 @@ fn main(_: u64) {
     check_real_time(&mut checks);
     check_randomness(&mut checks);
     report_delivery(&mut checks);
+    stop(Slot(FIRST_SUPERVISED + Attack::NeverYield as u64));
     check_touch(&mut checks);
     let verdict = checks.all_passed;
     power_off(POWER, verdict);

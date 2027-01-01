@@ -17,8 +17,8 @@ use choscormobile_user::layout::{
 use choscormobile_user::screen::{HEIGHT, Rectangle, SCALE_PERCENT, WIDTH};
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
-    BAR, CLOSE, DECLINE, DISMISS, Event, GO_HOME, INSTALL, LAUNCH, LOCK, NO_APP, REMOVE,
-    STORE_CLOSED, STRIP, ShellService, claim_store,
+    BAR, CLOSE, DECLINE, DISMISS, Event, GO_HOME, INSTALL, LAUNCH, LOCK, LONGEST_PICKED, NO_APP,
+    PICK, PICKING, REMOVE, STORE_CLOSED, STRIP, ShellService, claim_store,
 };
 use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
@@ -62,11 +62,14 @@ struct Running {
     now: u64,
     is_paused: bool,
     unanswered: Vec<u32>,
+    picking: Option<u32>,
     store: Option<StoreService>,
     unsaved_since: Option<u64>,
 }
 
 fn main(argument: u64) {
+    let is_picking = argument & PICKING != 0;
+    let argument = argument & !PICKING;
     let mut console = Console(CONSOLE);
     let shell = ShellService(SHELL);
     let (store, saved, is_paused) = if argument == HOME {
@@ -74,9 +77,10 @@ fn main(argument: u64) {
     } else {
         open_store(&shell, &mut console)
     };
-    let problem = match open(argument, saved) {
+    let problem = match open(argument, is_picking, saved) {
         Ok((app, scale)) => {
-            let _ = writeln!(console, "app {argument} is open");
+            let purpose = if is_picking { " to pick" } else { "" };
+            let _ = writeln!(console, "app {argument} is open{purpose}");
             Running {
                 scale,
                 app,
@@ -86,7 +90,8 @@ fn main(argument: u64) {
                 now: milliseconds(),
                 is_paused,
                 unanswered: Vec::new(),
-                store,
+                picking: None,
+                store: store.filter(|_| !is_picking),
                 unsaved_since: None,
             }
             .run()
@@ -187,7 +192,7 @@ fn handed_over(most: usize) -> Vec<u8> {
     bytes
 }
 
-fn open(argument: u64, saved: Saved) -> Result<(App, f32), AppError> {
+fn open(argument: u64, is_picking: bool, saved: Saved) -> Result<(App, f32), AppError> {
     let is_home = argument == HOME;
     let scale = points(SCALE_PERCENT, 100.0);
     let height = if is_home {
@@ -203,6 +208,7 @@ fn open(argument: u64, saved: Saved) -> Result<(App, f32), AppError> {
     program.seed = random_words().map_or(0, |[word, ..]| (word >> 32) as u32);
     program.clock = clock();
     program.saved = saved;
+    program.is_picking = is_picking;
     let mut screen = Screen::new(size, scale, Theme::Light);
     if is_home {
         screen.set_insets(Insets {
@@ -240,6 +246,10 @@ impl Running {
         let log = self.app.take_log();
         let _ = self.console.write_str(&log);
         for request in self.app.take_requests() {
+            if request.kind == "pickContact" && self.shell.ask(PICK, NO_APP) {
+                self.picking = Some(request.number);
+                continue;
+            }
             self.pass_on(&request);
             if request.number != 0 {
                 self.unanswered.push(request.number);
@@ -289,6 +299,12 @@ impl Running {
             self.shell.unlock(request.text.as_bytes());
             return;
         }
+        if request.kind == "picked" {
+            let picked = request.text.as_bytes();
+            let fits = picked.len() <= LONGEST_PICKED;
+            self.shell.finish_picking(if fits { picked } else { &[] });
+            return;
+        }
         let kind = match request.kind.as_str() {
             "launch" => LAUNCH,
             "close" => CLOSE,
@@ -328,6 +344,19 @@ impl Running {
             Event::List => {
                 let list = handed_over(LIST_BYTES - PAGE_SIZE);
                 self.app.tell("apps", &String::from_utf8_lossy(&list))
+            }
+            Event::Picked => {
+                let mut picked = Vec::new();
+                self.shell
+                    .read_picked(|part| picked.extend_from_slice(part));
+                let parts: Vec<&[u8]> = picked
+                    .split(|byte| *byte == b'\n')
+                    .filter(|_| !picked.is_empty())
+                    .collect();
+                match self.picking.take() {
+                    Some(number) => self.app.answer(number, &parts),
+                    None => Ok(()),
+                }
             }
             Event::Place => {
                 let mut bytes = Vec::new();

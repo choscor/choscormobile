@@ -1,8 +1,8 @@
 use choscormobile_ui::Screen;
 
 pub use choscormobile_app::{
-    About, App, AppError, Clock, HOME_KIT, KIT, Package, Program, Request, Saved, Setting, Widget,
-    pack, unpack_all,
+    About, App, AppError, Clock, Control, Extent, HOME_KIT, KIT, Package, Program, Request, Saved,
+    Setting, Widget, pack, unpack_all,
 };
 
 const PREVIEWS: &str = "previews";

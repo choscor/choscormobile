@@ -87,9 +87,9 @@ fn main() {
         let packed = output.join("packed");
         if runs_app {
             fs::create_dir_all(&packed).expect("the output folder is writable");
-            pack_app(workspace, &output, &packed);
+            pack_app(workspace, &packed);
         }
-        build_programs(workspace, &output, packages, &packed)
+        build_programs(workspace, packages, &packed)
     };
     let mut source = if only_linting {
         String::new()
@@ -140,12 +140,17 @@ fn cargo(workspace: &Path) -> Command {
     cargo
 }
 
-fn pack_app(workspace: &Path, output: &Path, packed: &Path) {
+fn reused_by_every_feature(workspace: &Path, part: &str) -> PathBuf {
+    let target = env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into());
+    workspace.join(target).join("inside-kernel").join(part)
+}
+
+fn pack_app(workspace: &Path, packed: &Path) {
     let status = cargo(workspace)
         .args(["run", "--locked", "--package=choscormobile-apphost"])
         .arg(format!("--target={}", variable("HOST")))
         .arg("--target-dir")
-        .arg(output.join("host"))
+        .arg(reused_by_every_feature(workspace, "host"))
         .args(["--", "--phone", "--pack"])
         .arg(packed)
         .status()
@@ -153,8 +158,8 @@ fn pack_app(workspace: &Path, output: &Path, packed: &Path) {
     assert!(status.success(), "the apps were not packed");
 }
 
-fn build_programs(workspace: &Path, output: &Path, packages: &[&str], packed: &Path) -> PathBuf {
-    let folder = output.join("user");
+fn build_programs(workspace: &Path, packages: &[&str], packed: &Path) -> PathBuf {
+    let folder = reused_by_every_feature(workspace, "user");
     let status = cargo(workspace)
         .env("CHOSCORMOBILE_PACKED", packed)
         .args(["build", "--release", "--locked", "--bins"])

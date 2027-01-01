@@ -17,6 +17,8 @@ These rules apply to the project's own changes:
   `tools/check`, also run `./check.sh planted`.
 - In the description, say which parts are proved and which are only tested.
 - The automated checks are the required review.
+- When a pull request is ready, turn on auto-merge. GitHub merges it when `gate` passes. Merge main
+  into the branch only when GitHub reports a conflict.
 
 ## Source of truth
 
@@ -48,7 +50,7 @@ BOOT OK
 ```
 
 `./sim.sh test` does the same but fails unless the system reports a good boot, so it can be
-used in automation. `./sim.sh app` boots the whole phone instead, with the home screen,
+used in automation. `./sim.sh boot` is the part of it that checks the kernel, in under a minute. `./sim.sh app` boots the whole phone instead, with the home screen,
 uses two apps and saves the picture in `target/app.ppm`. `./sim.sh --help` lists the rest.
 
 `./sim.sh storage` boots with encrypted storage, kills the emulator five times while it saves, and
@@ -158,11 +160,17 @@ screen and who gets each touch:
   `keeper/`, can open and close it. For each app that starts, the shell makes a
   random ticket, which the app gives to the keeper once for a right to its own files. What an app
   keeps with `ui.saved` is there again after a restart.
-- An app that asks for a file, a photo, a contact or what was copied gets nothing, because the
-  phone has no permissions yet. `--give` works only for an app that runs alone.
+- `ui.phone.pickContact()` opens Contacts in front of the app that asked, in a place of its own.
+  The bar names both apps. The app that asked gets the one name and number that the person picks,
+  and nothing when they cancel or leave. It can't see the list. Only the app in front can ask, and
+  only the Contacts that was opened for it can answer. Contacts learns from
+  `ui.phone.isPicking()` that it was opened to pick, answers with `ui.phone.finishPicking`, and
+  what it saves meanwhile is dropped.
+- An app that asks for a file, a photo or what was copied gets nothing, because the phone can't
+  give those yet. `--give` works only for an app that runs alone.
 
 `shell/tests/every_state.rs` checks these rules in every state that 2 app slots, 3 apps and 2
-fingers can reach, locked or not. That is a test at a small size, not a proof for all sizes. On this
+fingers can reach, locked or not, and with an app open to pick for another. That is a test at a small size, not a proof for all sizes. On this
 computer all apps run in one process, which shows the behavior and not the isolation. `./sim.sh app`
 runs the same shell and home screen on the kernel, with every app in its own process.
 
@@ -203,7 +211,7 @@ a matrix. `:corner("concentric")` rounds a view to fit the card around it.
 a picture.
 
 An app can also be a folder: `main.luau`, more files that it loads with
-`require("./name")`, and `.png` pictures that it shows with `ui.Picture("name")`. When a folder
+`require("./name")`, and `.png` or `.jpg` pictures that it shows with `ui.Picture("name")`. When a folder
 called `shared` lies next to the app's folder, its files are copied into the app too, and load
 with `require("./shared/name")`.
 
@@ -225,6 +233,8 @@ text and more contrast by itself. `ui.effect` runs an action again whenever a st
 `apps/planner.luau` shows them with menus, choices and the date picker.
 
 Built-in controls describe themselves to a screen reader, and `:describe` changes the words.
+`:describe({ group = "Unread" })` puts a view in a group that the person can jump through,
+`:language("vi")` says how to read a text, and `:screenReaderFocus` moves to a view from a state.
 Add `--speak` to print what a screen reader would read. `ui.copy`, `ui.openLink`, `ui.share`,
 `ui.announce` and `ui.buzz` ask the phone for something. The simulator only prints these.
 
@@ -245,12 +255,16 @@ numbers into links. `:findBar(ui.finder())` finds words in every `ui.RichText` i
 
 An app's folder can have a `previews.luau` that returns functions by name, each returning a view.
 `./app.sh APP --preview NAME` shows that view without the app. `:shortcut("ctrl+s", action)` and
-`:onKey` hear a keyboard when nobody is typing in a field.
+`:onKey` hear a keyboard when nobody is typing in a field. Tab and shift+tab move a ring between
+buttons, fields and sliders, the space bar or return presses, and left and right change a slider.
+`:focusable(false)` leaves a view out, and `:focusable(state)` says when the ring is on it and can
+move it there.
 
 `ui.Pages` turns pages sideways, `:snaps` makes any scroll view stop at pages or views, and
 `:pinned` keeps a header at the top of one. A sheet follows the finger, closes when it is
 pulled down, and can rest at several `sizes`. `:keyboard`, `:submitLabel` and `:capitals` fit
-the keyboard to a text field.
+the keyboard to a text field. `:contentType("email")` chooses all of that from what belongs in the
+field, and `:autocorrect(false)` keeps Telex out of it.
 
 Lists take `:selection` for one or many chosen rows, and rows take `:badge` and `:row`.
 `:scroll({ start = "bottom" })` suits a chat, `:bar` keeps a view at the top or bottom,
@@ -259,6 +273,7 @@ Lists take `:selection` for one or many chosen rows, and rows take `:badge` and 
 
 Hold a word in a text field to cut, copy or paste it. `:selectable` allows copying from other
 text. Lists take `:onMove` to reorder rows after a long press. `ui.Flow` wraps views like words,
+`ui.Letters` changes a text letter by letter, `ui.render` turns a view into a picture,
 `ui.Arrange` places them where a function says, and `:report` passes values to the views outside.
 
 `:blur`, `:saturation`, `:mask` and `:blend` change how a view is drawn, and
@@ -296,9 +311,17 @@ screen's `home.Widget(name)` draws them inside its own frame. It removes touches
 refuses scroll views, text fields, pictures, views nested deeper than 24, and anything past these
 limits for one entry: 200 views, 8 KiB of words, 500 steps in paths, 16 shadows or gradients, and 5
 blurs, masks or other effects. An app can have 16 widgets with 32 entries for each size, 64 KiB for a
-widget and 256 KiB together. `package/src/widget.rs` has the format and
+widget and 256 KiB together.
+
+`ui.liveCard` shows what is going on right now, such as a timer. Its `views` gets `"compact"` or
+`"expanded"` and returns a view, or `nil` while there is nothing to show. An app can have two, of 64
+KiB together. `ui.quickControl` is a switch or a button that the system draws itself from a title and an
+icon. `run` is what it does, and `on` says whether it is on. `ui.onLink` gets the link of a widget that
+was tapped.
+
+`apps/walks.luau` has one of each. `package/src/widget.rs` has the format and
 `apphost/tests/widgets.rs` attacks it. The limits are tested, not proved. The phone doesn't collect
-or show widgets yet.
+or show any of these yet.
 
 ### Wait and limits
 
@@ -328,7 +351,7 @@ smallest first. The names are:
 | `about:name:vi` | Its name in Vietnamese, if it has one |
 | `source:app` | The main file |
 | `source:app/NAME` | Another file that the app loads |
-| `picture:NAME` | A PNG picture |
+| `picture:NAME` | A PNG or JPEG picture |
 
 The first three `about:` entries come together or not at all. The system reads only the `about:`
 entries, without looking at the rest of the package. They come from `about.toml` in the app's
@@ -530,6 +553,7 @@ tools:
 | Random attacks | `./sim.sh storm`, 40 boots every night and 1 for each change to what boots | Six programs make random kernel calls, with random rights, addresses and deadlines, while a watcher stops and restarts them, 5,000 rounds for each boot. The kernel is built with its own checks on, so after every call it tests all its messaging rules, and that stopped programs keep no memory or deadline. `STORM_SEED` repeats the same random choices, but the timing can differ slightly |
 | App test | `./sim.sh app`, and at the end of `./sim.sh test` | The home screen, the shell, the store and two apps as separate processes of the real kernel in the emulator: the first app keeps its state while the other is open and while the phone is locked. After a restart a wrong passcode opens nothing, and with the right one the app finds what it saved. After 5 wrong ones, a restart doesn't end the wait, so even the right passcode opens nothing. Below the clock the phone's screen has exactly the same pixels as the picture drawn on this computer |
 | Installing apps | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a delivered app is installed after the person agrees, keeps its data after a restart, and is removed. Installed again, it gets a new number and no old data. A damaged file is refused, and a package that was cut off after its first entries stops only its own app and can be removed. It doesn't cover a power cut while an app is installed or removed, and doesn't look at the disk to see that the files of a removed app are gone |
+| Picking a contact | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a contact is typed in, Messages asks for one, and after a tap in Contacts both screens have exactly the pixels drawn on this computer. When the person asks again and leaves, Messages gets nothing. Cancelling and a Contacts that crashes are tested only on this computer |
 | Apps that attack | `./sim.sh app`, and as part of `./sim.sh test` | Six hostile programs in place of the apps: one asks the shell and the keeper for everything that only the home screen or the keeper may ask, and five reach for pictures, the screen and packages that aren't theirs. All are stopped and the home screen goes on |
 | Idle phone | `./sim.sh app`, and as part of `./sim.sh test` | The whole phone in the emulator with the home screen open and nobody touching it: programs enter the kernel at most 3 times in 15 seconds that don't include a change of the clock. It doesn't measure battery use, and it doesn't see a wake-up that the kernel handles alone |
 | Storage tests | `cargo test --release -p choscormobile-store --target <your computer>` | The store that runs on the phone, on a simulated disk: a power cut at every write of eleven different steps, and for large files at the first, last and some middle writes, with the unfinished writes kept, lost or torn. Also thousands of cuts, restarts and disk errors in a row, changed, moved and outdated blocks, a full disk, wear, random requests, and a power cut at every write of counting a wrong or right passcode |

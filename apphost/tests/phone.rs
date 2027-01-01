@@ -571,3 +571,94 @@ end"#;
     assert!(says(&phone, "Music"));
     assert!(says(&phone, "Install this app?"));
 }
+
+const ASKER: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	local times = ui.saved("times", 0)
+	return function()
+		return ui.Text("asker"):frame({ maxWidth = math.huge, maxHeight = math.huge }):onTap(function()
+			times.value += 1
+			ui.phone.finishPicking({ name = "Forged", phone = "1" })
+			local person = ui.phone.pickContact()
+			print("asked", times.value, "got", person and person.name, person and person.phone)
+		end)
+	end
+end"#;
+
+const PEOPLE: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	local opened = ui.saved("opened", 0)
+	opened.value += 1
+	print("people", opened.value, ui.phone.isPicking())
+	return function()
+		return ui.Column {
+			ui.Rectangle():onTap(function()
+				ui.phone.finishPicking({ name = "Lan\nAnh", phone = "0901" })
+			end),
+			ui.Rectangle():onTap(function() ui.phone.finishPicking() end),
+			ui.Rectangle():onTap(function() error("broken") end),
+		}
+	end
+end"#;
+
+const PICK: Point = Point { x: 180.0, y: 100.0 };
+const CANCEL: Point = Point { x: 180.0, y: 400.0 };
+const BREAK: Point = Point { x: 180.0, y: 700.0 };
+
+fn asking_phone() -> Phone {
+    let mut phone = phone(&[
+        ("Messages", ASKER),
+        ("Two", HONEST),
+        ("Three", HONEST),
+        ("People", PEOPLE),
+    ]);
+    press(&mut phone, "Messages");
+    tap(&mut phone, MIDDLE);
+    assert!(says(&phone, "People for Messages"));
+    phone
+}
+
+#[test]
+fn an_app_gets_only_the_contact_that_the_person_picks() {
+    let mut phone = asking_phone();
+    let log = phone.take_log();
+    assert!(log.contains("people 1 true"), "{log}");
+    assert!(log.contains("was not asked to pick"), "{log}");
+    save(&mut phone, "pick.png");
+    tap(&mut phone, PICK);
+    let log = phone.take_log();
+    assert!(log.contains("asked 1 got Lan Anh 0901"), "{log}");
+    assert!(says(&phone, "Messages") && !says(&phone, "People for"));
+    for (times, place) in [(2, CANCEL), (3, BREAK)] {
+        tap(&mut phone, MIDDLE);
+        tap(&mut phone, place);
+        let log = phone.take_log();
+        assert!(log.contains(&format!("asked {times} got nil nil")), "{log}");
+        assert!(says(&phone, "Messages") && !says(&phone, "People for"));
+    }
+    tap(&mut phone, STRIP);
+    press(&mut phone, "People");
+    let log = phone.take_log();
+    assert!(
+        log.contains("people 1 false"),
+        "a picker saves nothing: {log}"
+    );
+}
+
+#[test]
+fn leaving_the_picker_gives_nothing() {
+    for leave in [
+        |phone: &mut Phone| tap(phone, STRIP),
+        |phone: &mut Phone| pull_up(phone),
+        |phone: &mut Phone| drag(phone, STRIP, Point { x: 340.0, y: 790.0 }),
+    ] {
+        let mut phone = asking_phone();
+        phone.take_log();
+        leave(&mut phone);
+        let log = phone.take_log();
+        assert!(log.contains("asked 1 got nil nil"), "{log}");
+        assert_eq!(phone.shell().recent().count(), 1, "the picker is gone");
+    }
+}

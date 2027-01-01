@@ -3,8 +3,8 @@
 
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_shell::{
-    AppId, Area, Attempt, Edges, Effect, Guard, Outcome, Phase as Contact, Report, Request, Shell,
-    Slot as AppSlot, Surface, Touch as Contacted, is_passcode,
+    AppId, Area, Attempt, CONTACTS, Edges, Effect, Guard, Outcome, Phase as Contact, Report,
+    Request, Shell, Slot as AppSlot, Surface, Touch as Contacted, is_passcode,
 };
 use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
 use choscormobile_user::kernel::{
@@ -13,10 +13,10 @@ use choscormobile_user::kernel::{
 use choscormobile_user::layout::SURFACES_TO_READ;
 use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
 use choscormobile_user::shell::{
-    APPS, BAR, CANT_OPEN, CLOSE, DECLINE, DISMISS, DREW, Event, GO_HOME, Grant, INSTALL, KEEPER,
-    LAUNCH, LISTED, LOCK, NEXT, NEXT_ORDER, Order, PLACE_BYTES_PER_MESSAGE, Passcode, READ_PLACE,
-    READY, REMOVE, REPORT, STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, Ticket, UNLOCK,
-    outcome_from,
+    APPS, BAR, CANT_OPEN, CLOSE, DECLINE, DISMISS, DREW, END_PICK, Event, GIVE, GO_HOME, Grant,
+    INSTALL, KEEPER, LAUNCH, LISTED, LOCK, LONGEST_PICKED, NEXT, NEXT_ORDER, Order, PICK, PICKING,
+    PLACE_BYTES_PER_MESSAGE, Passcode, READ_PICKED, READ_PLACE, READY, REMOVE, REPORT,
+    STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, Ticket, UNLOCK, outcome_from,
 };
 use choscormobile_user::touch::{Phase, TimedTouch, Touch, TouchService};
 use core::fmt::{self, Write as _};
@@ -52,6 +52,12 @@ struct Place {
     length: usize,
 }
 
+struct Picked {
+    bytes: [u8; LONGEST_PICKED],
+    length: usize,
+    reader: Option<AppSlot>,
+}
+
 struct Effects {
     all: [Option<Effect>; MOST_EFFECTS],
     count: usize,
@@ -74,6 +80,7 @@ struct System {
     shell: Shell<APPS>,
     waiting: [Waiting; SURFACES],
     place: Place,
+    picked: Picked,
     home_runs: bool,
     damage: Option<Area>,
     now: u64,
@@ -150,6 +157,31 @@ impl Orders {
     }
 }
 
+impl Picked {
+    const EMPTY: Self = Self {
+        bytes: [0; LONGEST_PICKED],
+        length: 0,
+        reader: None,
+    };
+
+    fn take(&mut self, place: u64, words: [u64; 2]) {
+        let [first, second] = words.map(u64::to_le_bytes);
+        let part = [first, second];
+        let part = part.as_flattened();
+        let room = usize::try_from(place)
+            .ok()
+            .and_then(|place| self.bytes.chunks_exact_mut(part.len()).nth(place));
+        if let Some(room) = room {
+            room.copy_from_slice(part);
+        }
+    }
+
+    fn end(&mut self, length: u64) {
+        let length = usize::try_from(length).unwrap_or(usize::MAX);
+        self.length = if length > LONGEST_PICKED { 0 } else { length };
+    }
+}
+
 impl fmt::Write for Place {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         let end = self.length + text.len();
@@ -187,6 +219,7 @@ fn main(_: u64) {
             bytes: [0; LONGEST_PLACE],
             length: 0,
         },
+        picked: Picked::EMPTY,
         home_runs: true,
         damage: Some(edges.screen),
         now: milliseconds(),
@@ -251,6 +284,18 @@ fn pixel(surface: Surface, x: i32, y: i32) -> u32 {
     let picture = SURFACES_TO_READ + number(surface) * SURFACE_SPACING;
     let pixel = (picture as *const u32).wrapping_add(row * WIDTH + column);
     unsafe { pixel.read_volatile() }
+}
+
+fn part_of(written: &[u8], offset: u64) -> Message {
+    let rest = usize::try_from(offset)
+        .ok()
+        .and_then(|offset| written.get(offset..))
+        .unwrap_or_default();
+    let mut words = [written.len() as u64, 0, 0, 0];
+    for (position, byte) in rest.iter().take(PLACE_BYTES_PER_MESSAGE).enumerate() {
+        words[1 + position / 8] |= u64::from(*byte) << (position % 8 * 8);
+    }
+    Message(words)
 }
 
 impl System {
@@ -334,7 +379,7 @@ impl System {
                 return;
             }
             READ_PLACE if from == Surface::Home => {
-                reply(self.part_of_place(first));
+                reply(part_of(&self.place.bytes[..self.place.length], first));
                 return;
             }
             UNLOCK | LOCK if from == Surface::Home => {
@@ -359,6 +404,29 @@ impl System {
                 reply(Message([u64::from(is_done), 0, 0, 0]));
                 return;
             }
+            READ_PICKED => {
+                let picked = if self.picked.reader.map(Surface::App) == Some(from) {
+                    &self.picked.bytes[..self.picked.length]
+                } else {
+                    &[]
+                };
+                reply(part_of(picked, first));
+                return;
+            }
+            GIVE => {
+                reply(Message::default());
+                if self.is_picker(from) {
+                    self.picked.take(first, [second, third]);
+                }
+                return;
+            }
+            END_PICK => {
+                if self.is_picker(from) {
+                    self.picked.end(first);
+                }
+                Some(Request::EndPick)
+            }
+            PICK => Some(Request::Pick(CONTACTS)),
             LAUNCH => app.map(Request::Open),
             CLOSE => app.map(Request::Close),
             GO_HOME => Some(Request::GoHome),
@@ -499,17 +567,18 @@ impl System {
         }
     }
 
-    fn part_of_place(&self, offset: u64) -> Message {
-        let written = &self.place.bytes[..self.place.length];
-        let rest = usize::try_from(offset)
-            .ok()
-            .and_then(|offset| written.get(offset..))
-            .unwrap_or_default();
-        let mut words = [self.place.length as u64, 0, 0, 0];
-        for (position, byte) in rest.iter().take(PLACE_BYTES_PER_MESSAGE).enumerate() {
-            words[1 + position / 8] |= u64::from(*byte) << (position % 8 * 8);
+    fn is_picker(&self, surface: Surface) -> bool {
+        matches!(surface, Surface::App(slot) if self.shell.picks_for(slot).is_some())
+    }
+
+    fn start_app(&mut self, slot: AppSlot, app: AppId, purpose: u64) {
+        let surface = Surface::App(slot);
+        if self.picked.reader == Some(slot) || purpose == PICKING {
+            self.picked = Picked::EMPTY;
         }
-        Message(words)
+        self.waiting[number(surface)] = Waiting::EMPTY;
+        start(surface, (u64::from(app.0) + 1) | purpose);
+        self.order_store(slot.0, app, true);
     }
 
     fn collect_touches(&mut self) {
@@ -551,11 +620,11 @@ impl System {
 
     fn apply(&mut self, effect: Effect) {
         match effect {
-            Effect::Start(slot, app) => {
-                let surface = Surface::App(slot);
-                self.waiting[number(surface)] = Waiting::EMPTY;
-                start(surface, u64::from(app.0) + 1);
-                self.order_store(slot.0, app, true);
+            Effect::Start(slot, app) => self.start_app(slot, app, 0),
+            Effect::StartPicker(slot, app) => self.start_app(slot, app, PICKING),
+            Effect::PickEnded(asker) => {
+                self.picked.reader = Some(asker);
+                self.send(Surface::App(asker), Event::Picked);
             }
             Effect::Stop(slot) => {
                 stop(process(Surface::App(slot)));

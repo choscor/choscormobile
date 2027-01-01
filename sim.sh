@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
+HOST_BUILD=target/inside-kernel/host
 KERNEL_SOURCES='kernel/src kcore/src'
 ONE_NS_PER_INSTRUCTION='shift=0,sleep=on'
 TARGET=aarch64-unknown-none-softfloat
@@ -47,6 +48,20 @@ APP_PICTURE_AFTER_RESTART=target/app-after-restart.ppm
 INTRUDERS=('52,450' '137,450' '222,450' '308,450' '52,545' '137,545')
 APP_TAPS=3
 INSTALLED_APP=222,545
+CONTACTS_APP=308,450
+MESSAGES_APP=137,545
+PLUS=325,70
+NAME_FIELD=150,126
+LETTER_KEY=180,488
+NUMBER_FIELD=180,280
+NUMBER_KEYS=('180,588' '298,538' '180,588' '62,438' '180,438' '298,438' '62,488' '180,488' '298,488' '62,538')
+SAVE=322,58
+CHOOSE_CONTACT=150,179
+FIRST_CONTACT=150,168
+ASK_AGAIN=('29,58' "$PLUS" "$CHOOSE_CONTACT")
+LEFT_PICTURE=target/pick-left.ppm
+PICKER_PICTURE=target/pick.ppm
+PICKED_PICTURE=target/picked.ppm
 ANSWER_YES=290,359
 REMOVE_IN_MENU=200,460
 TALLY_BUTTON=180,370
@@ -90,6 +105,7 @@ Usage: ./sim.sh [command] [--yes]
 
   run     Install what is missing, build, and boot in the emulator (default)
   test    The same, but fail unless the system reports a good boot
+  boot    Only the part of test that checks the kernel
   app     Boot with the home screen, use two apps, and check the picture
   storage Boot with encrypted storage, and kill the emulator while it saves
   measure Report the kernel's size and boot speed
@@ -210,7 +226,8 @@ build_with_app() {
     rustup run "$RUST_VERSION" cargo build --release --locked --features "$feature"
     remove_zero_fill_from_image
     create_dirty_ram
-    rustup run "$RUST_VERSION" cargo build --quiet --locked --target host-tuple --package choscormobile-apphost
+    rustup run "$RUST_VERSION" cargo build --quiet --locked --target host-tuple --target-dir "$HOST_BUILD" \
+        --package choscormobile-apphost
 }
 
 build_with_storage() {
@@ -406,7 +423,7 @@ wait_for_phone() {
 draw_here() {
     local picture=$1
     shift
-    rustup run "$RUST_VERSION" cargo run --quiet --locked --target host-tuple \
+    rustup run "$RUST_VERSION" cargo run --quiet --locked --target host-tuple --target-dir "$HOST_BUILD" \
         --package choscormobile-apphost -- --phone --lock --simulated "$@" --picture "$picture" >&2
 }
 
@@ -576,6 +593,56 @@ install_and_use() {
     tap "$HOME_STRIP"
     shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
     echo '{"execute":"quit"}'
+}
+
+pick_taps() {
+    local key
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}" "$CONTACTS_APP" "$PLUS" "$NAME_FIELD" "$LETTER_KEY" \
+        "$NUMBER_FIELD" "${NUMBER_KEYS[@]}" "$SAVE" "$HOME_STRIP" "$MESSAGES_APP" "$PLUS" "$CHOOSE_CONTACT"; do
+        echo "$key"
+    done
+}
+
+pick_contact() {
+    local log=$1 touches=0 key
+    wait_for_phone "$log"
+    for key in $(pick_taps); do
+        tap "$key"
+        case $key in
+            "$CONTACTS_APP") wait_for_line 'app 4 is open\|PANIC' "$log"; sleep "$SECONDS_TO_SETTLE" ;;
+            "$MESSAGES_APP") wait_for_line 'app 6 is open\|PANIC' "$log"; sleep "$SECONDS_TO_SETTLE" ;;
+            "$PLUS" | "$SAVE" | "$HOME_STRIP" | "$NAME_FIELD" | "$NUMBER_FIELD" | "$LETTER_KEY" | \
+                "${PASSCODE[6]}") sleep "$SECONDS_TO_SETTLE" ;;
+        esac
+    done
+    shows "$PICKER_PICTURE"
+    tap "$FIRST_CONTACT"
+    shows "$PICKED_PICTURE"
+    for key in "${ASK_AGAIN[@]}"; do
+        tap "$key"
+        sleep "$SECONDS_TO_SETTLE"
+    done
+    shows "$PICKER_PICTURE"
+    tap "$HOME_STRIP"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$MESSAGES_APP"
+    shows "$LEFT_PICTURE"
+    echo '{"execute":"quit"}'
+}
+
+pick_test() {
+    local log=target/pick-test.log taps=() key
+    say 'Picking a contact for another app'
+    for key in $(pick_taps); do taps+=(--tap "$key"); done
+    draw_here "$PICKER_PICTURE" "${taps[@]}"
+    draw_here "$PICKED_PICTURE" "${taps[@]}" --tap "$FIRST_CONTACT"
+    for key in "$FIRST_CONTACT" "${ASK_AGAIN[@]}" "$HOME_STRIP" "$MESSAGES_APP"; do taps+=(--tap "$key"); done
+    draw_here "$LEFT_PICTURE" "${taps[@]}"
+    run_phone "$log" pick_contact
+    ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped' "$log" ||
+        die "picking a contact went wrong, see $log and $INSTALL_PICTURE"
+    [ "$(grep -c 'app 4 is open to pick' "$log")" = 2 ] || die 'Contacts did not open to pick'
+    say 'Pick test passed: Contacts opened in a place of its own, and Messages got the contact that was picked, and nothing when the person left'
 }
 
 remove_installed_app() {
@@ -993,7 +1060,7 @@ for arg in "$@"; do
     case $arg in
         --yes) ASSUME_YES=1 ;;
         -h | --help | help) usage; exit ;;
-        run | test | app | storage | storm | measure | setup) [ -z "$COMMAND" ] || die 'give one command'; COMMAND=$arg ;;
+        run | test | boot | app | storage | storm | measure | setup) [ -z "$COMMAND" ] || die 'give one command'; COMMAND=$arg ;;
         *) usage >&2; exit 2 ;;
     esac
 done
@@ -1001,8 +1068,9 @@ done
 setup
 case ${COMMAND:-run} in
     setup) say 'Everything is installed. Start with ./sim.sh' ;;
-    test) build; boot_test; build_with_storage; storage_test; build_with_app; app_test; install_test; idle_test; build_with_app intruder; intruder_test ;;
-    app) build_with_app; app_test; install_test; idle_test; build_with_app intruder; intruder_test ;;
+    test) build; boot_test; build_with_storage; storage_test; build_with_app; app_test; install_test; pick_test; idle_test; build_with_app intruder; intruder_test ;;
+    boot) build; boot_test ;;
+    app) build_with_app; app_test; install_test; pick_test; idle_test; build_with_app intruder; intruder_test ;;
     storage) build_with_storage; storage_test ;;
     storm) build_storm; storm ;;
     measure) build; measure ;;

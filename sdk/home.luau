@@ -21,6 +21,7 @@ export type Place = {
 	rest: number?,
 	key: number?,
 	front: number?,
+	asker: number?,
 	stopped: number?,
 	silent: number?,
 	cards: { Card },

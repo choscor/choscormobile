@@ -1,11 +1,31 @@
 --!strict
 local look = require("./shared/look")
 local say = require("./shared/words")
-local stopwatch = require("./stopwatch")
+local newStopwatch = require("./stopwatch")
 local timer = require("./timer")
 local ui = require("@choscormobile/ui")
 
 local TINT: ui.Color = { light = "#2F6F8C", dark = "#7CC4E0" }
+
+local function card(title: string, icon: string, read: () -> string?)
+	ui.liveCard(icon, {
+		title = title,
+		views = function(part)
+			local text = read()
+			if not text then
+				return nil
+			end
+			return ui.Row({
+				ui.Icon(icon):color(TINT),
+				if part == "expanded" then ui.Text(title):bold() else false,
+				ui.Spacer(),
+				ui.Text(text):evenDigits(),
+			})
+				:gap(8)
+				:padding(if part == "expanded" then 14 else 8)
+		end,
+	})
+end
 
 local function hand(size: number, length: number, width: number, degrees: number, color: ui.Color): ui.View
 	return ui.Stack({
@@ -65,8 +85,10 @@ end
 
 return function()
 	local tab = ui.saved("tab", "clock")
-	local drawStopwatch = stopwatch()
+	local stopwatch = newStopwatch()
 	local countdown = timer()
+	card(say({ en = "Timer", vi = "Hẹn giờ" }), "timer", countdown.status)
+	card(say({ en = "Stopwatch", vi = "Bấm giờ" }), "stopwatch", stopwatch.status)
 
 	return function()
 		return look.app(
@@ -76,7 +98,7 @@ return function()
 					value = "stopwatch",
 					label = say({ en = "Stopwatch", vi = "Bấm giờ" }),
 					icon = "stopwatch",
-					view = drawStopwatch,
+					view = stopwatch.view,
 				},
 				{ value = "timer", label = say({ en = "Timer", vi = "Hẹn giờ" }), icon = "timer", view = countdown.view },
 			})

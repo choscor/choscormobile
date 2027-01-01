@@ -19,65 +19,135 @@ env:
   EVERYTHING: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
 jobs:
-  linux:
+  plan:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
     outputs:
-      setup: ${{ steps.changed.outputs.setup }}
+      tree: ${{ steps.decide.outputs.tree }}
+      planted: ${{ steps.decide.outputs.planted }}
+      code: ${{ steps.decide.outputs.code }}
+      tests: ${{ steps.decide.outputs.tests }}
+      kernel: ${{ steps.decide.outputs.kernel }}
+      phone: ${{ steps.decide.outputs.phone }}
+      proofs: ${{ steps.decide.outputs.proofs }}
+      macos: ${{ steps.decide.outputs.macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 2
           persist-credentials: false
-          submodules: true
-      - id: changed
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          changed() {
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "tree=$tree" >>"$GITHUB_OUTPUT"
+          passes=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=passed-$tree" --jq "[.artifacts[] | select(.workflow_run.head_repository_id == $GITHUB_REPOSITORY_ID)] | length") || passes=0
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$passes" -gt 0 ]; then
+              echo 'A pull request already passed with exactly these files'
+              exit 0
+          fi
+          needs() {
               if [ "$EVERYTHING" = true ] || ! git diff --quiet HEAD^1 -- "${@:2}"; then
-                  echo "$1=true" >>"$GITHUB_OUTPUT"
+                  echo "$1=true" | tee -a "$GITHUB_OUTPUT"
               fi
           }
-          changed checker check.sh deny.toml tools rust-toolchain.toml .github
-          changed setup sim.sh rust-toolchain.toml .cargo .github
-          changed boot . ':!*.md' ':!.claude' ':!check.sh' ':!deny.toml' ':!tools' ':!proofs' ':!prove.sh' ':!app.sh' ':!.luaurc'
-          changed apps app app.sh apphost apps catalog clib luau package sdk shell system third_party ui Cargo.toml Cargo.lock rust-toolchain.toml .github
-          changed logic disk kcore store store-api touch proofs prove.sh Cargo.lock rust-toolchain.toml .github
-      - run: ./check.sh
-      - if: steps.changed.outputs.checker == 'true'
-        run: ./check.sh planted
-      - if: steps.changed.outputs.boot == 'true'
-        run: ./sim.sh test --yes
-      - if: steps.changed.outputs.boot == 'true'
-        run: ./sim.sh measure
-      - if: steps.changed.outputs.boot == 'true'
-        run: STORM_SEED=1 ./sim.sh storm
-      - if: steps.changed.outputs.apps == 'true'
-        run: cargo test --locked --target host-tuple --package choscormobile-app --package choscormobile-apphost --package choscormobile-catalog --package choscormobile-clib --package choscormobile-luau --package choscormobile-package --package choscormobile-shell --package choscormobile-ui
-      - if: steps.changed.outputs.apps == 'true'
-        run: cargo build --release --locked --target aarch64-unknown-none --package choscormobile-app --package choscormobile-shell
-      - if: steps.changed.outputs.logic == 'true'
-        run: cargo test --release --locked -p choscormobile-disk -p choscormobile-kcore -p choscormobile-store -p choscormobile-touch --target x86_64-unknown-linux-gnu
-      - if: steps.changed.outputs.logic == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: target/proof-tools
-          key: proof-tools-${{ hashFiles('prove.sh') }}
-      - if: steps.changed.outputs.logic == 'true'
-        run: ./prove.sh
+          built=(. ':!*.md' ':!.claude' ':!check.sh' ':!deny.toml' ':!tools' ':!proofs' ':!prove.sh' ':!app.sh' ':!.luaurc')
+          only_apps=(':!app' ':!appbox' ':!apphost' ':!apps' ':!catalog' ':!clib' ':!keeper' ':!luau' ':!package' ':!sdk' ':!system' ':!third_party' ':!ui')
+          echo 'code=true' | tee -a "$GITHUB_OUTPUT"
+          needs planted check.sh deny.toml tools rust-toolchain.toml .github
+          needs tests "${built[@]}" ':!kernel' ':!sim.sh' ':!user'
+          needs kernel "${built[@]}" "${only_apps[@]}"
+          needs phone "${built[@]}"
+          needs proofs disk kcore store store-api touch proofs prove.sh Cargo.lock rust-toolchain.toml .github
+          needs macos sim.sh rust-toolchain.toml .cargo .github
 
-  boot-macos:
-    needs: linux
-    if: needs.linux.outputs.setup == 'true'
-    runs-on: macos-15
-    timeout-minutes: 20
+  code:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           submodules: true
       - run: ./check.sh
+      - if: needs.plan.outputs.planted == 'true'
+        run: ./check.sh planted
+
+  tests:
+    needs: plan
+    if: needs.plan.outputs.tests == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - run: cargo test --locked --workspace --exclude choscormobile-user --lib --tests --target host-tuple
+
+  kernel:
+    needs: plan
+    if: needs.plan.outputs.kernel == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - run: ./sim.sh boot --yes
+      - run: ./sim.sh storage
+      - run: TIMED_BOOTS=$([ "$EVERYTHING" = true ] && echo 100 || echo 10) ./sim.sh measure
+      - run: STORM_SEED=1 ./sim.sh storm
+
+  phone:
+    needs: plan
+    if: needs.plan.outputs.phone == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - run: ./sim.sh app --yes
+
+  proofs:
+    needs: plan
+    if: needs.plan.outputs.proofs == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: target/proof-tools
+          key: proof-tools-${{ hashFiles('prove.sh') }}
+      - run: ./prove.sh
+
+  macos:
+    needs: plan
+    if: needs.plan.outputs.macos == 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
       - run: ./sim.sh test --yes
-      - run: ./sim.sh measure
+      - if: env.EVERYTHING == 'true'
+        run: ./check.sh
+      - if: env.EVERYTHING == 'true'
+        run: ./sim.sh measure
 
   storms:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -90,13 +160,28 @@ jobs:
       - run: STORMS=40 ./sim.sh storm --yes
 
   gate:
-    needs: [linux, boot-macos]
+    needs: [plan, code, tests, kernel, phone, proofs, macos]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     env:
-      LINUX: ${{ needs.linux.result }}
-      MACOS: ${{ needs.boot-macos.result }}
-      EXPECTED_MACOS: ${{ needs.linux.outputs.setup == 'true' && 'success' || 'skipped' }}
+      JOBS: ${{ toJSON(needs) }}
+      TREE: ${{ needs.plan.outputs.tree }}
     steps:
-      - run: test "$LINUX" = success && test "$MACOS" = "$EXPECTED_MACOS"
+      - run: |
+          jq --raw-output 'to_entries[] | "\(.key) \(.value.result)"' <<<"$JOBS"
+          jq --exit-status '
+              .plan.outputs as $planned
+              | .plan.result == "success" and (
+                  del(.plan) | to_entries
+                  | length == 6 and all(.value.result == (if $planned[.key] == "true" then "success" else "skipped" end))
+              )' <<<"$JOBS"
+      - if: github.event_name == 'pull_request'
+        run: echo "$TREE" >passed
+      - if: github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: passed-${{ needs.plan.outputs.tree }}
+          path: passed
+          retention-days: 1

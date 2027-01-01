@@ -15,4 +15,8 @@ function lengths.exact(seconds: number): string
 	return `{lengths.show(tenths // 10)}{if ui.env.locale == "vi" then "," else "."}{tenths % 10}`
 end
 
+function lengths.at(moment: number): string
+	return ui.formatDate(ui.add(ui.now(), { seconds = math.floor(moment - ui.clock() + 0.5) }), "HH:mm")
+end
+
 return table.freeze(lengths)

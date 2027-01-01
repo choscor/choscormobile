@@ -120,6 +120,7 @@ pub fn encode(event: &Event) -> Vec<u8> {
         Event::Refresh(key) => (10, key),
         Event::Measured(key, _) => (11, key),
         Event::Visible(key, _) => (14, key),
+        Event::Heard(key, _) => (15, key),
         Event::Scrolled { key, .. } => (12, key),
         Event::Adjust(key, _) => (13, key),
         Event::Pinch { key, .. } => (9, key),
@@ -135,7 +136,8 @@ pub fn encode(event: &Event) -> Vec<u8> {
         Event::Press(_, on)
         | Event::Focus(_, on)
         | Event::Adjust(_, on)
-        | Event::Visible(_, on) => {
+        | Event::Visible(_, on)
+        | Event::Heard(_, on) => {
             bytes.push(u8::from(*on));
         }
         Event::Drag {
@@ -283,6 +285,7 @@ impl Reader<'_> {
                 keyboard: self.choice(0, &KEYBOARDS)?,
                 submit: self.choice(0, &SUBMITS)?,
                 capitals: self.choice(0, &CAPITALS)?,
+                plain: self.choice(0, &[false, true])?,
             }),
             8 => {
                 let name = self.text()?;
@@ -505,6 +508,8 @@ impl Reader<'_> {
                     label: self.text()?,
                     value: self.text()?,
                     hint: self.text()?,
+                    language: self.text()?,
+                    group: self.text()?,
                     role: self.choice(property, &ROLES)?,
                     chosen: self.choice(property, &[false, true])?,
                     hidden: self.choice(property, &[false, true])?,
