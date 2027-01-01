@@ -23,6 +23,7 @@ pub enum Status {
     NotStopped = 11,
     NoFreeSlot = 12,
     TooManyPages = 13,
+    DeadlinePassed = 14,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -84,7 +85,7 @@ pub struct Delivery {
 }
 
 impl Status {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Completed,
         Self::Denied,
         Self::PeerStopped,
@@ -99,6 +100,7 @@ impl Status {
         Self::NotStopped,
         Self::NoFreeSlot,
         Self::TooManyPages,
+        Self::DeadlinePassed,
     ];
 
     pub fn from_number(number: u64) -> Option<Self> {
@@ -307,6 +309,14 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
             self.endpoints[endpoint.index()].receiver = Some(server);
             self.processes[server.index()].activity = Activity::Receiving { endpoint };
         }
+    }
+
+    pub fn stop_receiving(&mut self, server: ProcessId) {
+        let Activity::Receiving { endpoint } = self.processes[server.index()].activity else {
+            return;
+        };
+        self.endpoints[endpoint.index()].receiver = None;
+        self.wake(server, Delivery::status_only(Status::DeadlinePassed));
     }
 
     pub fn reply(&mut self, server: ProcessId, parcel: impl Into<Parcel>) -> Status {

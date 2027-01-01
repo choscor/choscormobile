@@ -15,6 +15,7 @@ use core::mem::size_of;
 
 const ENDPOINTS: usize = PROCESSES;
 const SLOTS: usize = 40;
+const NEVER: u64 = u64::MAX;
 const MOST_PAGES_PER_CALL: u64 = 64;
 const USER_STACK_TOP: u64 = 0x7000_0000;
 const USER_STACK_BYTES: usize = 4 * PAGE_BYTES;
@@ -64,6 +65,10 @@ impl Context {
         }
     }
 
+    const fn deadline(&self) -> u64 {
+        self.registers[6]
+    }
+
     fn deliver(&mut self, delivery: Delivery) {
         self.registers[0] = delivery.status as u64;
         self.registers[1] = delivery.badge.0;
@@ -101,6 +106,8 @@ pub struct Kernel {
     user_roots: [Option<PhysicalPage>; PROCESSES],
     empty_user_root: Option<PhysicalPage>,
     current: ProcessId,
+    slice_end: u64,
+    deadlines: [u64; PROCESSES],
 }
 
 impl Kernel {
@@ -113,6 +120,8 @@ impl Kernel {
             user_roots: [None; PROCESSES],
             empty_user_root: None,
             current: ProcessId(0),
+            slice_end: 0,
+            deadlines: [NEVER; PROCESSES],
         }
     }
 
@@ -280,12 +289,70 @@ impl Kernel {
     }
 
     pub fn handle_interrupt(&mut self, context: &mut Context) {
+        let mut slice_is_over = false;
         board::handle_interrupt(|interrupt| match interrupt {
-            Interrupt::Timer => processor::start_time_slice(),
+            Interrupt::Timer => slice_is_over = self.handle_timer(),
             Interrupt::Unexpected => {}
         });
         let next = self.system.next_ready_after(self.current);
-        self.resume(context, next);
+        self.resume(context, next.filter(|_| slice_is_over));
+    }
+
+    fn handle_timer(&mut self) -> bool {
+        self.wake_receivers_past_their_deadline();
+        let slice_is_over = processor::clock_ticks() >= self.slice_end;
+        if slice_is_over {
+            self.slice_end = processor::end_of_time_slice();
+        }
+        self.set_timer(self.slice_end);
+        slice_is_over
+    }
+
+    fn wake_receivers_past_their_deadline(&mut self) {
+        let now = processor::clock_ticks();
+        for index in 0..PROCESSES {
+            if self.deadlines[index] <= now {
+                self.deadlines[index] = NEVER;
+                self.system.stop_receiving(ProcessId::from_index(index));
+            }
+        }
+    }
+
+    fn earliest_deadline(&self) -> u64 {
+        self.deadlines.iter().copied().min().unwrap_or(NEVER)
+    }
+
+    fn set_timer(&self, latest: u64) {
+        processor::interrupt_at(latest.min(self.earliest_deadline()));
+    }
+
+    fn note_deadline(&mut self, receiver: ProcessId, deadline: u64) {
+        let waiting = matches!(
+            self.system.processes[receiver.index()].activity,
+            Activity::Receiving { .. }
+        );
+        if waiting && deadline != 0 {
+            self.deadlines[receiver.index()] = deadline;
+            self.wake_receivers_past_their_deadline();
+            self.set_timer(self.slice_end);
+        }
+    }
+
+    fn sleep_until_a_process_is_ready(&mut self) -> ProcessId {
+        loop {
+            let deadline = self.earliest_deadline();
+            if deadline == NEVER {
+                stall();
+            }
+            processor::interrupt_at(deadline);
+            processor::sleep_until_interrupt();
+            self.wake_receivers_past_their_deadline();
+            if let Some(ready) = self.system.next_ready_after(self.current) {
+                self.slice_end = processor::end_of_time_slice();
+                self.set_timer(self.slice_end);
+                return ready;
+            }
+        }
     }
 
     fn handle_call(&mut self, context: &mut Context) -> Option<ProcessId> {
@@ -307,6 +374,7 @@ impl Kernel {
             }
             Some(KernelCall::Receive) => {
                 self.system.receive(caller, first);
+                self.note_deadline(caller, context.deadline());
                 None
             }
             Some(KernelCall::Reply) => {
@@ -317,6 +385,7 @@ impl Kernel {
             Some(KernelCall::ReplyAndReceive) => {
                 let client = self.system.processes[caller.index()].owes_reply_to;
                 self.system.reply_and_receive(caller, first, parcel);
+                self.note_deadline(caller, context.deadline());
                 client
             }
             Some(KernelCall::Yield) => {
@@ -397,6 +466,7 @@ impl Kernel {
         processor::forget_user_tables(stopped, empty_root);
         self.user_roots[stopped.index()] = None;
         self.contexts[stopped.index()] = Context::EMPTY;
+        self.deadlines[stopped.index()] = NEVER;
         self.system.stop(stopped);
         self.frames.release_all(stopped);
         None
@@ -404,14 +474,14 @@ impl Kernel {
 
     fn resume(&mut self, context: &mut Context, preferred: Option<ProcessId>) {
         debug_assert_eq!(self.system.violation(), None);
-        let is_ready = |process: &ProcessId| {
-            self.system.processes[process.index()].activity == Activity::Ready
-        };
+        let system = &self.system;
+        let is_ready =
+            |process: &ProcessId| system.processes[process.index()].activity == Activity::Ready;
         let next = preferred
             .filter(is_ready)
             .or_else(|| Some(self.current).filter(is_ready))
             .or_else(|| self.system.next_ready_after(self.current))
-            .unwrap_or_else(|| stall());
+            .unwrap_or_else(|| self.sleep_until_a_process_is_ready());
         if next != self.current {
             self.contexts[self.current.index()] = *context;
             self.switch_to(next, context);
@@ -424,6 +494,7 @@ impl Kernel {
         let vectors = self.vectors[next.index()];
         VectorRegisters::save_and_load(&mut self.vectors[self.current.index()], vectors);
         *context = self.contexts[next.index()];
+        self.deadlines[next.index()] = NEVER;
         if let Some(delivery) = self.system.take_delivery(next) {
             context.deliver(delivery);
         }

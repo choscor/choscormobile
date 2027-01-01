@@ -2,6 +2,8 @@ use choscormobile_kcore::abi::KernelCall;
 use choscormobile_kcore::system::{Message, ReceivedRight, Status};
 use core::arch::asm;
 
+const NO_DEADLINE: u64 = 0;
+
 #[derive(Clone, Copy)]
 pub struct Slot(pub u64);
 
@@ -28,6 +30,16 @@ pub fn call(endpoint: Slot, message: Message) -> Received {
 
 pub fn receive(endpoint: Slot) -> Received {
     enter_kernel(KernelCall::Receive as u64, endpoint.0, Message::default())
+}
+
+pub fn receive_until(endpoint: Slot, deadline: u64) -> Received {
+    enter(
+        KernelCall::Receive as u64,
+        endpoint.0,
+        Message::default(),
+        0,
+        deadline,
+    )
 }
 
 pub fn reply_and_receive(endpoint: Slot, message: Message) -> Received {
@@ -64,12 +76,18 @@ pub fn exit() -> ! {
 }
 
 pub fn call_with_right(endpoint: Slot, message: Message, right: Slot) -> Received {
-    enter(KernelCall::Call as u64, endpoint.0, message, right.0 + 1)
+    enter(
+        KernelCall::Call as u64,
+        endpoint.0,
+        message,
+        right.0 + 1,
+        NO_DEADLINE,
+    )
 }
 
 pub fn reply_with_right_and_receive(endpoint: Slot, message: Message, right: Slot) -> Received {
     let number = KernelCall::ReplyAndReceive as u64;
-    enter(number, endpoint.0, message, right.0 + 1)
+    enter(number, endpoint.0, message, right.0 + 1, NO_DEADLINE)
 }
 
 pub fn create_send_right(endpoint: Slot, badge: u64) -> Option<Slot> {
@@ -95,10 +113,10 @@ pub fn restart(process: Slot) -> Status {
 }
 
 pub fn enter_kernel(number: u64, first: u64, message: Message) -> Received {
-    enter(number, first, message, 0)
+    enter(number, first, message, 0, NO_DEADLINE)
 }
 
-fn enter(number: u64, first: u64, message: Message, attached: u64) -> Received {
+fn enter(number: u64, first: u64, message: Message, attached: u64, deadline: u64) -> Received {
     let [mut word0, mut word1, mut word2, mut word3] = message.0;
     let status: u64;
     let badge: u64;
@@ -113,7 +131,7 @@ fn enter(number: u64, first: u64, message: Message, attached: u64) -> Received {
             inlateout("x3") word2 => word1,
             inlateout("x4") word3 => word2,
             inlateout("x5") attached => word3,
-            lateout("x6") right,
+            inlateout("x6") deadline => right,
             options(nostack),
         );
     }

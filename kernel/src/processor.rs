@@ -35,11 +35,14 @@ pub fn ticks_to_ns(ticks: u64) -> u64 {
     u64::try_from(ns).unwrap_or(u64::MAX)
 }
 
-pub fn start_time_slice() {
-    let ticks = ticks_per_second() / TIME_SLICES_PER_SECOND;
+pub fn end_of_time_slice() -> u64 {
+    clock_ticks() + ticks_per_second() / TIME_SLICES_PER_SECOND
+}
+
+pub fn interrupt_at(ticks: u64) {
     unsafe {
         asm!(
-            "msr cntp_tval_el0, {ticks}",
+            "msr cntp_cval_el0, {ticks}",
             "msr cntp_ctl_el0, {enabled}",
             "isb",
             ticks = in(reg) ticks,
@@ -47,6 +50,10 @@ pub fn start_time_slice() {
             options(nostack),
         );
     }
+}
+
+pub fn sleep_until_interrupt() {
+    unsafe { asm!("dsb sy", "wfi", options(nostack)) };
 }
 
 pub fn allow_users_to_read_the_clock() {

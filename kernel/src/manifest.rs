@@ -11,7 +11,7 @@ const ECHO_PROCESS: usize = 1;
 const FIRST_ATTACKER_PROCESS: usize = 2;
 const REFEREE_PROCESS: usize = FIRST_ATTACKER_PROCESS + ATTACKERS;
 
-const REFEREE_RIGHTS: usize = 3 + 2 * ATTACKERS;
+const REFEREE_RIGHTS: usize = 4 + 2 * ATTACKERS;
 const CONSOLE_DEVICE_ADDRESS: u64 = 0x1000_0000;
 const SMALL_QUOTA: u16 = 32;
 const REFEREE_QUOTA: u16 = 128;
@@ -91,6 +91,9 @@ const fn every_referee_right() -> [Capability; REFEREE_RIGHTS] {
     rights[0] = send_to(CONSOLE_PROCESS);
     rights[1] = Capability::PowerOff;
     rights[2] = send_to(ECHO_PROCESS);
+    rights[REFEREE_RIGHTS - 1] = Capability::Receive {
+        endpoint: endpoint_of(REFEREE_PROCESS),
+    };
     let mut number = 0;
     while number < ATTACKERS {
         let attacker = FIRST_ATTACKER_PROCESS + number;

@@ -409,6 +409,21 @@ fn check_stop(before: &SmallSystem, process: ProcessId) {
     }
 }
 
+fn check_stop_receiving(before: &SmallSystem, server: ProcessId) {
+    let mut step = Step::new(before);
+    step.after.stop_receiving(server);
+    step.keeps_system_valid();
+    step.gains_only(&[]);
+    assert_eq!(changed_others(before, &step.after, server), Vec::new());
+    let activity = before.processes[server.index()].activity;
+    if matches!(activity, Activity::Receiving { .. }) {
+        let passed = Delivery::status_only(Status::DeadlinePassed);
+        assert_eq!(step.after.processes[server.index()].delivery, Some(passed));
+    } else {
+        assert_eq!(step.after, *before);
+    }
+}
+
 fn check_create(before: &SmallSystem, granted: Capability) {
     let mut after = before.clone();
     let had_room = before
@@ -441,6 +456,7 @@ fn check_every_step(before: &SmallSystem) {
         let record = &before.processes[process.index()];
         if record.is_live() {
             check_stop(before, process);
+            check_stop_receiving(before, process);
         }
         if record.activity != Activity::Ready || record.delivery.is_some() {
             continue;

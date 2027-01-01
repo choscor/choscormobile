@@ -224,6 +224,16 @@ impl System {
         }
     }
 
+    pub open spec fn stop_receiving(self, server: nat) -> System {
+        match self.processes[server].activity {
+            Activity::Receiving { endpoint } => System {
+                receivers: self.receivers.insert(endpoint, None),
+                ..self.with(server, self.processes[server].woken())
+            },
+            _ => self,
+        }
+    }
+
     pub open spec fn is_orphaned(self, p: nat) -> bool {
         match self.processes[p].activity {
             Activity::Sending { endpoint } => !self.has_live_receiver(endpoint),
@@ -757,6 +767,24 @@ proof fn stop_keeps_the_system_valid(system: System, stopped: nat)
     assert(removed.debts_match());
     assert(removed.queues_match());
     releasing_orphans_makes_the_system_valid(removed);
+}
+
+proof fn stop_receiving_keeps_the_system_valid(system: System, server: nat)
+    requires
+        system.is_valid(),
+    ensures
+        system.stop_receiving(server).is_valid(),
+{
+    let after = system.stop_receiving(server);
+    assert(nobody_loses(system, after));
+    assert(nobody_dies(system, after));
+    receivers_stay(system, after);
+    assert(system.may_wait(server));
+    if system.processes[server].activity is Receiving {
+        waiting_rights_stay(system, after, server);
+        assert(after.debts_match());
+        assert(after.queues_match());
+    }
 }
 
 proof fn start_keeps_the_system_valid(system: System, p: nat, granted: Seq<Option<Right>>)

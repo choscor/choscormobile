@@ -3,11 +3,11 @@
 
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_user::attack::{Attack, CHECK_SCRATCH_IS_EMPTY};
-use choscormobile_user::clock::{ticks, ticks_to_ns};
+use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
 use choscormobile_user::echo::{OPEN_SESSION, REPORT_BADGE};
 use choscormobile_user::kernel::{
     Slot, call, call_with_right, create_send_right, drop_right, enter_kernel, map_memory,
-    map_pages, power_off, receive, reply, restart, wait_for_stop, yield_now,
+    map_pages, power_off, receive, receive_until, reply, restart, wait_for_stop, yield_now,
 };
 use choscormobile_user::layout::{PAGE_SIZE, SCRATCH_PAGES, SECRET_PAGE};
 use choscormobile_user::registers::registers_survive_interruption;
@@ -20,6 +20,7 @@ const POWER: Slot = Slot(1);
 const ECHO: Slot = Slot(2);
 const FIRST_ATTACKER: u64 = 3;
 const FIRST_SUPERVISED: u64 = FIRST_ATTACKER + Attack::ALL.len() as u64;
+const OWN_REQUESTS: Slot = Slot(FIRST_SUPERVISED + Attack::ALL.len() as u64);
 const EMPTY_SLOT: Slot = Slot(39);
 const SECRET: u64 = 0x5345_4352_4554_2121;
 const SAMPLES: usize = 200;
@@ -48,10 +49,18 @@ fn main(_: u64) {
     check_messages(&mut checks);
     check_refusals(&mut checks);
     check_passing_rights(&mut checks);
+    check_deadline(
+        &mut checks,
+        "a deadline wakes a process while all others wait",
+    );
     measure_round_trip(&mut checks);
     check_attacks(&mut checks);
     check_reused_memory_is_empty(&mut checks);
     check_restart(&mut checks);
+    check_deadline(
+        &mut checks,
+        "a deadline wakes a process while another is busy",
+    );
     check_mapping_many_pages(&mut checks);
     check_quota(&mut checks);
     let verdict = checks.all_passed;
@@ -160,6 +169,21 @@ fn check_restart(checks: &mut Checks) {
         restarted
             && wait_for_stop(again) == Status::Completed
             && restart(again) == Status::Completed,
+    );
+}
+
+fn check_deadline(checks: &mut Checks, name: &str) {
+    let wait = ticks_per_second() / 50;
+    let start = ticks();
+    let status = receive_until(OWN_REQUESTS, start + wait).status;
+    let waited = ticks() - start;
+    let passed = receive_until(OWN_REQUESTS, start).status;
+    checks.record(
+        name,
+        status == Status::DeadlinePassed
+            && waited >= wait
+            && waited < 5 * wait
+            && passed == Status::DeadlinePassed,
     );
 }
 
