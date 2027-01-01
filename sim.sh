@@ -145,7 +145,7 @@ SECONDS_STILL_LIT=20
 BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
-PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test intruder_test hoarder_test)
+PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test intruder_test hoarder_test speaker_test)
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
 KEEPS_DISK=0
@@ -1047,7 +1047,21 @@ set_timer_and_lock() {
 }
 
 alarm_test() {
-    local log=target/alarm-test.log taps=() key
+    ring_on_phone target/alarm-test.log speaker
+    say 'Alarm test passed: a timer of one minute left the locked phone dark for its first 45 seconds, then lit the lock screen and was heard until the button muted it, stayed on the screen, and was stopped there'
+}
+
+speaker_test() {
+    local log=target/speaker-test.log
+    build_with_app crash
+    draw_expected
+    ring_on_phone "$log" store
+    [ "$(grep -c 'stopped speaker' "$log")" = 1 ] || die "the sound driver did not crash exactly once, see $log"
+    say 'Speaker test passed: the sound driver crashed at the start of an alarm, was started again, and the alarm was heard'
+}
+
+ring_on_phone() {
+    local log=$1 must_run=$2 taps=() key
     say 'A timer that ends while the phone is locked'
     for key in "${PASSCODE[@]}" "${PASSCODE[@]}" "$CLOCK_APP" "${SET_TIMER[@]}" "$HOME_STRIP" "$LOCK_BUTTON"; do
         taps+=(--tap "$key")
@@ -1056,11 +1070,10 @@ alarm_test() {
     ! cmp -s -i "$BYTES_ABOVE_RINGING" "$RINGING_PICTURE" "$LOCKED_PICTURE" || die 'the timer did not ring on this computer'
     rm -f "$SOUND_HEARD"
     SOUND=$SOUND_TO_FILE run_phone "$log" set_timer_and_lock
-    ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped\|refused' "$log" ||
+    ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\|'"$must_run"'\)\|app [0-9]* stopped\|refused' "$log" ||
         die "the timer went wrong, see $log and $INSTALL_PICTURE"
     only_tone_heard_is alarm "$SECONDS_MUTED" ||
         die "the alarm was not heard until the button muted it, listen to $SOUND_HEARD"
-    say 'Alarm test passed: a timer of one minute left the locked phone dark for its first 45 seconds, then lit the lock screen and was heard until the button muted it, stayed on the screen, and was stopped there'
 }
 
 idle_test() {

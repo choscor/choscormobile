@@ -35,6 +35,8 @@ const EXCEPTION_CLASS_SHIFT: u32 = 26;
 const CLASS_KERNEL_CALL: u64 = 0x15;
 const CLASS_INSTRUCTION_ACCESS: u64 = 0x20;
 const CLASS_DATA_ACCESS: u64 = 0x24;
+#[cfg(feature = "crash")]
+const SOUND_INTERRUPTS_BEFORE_CRASH: u32 = 6;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -133,6 +135,8 @@ pub struct Kernel {
     unix_ns_at_start: u64,
     #[cfg(feature = "census")]
     census: Census,
+    #[cfg(feature = "crash")]
+    sound_interrupts: u32,
 }
 
 impl Kernel {
@@ -158,6 +162,8 @@ impl Kernel {
             unix_ns_at_start: 0,
             #[cfg(feature = "census")]
             census: Census::NOTHING_COUNTED,
+            #[cfg(feature = "crash")]
+            sound_interrupts: 0,
         }
     }
 
@@ -401,6 +407,17 @@ impl Kernel {
             Interrupt::Device { slot } if sound::take_interrupt(slot) => SPEAKER_ENDPOINT,
             Interrupt::Device { .. } | Interrupt::Timer | Interrupt::Unexpected => return None,
         };
+        #[cfg(feature = "crash")]
+        if endpoint == SPEAKER_ENDPOINT {
+            self.sound_interrupts += 1;
+            if self.sound_interrupts == SOUND_INTERRUPTS_BEFORE_CRASH {
+                self.stop(
+                    ProcessId::from_index(SPEAKER_ENDPOINT.index()),
+                    StopReason::Finished,
+                );
+                return None;
+            }
+        }
         self.notify(endpoint)
     }
 
