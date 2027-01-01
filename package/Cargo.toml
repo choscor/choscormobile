@@ -7,3 +7,6 @@ publish = false
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[dependencies]
+choscormobile-signature = { path = "../signature" }

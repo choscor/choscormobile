@@ -8,7 +8,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use choscormobile_catalog::{App, Catalog, Offer, Refusal, free_file_name};
 use choscormobile_kcore::system::{Message, Status};
-use choscormobile_package::{About, split_sized};
+use choscormobile_package::{About, SIGNED_BYTES, split_sized};
 use choscormobile_shell::{AppId, MESSAGES, Outcome};
 use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{
@@ -43,7 +43,6 @@ const WINDOW_OF_TEXTS: u8 = WINDOW + 1;
 const WINDOW: u8 = 6;
 const _: () = assert!(WINDOW as usize == APPS);
 const CATALOG: &[u8] = b"catalog";
-const PACKAGE: &[u8] = b"package";
 const AREA_OF_PACKAGES: u32 = 1 << 31;
 const AREA_OF_TEXTS: u32 = AREA_OF_PACKAGES - 1;
 
@@ -131,6 +130,7 @@ fn delivered() -> Option<(Vec<u8>, Offer)> {
     let mut package = vec![0; length];
     Shared::new(DELIVERED, length).load(&mut package);
     let offer = Offer::read(&package);
+    package.drain(..SIGNED_BYTES.min(length));
     Some((package, offer))
 }
 
@@ -306,9 +306,7 @@ impl Keeper {
 
     fn list(&mut self) {
         let offer = self.delivered.as_mut().map(|(_, offer)| {
-            if offer.refusal.is_none() {
-                offer.refusal = self.catalog.check(&offer.app).err();
-            }
+            offer.compare(&self.catalog);
             &*offer
         });
         let text = self.catalog.describe(offer);
@@ -347,8 +345,9 @@ impl Keeper {
             return Ok(());
         }
         region.clear(PACKAGE_BYTES);
+        let file = self.catalog.spot(app).ok_or(Answer::NotFound)?.file();
         let length = self.with_package(app, |store| {
-            read(store, PACKAGE, |offset, part| {
+            read(store, file.as_bytes(), |offset, part| {
                 if offset + part.len() <= MOST_PACKAGE_BYTES {
                     region.store(PAGE_SIZE + offset, part);
                 }
@@ -372,14 +371,26 @@ impl Keeper {
             return Err(Refusal::Damaged);
         }
         let mut catalog = self.catalog.clone();
-        let app = catalog.install(offer.app.clone())?;
-        self.with_package(app, |store| store.save(PACKAGE, package))
-            .and_then(|()| self.store.save(CATALOG, &catalog.pack()))
-            .map_err(|problem| {
-                note("an app was not installed", problem);
-                Refusal::NoSpace
-            })?;
+        let placed = catalog.install(offer.app.clone())?;
+        let app = placed.number;
+        for ticket in &mut self.tickets {
+            ticket.take_if(|(_, owner)| *owner == app);
+        }
+        self.with_package(app, |store| {
+            store.save(placed.spot.file().as_bytes(), package)
+        })
+        .and_then(|()| self.store.save(CATALOG, &catalog.pack()))
+        .map_err(|problem| {
+            note("an app was not installed", problem);
+            Refusal::NoSpace
+        })?;
         self.catalog = catalog;
+        if placed.is_update {
+            let old = placed.spot.other().file().as_bytes();
+            if let Err(problem) = self.with_package(app, |store| store.remove(old)) {
+                note("an old package was not removed", problem);
+            }
+        }
         Ok(())
     }
 
