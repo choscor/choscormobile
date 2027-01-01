@@ -419,7 +419,7 @@ stale_translations_are_cleared() {
 }
 
 history_is_replaced() {
-    grep -Eq '^OBJD-T: ([0-9a-f]{8})*(000400f1c1ffff54|f100040054ffffc1)' "$1"
+    grep -Eq '^OBJD-T: ([0-9a-f]{8})*01000014|: +14000001 ' "$1"
 }
 
 processors_test() {
