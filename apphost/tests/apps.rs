@@ -2788,3 +2788,70 @@ fn a_wrong_chart_is_refused() {
         assert!(error.contains(message), "{chart}: {error}");
     }
 }
+
+const BOXES: &str = "local over, opened = ui.state(false), ui.state(false)
+    local function box(name) return ui.Text(name):width(100):height(100):border('text') end
+    return function()
+        return ui.Column {
+            box('card'):draggable('card', {
+                preview = function() return box('flying'):background('accent') end,
+                onEnd = function(dropped) print('end', dropped) end,
+            }),
+            box('fruit'):dropTarget({ accepts = function(item) return item == 'apple' end, onDrop = function() print('wrong') end }),
+            box(if over.value then 'let go' else 'cards'):dropTarget({
+                over = over,
+                opens = function() opened.value = true end,
+                onDrop = function(items, at) print(items[1], at.x, at.y) end,
+            }),
+            ui.Text(if opened.value then 'opened' else 'shut'),
+        }:align('leading')
+    end";
+
+#[test]
+fn a_card_is_carried_to_where_it_fits() {
+    let mut app = screen(BOXES);
+    let area = |app: &App, label: &str| find(app, label).area.origin;
+    let card = area(&app, "card");
+    let (from, wrong, right) = (
+        at(card.x + 50.0, card.y + 50.0),
+        at(card.x + 50.0, card.y + 150.0),
+        at(card.x + 50.0, card.y + 260.0),
+    );
+    let carry = |app: &mut App, to: Point, last: Touch| {
+        app.touch(Touch::Down(from)).expect("down");
+        app.advance(600).expect("hold");
+        app.touch(Touch::Move(wrong)).expect("move");
+        app.touch(Touch::Move(to)).expect("move");
+        app.advance(800).expect("wait");
+        if to == right {
+            looks_like(app, "carried", 0x286A_3A60_73DC_D754);
+        } else {
+            looks_like(app, "carried-wrong", 0xE43A_F81C_F224_E9B4);
+        }
+        app.touch(last).expect("let go");
+        app.advance(1000).expect("settle");
+        app.take_log()
+    };
+    assert_eq!(carry(&mut app, wrong, Touch::Up(wrong)), "end false\n");
+    assert!(labels(&app).contains("shut"));
+    assert_eq!(
+        carry(&mut app, right, Touch::Up(right)),
+        "card 50 60\nend true\n"
+    );
+    assert!(labels(&app).contains("cards\nopened"), "{}", labels(&app));
+    assert_eq!(carry(&mut app, right, Touch::Cancel), "end false\n");
+}
+
+#[test]
+fn a_screen_reader_picks_up_and_drops() {
+    let mut app = screen(BOXES);
+    app.set_setting(Setting::ScreenReader, true)
+        .expect("setting");
+    assert_eq!(find(&app, "cards").hint, "");
+    press(&mut app, "card");
+    assert_eq!(find(&app, "cards").hint, "Double tap to drop here");
+    assert_eq!(find(&app, "fruit").hint, "");
+    press(&mut app, "cards");
+    assert_eq!(app.take_log(), "card 0 0\nend true\n");
+    assert_eq!(find(&app, "cards").hint, "");
+}

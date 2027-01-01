@@ -2,6 +2,7 @@
 
 local controls = require("@choscormobile/controls")
 local charts = require("@choscormobile/charts")
+local drops = require("@choscormobile/drops")
 local dates = require("@choscormobile/dates")
 local menus = require("@choscormobile/menus")
 local more = require("@choscormobile/more")
@@ -88,7 +89,7 @@ export type Frame = {
 }
 export type Role = "normal" | "danger" | "cancel"
 export type Action = { label: string, icon: string?, role: Role?, disabled: boolean?, keepOpen: boolean?, run: (() -> ())? }
-export type Drag = { start: Point, at: Point, moved: Point, size: Size, speed: Point }
+export type Drag = { start: Point, at: Point, moved: Point, size: Size, speed: Point, cancelled: boolean }
 export type Pinch = { scale: number, rotation: number, center: Point }
 export type SwipeAction = { label: string, icon: string?, role: Role?, run: () -> () }
 export type Tab<T> = { value: T, label: string, icon: string, badge: (string | number)?, role: ("normal" | "search")?, hidden: boolean?, view: () -> View }
@@ -259,6 +260,8 @@ export type View = {
 	onDrag: (self: View, (Drag, ended: boolean) -> (), ("horizontal" | "vertical" | "held")?) -> View,
 	report: <T>(self: View, Key<T>, T) -> View,
 	onReport: <T>(self: View, Key<T>, ({ T }) -> ()) -> View,
+	draggable: (self: View, any, { preview: (() -> View)?, all: (() -> { any })?, onEnd: ((dropped: boolean) -> ())? }?) -> View,
+	dropTarget: (self: View, DropOptions) -> View,
 	onMove: (self: View, (from: number, to: number) -> ()) -> View,
 	onAppear: (self: View, () -> ()) -> View,
 	onDisappear: (self: View, () -> ()) -> View,
@@ -341,6 +344,13 @@ export type ChartOptions = {
 	over: ((place: (x: any, y: number) -> Point, Size) -> View)?,
 }
 export type ChartParts = { plot: View, legend: { { name: string, color: Color, opacity: number } } }
+export type DropOptions = {
+	onDrop: (items: { any }, at: Point) -> boolean?,
+	accepts: ((any) -> boolean)?,
+	onMove: ((at: Point?) -> ())?,
+	opens: (() -> ())?,
+	over: State<boolean>?,
+}
 export type Column<T> = { title: string, value: (T) -> string | number, draw: ((T) -> View)?, width: number?, align: Align? }
 export type Order = { column: number, descending: boolean? }
 export type TableParts = { header: View, rows: View }
@@ -560,7 +570,7 @@ local ui: { [string]: any } = {
 	end,
 }
 
-for _, group in { charts, controls, dates, menus, more, panels, steps } :: { any } do
+for _, group in { charts, controls, dates, drops, menus, more, panels, steps } :: { any } do
 	for name, control in group do
 		ui[name] = control
 	end

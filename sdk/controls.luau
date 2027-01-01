@@ -730,7 +730,7 @@ local function movable(window: any, lifted: any, index: number, drawn: any, move
 				return
 			end
 			lifted.value = false
-			if to ~= index then
+			if to ~= index and not drag.cancelled then
 				move(index, to)
 			end
 		end, "held")
