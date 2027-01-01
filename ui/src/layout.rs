@@ -21,8 +21,9 @@ use crate::scene::{Card, Clip, Edges, Mark, Passage, Scene, Shape, Target, Use};
 use crate::spoken::{Speech, finish};
 use crate::text::{Span, TextBlock, Typesetter, Typography, Words};
 use crate::view::{
-    Align, Aspect, Axis, Columns, Cut, Field, Fit, Font, Hand, Hit, Key, Kind, Layer, Letters,
-    Limits, Material, Shadow, Shown, Spills, Stick, Style, TouchUse, View, Weight, Writing,
+    Align, Aspect, Axis, Columns, Cut, Facing, Field, Fit, Font, Hand, Hit, Key, Kind, Layer,
+    Letters, Limits, Material, Shadow, Shown, Spills, Stick, Style, TouchUse, View, Weight,
+    Writing,
 };
 
 use crate::wire::FIRST_SYSTEM_KEY;
@@ -64,7 +65,7 @@ struct Inherited {
     opacity: f32,
     full: f32,
     disabled: bool,
-    is_bent: bool,
+    is_mirrored: bool,
     theme: Option<Theme>,
     tint: Option<Color>,
     text_scale: f32,
@@ -298,7 +299,7 @@ impl Inherited {
         opacity: 1.0,
         full: 1.0,
         disabled: false,
-        is_bent: false,
+        is_mirrored: false,
         theme: None,
         tint: None,
         text_scale: 1.0,
@@ -316,7 +317,7 @@ impl Inherited {
             opacity: self.opacity * style.opacity.unwrap_or(1.0),
             full: self.full * style.opacity.unwrap_or(1.0),
             disabled: self.disabled || style.disabled || style.touch.includes(TouchUse::UNTOUCHED),
-            is_bent: self.is_bent,
+            is_mirrored: style.is_mirrored.unwrap_or(self.is_mirrored),
             theme: style.theme.or(self.theme),
             tint: style.tint.or(self.tint),
             text_scale: match style.text_sizes {
@@ -346,13 +347,53 @@ impl Inherited {
                 weight: self.hand_weight(),
                 is_slanted: self.writing.slanted.unwrap_or(false),
             },
-            leading_share: self.text_align.across(),
+            leading_share: if self.is_mirrored {
+                1.0 - self.text_align.across()
+            } else {
+                self.text_align.across()
+            },
             line_limit: self.line_limit,
             line_gap: self.writing.line_gap.unwrap_or(0.0),
             letter_gap: self.writing.letter_gap.unwrap_or(0.0),
             cut: self.writing.cut.unwrap_or_default(),
             even_digits: self.writing.even_digits.unwrap_or(false),
         }
+    }
+
+    const fn sided(&self, insets: Insets) -> Insets {
+        if self.is_mirrored {
+            Insets {
+                leading: insets.trailing,
+                trailing: insets.leading,
+                ..insets
+            }
+        } else {
+            insets
+        }
+    }
+
+    fn seat(&self, area: Rect, room: Rect) -> Rect {
+        if !self.is_mirrored {
+            return area;
+        }
+        let right = room.origin.x + room.size.width;
+        Rect {
+            origin: Point {
+                x: room.origin.x + right - area.origin.x - area.size.width,
+                ..area.origin
+            },
+            ..area
+        }
+    }
+
+    fn corners(&self, style: &Style) -> Option<[f32; 4]> {
+        let corners = **style.corners.as_ref()?;
+        let [first, second, third, fourth] = corners;
+        Some(if self.is_mirrored {
+            [second, first, fourth, third]
+        } else {
+            corners
+        })
     }
 
     const fn field_typography(self, field: &Field) -> Typography {
@@ -691,7 +732,7 @@ impl Layout<'_> {
 
     fn hug(&self, view: &View, room: Size, inherited: Inherited) -> Insets {
         let style = &view.style;
-        let mut hug = style.padding.plus(style.margins);
+        let mut hug = inherited.sided(style.padding.plus(style.margins));
         for child in &view.layers {
             let height = match child.style.layer {
                 Layer::TopBar => &mut hug.top,
@@ -867,7 +908,7 @@ impl Layout<'_> {
                     }),
                     ..look.effects
                 }),
-            bend: style.effects.as_ref().map_or(Bend::NONE, |look| look.bend),
+            bend: bend_of(style, place.area.size, inherited),
         }
     }
 
@@ -1104,6 +1145,7 @@ impl Layout<'_> {
             };
             let size = self.measure_layer(child, cell.size, room.inherited);
             let area = aligned(size, cell, view.style.align);
+            let area = room.inherited.seat(area, room.area);
             if self.may_show(child, area, &room) {
                 self.place(child, slot, Place { area, ..room }, scene);
             }
@@ -1121,6 +1163,7 @@ impl Layout<'_> {
                 .as_ref()
                 .is_none_or(|look| look.bend == Bend::NONE)
             && style.shadow.is_none()
+            && style.facing == Facing::Stays
             && style.shift == Point::default();
         let mut shown = room.map.rect(area);
         shown.size.width = shown.size.width.max(ROUNDING);
@@ -1166,7 +1209,7 @@ impl Layout<'_> {
                 visible,
                 ..Mark::bare(Shape::Cut)
             });
-            if let (true, Some(&corners)) = (view.style.clip, view.style.corners.as_deref()) {
+            if let (true, Some(corners)) = (view.style.clip, place.inherited.corners(&view.style)) {
                 let shape = Shape::Path(Path::uneven(place.area, corners));
                 self.mark(shape, place, Color::White, None, scene);
             } else {
@@ -1198,6 +1241,7 @@ impl Layout<'_> {
         for (slot, child) in layers.filter(|(_, child)| child.style.layer == layer) {
             let size = self.measure_layer(child, place.area.size, place.inherited);
             let area = aligned(size, place.area, Align::Center);
+            let area = place.inherited.seat(area, place.area);
             self.place(child, slot, Place { area, ..place }, scene);
         }
     }
@@ -1274,23 +1318,24 @@ impl Layout<'_> {
     }
 
     fn backing_shape(&self, style: &Style, body: Place, shown: &Look) -> Shape {
-        style.corners.as_deref().map_or_else(
+        body.inherited.corners(style).map_or_else(
             || Shape::Fill {
                 corner: self.pixels(shown.corner, body.map),
             },
-            |&corners| Shape::Path(Path::uneven(body.area, corners)),
+            |corners| Shape::Path(Path::uneven(body.area, corners)),
         )
     }
 
     fn place_content(&self, view: &View, inner: Place, corner: f32, scene: &mut Scene) {
         let style = &view.style;
         match &view.kind {
-            Kind::Column => self.place_line(view, inner, Axis::Down, 0.0, scene),
-            Kind::Row => self.place_line(view, inner, Axis::Across, 0.0, scene),
+            Kind::Column => self.place_line(view, inner, Axis::Down, (inner.area, 0.0), scene),
+            Kind::Row => self.place_line(view, inner, Axis::Across, (inner.area, 0.0), scene),
             Kind::Stack => {
                 for (slot, child) in by_depth(view.children.iter().enumerate().collect()) {
                     let size = self.measure_layer(child, inner.area.size, inner.inherited);
                     let area = aligned(size, inner.area, style.align);
+                    let area = inner.inherited.seat(area, inner.area);
                     self.place(child, slot, Place { area, ..inner }, scene);
                 }
             }
@@ -1302,7 +1347,8 @@ impl Layout<'_> {
             }
             Kind::Icon(icon) => self.place_icon(*icon, inner, style.align, scene),
             Kind::Shape(drawing) => {
-                let path = drawing.path(inner.area, corner, style.corners.as_deref());
+                let path =
+                    drawing.path(inner.area, corner, inner.inherited.corners(style).as_ref());
                 let gradient = style.gradient.as_ref();
                 self.mark(
                     Shape::Path(path),
@@ -1319,6 +1365,7 @@ impl Layout<'_> {
                 if let Some((slot, child)) = found {
                     let size = self.measure(child, room, inner.inherited);
                     let area = aligned(size, inner.area, style.align);
+                    let area = inner.inherited.seat(area, inner.area);
                     self.place(child, slot, Place { area, ..inner }, scene);
                 }
             }
@@ -1358,9 +1405,11 @@ impl Layout<'_> {
         let edges = scene.edges;
         let style = &view.style;
         scene.edges = Edges {
-            safe: place
-                .rest
-                .rect(inner.area.expand(style.padding.plus(style.margins))),
+            safe: place.rest.rect(
+                inner
+                    .area
+                    .expand(place.inherited.sided(style.padding.plus(style.margins))),
+            ),
             whole: area.expand(edges.beyond(area)),
         };
         self.place_changing(view, inner, shown, scene);
@@ -1413,7 +1462,7 @@ impl Layout<'_> {
             return;
         }
         let width = view.style.border.map_or(1.0, |border| border.width) * place.map.zoom;
-        let shape = if let Some(corners) = view.style.corners.as_deref() {
+        let shape = if let Some(corners) = place.inherited.corners(&view.style) {
             let half = width * 0.5;
             let middle = place.area.shrink(Insets::all(half));
             let path = Path::uneven(middle, corners.map(|corner| corner - half));
@@ -1504,8 +1553,9 @@ impl Layout<'_> {
         (is_group, opacity): (bool, f32),
         scene: &mut Scene,
     ) {
+        let was_bent = core::mem::replace(&mut scene.is_bent, true);
         let loose = |rect: Rect| {
-            if outer.inherited.is_bent {
+            if was_bent {
                 return rect;
             }
             let Size { width, height } = rect.size;
@@ -1520,10 +1570,6 @@ impl Layout<'_> {
             visible: loose(outer.visible),
             reach: loose(outer.reach),
             clip: None,
-            inherited: Inherited {
-                is_bent: true,
-                ..outer.inherited
-            },
             ..outer
         };
         let opened = scene.marks.len();
@@ -1531,6 +1577,7 @@ impl Layout<'_> {
         let heard = scene.spoken.as_ref().map_or(0, Speech::place);
         scene.marks.push(Mark::bare(Shape::Open { reach: 0 }));
         self.place_shown(view, inner, shown, (is_group, 1.0), scene);
+        scene.is_bent = was_bent;
         let touched = outer.rest.bend(outer.area, &shown.bend);
         let place = |area: Rect, reach: Rect| {
             let bounds = touched.as_ref().and_then(|(matrix, _)| matrix.bounds(area));
@@ -1636,7 +1683,14 @@ impl Layout<'_> {
         }
     }
 
-    fn place_line(&self, view: &View, room: Place, axis: Axis, moved: f32, scene: &mut Scene) {
+    fn place_line(
+        &self,
+        view: &View,
+        room: Place,
+        axis: Axis,
+        (window, moved): (Rect, f32),
+        scene: &mut Scene,
+    ) {
         let align = view.style.align;
         let (whole, sizes) = self.measure_line(view, room.area.size, axis, room.inherited);
         let spare = (axis.main(room.area.size) - axis.main(whole)).max(0.0);
@@ -1646,7 +1700,15 @@ impl Layout<'_> {
             spare * axis.main_share(align)
         };
         let room = Place {
-            origin: scrolled_origin(room.area.origin, axis, moved),
+            origin: scrolled_origin(
+                room.area.origin,
+                axis,
+                if room.inherited.is_mirrored && axis == Axis::Across {
+                    -moved
+                } else {
+                    moved
+                },
+            ),
             ..room
         };
         let gap = view.style.gap;
@@ -1675,7 +1737,7 @@ impl Layout<'_> {
                 x: room.area.origin.x + shift.width,
                 y: room.area.origin.y + shift.height,
             };
-            let area = Rect { origin, size };
+            let area = room.inherited.seat(Rect { origin, size }, window);
             if self.may_show(child, area, &room) {
                 areas.push(((slot, area), child));
             }
@@ -1692,7 +1754,9 @@ impl Layout<'_> {
         let content = self.measure_content(view, room.area.size, axis, room.inherited);
         let furthest = (axis.main(content) - axis.main(room.area.size)).max(0.0);
         let more = scene.edges.beyond(room.rest.rect(room.area));
-        let seen = room.area.expand(more.plus(view.style.margins));
+        let seen = room
+            .area
+            .expand(more.plus(room.inherited.sided(view.style.margins)));
         let visible = room.map.rect(seen).intersect(room.visible);
         let reach = room.rest.rect(seen).intersect(room.reach);
         let mut moved = 0.0;
@@ -1708,6 +1772,7 @@ impl Layout<'_> {
                 axis,
                 furthest,
                 uses,
+                is_mirrored: room.inherited.is_mirrored && axis == Axis::Across,
             };
             scene.targets.push(Target {
                 key,
@@ -1733,7 +1798,7 @@ impl Layout<'_> {
                 ..room
             },
             axis,
-            moved,
+            (room.area, moved),
             scene,
         );
         scene.window = outer;
@@ -1753,7 +1818,10 @@ impl Layout<'_> {
                 },
                 size: axis.size(length, BAR_WIDTH),
             };
-            let place = Place { area: bar, ..room };
+            let place = Place {
+                area: room.inherited.seat(bar, room.area),
+                ..room
+            };
             self.fill(place, Color::Tertiary, BAR_WIDTH / 2.0, scene);
         }
     }
@@ -2003,6 +2071,7 @@ impl Layout<'_> {
         let style = self.fitted(&runs, inherited, width);
         let (block, spans) = self.type_setter.set(runs.words(), style, width);
         let area = aligned(block.size, inner.area, view.style.align);
+        let area = inner.inherited.seat(area, inner.area);
         if inherited.writing.selectable == Some(true) {
             self.place_choosable(&runs, style, width, Place { area, ..inner }, scene);
         }
@@ -2109,9 +2178,14 @@ impl Layout<'_> {
         };
         let block = TextBlock {
             size,
-            glyphs: vec![self.type_setter.icon(icon, edge)],
+            glyphs: vec![
+                self.type_setter
+                    .icon(icon.facing(room.inherited.is_mirrored), edge),
+            ],
         };
-        let area = aligned(size, room.area, align);
+        let area = room
+            .inherited
+            .seat(aligned(size, room.area, align), room.area);
         self.write(block, Place { area, ..room }, room.inherited.color, scene);
     }
 
@@ -2298,6 +2372,18 @@ fn content_of(view: &View, marks: Range<usize>) -> Option<Content> {
     })
 }
 
+fn bend_of(style: &Style, size: Size, inherited: &Inherited) -> Bend {
+    let bend = style.effects.as_ref().map_or(Bend::NONE, |look| look.bend);
+    if style.facing == Facing::Stays || !inherited.is_mirrored {
+        return bend;
+    }
+    let flip = Matrix([[-1.0, 0.0, size.width], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+    Bend {
+        matrix: bend.matrix.after(&flip),
+        ..bend
+    }
+}
+
 fn blending_of(view: &View) -> Blending {
     let look = view.style.effects.as_ref();
     look.map_or(Blending::Normal, |look| look.blending)
@@ -2312,6 +2398,11 @@ fn near_edge(style: &Style, place: &Place, window: Option<(Rect, Axis)>, look: L
     let before = axis.along(window.origin) - axis.along(area.origin);
     let after = axis.main(area.size) - axis.main(window.size) - before;
     let share = |hidden: f32| (hidden / length).clamp(0.0, 1.0);
+    let (before, after) = if place.inherited.is_mirrored && axis == Axis::Across {
+        (after, before)
+    } else {
+        (before, after)
+    };
     look.toward_pose(&poses[0], share(before))
         .toward_pose(&poses[1], share(after))
 }

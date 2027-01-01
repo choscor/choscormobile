@@ -51,6 +51,7 @@ pub enum Use {
         axis: Axis,
         furthest: f32,
         uses: TouchUse,
+        is_mirrored: bool,
     },
 }
 
@@ -99,6 +100,7 @@ pub struct Scene {
     pub window: Option<(Rect, Axis)>,
     pub edges: Edges,
     pub card: Option<Card>,
+    pub is_bent: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -282,6 +284,7 @@ impl Scene {
                 axis: along,
                 furthest,
                 uses,
+                ..
             } => along == axis && (furthest > 0.0 || uses.includes(TouchUse::REFRESHES)),
         })
     }

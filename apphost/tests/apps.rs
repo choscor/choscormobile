@@ -3186,6 +3186,125 @@ fn inner_corners_follow_the_card_around_them() {
     assert!(found.contains("least size is a number"), "{found}");
 }
 
+const SIDED: &str = "local function block(color, width, height)
+        return ui.Stack({}):width(width):height(height):background(color)
+    end
+    return function()
+        return ui.Column {
+            ui.Row { block('accent', 40, 20), block('danger', 60, 30), ui.Spacer(), block('warning', 30, 40) }
+                :padding({ leading = 30, trailing = 6 }):background('surface')
+                :corner({ topLeading = 20, bottomTrailing = 8 }),
+            ui.Grid(3, { block('accent', 20, 20), block('danger', 90, 20), block('success', 40, 20), block('text', 50, 20) })
+                :gap(10):align('topLeading'),
+            ui.Stack { block('separator', 200, 60), block('accent', 50, 20) }:align('bottomTrailing')
+                :overlay(block('danger', 20, 20), 'topLeading'),
+            ui.Column { block('accent', 120, 10), block('danger', 60, 10) }:gap(4):align('leading')
+                :frame({ maxWidth = math.huge, align = 'leading' }),
+            ui.Row { block('accent', 40, 20), ui.Rectangle():fill(ui.linearGradient({ 'danger', 'accent' }, 'leading', 'trailing')):width(80):height(20):flipsWithDirection() }
+                :frame({ maxWidth = math.huge, align = 'trailing' }),
+            ui.Scroll('horizontal', { block('danger', 200, 40), block('accent', 200, 40), block('warning', 200, 40):id('last') })
+                :height(40),
+        }:gap(12):direction(SIDE)
+    end";
+
+#[test]
+fn right_to_left_is_the_mirror_of_left_to_right() {
+    let side = |name: &str| screen(&SIDED.replace("SIDE", &format!("'{name}'")));
+    let mut left = side("leftToRight");
+    let mut right = side("rightToLeft");
+    let matches = |left: &App, right: &App| {
+        let width = usize::try_from(left.canvas().bounds().width()).expect("width");
+        let rows = |app: &App| -> Vec<Vec<u32>> {
+            let pixels = app.canvas().pixels();
+            pixels.chunks_exact(width).map(<[u32]>::to_vec).collect()
+        };
+        let mut mirrored = rows(right);
+        for row in &mut mirrored {
+            row.reverse();
+        }
+        let wrong = rows(left)
+            .iter()
+            .zip(&mirrored)
+            .filter(|(one, other)| one != other)
+            .count();
+        assert_eq!(wrong, 0);
+    };
+    looks_like(&right, "right-to-left", 0x14EE_561D_D02F_1671);
+    matches(&left, &right);
+    let before = fingerprint(&right);
+    let strip = left.canvas().bounds().height() / 2;
+    let y = f32::from(i16::try_from(strip).expect("height")) / 2.0 + 138.0;
+    for step in [0.0, 30.0, 60.0, 90.0_f32] {
+        let touch = |x: f32| {
+            if step > 0.0 {
+                Touch::Move(Point { x, y })
+            } else {
+                Touch::Down(Point { x, y })
+            }
+        };
+        left.touch(touch(200.0 - step)).expect("left");
+        right.touch(touch(160.0 + step)).expect("right");
+        left.advance(16).expect("left");
+        right.advance(16).expect("right");
+    }
+    assert_ne!(before, fingerprint(&right));
+    matches(&left, &right);
+    left.touch(Touch::Up(Point { x: 110.0, y })).expect("left");
+    right
+        .touch(Touch::Up(Point { x: 250.0, y }))
+        .expect("right");
+    left.advance(5000).expect("left");
+    right.advance(5000).expect("right");
+    matches(&left, &right);
+}
+
+#[test]
+fn words_sliders_and_jumps_follow_the_direction() {
+    let mut app = screen(
+        "local level = ui.state(0)
+        local scroller = ui.scroller()
+        local function name() return ui.Text(ui.around.direction) end
+        local Name = ui.component(function() return name end)
+        return function()
+            return ui.Column {
+                ui.Text('Start'):frame({ maxWidth = math.huge, align = 'leading' }),
+                ui.Row { ui.Icon('forward'), ui.Icon('heart'), Name({}) },
+                ui.Slider(level, { min = 0, max = 100 }),
+                ui.Scroll('horizontal', {
+                    ui.Text('One'):width(300), ui.Text('Two'):width(300), ui.Text('Three'):width(300):id('three'),
+                }):height(40):scroller(scroller),
+                ui.Text('Jump'):onTap(function() scroller:scrollTo('three', 'trailing') end),
+                ui.Text(`Level {level.value}`),
+            }:gap(16):padding(20):direction('rightToLeft')
+        end",
+    );
+    looks_like(&app, "right-to-left-words", 0xE384_BA96_0469_6BED);
+    let area = |app: &App, name: &str| {
+        let items = app.spoken();
+        let item = items.iter().find(|item| item.label.starts_with(name));
+        item.expect(name).area
+    };
+    let slider = area(&app, "Slider");
+    tap(
+        &mut app,
+        Point {
+            x: slider.origin.x + slider.size.width * 0.25,
+            y: slider.origin.y + slider.size.height * 0.5,
+        },
+    );
+    area(&app, "Level 75");
+    let jump = area(&app, "Jump").origin;
+    tap(
+        &mut app,
+        Point {
+            x: jump.x + 4.0,
+            y: jump.y + 4.0,
+        },
+    );
+    let three = area(&app, "Three").origin.x;
+    assert!((three - 20.0).abs() < 1.0, "{three}");
+}
+
 const BENT: &str = "local open = ui.state(false)
     local taps = ui.state(0)
     local function card(name)

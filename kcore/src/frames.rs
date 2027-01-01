@@ -1,22 +1,42 @@
 use crate::capability::ProcessId;
+#[cfg(verus_keep_ghost)]
+use crate::ownership::{
+    a_first_frame_is_really_held, a_full_pool_has_no_free_frame, a_new_pool_is_well_formed,
+    a_quota_change_keeps_the_pool_well_formed,
+    allocating_an_unused_frame_keeps_the_pool_well_formed, allocating_keeps_the_pool_well_formed,
+    an_empty_list_means_no_frames, an_unknown_owner_holds_nothing,
+    releasing_keeps_the_pool_well_formed,
+};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(kani, derive(kani::Arbitrary))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct FrameIndex(pub u16);
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl FrameIndex {
+    #[cfg_attr(verus_keep_ghost, verus_spec(named =>
+        requires
+            index <= 65535,
+        ensures
+            named.0 == index,
+    ))]
     #[expect(clippy::cast_possible_truncation)]
     pub const fn from_index(index: usize) -> Self {
         assert!(index <= u16::MAX as usize);
         Self(index as u16)
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(index => ensures index == self.0))]
     pub const fn index(self) -> usize {
         self.0 as usize
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum FrameError {
     UnknownOwner,
     QuotaReached,
@@ -25,103 +45,252 @@ pub enum FrameError {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(kani, derive(kani::Arbitrary))]
-struct FrameRecord {
-    owner: Option<ProcessId>,
-    next: Option<FrameIndex>,
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FrameRecord {
+    pub owner: Option<ProcessId>,
+    pub next: Option<FrameIndex>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(kani, derive(kani::Arbitrary))]
-struct Holding {
-    first: Option<FrameIndex>,
-    count: u16,
-    quota: u16,
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct Holding {
+    pub first: Option<FrameIndex>,
+    pub count: u16,
+    pub quota: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(kani, derive(kani::Arbitrary))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct FramePool<const FRAMES: usize, const OWNERS: usize> {
-    records: [FrameRecord; FRAMES],
-    first_free: Option<FrameIndex>,
-    holdings: [Holding; OWNERS],
+    pub records: [FrameRecord; FRAMES],
+    pub first_free: Option<FrameIndex>,
+    pub first_unused: u16,
+    pub holdings: [Holding; OWNERS],
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl<const FRAMES: usize, const OWNERS: usize> FramePool<FRAMES, OWNERS> {
+    #[must_use]
+    #[cfg_attr(verus_keep_ghost, verus_spec(pool =>
+        requires
+            0 < FRAMES <= 65535,
+        ensures
+            pool.is_well_formed(),
+            forall|frame: int| 0 <= frame < FRAMES ==> #[trigger] pool.owner_at(frame) is None,
+    ))]
     pub const fn new() -> Self {
         assert!(FRAMES > 0 && FRAMES <= u16::MAX as usize);
-        let mut records = [FrameRecord {
-            owner: None,
-            next: None,
-        }; FRAMES];
-        let mut index = 0;
-        while index + 1 < FRAMES {
-            records[index].next = Some(FrameIndex::from_index(index + 1));
-            index += 1;
-        }
-        Self {
-            records,
-            first_free: Some(FrameIndex(0)),
+        let pool = Self {
+            records: [FrameRecord {
+                owner: None,
+                next: None,
+            }; FRAMES],
+            first_free: None,
+            first_unused: 0,
             holdings: [Holding {
                 first: None,
                 count: 0,
                 quota: 0,
             }; OWNERS],
-        }
+        };
+        #[cfg(verus_keep_ghost)]
+        proof! { a_new_pool_is_well_formed(pool); }
+        pool
     }
 
-    pub fn set_quota(&mut self, owner: ProcessId, quota: u16) -> Result<(), FrameError> {
-        self.holdings
-            .get_mut(owner.index())
-            .ok_or(FrameError::UnknownOwner)?
-            .quota = quota;
+    #[cfg_attr(verus_keep_ghost, verus_spec(outcome =>
+        requires
+            old(self).is_well_formed(),
+        ensures
+            final(self).is_well_formed(),
+            final(self).records == old(self).records,
+            outcome is Ok <==> owner.0 < OWNERS,
+            outcome is Err ==> *final(self) == *old(self),
+            outcome is Ok ==> final(self).holdings@[owner.0 as int].quota == quota,
+            forall|other: int| 0 <= other < OWNERS ==> {
+                &&& #[trigger] final(self).held(other) == old(self).held(other)
+                &&& other != owner.0
+                    ==> final(self).holdings@[other] == old(self).holdings@[other]
+            },
+    ))]
+    pub const fn set_quota(&mut self, owner: ProcessId, quota: u16) -> Result<(), FrameError> {
+        if owner.index() >= OWNERS {
+            return Err(FrameError::UnknownOwner);
+        }
+        self.holdings[owner.index()].quota = quota;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            a_quota_change_keeps_the_pool_well_formed(*old(self), *self);
+        }
         Ok(())
     }
 
-    pub fn allocate(&mut self, owner: ProcessId) -> Result<FrameIndex, FrameError> {
-        let holding = self
-            .holdings
-            .get_mut(owner.index())
-            .ok_or(FrameError::UnknownOwner)?;
+    #[cfg_attr(verus_keep_ghost, verus_spec(outcome =>
+        requires
+            old(self).is_well_formed(),
+        ensures
+            final(self).is_well_formed(),
+            outcome is Err ==> *final(self) == *old(self),
+            outcome matches Ok(frame) ==> {
+                &&& frame.0 < FRAMES
+                &&& owner.0 < OWNERS
+                &&& old(self).owner_at(frame.0 as int) is None
+                &&& final(self).owner_at(frame.0 as int) == Some(owner.0 as nat)
+                &&& old(self).held(owner.0 as int) < old(self).holdings@[owner.0 as int].quota
+                &&& final(self).held(owner.0 as int) == old(self).held(owner.0 as int) + 1
+                &&& final(self).nobody_else_changes(old(self), owner.0 as int)
+                &&& forall|other: int| 0 <= other < FRAMES && other != frame.0
+                    ==> #[trigger] final(self).owner_at(other) == old(self).owner_at(other)
+            },
+            outcome == Err::<FrameIndex, _>(FrameError::OutOfMemory) ==> forall|frame: int|
+                0 <= frame < FRAMES ==> #[trigger] old(self).owner_at(frame) is Some,
+    ))]
+    pub const fn allocate(&mut self, owner: ProcessId) -> Result<FrameIndex, FrameError> {
+        if owner.index() >= OWNERS {
+            return Err(FrameError::UnknownOwner);
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! { a_first_frame_is_really_held(*self, owner.0 as int); }
+        let holding = self.holdings[owner.index()];
         if holding.count >= holding.quota {
             return Err(FrameError::QuotaReached);
         }
-        let frame = self.first_free.ok_or(FrameError::OutOfMemory)?;
-        let record = &mut self.records[frame.index()];
-        self.first_free = record.next;
-        *record = FrameRecord {
+        let frame = if let Some(frame) = self.first_free {
+            self.first_free = self.records[frame.index()].next;
+            frame
+        } else if (self.first_unused as usize) < FRAMES {
+            let frame = FrameIndex(self.first_unused);
+            self.first_unused += 1;
+            frame
+        } else {
+            #[cfg(verus_keep_ghost)]
+            proof! { a_full_pool_has_no_free_frame(*self); }
+            return Err(FrameError::OutOfMemory);
+        };
+        self.records[frame.index()] = FrameRecord {
             owner: Some(owner),
             next: holding.first,
         };
-        holding.first = Some(frame);
-        holding.count += 1;
+        self.holdings[owner.index()] = Holding {
+            first: Some(frame),
+            count: holding.count + 1,
+            quota: holding.quota,
+        };
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            if old(self).first_free is Some {
+                allocating_keeps_the_pool_well_formed(*old(self), *self, owner.0 as int);
+            } else {
+                allocating_an_unused_frame_keeps_the_pool_well_formed(
+                    *old(self),
+                    *self,
+                    owner.0 as int,
+                );
+            }
+        }
         Ok(frame)
     }
 
-    pub fn release_one(&mut self, owner: ProcessId) -> Option<FrameIndex> {
-        let holding = self.holdings.get_mut(owner.index())?;
-        let frame = holding.first?;
-        let record = &mut self.records[frame.index()];
-        holding.first = record.next;
-        holding.count -= 1;
-        *record = FrameRecord {
+    #[cfg_attr(verus_keep_ghost, verus_spec(released =>
+        requires
+            old(self).is_well_formed(),
+        ensures
+            final(self).is_well_formed(),
+            released is None ==> {
+                &&& *final(self) == *old(self)
+                &&& owner.0 < OWNERS ==> old(self).held(owner.0 as int) == 0
+                &&& forall|frame: int| 0 <= frame < FRAMES
+                    ==> #[trigger] old(self).owner_at(frame) != Some(owner.0 as nat)
+            },
+            released matches Some(frame) ==> {
+                &&& frame.0 < FRAMES
+                &&& owner.0 < OWNERS
+                &&& old(self).owner_at(frame.0 as int) == Some(owner.0 as nat)
+                &&& final(self).owner_at(frame.0 as int) is None
+                &&& final(self).held(owner.0 as int) == old(self).held(owner.0 as int) - 1
+                &&& final(self).nobody_else_changes(old(self), owner.0 as int)
+                &&& forall|other: int| 0 <= other < FRAMES && other != frame.0
+                    ==> #[trigger] final(self).owner_at(other) == old(self).owner_at(other)
+            },
+    ))]
+    pub const fn release_one(&mut self, owner: ProcessId) -> Option<FrameIndex> {
+        if owner.index() >= OWNERS {
+            #[cfg(verus_keep_ghost)]
+            proof! { an_unknown_owner_holds_nothing(*self, owner.0 as int); }
+            return None;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! { a_first_frame_is_really_held(*self, owner.0 as int); }
+        let holding = self.holdings[owner.index()];
+        let Some(frame) = holding.first else {
+            #[cfg(verus_keep_ghost)]
+            proof! { an_empty_list_means_no_frames(*self, owner.0 as int); }
+            return None;
+        };
+        self.holdings[owner.index()] = Holding {
+            first: self.records[frame.index()].next,
+            count: holding.count - 1,
+            quota: holding.quota,
+        };
+        self.records[frame.index()] = FrameRecord {
             owner: None,
             next: self.first_free,
         };
         self.first_free = Some(frame);
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            releasing_keeps_the_pool_well_formed(*old(self), *self, owner.0 as int);
+        }
         Some(frame)
     }
 
-    pub fn release_all(&mut self, owner: ProcessId) -> u16 {
+    #[cfg_attr(verus_keep_ghost, verus_spec(released =>
+        requires
+            old(self).is_well_formed(),
+        ensures
+            final(self).is_well_formed(),
+            final(self).nobody_else_changes(old(self), owner.0 as int),
+            owner.0 < OWNERS ==> {
+                &&& released == old(self).held(owner.0 as int)
+                &&& final(self).held(owner.0 as int) == 0
+            },
+            forall|frame: int| 0 <= frame < FRAMES ==> #[trigger] final(self).owner_at(frame)
+                == if old(self).owner_at(frame) == Some(owner.0 as nat) {
+                    None
+                } else {
+                    old(self).owner_at(frame)
+                },
+    ))]
+    pub const fn release_all(&mut self, owner: ProcessId) -> u16 {
         let mut released = 0;
-        for _ in 0..FRAMES {
-            if self.release_one(owner).is_none() {
-                break;
-            }
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                self.is_well_formed(),
+                self.nobody_else_changes(old(self), owner.0 as int),
+                owner.0 < OWNERS ==> released + self.held(owner.0 as int)
+                    == old(self).held(owner.0 as int),
+                owner.0 >= OWNERS ==> released == 0,
+                forall|frame: int| 0 <= frame < FRAMES ==> {
+                    ||| #[trigger] self.owner_at(frame) == old(self).owner_at(frame)
+                    ||| old(self).owner_at(frame) == Some(owner.0 as nat)
+                        && self.owner_at(frame) is None
+                },
+            ensures
+                owner.0 < OWNERS ==> self.held(owner.0 as int) == 0,
+                forall|frame: int| 0 <= frame < FRAMES
+                    ==> #[trigger] self.owner_at(frame) != Some(owner.0 as nat),
+            decreases if owner.0 < OWNERS { self.held(owner.0 as int) } else { 0 },
+        ))]
+        while self.release_one(owner).is_some() {
             released += 1;
         }
         released
     }
+}
 
+impl<const FRAMES: usize, const OWNERS: usize> FramePool<FRAMES, OWNERS> {
     pub fn owner_of(&self, frame: FrameIndex) -> Option<ProcessId> {
         self.records.get(frame.index())?.owner
     }
@@ -137,7 +306,15 @@ impl<const FRAMES: usize, const OWNERS: usize> FramePool<FRAMES, OWNERS> {
         let Some(free) = self.list_length(self.first_free, None) else {
             return false;
         };
-        listed += free;
+        let unused = self.records.iter().skip(usize::from(self.first_unused));
+        listed += free + unused.clone().count();
+        if !unused
+            .clone()
+            .all(|record| record.owner.is_none() && record.next.is_none())
+            || usize::from(self.first_unused) > FRAMES
+        {
+            return false;
+        }
         for (index, holding) in self.holdings.iter().enumerate() {
             let owner = ProcessId::from_index(index);
             match self.list_length(holding.first, Some(owner)) {
@@ -159,7 +336,7 @@ impl<const FRAMES: usize, const OWNERS: usize> FramePool<FRAMES, OWNERS> {
                 return Some(length);
             };
             let record = self.records.get(frame.index())?;
-            if record.owner != expected_owner {
+            if record.owner != expected_owner || frame.0 >= self.first_unused {
                 return None;
             }
             next = record.next;

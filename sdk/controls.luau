@@ -450,6 +450,7 @@ local Slider = component(function(props)
 		local low: number, high: number, step: number? = props.low, props.high, props.step
 		local value: reactive.State<number> = props.value
 		local reading = value.value
+		local isMirrored = view.use(view.directionKey) == "rightToLeft"
 		local parts = {
 			value = reading,
 			fraction = math.clamp((reading - low) / (high - low), 0, 1),
@@ -457,7 +458,8 @@ local Slider = component(function(props)
 			disabled = view.use(view.disabledKey),
 		}
 		return stack({ view.use(sliderKey)(parts) }):onDrag(function(drag: Drag, ended: boolean)
-			local chosen = low + math.clamp(drag.at.x / drag.size.width, 0, 1) * (high - low)
+			local along = math.clamp(drag.at.x / drag.size.width, 0, 1)
+			local chosen = low + (if isMirrored then 1 - along else along) * (high - low)
 			if step then
 				chosen = low + math.round((chosen - low) / step) * step
 			end
@@ -1390,6 +1392,8 @@ controls.around = table.freeze(setmetatable({}, {
 	__index = function(_, name: string): any
 		if name == "enabled" then
 			return not view.use(view.disabledKey)
+		elseif name == "direction" then
+			return view.use(view.directionKey)
 		elseif name == "controlSize" then
 			return view.use(sizeKey)
 		elseif name == "presented" then

@@ -50,6 +50,7 @@ view.starting = nil :: any
 view.effect = nil :: any
 view.Overlay = nil :: any
 view.disabledKey = view.key("disabled", false)
+view.directionKey = view.key("direction", "leftToRight")
 
 function view.styled(name: string, base: (any) -> any): (any, (any) -> any)
 	local key = view.key(`{name} style`, base)
@@ -688,6 +689,15 @@ function modifiers.scroller(self, scroller)
 end
 setter("clip", "boolean", true)
 setter("theme", "string")
+setter("flipsWithDirection", "boolean", true)
+
+function modifiers.direction(self, name)
+	if name ~= "leftToRight" and name ~= "rightToLeft" then
+		error("a direction is 'leftToRight' or 'rightToLeft'", 2)
+	end
+	self.look.direction = name
+	return self:provide(view.directionKey, name)
+end
 
 function modifiers.shadow(self, radius, options)
 	if type(radius) ~= "number" or radius < 0 then
