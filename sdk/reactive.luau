@@ -70,6 +70,10 @@ function reactive.untracked<T>(work: () -> T): T
 	return result
 end
 
+function reactive.reader(): Reader?
+	return current
+end
+
 reactive.track = track
 reactive.announce = announce
 

@@ -40,7 +40,8 @@ impl core::error::Error for Error {}
 impl Engine {
     pub fn new(limits: Limits) -> Result<Self, Error> {
         let log = NonNull::from(Box::leak(Box::new(String::new())));
-        let raw = unsafe { ffi::choscor_engine_new(limits.memory, print, log.as_ptr().cast()) };
+        let raw =
+            unsafe { ffi::choscormobile_engine_new(limits.memory, print, log.as_ptr().cast()) };
         if let Some(raw) = NonNull::new(raw) {
             Ok(Self {
                 raw,
@@ -58,7 +59,7 @@ impl Engine {
     pub fn add(&mut self, name: &str, source: &str) -> Result<(), Error> {
         let mut output = ffi::Text::EMPTY;
         let succeeded = unsafe {
-            ffi::choscor_engine_add(
+            ffi::choscormobile_engine_add(
                 self.raw.as_ptr(),
                 name.into(),
                 source.into(),
@@ -68,14 +69,14 @@ impl Engine {
         unsafe { finish(succeeded, output) }.map(drop)
     }
 
-    pub fn call(&mut self, module: &str, entry: &str, argument: f64) -> Result<Vec<u8>, Error> {
+    pub fn call(&mut self, module: &str, entry: &str, argument: &[u8]) -> Result<Vec<u8>, Error> {
         let mut output = ffi::Text::EMPTY;
         let succeeded = unsafe {
-            ffi::choscor_engine_call(
+            ffi::choscormobile_engine_call(
                 self.raw.as_ptr(),
                 module.into(),
                 entry.into(),
-                argument,
+                argument.into(),
                 self.steps,
                 &raw mut output,
             )
@@ -89,14 +90,14 @@ impl Engine {
 
     #[must_use]
     pub fn memory_used(&self) -> usize {
-        unsafe { ffi::choscor_engine_memory(self.raw.as_ptr()) }
+        unsafe { ffi::choscormobile_engine_memory(self.raw.as_ptr()) }
     }
 }
 
 impl Drop for Engine {
     fn drop(&mut self) {
         unsafe {
-            ffi::choscor_engine_free(self.raw.as_ptr());
+            ffi::choscormobile_engine_free(self.raw.as_ptr());
             drop(Box::from_raw(self.log.as_ptr()));
         }
     }

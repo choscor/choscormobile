@@ -9,7 +9,7 @@ if [ ! -d third_party/luau/VM ]; then
 fi
 
 host=$(rustc -vV | sed -n 's/^host: //p')
-cargo build --quiet --release --locked --package apphost --target "$host"
-program=$PWD/target/$host/release/apphost
+cargo build --quiet --release --locked --package choscormobile-apphost --target "$host"
+program=$PWD/target/$host/release/choscormobile-apphost
 cd "$start"
 exec "$program" "$@"

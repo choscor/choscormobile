@@ -1,16 +1,26 @@
 use std::fmt;
+use std::time::Duration;
 
-use luau::{Engine, Limits};
-use ui::{Canvas, PixelRect, Screen, Touch, WireError};
+use choscormobile_luau::{Engine, Limits};
+use choscormobile_ui::{Canvas, Event, KeyPress, PixelRect, Screen, Touch, WireError};
 
 const LIMITS: Limits = Limits {
     memory: 64 << 20,
     steps: 20_000_000,
 };
-const RUNTIME: &str = "@choscor/runtime";
-const KIT: [(&str, &str); 3] = [
-    ("@choscor/reactive", include_str!("../../sdk/reactive.luau")),
-    ("@choscor/ui", include_str!("../../sdk/ui.luau")),
+const MOST_ROUNDS: usize = 8;
+const RUNTIME: &str = "@choscormobile/runtime";
+const KIT: [(&str, &str); 5] = [
+    (
+        "@choscormobile/reactive",
+        include_str!("../../sdk/reactive.luau"),
+    ),
+    ("@choscormobile/view", include_str!("../../sdk/view.luau")),
+    (
+        "@choscormobile/controls",
+        include_str!("../../sdk/controls.luau"),
+    ),
+    ("@choscormobile/ui", include_str!("../../sdk/ui.luau")),
     (RUNTIME, include_str!("../../sdk/runtime.luau")),
 ];
 
@@ -21,7 +31,7 @@ pub struct App {
 
 #[derive(Debug)]
 pub enum AppError {
-    Code(luau::Error),
+    Code(choscormobile_luau::Error),
     Screen(WireError),
 }
 
@@ -36,8 +46,8 @@ impl fmt::Display for AppError {
 
 impl std::error::Error for AppError {}
 
-impl From<luau::Error> for AppError {
-    fn from(error: luau::Error) -> Self {
+impl From<choscormobile_luau::Error> for AppError {
+    fn from(error: choscormobile_luau::Error) -> Self {
         Self::Code(error)
     }
 }
@@ -56,15 +66,35 @@ impl App {
         }
         engine.add("app", source)?;
         let mut app = Self { engine, screen };
-        app.run("start", 0)?;
+        app.run("start", &[])?;
+        app.settle()?;
         Ok(app)
     }
 
     pub fn touch(&mut self, touch: Touch) -> Result<(), AppError> {
-        match self.screen.touch(touch) {
-            Some(action) => self.run("tap", action.0),
-            None => Ok(()),
-        }
+        let events = self.screen.touch(touch);
+        self.deliver(&events)
+    }
+
+    pub fn type_key(&mut self, key: &KeyPress) -> Result<(), AppError> {
+        let events = self.screen.type_key(key);
+        self.deliver(&events)
+    }
+
+    pub fn advance(&mut self, milliseconds: u32) -> Result<(), AppError> {
+        self.screen.advance(milliseconds);
+        self.settle()
+    }
+
+    pub fn advance_by(&mut self, elapsed: Duration) -> Result<u32, AppError> {
+        let milliseconds = u32::try_from(elapsed.as_millis()).unwrap_or(u32::MAX);
+        self.advance(milliseconds)?;
+        Ok(milliseconds)
+    }
+
+    #[must_use]
+    pub const fn is_moving(&self) -> bool {
+        self.screen.is_moving()
     }
 
     pub fn take_damage(&mut self) -> PixelRect {
@@ -85,10 +115,30 @@ impl App {
         self.engine.memory_used()
     }
 
-    fn run(&mut self, entry: &str, argument: u32) -> Result<(), AppError> {
-        let frame = self.engine.call(RUNTIME, entry, argument.into())?;
+    fn deliver(&mut self, events: &[Event]) -> Result<(), AppError> {
+        for event in events {
+            self.run("receive", &choscormobile_ui::encode(event))?;
+        }
+        self.settle()
+    }
+
+    fn settle(&mut self) -> Result<(), AppError> {
+        for _ in 0..MOST_ROUNDS {
+            let reports = self.screen.take_reports();
+            if reports.is_empty() {
+                break;
+            }
+            for report in &reports {
+                self.run("receive", &choscormobile_ui::encode(report))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn run(&mut self, entry: &str, argument: &[u8]) -> Result<(), AppError> {
+        let frame = self.engine.call(RUNTIME, entry, argument)?;
         if !frame.is_empty() {
-            self.screen.show(ui::decode(&frame)?);
+            self.screen.show(choscormobile_ui::decode(&frame)?);
         }
         Ok(())
     }

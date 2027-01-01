@@ -2,7 +2,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::geometry::{PixelRect, Point};
-use crate::num::{ceil, count_to_f32, coverage, floor, index, to_f32};
+use crate::num::{ceil, count_to_f32, coverage, floor, index, square_root, to_f32};
 
 const CURVE_STEPS: usize = 10;
 const CIRCLE_HANDLE: f32 = 0.552_284_8;
@@ -58,6 +58,59 @@ impl Path {
             let late = between(middle, between(second, end, amount), amount);
             self.line_to(between(early, late, amount));
         }
+    }
+
+    pub fn circle(&mut self, center: Point, radius: f32) {
+        let handle = radius * CIRCLE_HANDLE;
+        let at = |x: f32, y: f32| Point {
+            x: center.x + x,
+            y: center.y + y,
+        };
+        self.move_to(at(radius, 0.0));
+        self.curve_to(at(radius, handle), at(handle, radius), at(0.0, radius));
+        self.curve_to(at(-handle, radius), at(-radius, handle), at(-radius, 0.0));
+        self.curve_to(at(-radius, -handle), at(-handle, -radius), at(0.0, -radius));
+        self.curve_to(at(handle, -radius), at(radius, -handle), at(radius, 0.0));
+    }
+
+    pub fn stroke(&self, half_width: f32) -> Self {
+        let mut outline = Self::default();
+        for contour in &self.contours {
+            for (&from, &to) in contour.iter().zip(contour.iter().skip(1)) {
+                outline.capsule(from, to, half_width);
+            }
+        }
+        outline
+    }
+
+    fn capsule(&mut self, from: Point, to: Point, half_width: f32) {
+        self.circle(from, half_width);
+        self.circle(to, half_width);
+        let (x, y) = (to.x - from.x, to.y - from.y);
+        let length = square_root(x * x + y * y);
+        if length <= 0.0 {
+            return;
+        }
+        let side = Point {
+            x: -y / length * half_width,
+            y: x / length * half_width,
+        };
+        self.move_to(Point {
+            x: from.x + side.x,
+            y: from.y + side.y,
+        });
+        self.line_to(Point {
+            x: from.x - side.x,
+            y: from.y - side.y,
+        });
+        self.line_to(Point {
+            x: to.x - side.x,
+            y: to.y - side.y,
+        });
+        self.line_to(Point {
+            x: to.x + side.x,
+            y: to.y + side.y,
+        });
     }
 
     pub fn append(&mut self, other: &Self, place: impl Fn(Point) -> Point) {

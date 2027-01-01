@@ -1,22 +1,40 @@
 --!strict
 
-local reactive = require("@choscor/reactive")
+local controls = require("@choscormobile/controls")
+local reactive = require("@choscormobile/reactive")
+local view = require("@choscormobile/view")
 
 export type State<T> = reactive.State<T>
 export type Computed<T> = reactive.Computed<T>
 export type List<T> = reactive.List<T>
+export type Key<T> = view.Key<T>
 
 export type Color = "text" | "secondary" | "tertiary" | "accent" | "danger" | "warning" | "success"
 	| "surface" | "background" | "separator" | "placeholder" | "white" | "black" | "clear"
 	| { hex: string }
-export type Font = "largeTitle" | "title" | "heading" | "body" | "callout" | "footnote" | "caption"
+export type Font = "largeTitle" | "title" | "heading" | "body" | "callout" | "footnote" | "caption" | number
 export type Align = "center" | "top" | "bottom" | "leading" | "trailing" | "topLeading" | "topTrailing"
 	| "bottomLeading" | "bottomTrailing"
 export type Insets = { top: number?, trailing: number?, bottom: number?, leading: number? }
-export type ButtonStyle = "plain" | "filled" | "danger"
+export type Point = { x: number, y: number }
+export type Size = { width: number, height: number }
+export type Frame = {
+	width: number?,
+	height: number?,
+	minWidth: number?,
+	maxWidth: number?,
+	minHeight: number?,
+	maxHeight: number?,
+	align: Align?,
+}
+export type Role = "normal" | "danger" | "cancel"
+export type Action = { label: string, role: Role?, run: (() -> ())? }
+export type Drag = { start: Point, at: Point, moved: Point, size: Size }
+export type ToolbarItem = { place: ("leading" | "trailing")?, view: View }
 
 export type Child = View | false
 export type Body = () -> View
+export type Style = { read key: any, read draw: any }
 
 export type View = {
 	read kind: string,
@@ -24,145 +42,119 @@ export type View = {
 	gap: (self: View, number) -> View,
 	width: (self: View, number) -> View,
 	height: (self: View, number) -> View,
+	frame: (self: View, Frame) -> View,
 	grow: (self: View, number?) -> View,
-	background: (self: View, Color) -> View,
-	corner: (self: View, number) -> View,
-	font: (self: View, Font) -> View,
-	color: (self: View, Color) -> View,
 	align: (self: View, Align) -> View,
-	style: (self: View, ButtonStyle) -> View,
+	background: (self: View, Color) -> View,
+	color: (self: View, Color) -> View,
+	border: (self: View, Color, number?) -> View,
+	corner: (self: View, number) -> View,
+	opacity: (self: View, number) -> View,
+	font: (self: View, Font) -> View,
+	bold: (self: View, boolean?) -> View,
+	lineLimit: (self: View, number) -> View,
+	textAlign: (self: View, "leading" | "center" | "trailing") -> View,
+	keyboard: (self: View, "default" | "number") -> View,
+	onSubmit: (self: View, () -> ()) -> View,
 	disabled: (self: View, boolean?) -> View,
-	onTap: (self: View, () -> ()) -> View,
+	style: (self: View, Style) -> View,
+	apply: (self: View, (View) -> View) -> View,
 	id: (self: View, string | number) -> View,
+	provide: <T>(self: View, Key<T>, T) -> View,
+	onTap: (self: View, () -> ()) -> View,
+	onPress: (self: View, (pressed: boolean) -> ()) -> View,
+	onDrag: (self: View, (Drag, ended: boolean) -> ()) -> View,
+	onAppear: (self: View, () -> ()) -> View,
+	onDisappear: (self: View, () -> ()) -> View,
+	onChange: <T>(self: View, T, (T) -> ()) -> View,
+	toolbar: (self: View, { ToolbarItem }) -> View,
+	sheet: (self: View, State<boolean>, () -> View) -> View,
+	cover: (self: View, State<boolean>, () -> View) -> View,
+	alert: (self: View, State<boolean>, { title: string, message: string?, actions: { Action }? }) -> View,
 }
 
-local ui = {
+export type ButtonParts = { label: View, pressed: boolean, disabled: boolean, role: Role }
+export type ToggleParts = { label: View, on: boolean, disabled: boolean }
+export type SliderParts = { value: number, fraction: number, dragging: boolean, disabled: boolean }
+export type StepperParts = { label: View, value: number, less: View, more: View }
+export type TextFieldParts = { field: View, focused: boolean, empty: boolean, disabled: boolean }
+export type ProgressParts = { fraction: number? }
+export type LabelParts = { title: View, icon: View }
+export type Choice = { label: string, chosen: boolean, choose: () -> () }
+export type PickerParts = { label: View, current: string, choices: { Choice }, open: State<boolean> }
+export type ListParts = { content: View, first: boolean, last: boolean }
+export type SectionParts = { title: View?, footer: View?, children: { Child } }
+export type ScreenParts = { title: View, back: (() -> ())?, leading: { View }, trailing: { View }, content: View }
+export type SheetParts = { content: View, close: () -> () }
+export type AlertParts = { title: View, message: View?, actions: { View } }
+
+export type Limits = { min: number?, max: number?, step: number? }
+
+type Ui = {
+	state: <T>(T) -> State<T>,
+	list: <T>({ T }) -> List<T>,
+	computed: <T>(() -> T) -> Computed<T>,
+	part: <T>(get: () -> T, set: (T) -> ()) -> State<T>,
+	untracked: <T>(() -> T) -> T,
+	component: <P>((P) -> Body) -> (P) -> View,
+	key: <T>(name: string, default: T) -> Key<T>,
+	use: <T>(Key<T>) -> T,
+	dismiss: () -> (),
+
+	Column: ({ Child }) -> View,
+	Row: ({ Child }) -> View,
+	Stack: ({ Child }) -> View,
+	Group: ({ Child }) -> View,
+	Spacer: () -> View,
+	Divider: () -> View,
+	Scroll: ("vertical" | "horizontal", { Child }) -> View,
+	Each: <T>({ read T }, key: (T) -> string | number, (T) -> View) -> View,
+	List: <T>({ read T }, key: (T) -> string | number, row: (T) -> View) -> View,
+	Section: ({ title: string?, footer: string? }, { Child }) -> View,
+	Form: ({ Child }) -> View,
+	Screen: (title: string, { Child }) -> View,
+	Navigation: <R>(List<R>, root: () -> View, screen: (R) -> View) -> View,
+
+	Text: (string) -> View,
+	Icon: (string) -> View,
+	Label: (title: string, icon: string) -> View,
+	Progress: (number?) -> View,
+
+	Button: (string | View, () -> (), { role: Role? }?) -> View,
+	Toggle: (string | View, State<boolean>) -> View,
+	Slider: (State<number>, Limits?) -> View,
+	Stepper: (string | View, State<number>, Limits?) -> View,
+	Picker: <T>(string | View, State<T>, { { label: string, value: T } }) -> View,
+	TextField: (placeholder: string, State<string>, { secure: boolean?, multiline: boolean? }?) -> View,
+
+	ButtonStyle: ((ButtonParts) -> View) -> Style,
+	ToggleStyle: ((ToggleParts) -> View) -> Style,
+	SliderStyle: ((SliderParts) -> View) -> Style,
+	StepperStyle: ((StepperParts) -> View) -> Style,
+	PickerStyle: ((PickerParts) -> View) -> Style,
+	TextFieldStyle: ((TextFieldParts) -> View) -> Style,
+	ProgressStyle: ((ProgressParts) -> View) -> Style,
+	LabelStyle: ((LabelParts) -> View) -> Style,
+	ListStyle: ((ListParts) -> View) -> Style,
+	SectionStyle: ((SectionParts) -> View) -> Style,
+	ScreenStyle: ((ScreenParts) -> View) -> Style,
+	SheetStyle: ((SheetParts) -> View) -> Style,
+	AlertStyle: ((AlertParts) -> View) -> Style,
+}
+
+local ui: { [string]: any } = {
 	state = reactive.state,
 	list = reactive.list,
 	computed = reactive.computed,
 	part = reactive.part,
 	untracked = reactive.untracked,
+	component = view.component,
+	key = view.key,
+	use = view.use,
 }
 
-local modifiers = {}
-
-local viewRules = {
-	__index = function(_: any, name: string)
-		return modifiers[name] or error(`a view has no '{name}'`, 2)
-	end,
-}
-
-local function newView(kind: string, children: { Child }?, text: string?): any
-	return setmetatable({ kind = kind, style = {}, children = children or {}, text = text or false, key = false }, viewRules)
+for name, control in controls :: any do
+	ui[name] = control
 end
 
-local function setter(name: string, expected: string, default: any?)
-	modifiers[name] = function(view: any, value: any)
-		if value == nil then
-			value = default
-		end
-		if type(value) ~= expected then
-			error(`{name} needs a {expected}, not a {type(value)}`, 2)
-		end
-		view.style[name] = value
-		return view
-	end
-end
-
-setter("gap", "number")
-setter("width", "number")
-setter("height", "number")
-setter("grow", "number", 1)
-setter("corner", "number")
-setter("font", "string")
-setter("align", "string")
-setter("style", "string")
-setter("disabled", "boolean", true)
-setter("onTap", "function")
-
-local function colorSetter(name: string)
-	modifiers[name] = function(view: any, color: any)
-		if type(color) ~= "string" and not (type(color) == "table" and type(color.hex) == "string") then
-			error(`{name} needs a color name or \{ hex = "#RRGGBB" }`, 2)
-		end
-		view.style[name] = color
-		return view
-	end
-end
-
-colorSetter("background")
-colorSetter("color")
-
-function modifiers.padding(view: any, amount: any)
-	if type(amount) == "number" then
-		amount = { top = amount, trailing = amount, bottom = amount, leading = amount }
-	elseif type(amount) ~= "table" then
-		error("padding needs a number or a table of edges", 2)
-	end
-	view.style.padding = amount
-	return view
-end
-
-function modifiers.id(view: any, key: any)
-	if type(key) ~= "string" and type(key) ~= "number" then
-		error("id needs a string or a number", 2)
-	end
-	view.key = key
-	return view
-end
-
-function ui.Column(children: { Child }): View
-	return newView("Column", children)
-end
-
-function ui.Row(children: { Child }): View
-	return newView("Row", children)
-end
-
-function ui.Stack(children: { Child }): View
-	return newView("Stack", children)
-end
-
-function ui.Text(text: string): View
-	return newView("Text", nil, tostring(text))
-end
-
-function ui.Button(label: string, action: () -> ()): View
-	return newView("Button", nil, tostring(label)):onTap(action)
-end
-
-function ui.Spacer(): View
-	return newView("Spacer")
-end
-
-function ui.Group(children: { Child }): View
-	return newView("Group", children)
-end
-
-function ui.Each<T>(items: { read T }, key: (T) -> string | number, row: (T) -> View): View
-	local rows: { Child } = {}
-	local seen: { [string | number]: true } = {}
-	for index, item in items :: { any } do
-		local name = key(item)
-		if seen[name] then
-			error(`two items have the key '{name}'`, 2)
-		end
-		seen[name] = true
-		rows[index] = newView("Group", { row(item) }):id(name)
-	end
-	return newView("Group", rows)
-end
-
-function ui.component<P>(setup: (P) -> Body): (P) -> View
-	return function(props: P): View
-		if type(props) ~= "table" then
-			error("a component takes one table of properties", 2)
-		end
-		local view = newView("Component")
-		view.setup = setup
-		view.props = props
-		return view
-	end
-end
-
-return ui
+return (table.freeze(ui) :: any) :: Ui

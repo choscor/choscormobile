@@ -1,4 +1,4 @@
-use ui::Canvas;
+use choscormobile_ui::Canvas;
 
 const SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
 const LARGEST_BLOCK: usize = 65_535;

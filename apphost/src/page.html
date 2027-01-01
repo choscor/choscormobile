@@ -19,14 +19,15 @@
 	let waiting = Promise.resolve();
 
 	function draw(answer) {
-		const [left, top, width, height, fullWidth, fullHeight] = new Int32Array(answer, 0, 6);
+		const [left, top, width, height, fullWidth, fullHeight, moving] = new Int32Array(answer, 0, 7);
 		if (screen.width !== fullWidth || screen.height !== fullHeight) {
 			screen.width = fullWidth;
 			screen.height = fullHeight;
 		}
 		if (width > 0 && height > 0) {
-			context.putImageData(new ImageData(new Uint8ClampedArray(answer, 24), width, height), left, top);
+			context.putImageData(new ImageData(new Uint8ClampedArray(answer, 28), width, height), left, top);
 		}
+		if (moving) requestAnimationFrame(() => send("/frame"));
 	}
 
 	function send(path, body) {
@@ -58,6 +59,20 @@
 	});
 	screen.addEventListener("pointercancel", () => {
 		held = false;
+		send("/touch", "cancel");
+	});
+	addEventListener("keydown", (event) => {
+		if (event.metaKey || event.ctrlKey || event.altKey) return;
+		if (event.key.length === 1) send("/key", `text ${event.key}`);
+		else if (["Backspace", "Enter", "ArrowLeft", "ArrowRight"].includes(event.key)) send("/key", event.key);
+		else return;
+		event.preventDefault();
+	});
+	addEventListener("wheel", (event) => {
+		if (held) return;
+		const end = { clientX: event.clientX - event.deltaX, clientY: event.clientY - event.deltaY };
+		touch("down", event);
+		touch("move", end);
 		send("/touch", "cancel");
 	});
 	send("/screen");

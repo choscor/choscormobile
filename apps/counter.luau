@@ -1,5 +1,5 @@
 --!strict
-local ui = require("@choscor/ui")
+local ui = require("@choscormobile/ui")
 
 return function()
 	local count = ui.state(0)

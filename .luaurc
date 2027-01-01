@@ -1,1 +1,1 @@
-{ "languageMode": "strict", "aliases": { "choscor": "./sdk" } }
+{ "languageMode": "strict", "aliases": { "choscormobile": "./sdk" } }
