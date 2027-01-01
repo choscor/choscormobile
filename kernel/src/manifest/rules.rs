@@ -4,7 +4,7 @@ use super::{
 };
 
 const _: () = {
-    the_quotas_fit_the_memory();
+    the_guarantees_fit_the_memory();
     shared_regions_are_separate();
     let mut process = 0;
     while process < PROCESSES {
@@ -15,16 +15,21 @@ const _: () = {
     }
 };
 
-const fn the_quotas_fit_the_memory() {
+const fn the_guarantees_fit_the_memory() {
     let mut promised = 0;
     let mut process = 0;
     while process < PROCESSES {
-        promised += MANIFEST[process].quota as usize;
+        let entry = &MANIFEST[process];
+        assert!(
+            entry.guaranteed <= entry.quota,
+            "a process is guaranteed more than it may use"
+        );
+        promised += entry.guaranteed as usize;
         process += 1;
     }
     assert!(
         promised <= board::FRAME_POOL_FRAMES,
-        "the quotas exceed the memory"
+        "the guarantees exceed the memory"
     );
 }
 

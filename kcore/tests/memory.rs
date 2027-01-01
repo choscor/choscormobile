@@ -12,8 +12,8 @@ const SECOND: ProcessId = ProcessId(1);
 
 fn pool_with_quotas(first: u16, second: u16) -> FramePool<5, 2> {
     let mut pool = FramePool::new();
-    pool.set_quota(FIRST, first).unwrap();
-    pool.set_quota(SECOND, second).unwrap();
+    pool.set_quota(FIRST, 0, first).unwrap();
+    pool.set_quota(SECOND, 0, second).unwrap();
     pool
 }
 
@@ -33,8 +33,33 @@ fn quotas_and_exhaustion_are_reported() {
 }
 
 #[test]
-fn no_frame_has_two_owners_in_any_reachable_pool() {
-    let start = pool_with_quotas(4, 4);
+fn a_greedy_owner_cannot_take_what_another_is_guaranteed() {
+    let mut pool = FramePool::<5, 2>::new();
+    pool.set_quota(FIRST, 1, 5).unwrap();
+    pool.set_quota(SECOND, 2, 3).unwrap();
+    assert_eq!(pool.set_quota(FIRST, 4, 5), Err(FrameError::OutOfMemory));
+    for _ in 0..3 {
+        assert!(pool.allocate(FIRST).is_ok());
+    }
+    assert_eq!(pool.allocate(FIRST), Err(FrameError::OutOfMemory));
+    for _ in 0..2 {
+        assert!(pool.allocate(SECOND).is_ok());
+    }
+    assert_eq!(pool.allocate(SECOND), Err(FrameError::OutOfMemory));
+    assert!(pool.release_one(FIRST).is_some());
+    assert!(
+        pool.allocate(SECOND).is_ok(),
+        "what was shared is free again"
+    );
+    assert_eq!(pool.release_all(FIRST), 2);
+    assert!(pool.allocate(FIRST).is_ok());
+}
+
+#[test]
+fn every_reachable_pool_keeps_its_owners_apart_and_its_guarantees() {
+    const GUARANTEED: u16 = 2;
+    let mut start = pool_with_quotas(4, 4);
+    start.set_quota(SECOND, GUARANTEED, 4).unwrap();
     let mut seen = HashSet::from([format!("{start:?}")]);
     let mut waiting = VecDeque::from([start]);
     while let Some(before) = waiting.pop_front() {
@@ -44,6 +69,11 @@ fn no_frame_has_two_owners_in_any_reachable_pool() {
                 assert_eq!(before.owner_of(frame), None);
                 assert_eq!(allocated.owner_of(frame), Some(owner));
             }
+            assert!(
+                allocated.held_by(owner) > before.held_by(owner)
+                    || owner != SECOND
+                    || before.held_by(owner) >= GUARANTEED
+            );
             let mut released_one = before.clone();
             released_one.release_one(owner);
             let mut released_all = before.clone();

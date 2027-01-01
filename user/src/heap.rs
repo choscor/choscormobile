@@ -1,5 +1,6 @@
 use crate::kernel::map_pages;
 use crate::layout::PAGE_SIZE;
+use choscormobile_kcore::system::Status;
 use core::alloc::{GlobalAlloc, Layout};
 use core::cell::UnsafeCell;
 use core::ptr;
@@ -10,7 +11,10 @@ const CACHE_LINE: usize = 64;
 const CLASSES: usize = 88;
 const PAGES_PER_CALL: u64 = 64;
 
-pub struct Heap(UnsafeCell<State>);
+pub struct Heap {
+    state: UnsafeCell<State>,
+    make_room: fn() -> bool,
+}
 
 struct State {
     next: usize,
@@ -22,11 +26,18 @@ unsafe impl Sync for Heap {}
 
 impl Heap {
     pub const fn new() -> Self {
-        Self(UnsafeCell::new(State {
-            next: START,
-            mapped: START,
-            free: [ptr::null_mut(); CLASSES],
-        }))
+        Self::making_room_with(|| false)
+    }
+
+    pub const fn making_room_with(make_room: fn() -> bool) -> Self {
+        Self {
+            state: UnsafeCell::new(State {
+                next: START,
+                mapped: START,
+                free: [ptr::null_mut(); CLASSES],
+            }),
+            make_room,
+        }
     }
 }
 
@@ -58,7 +69,7 @@ fn class_for(layout: Layout) -> (usize, usize) {
 }
 
 impl State {
-    fn grow(&mut self, size: usize) -> *mut u8 {
+    fn grow(&mut self, size: usize, make_room: fn() -> bool) -> *mut u8 {
         let alignment = if size < CACHE_LINE {
             SMALLEST
         } else {
@@ -70,8 +81,8 @@ impl State {
         };
         while self.mapped < end {
             let wanted = (end - self.mapped).div_ceil(PAGE_SIZE) as u64;
-            let (_, pages) = map_pages(self.mapped, wanted.min(PAGES_PER_CALL));
-            if pages == 0 {
+            let (status, pages) = map_pages(self.mapped, wanted.min(PAGES_PER_CALL));
+            if pages == 0 && !(status == Status::OutOfMemory && make_room()) {
                 return ptr::null_mut();
             }
             self.mapped += usize::try_from(pages).unwrap_or(0) * PAGE_SIZE;
@@ -86,13 +97,13 @@ unsafe impl GlobalAlloc for Heap {
         if layout.align() > CACHE_LINE {
             return ptr::null_mut();
         }
-        let state = unsafe { &mut *self.0.get() };
+        let state = unsafe { &mut *self.state.get() };
         let (class, size) = class_for(layout);
         let Some(free) = state.free.get_mut(class) else {
             return ptr::null_mut();
         };
         if free.is_null() {
-            return state.grow(size);
+            return state.grow(size, self.make_room);
         }
         let block = *free;
         *free = unsafe { block.cast::<*mut u8>().read_unaligned() };
@@ -100,7 +111,7 @@ unsafe impl GlobalAlloc for Heap {
     }
 
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
-        let state = unsafe { &mut *self.0.get() };
+        let state = unsafe { &mut *self.state.get() };
         let (class, _) = class_for(layout);
         unsafe { block.cast::<*mut u8>().write_unaligned(state.free[class]) };
         state.free[class] = block;

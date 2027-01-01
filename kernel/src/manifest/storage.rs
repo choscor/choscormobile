@@ -83,12 +83,14 @@ pub static MANIFEST: [Entry; PROCESSES] = [
     button(),
     Entry {
         argument: WINDOWS,
+        guaranteed: STORE_QUOTA,
         quota: STORE_QUOTA,
         stack_pages: STORE_STACK_PAGES,
         views: &VIEWS_OF_STORE,
         ..service("store", &STOREBOX, &RIGHTS_OF_STORE)
     },
     Entry {
+        guaranteed: CHECKS_QUOTA,
         quota: CHECKS_QUOTA,
         stack_pages: CHECKS_STACK_PAGES,
         views: &VIEWS_OF_CHECKS,
