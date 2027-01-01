@@ -1301,3 +1301,33 @@ fn apps_ask_the_phone_for_things() {
         .expect("activate");
     assert_eq!(asked(&mut app), [pair("open", "https://example.com/help")]);
 }
+
+#[test]
+fn mixed_text_looks_right() {
+    let mut app = screen(
+        "local long = 'Một dòng chữ rất dài không thể vừa trong một hàng của màn hình'
+            return function()
+                return ui.Column {
+                    ui.Text {
+                        'Read the ',
+                        ui.Text('terms'):underline():color('accent'):onTap(function() print('terms') end),
+                        ', then pay ',
+                        ui.Text('$20'):strikethrough():color('secondary'),
+                        ui.Text(' $15'):bold(),
+                        '. Prices can change at any time, so look again tomorrow.',
+                    }:lineSpacing(6),
+                    ui.Text(long):lineLimit(1),
+                    ui.Text(long):lineLimit(1):truncate('middle'),
+                    ui.Text(long):lineLimit(1):truncate('start'),
+                    ui.Text(long):lineLimit(1):shrinkText(0.5),
+                    ui.Column { ui.Text('11:11'), ui.Text('20:48') }:evenDigits():align('leading'),
+                    ui.Text('đường phố'):textCase('upper'):letterSpacing(3),
+                }:gap(16):padding(16)
+            end",
+    );
+    looks_like(&app, "mixed-text", 0x7600_55B9_D0AE_E1B0);
+    app.activate(find(&app, "terms").key.expect("key"))
+        .expect("activate");
+    assert_eq!(app.take_log(), "terms\n");
+    assert!(find(&app, "Read the terms, then pay $20 $15. Prices can change at any time, so look again tomorrow.").key.is_none());
+}

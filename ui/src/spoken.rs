@@ -62,9 +62,20 @@ impl Speech {
     }
 }
 
+fn all_text(view: &View) -> String {
+    let own = match &view.kind {
+        Kind::Text(text) => text.as_str(),
+        _ => "",
+    };
+    view.children.iter().fold(own.into(), |mut text, child| {
+        text.push_str(&all_text(child));
+        text
+    })
+}
+
 fn own_words(view: &View, area: Rect) -> Option<Spoken> {
     match &view.kind {
-        Kind::Text(text) => Some(Spoken::plain(text, area, Source::Words)),
+        Kind::Text(_) => Some(Spoken::plain(&all_text(view), area, Source::Words)),
         Kind::Icon(icon) => Some(Spoken::plain(icon.name(), area, Source::Name)),
         Kind::Picture(shown) => Some(Spoken {
             role: Role::Picture,

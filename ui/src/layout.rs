@@ -13,10 +13,10 @@ use crate::path::Path;
 use crate::picture::Picture;
 use crate::scene::{Clip, Mark, Scene, Shape, Target, Use};
 use crate::spoken::{Speech, finish};
-use crate::text::{TextBlock, Typesetter, Typography};
+use crate::text::{TextBlock, Typesetter, Typography, Words};
 use crate::view::{
-    Align, Aspect, Axis, Columns, Field, Fit, Font, Key, Kind, Layer, Limits, Shadow, Shown, Style,
-    TouchUse, View, Weight,
+    Align, Aspect, Axis, Columns, Cut, Field, Fit, Font, Key, Kind, Layer, Letters, Limits, Shadow,
+    Shown, Style, TouchUse, View, Weight, Writing,
 };
 
 const ENDLESS: f32 = 1_000_000_000.0;
@@ -44,6 +44,7 @@ struct Inherited {
     theme: Option<Theme>,
     tint: Option<Color>,
     text_scale: f32,
+    writing: Writing,
 }
 
 #[derive(Clone, Copy)]
@@ -243,6 +244,7 @@ impl Inherited {
         theme: None,
         tint: None,
         text_scale: 1.0,
+        writing: Writing::PLAIN,
     };
 
     fn with(self, style: &Style) -> Self {
@@ -257,6 +259,7 @@ impl Inherited {
             theme: style.theme.or(self.theme),
             tint: style.tint.or(self.tint),
             text_scale: self.text_scale,
+            writing: style.writing.inside(self.writing),
         }
     }
 
@@ -270,6 +273,10 @@ impl Inherited {
             weight: self.weight.unwrap_or_else(|| self.font.weight()),
             leading_share: self.text_align.across(),
             line_limit: self.line_limit,
+            line_gap: self.writing.line_gap.unwrap_or(0.0),
+            letter_gap: self.writing.letter_gap.unwrap_or(0.0),
+            cut: self.writing.cut.unwrap_or_default(),
+            even_digits: self.writing.even_digits.unwrap_or(false),
         }
     }
 
@@ -282,6 +289,67 @@ impl Inherited {
             },
             leading_share: 0.0,
             line_limit: if field.multiline { None } else { Some(1) },
+            line_gap: 0.0,
+            letter_gap: 0.0,
+            cut: Cut::End,
+            even_digits: false,
+        }
+    }
+}
+
+const SHRINK_STEP: f32 = 0.95;
+const RULE_SHARE: f32 = 0.06;
+const UNDERLINE_SHARE: f32 = 0.86;
+const STRIKE_SHARE: f32 = 0.56;
+
+struct Run<'a> {
+    end: usize,
+    inherited: Inherited,
+    part: Option<&'a View>,
+}
+
+struct Runs<'a> {
+    text: String,
+    parts: Vec<Run<'a>>,
+    weights: Vec<(usize, Weight)>,
+}
+
+impl<'a> Runs<'a> {
+    fn of(view: &'a View, inherited: Inherited) -> Self {
+        let mut runs = Self {
+            text: String::new(),
+            parts: Vec::new(),
+            weights: Vec::new(),
+        };
+        runs.add(view, None, inherited);
+        runs
+    }
+
+    fn add(&mut self, view: &'a View, part: Option<&'a View>, inherited: Inherited) {
+        let Kind::Text(text) = &view.kind else {
+            return;
+        };
+        match inherited.writing.letters.unwrap_or_default() {
+            Letters::AsWritten => self.text.push_str(text),
+            Letters::Upper => self.text.push_str(&text.to_uppercase()),
+            Letters::Lower => self.text.push_str(&text.to_lowercase()),
+        }
+        let end = self.text.len();
+        self.weights.push((end, inherited.typography().weight));
+        self.parts.push(Run {
+            end,
+            inherited,
+            part,
+        });
+        for child in &view.children {
+            self.add(child, Some(child), inherited.with(&child.style));
+        }
+    }
+
+    fn words(&self) -> Words<'_> {
+        Words {
+            text: &self.text,
+            weights: &self.weights,
         }
     }
 }
@@ -498,9 +566,11 @@ impl Layout<'_> {
                     width: most.width.max(size.width),
                     height: most.height.max(size.height),
                 }),
-            Kind::Text(text) => {
-                self.type_setter
-                    .measure(text, inherited.typography(), inner.width + ROUNDING)
+            Kind::Text(_) => {
+                let run = Runs::of(view, inherited);
+                let width = inner.width + ROUNDING;
+                let style = self.fitted(&run, inherited, width);
+                self.type_setter.measure(run.words(), style, width)
             }
             Kind::Scroll(axis) => {
                 let content = self.measure_content(view, inner, *axis, inherited);
@@ -579,7 +649,7 @@ impl Layout<'_> {
         };
         let height = if field.multiline {
             self.type_setter
-                .measure(&field.text, style, width)
+                .measure(field.text.as_str().into(), style, width)
                 .height
                 .max(line)
         } else {
@@ -963,14 +1033,7 @@ impl Layout<'_> {
                     self.place(child, slot, Place { area, ..inner }, scene);
                 }
             }
-            Kind::Text(text) => {
-                let width = inner.area.size.width + ROUNDING;
-                let block = self
-                    .type_setter
-                    .set(text, inner.inherited.typography(), width);
-                let area = aligned(block.size, inner.area, style.align);
-                self.write(block, Place { area, ..inner }, inner.inherited.color, scene);
-            }
+            Kind::Text(_) => self.place_text(view, inner, scene),
             Kind::Scroll(axis) => self.place_scroll(view, inner, *axis, scene),
             Kind::Field(field) => self.place_field(field, style.key, inner, scene),
             Kind::Icon(icon) => self.place_icon(*icon, inner, style.align, scene),
@@ -1196,7 +1259,7 @@ impl Layout<'_> {
         } else {
             (text.as_str(), room.inherited.color)
         };
-        let block = self.type_setter.set(shown, style, width);
+        let (block, _) = self.type_setter.set(shown.into(), style, width);
         let area = Rect {
             origin,
             size: block.size,
@@ -1226,6 +1289,83 @@ impl Layout<'_> {
                 ..room
             };
             self.fill(place, room.inherited.color, 0.0, scene);
+        }
+    }
+
+    fn fitted(&self, runs: &Runs, inherited: Inherited, width: f32) -> Typography {
+        let mut style = inherited.typography();
+        let least = style.points * inherited.writing.least_size.unwrap_or(1.0);
+        while style.points > least && self.type_setter.is_cut(runs.words(), style, width) {
+            style.points = (style.points * SHRINK_STEP).max(least);
+        }
+        style
+    }
+
+    fn place_text(&self, view: &View, inner: Place, scene: &mut Scene) {
+        let inherited = inner.inherited;
+        let runs = Runs::of(view, inherited);
+        let width = inner.area.size.width + ROUNDING;
+        let style = self.fitted(&runs, inherited, width);
+        let (block, spans) = self.type_setter.set(runs.words(), style, width);
+        let area = aligned(block.size, inner.area, view.style.align);
+        let thickness = (style.points * RULE_SHARE).max(1.0 / self.scale);
+        let height = self.type_setter.line_height(style);
+        let mut start = 0;
+        for run in &runs.parts {
+            let count = spans.iter().skip(start);
+            let count = count.take_while(|span| span.at < run.end).count();
+            let glyphs = block.glyphs.iter().skip(start).take(count).copied();
+            let words = TextBlock {
+                size: block.size,
+                glyphs: glyphs.collect(),
+            };
+            let place = Place {
+                area,
+                inherited: run.inherited,
+                ..inner
+            };
+            self.write(words, place, run.inherited.color, scene);
+            let spans = spans.get(start..start + count).unwrap_or_default();
+            start += count;
+            if let (Some(part), Some(speech)) = (run.part, &mut scene.spoken)
+                && part.style.touch.includes(TouchUse::TAPS)
+            {
+                let heard = speech.place();
+                let shown = inner.rest.rect(area);
+                finish(part, shown, run.inherited.disabled, heard, speech);
+            }
+            for line in spans.chunk_by(|one, other| one.line == other.line) {
+                let from = line.first().map_or(0.0, |span| span.from);
+                let to = line.last().map_or(0.0, |span| span.to);
+                let top = self
+                    .type_setter
+                    .line_top(style, line.first().map_or(0, |span| span.line));
+                let band = |y: f32, height: f32| Place {
+                    area: Rect {
+                        origin: Point {
+                            x: area.origin.x + from,
+                            y: area.origin.y + top + y,
+                        },
+                        size: Size {
+                            width: to - from,
+                            height,
+                        },
+                    },
+                    ..place
+                };
+                let writing = run.inherited.writing;
+                let lines = [
+                    (writing.underline, UNDERLINE_SHARE),
+                    (writing.strike, STRIKE_SHARE),
+                ];
+                for (_, share) in lines.into_iter().filter(|(on, _)| *on == Some(true)) {
+                    let rule = band(height * share, thickness);
+                    self.fill(rule, run.inherited.color, 0.0, scene);
+                }
+                if let Some(part) = run.part {
+                    Self::add_target(part, &band(0.0, height), scene);
+                }
+            }
         }
     }
 

@@ -12,8 +12,8 @@ use crate::motion::{Curve, Pose, Timing, Transition};
 use crate::paint::{Gradient, Spread};
 use crate::screen::{Event, Press};
 use crate::view::{
-    Align, Aspect, Axis, Border, Columns, Field, Fit, Font, Jump, JumpTo, Key, Keyboard, Kind,
-    Layer, Meaning, Role, Shadow, Shown, Style, TouchUse, View, Weight,
+    Align, Aspect, Axis, Border, Columns, Cut, Field, Fit, Font, Jump, JumpTo, Key, Keyboard, Kind,
+    Layer, Letters, Meaning, Role, Shadow, Shown, Style, TouchUse, View, Weight, Writing,
 };
 
 const DEEPEST_VIEW: usize = 64;
@@ -352,6 +352,7 @@ impl Reader<'_> {
             34 => style.theme = Some(self.choice(property, &[Theme::Light, Theme::Dark])?),
             35 => style.tint = Some(self.color(property)?),
             36..=43 => self.placing(property, style)?,
+            44..=51 => self.writing(property, &mut style.writing)?,
             28 => style.order = Some(self.whole()?),
             24 => {
                 let pose = self.choice(property, &POSES)?;
@@ -414,6 +415,28 @@ impl Reader<'_> {
                 };
                 style.jump = Some(Jump { number, to, glides });
             }
+            property => return Err(WireError::UnknownProperty(property)),
+        }
+        Ok(())
+    }
+
+    fn writing(&mut self, property: u8, writing: &mut Writing) -> Result<(), WireError> {
+        let switch = [false, true];
+        match property {
+            44 => writing.underline = Some(self.choice(property, &switch)?),
+            45 => writing.strike = Some(self.choice(property, &switch)?),
+            46 => writing.line_gap = Some(self.length(property)?),
+            47 => writing.letter_gap = Some(self.signed(property)?),
+            48 => {
+                let cuts = [Cut::End, Cut::Start, Cut::Middle];
+                writing.cut = Some(self.choice(property, &cuts)?);
+            }
+            49 => writing.least_size = Some(self.length(property)?.clamp(0.1, 1.0)),
+            50 => {
+                let letters = [Letters::AsWritten, Letters::Upper, Letters::Lower];
+                writing.letters = Some(self.choice(property, &letters)?);
+            }
+            51 => writing.even_digits = Some(self.choice(property, &switch)?),
             property => return Err(WireError::UnknownProperty(property)),
         }
         Ok(())

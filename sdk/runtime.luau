@@ -224,6 +224,14 @@ local function writeShape(made: any)
 	writeLength(made.to)
 end
 
+local function switch(property: number): (any) -> number
+	return function(value)
+		writeByte(property)
+		writeByte(if value then 1 else 0)
+		return 1
+	end
+end
+
 local ROLES = { plain = 0, button = 1, toggle = 2, slider = 3, heading = 4, picture = 5, field = 6, link = 7, tab = 8 }
 local seeking: { id: any, at: number }? = nil
 
@@ -338,6 +346,14 @@ local writers: { [string]: (any) -> number? } = {
 		writeByte(if value.hidden then 1 else 0)
 		return 1
 	end,
+	underline = switch(44),
+	strikethrough = switch(45),
+	lineSpacing = measure(46),
+	letterSpacing = measure(47),
+	truncate = choice(48, { ["end"] = 0, start = 1, middle = 2 }, "truncation"),
+	shrinkText = measure(49),
+	textCase = choice(50, { normal = 0, upper = 1, lower = 2 }, "text case"),
+	evenDigits = switch(51),
 	focused = function(value)
 		writeByte(42)
 		writeByte(if value then 1 else 0)

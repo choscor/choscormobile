@@ -138,6 +138,10 @@ mirrored second finger. `apps/inbox.luau` shows them together.
 An app can also be a folder: `main.luau`, more files that it loads with
 `require("./name")`, and `.png` pictures that it shows with `ui.Picture("name")`.
 
+`ui.Text` takes words or a list that mixes words with other texts, each with its own weight,
+color, underline or `:onTap`. `:lineSpacing`, `:letterSpacing`, `:truncate`, `:shrinkText`,
+`:textCase` and `:evenDigits` change every text inside a view.
+
 Sizes come from the views themselves. `:aspectRatio`, `:fixedSize` and `:layoutPriority` change
 how a view shares space, `ui.Measured` builds a view from the space it gets, and `:onResize`
 reports where a view ended up. `ui.scroller()` scrolls to a row or a place, `:onScroll` reports

@@ -21,8 +21,20 @@ local WHOLE = { maxWidth = math.huge, maxHeight = math.huge }
 local FADED = 0.4
 
 local function text(words: any): any
-	local made = new("Text")
-	made.text = tostring(words)
+	if type(words) ~= "table" then
+		local made = new("Text")
+		made.text = tostring(words)
+		return made
+	end
+	local parts = {}
+	for index, part in words do
+		if type(part) == "table" and part.kind ~= "Text" then
+			error("a text can only hold words and other texts", 2)
+		end
+		parts[index] = if type(part) == "table" then part else text(part)
+	end
+	local made = new("Text", parts)
+	made.text = ""
 	return made
 end
 

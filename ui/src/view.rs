@@ -133,6 +133,7 @@ pub struct Style {
     pub jump: Option<Jump>,
     pub focus: Option<bool>,
     pub meaning: Option<Box<Meaning>>,
+    pub writing: Writing,
     pub turn: f32,
     pub theme: Option<Theme>,
     pub tint: Option<Color>,
@@ -189,6 +190,61 @@ pub struct Shadow {
     pub color: Color,
     pub blur: f32,
     pub shift: Point,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cut {
+    #[default]
+    End,
+    Start,
+    Middle,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Letters {
+    #[default]
+    AsWritten,
+    Upper,
+    Lower,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Writing {
+    pub underline: Option<bool>,
+    pub strike: Option<bool>,
+    pub line_gap: Option<f32>,
+    pub letter_gap: Option<f32>,
+    pub cut: Option<Cut>,
+    pub least_size: Option<f32>,
+    pub letters: Option<Letters>,
+    pub even_digits: Option<bool>,
+}
+
+impl Writing {
+    pub const PLAIN: Self = Self {
+        underline: None,
+        strike: None,
+        line_gap: None,
+        letter_gap: None,
+        cut: None,
+        least_size: None,
+        letters: None,
+        even_digits: None,
+    };
+
+    #[must_use]
+    pub fn inside(self, outer: Self) -> Self {
+        Self {
+            underline: self.underline.or(outer.underline),
+            strike: self.strike.or(outer.strike),
+            line_gap: self.line_gap.or(outer.line_gap),
+            letter_gap: self.letter_gap.or(outer.letter_gap),
+            cut: self.cut.or(outer.cut),
+            least_size: self.least_size.or(outer.least_size),
+            letters: self.letters.or(outer.letters),
+            even_digits: self.even_digits.or(outer.even_digits),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -329,6 +385,7 @@ impl Style {
         jump: None,
         focus: None,
         meaning: None,
+        writing: Writing::PLAIN,
         turn: 0.0,
         theme: None,
         tint: None,
