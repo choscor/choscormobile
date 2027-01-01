@@ -1,11 +1,12 @@
 use super::{
     CONSOLE_PROCESS, DISK_DATA, DISK_DESCRIPTORS, DISK_PROCESS, DISK_REQUESTS, DISK_RESULTS,
     DISPLAY_PROCESS, DRAWING, DRAWING_TO_WRITE, Entry, Region, SCREEN_PIXELS, SERVICES,
-    TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED, View, ViewAccess, console,
-    disk, display, endpoint_of, receive_at, send_to, service, touch,
+    TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED, URGENCY_OF_APPS, View,
+    ViewAccess, console, disk, display, endpoint_of, receive_at, send_to, service, touch,
 };
 use crate::programs::{ATTACKER, ECHO, REFEREE};
 use choscormobile_kcore::capability::{Capability, ProcessId};
+use choscormobile_kcore::system::Urgency;
 
 pub const PROCESSES: usize = FIRST_ATTACKER_PROCESS + ATTACKERS + 1;
 
@@ -16,6 +17,7 @@ const FIRST_ATTACKER_PROCESS: usize = SERVICES + 2;
 const REFEREE_PROCESS: usize = PROCESSES - 1;
 const REFEREE_RIGHTS: usize = 10 + 2 * ATTACKERS;
 const REFEREE_QUOTA: u16 = 128;
+const URGENCY_OF_REFEREE: Urgency = Urgency(1);
 
 const SHARED_REGION: Region = Region::after(DISK_DATA, 2);
 const PRIVATE_REGION: Region = Region::after(SHARED_REGION, 1);
@@ -95,6 +97,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     while number < ATTACKERS {
         let process = FIRST_ATTACKER_PROCESS + number;
         entries[process].argument = number as u64;
+        entries[process].urgency = URGENCY_OF_APPS;
         entries[process].views = &READ_ONLY_VIEW;
         entries[process].granted = &RECEIVE_RIGHTS[process];
         number += 1;
@@ -104,16 +107,19 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[TOUCH_PROCESS] = touch();
     entries[DISK_PROCESS] = disk();
     entries[ECHO_PROCESS] = Entry {
+        urgency: URGENCY_OF_APPS,
         views: &READ_ONLY_VIEW,
         ..service("echo", &ECHO, &RECEIVE_RIGHTS[ECHO_PROCESS])
     };
     entries[SPARE_PROCESS] = Entry {
+        urgency: URGENCY_OF_APPS,
         views: &VIEWS_OF_SPARE,
         starts_stopped: true,
         reports_to: Some(endpoint_of(REFEREE_PROCESS)),
         ..service("spare", &ECHO, &RECEIVE_RIGHTS[SPARE_PROCESS])
     };
     entries[REFEREE_PROCESS] = Entry {
+        urgency: URGENCY_OF_REFEREE,
         quota: REFEREE_QUOTA,
         views: &VIEWS_OF_REFEREE,
         ..service("referee", &REFEREE, &RIGHTS_OF_REFEREE)

@@ -4,6 +4,7 @@ use crate::screen;
 use choscormobile_disk::layout as disk_layout;
 use choscormobile_kcore::capability::{Badge, Capability, EndpointId};
 use choscormobile_kcore::paging::{PAGE_SIZE, PhysicalPage, UserAccess};
+use choscormobile_kcore::system::Urgency;
 
 #[cfg(feature = "app")]
 mod app;
@@ -25,6 +26,21 @@ const TOUCH_PROCESS: usize = 2;
 const DISK_PROCESS: usize = 3;
 const SERVICES: usize = 4;
 const OWNER_PROCESS: usize = PROCESSES - 1;
+
+const URGENCY_OF_APPS: Urgency = Urgency(0);
+const URGENCY_OF_SERVICES: Urgency = Urgency(2);
+
+pub static URGENCIES: [Urgency; PROCESSES] = every_urgency();
+
+const fn every_urgency() -> [Urgency; PROCESSES] {
+    let mut urgencies = [URGENCY_OF_APPS; PROCESSES];
+    let mut process = 0;
+    while process < PROCESSES {
+        urgencies[process] = MANIFEST[process].urgency;
+        process += 1;
+    }
+    urgencies
+}
 
 const CONSOLE_DEVICE_ADDRESS: u64 = 0x1000_0000;
 const SMALL_QUOTA: u16 = 32;
@@ -171,6 +187,7 @@ pub struct Entry {
     pub name: &'static str,
     pub program: &'static Program,
     pub argument: u64,
+    pub urgency: Urgency,
     pub quota: u16,
     pub stack_pages: usize,
     pub device: Option<DeviceWindow>,
@@ -222,6 +239,7 @@ const fn service(
         name,
         program,
         argument: 0,
+        urgency: URGENCY_OF_SERVICES,
         quota: SMALL_QUOTA,
         stack_pages: SMALL_STACK_PAGES,
         device: None,

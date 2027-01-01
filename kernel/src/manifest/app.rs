@@ -1,12 +1,14 @@
 use super::{
     CONSOLE_PROCESS, DISK_DATA, DISK_DESCRIPTORS, DISK_PROCESS, DISK_REQUESTS, DISK_RESULTS,
     DISPLAY_PROCESS, DRAWING, DRAWING_TO_WRITE, Entry, OWNER_PROCESS, Region, SCREEN_PAGES,
-    SCREEN_PIXELS, SERVICES, TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED, View,
-    ViewAccess, console, disk, display, endpoint_of, receive_at, send_to, service, touch,
+    SCREEN_PIXELS, SERVICES, TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED,
+    URGENCY_OF_APPS, View, ViewAccess, console, disk, display, endpoint_of, receive_at, send_to,
+    service, touch,
 };
 use crate::programs::{APPBOX, INTRUDER, Program, SHELL_SERVICE};
 use choscormobile_kcore::capability::{Badge, Capability, ProcessId};
 use choscormobile_kcore::paging::PAGE_SIZE;
+use choscormobile_kcore::system::Urgency;
 
 pub const PROCESSES: usize = SERVICES + SURFACES + 1;
 
@@ -14,6 +16,7 @@ const SURFACES: usize = 7;
 const SHELL_PROCESS: usize = OWNER_PROCESS;
 const APP_QUOTA: u16 = 2200;
 const APP_STACK_PAGES: usize = 128;
+const URGENCY_OF_SHELL: Urgency = Urgency(1);
 const SHELL_QUOTA: u16 = 128;
 const SHELL_STACK_PAGES: usize = 32;
 const SHELL_RIGHTS: usize = 3 + 2 * SURFACES;
@@ -139,6 +142,11 @@ const fn every_entry() -> [Entry; PROCESSES] {
     while surface < SURFACES {
         let is_home = surface == 0;
         entries[process_of(surface)] = Entry {
+            urgency: if is_home {
+                URGENCY_OF_SHELL
+            } else {
+                URGENCY_OF_APPS
+            },
             quota: APP_QUOTA,
             stack_pages: APP_STACK_PAGES,
             views: &VIEWS_OF_APPS[surface],
@@ -153,6 +161,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
         surface += 1;
     }
     entries[SHELL_PROCESS] = Entry {
+        urgency: URGENCY_OF_SHELL,
         quota: SHELL_QUOTA,
         stack_pages: SHELL_STACK_PAGES,
         views: &VIEWS_OF_SHELL,
