@@ -5,6 +5,8 @@ use core::arch::asm;
 use core::fmt;
 use core::sync::atomic::{AtomicBool, Ordering};
 
+pub const KERNEL_HAS_OWN_TABLES: bool = cfg!(feature = "hide");
+
 pub const SERIAL_PORT: PhysicalPage = device_page(0x0900_0000);
 pub const BUTTONS: PhysicalPage = device_page(0x0903_0000);
 pub const DEVICE_PAGES: [PhysicalPage; 9] = [

@@ -1,4 +1,4 @@
-use crate::board::{self, FRAME_POOL_FRAMES, Interrupt, Serial};
+use crate::board::{self, FRAME_POOL_FRAMES, Interrupt, KERNEL_HAS_OWN_TABLES, Serial};
 #[cfg(feature = "census")]
 use crate::census::Census;
 use crate::lock::{self, MOST_CORES};
@@ -9,8 +9,11 @@ use crate::manifest::{
 };
 use crate::memory::{
     PhysicalMemory, clear_page, constant_page, empty_user_root, fill_frame, frame_page,
+    is_outside_kernel, table_outside,
 };
-use crate::processor;
+use crate::processor::{
+    self, CLASS_DATA_ACCESS, CLASS_INSTRUCTION_ACCESS, CLASS_KERNEL_CALL, EXCEPTION_CLASS_SHIFT,
+};
 use crate::programs::{PROGRAMS, Segment};
 use crate::screen;
 use crate::touch;
@@ -36,10 +39,6 @@ const NANOSECONDS_PER_SECOND: u64 = 1_000_000_000;
 const MILLISECONDS_PER_PERIOD: u64 = 100;
 const MOST_PAGES_PER_CALL: u64 = 64;
 const USER_STACK_TOP: u64 = 0x7000_0000;
-const EXCEPTION_CLASS_SHIFT: u32 = 26;
-const CLASS_KERNEL_CALL: u64 = 0x15;
-const CLASS_INSTRUCTION_ACCESS: u64 = 0x20;
-const CLASS_DATA_ACCESS: u64 = 0x24;
 #[cfg(feature = "crash")]
 const SOUND_INTERRUPTS_BEFORE_CRASH: u32 = 6;
 
@@ -51,7 +50,7 @@ pub struct Context {
     program_counter: u64,
     processor_state: u64,
     thread_pointer: u64,
-    _padding: u64,
+    tables_outside: u64,
 }
 
 const _: () = assert!(size_of::<Context>() == 288);
@@ -63,7 +62,7 @@ impl Context {
         program_counter: 0,
         processor_state: 0,
         thread_pointer: 0,
-        _padding: 0,
+        tables_outside: 0,
     };
 
     const fn message(&self) -> Message {
@@ -397,6 +396,12 @@ impl Kernel {
         }
         let cause = processor::exception_cause();
         let address = processor::fault_address();
+        assert!(
+            !KERNEL_HAS_OWN_TABLES
+                || !processor::was_only_forbidden(cause)
+                || is_outside_kernel(address),
+            "the tables of a process show the kernel at {address:#x}"
+        );
         match cause >> EXCEPTION_CLASS_SHIFT {
             CLASS_KERNEL_CALL => self.handle_call(context),
             CLASS_DATA_ACCESS => self.stop_current(StopReason::DataAccess { address }),
@@ -802,6 +807,9 @@ impl Kernel {
         if !self.has_user_tables {
             let root = self.user_roots[next.index()].expect("a live process has page tables");
             processor::use_user_tables(next, root);
+        }
+        if KERNEL_HAS_OWN_TABLES {
+            context.tables_outside = processor::tables_outside(next, table_outside());
         }
         self.cores.put(self.core, next);
         self.share_work();

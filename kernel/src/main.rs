@@ -22,6 +22,7 @@ mod touch;
 mod vectors;
 mod virtio;
 
+use board::KERNEL_HAS_OWN_TABLES;
 use choscormobile_kcore::capability::ProcessId;
 use choscormobile_kcore::guessing::protection_for;
 use core::arch::global_asm;
@@ -33,7 +34,11 @@ use lock::{Guard, Locked, MOST_CORES};
 
 global_asm!(include_str!("boot.s"));
 global_asm!(include_str!("copy.s"));
-global_asm!(include_str!("exceptions.s"));
+global_asm!(
+    ".equ KERNEL_HAS_OWN_TABLES, {own_tables}",
+    include_str!("exceptions.s"),
+    own_tables = const KERNEL_HAS_OWN_TABLES as u32,
+);
 
 const SYNCHRONOUS: u64 = 0;
 const INTERRUPT: u64 = 1;
@@ -69,12 +74,15 @@ fn run_a_process(
 
 fn prepare_core(number: usize) {
     processor::remember_core(number);
-    let protection = protection_for(processor::identity());
+    let protection = protection_for(processor::identity(), KERNEL_HAS_OWN_TABLES);
     processor::protect_from_history_of_users(protection.expect(
         "apps could learn what the kernel knows on this processor, and the kernel can't prevent it",
     ));
     processor::use_kernel_tables(memory::kernel_root(), memory::empty_user_root());
     processor::harden();
+    if KERNEL_HAS_OWN_TABLES {
+        processor::count_translations_by_kernel_tables();
+    }
     processor::allow_floating_point();
     processor::close_side_doors();
     processor::allow_users_to_read_the_clock();
@@ -99,6 +107,8 @@ extern "C" fn kernel_main(start_ticks: u64, starting_level: u64) -> ! {
     board::remember_starting_level(starting_level);
     memory::build_kernel_tables();
     prepare_core(0);
+    #[cfg(feature = "hide")]
+    memory::assert_processes_cannot_see_the_kernel();
 
     let mut kernel = enter_kernel(0);
     kernel.set_randomness(seed::take());

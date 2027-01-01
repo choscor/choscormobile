@@ -26,7 +26,7 @@ const fn processor(main: u64, features: u64) -> Identity {
 fn simple_processors_need_nothing() {
     for main in [CORTEX_A53, CORTEX_A55] {
         assert_eq!(
-            protection_for(processor(main, 0)),
+            protection_for(processor(main, 0), false),
             Some(Protection::NotNeeded)
         );
     }
@@ -36,7 +36,7 @@ fn simple_processors_need_nothing() {
 fn known_processors_get_the_rounds_that_arm_asks_for() {
     for (main, rounds) in [(CORTEX_A76, 24), (CORTEX_A710, 32)] {
         assert_eq!(
-            protection_for(processor(main, SAFE_FEATURES)),
+            protection_for(processor(main, SAFE_FEATURES), false),
             Some(Protection::ReplaceHistory { rounds })
         );
     }
@@ -49,12 +49,15 @@ fn what_the_processor_does_itself_comes_first() {
         instructions: CAN_CLEAR_HISTORY,
         ..plain
     };
-    assert_eq!(protection_for(clears), Some(Protection::ClearHistory));
+    assert_eq!(
+        protection_for(clears, false),
+        Some(Protection::ClearHistory)
+    );
     let forgets = Identity {
         memory_features: FORGETS_HISTORY,
         ..clears
     };
-    assert_eq!(protection_for(forgets), Some(Protection::NotNeeded));
+    assert_eq!(protection_for(forgets, false), Some(Protection::NotNeeded));
 }
 
 #[test]
@@ -68,6 +71,22 @@ fn processors_that_leak_or_that_nobody_checked_are_refused() {
         processor(SOMEONE_ELSES_A76_NUMBER, SAFE_FEATURES),
         processor(0, SAFE_FEATURES),
     ] {
-        assert_eq!(protection_for(refused), None);
+        assert_eq!(protection_for(refused, false), None);
+    }
+}
+
+#[test]
+fn own_tables_for_the_kernel_help_only_against_reading_its_memory() {
+    let shows_memory = processor(CORTEX_A76, KEEPS_PROGRAMS_APART);
+    assert_eq!(
+        protection_for(shows_memory, true),
+        Some(Protection::ReplaceHistory { rounds: 24 })
+    );
+    for refused in [
+        processor(CORTEX_A75, 0),
+        processor(CORTEX_A76, 0),
+        processor(CORTEX_A75, SAFE_FEATURES),
+    ] {
+        assert_eq!(protection_for(refused, true), None);
     }
 }

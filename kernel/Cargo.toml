@@ -9,6 +9,7 @@ publish = false
 app = []
 census = ["app"]
 crash = ["app"]
+hide = []
 hoarder = ["app"]
 intruder = ["app"]
 storage = []
