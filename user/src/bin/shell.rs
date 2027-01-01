@@ -36,6 +36,7 @@ const KEEPER_ENDPOINT: Slot = Slot(FIRST_SUPERVISED + SURFACES as u64);
 const KEEPER_PROCESS: Slot = Slot(KEEPER_ENDPOINT.0 + 1);
 const BUTTON: Slot = Slot(KEEPER_PROCESS.0 + 1);
 const SPEAKER: Slot = Slot(BUTTON.0 + 1);
+const SPEAKER_PROCESS: Slot = Slot(SPEAKER.0 + 1);
 const BLANK: u32 = 0xFFFF_FFFF;
 const DARK_PAPER: u32 = 0xFF00_0000;
 const LONGEST_SLEEP: u32 = 60_000;
@@ -345,6 +346,13 @@ fn start(surface: Surface, argument: u64) {
     restart(process(surface), argument);
 }
 
+fn play(tone: Tone) {
+    if is_stopped(SPEAKER_PROCESS) {
+        restart(SPEAKER_PROCESS, 0);
+    }
+    SpeakerService(SPEAKER).play(tone);
+}
+
 fn area(rectangle: Rectangle) -> Area {
     let side = |pixels: usize| i32::try_from(pixels).unwrap_or(0);
     Area {
@@ -374,7 +382,7 @@ impl System {
             reply(Message::default());
             let waiting = u32::try_from(request.message.0[1]).unwrap_or(u32::MAX);
             if self.texts.count(waiting) && !self.ringer.is_loud() {
-                SpeakerService(SPEAKER).play(Tone::Message);
+                play(Tone::Message);
             }
             self.apply(Effect::Report);
             self.tell_messages();
@@ -477,12 +485,19 @@ impl System {
             self.ringer.mute();
         }
         let is_loud = self.ringer.is_loud();
+        if is_loud
+            && self.speaker_plays
+            && is_stopped(SPEAKER_PROCESS)
+            && self.ringer.may_revive_speaker()
+        {
+            self.speaker_plays = false;
+        }
         if is_loud == self.speaker_plays {
             return;
         }
         self.speaker_plays = is_loud;
         if is_loud {
-            SpeakerService(SPEAKER).play(Tone::Alarm);
+            play(Tone::Alarm);
         } else {
             SpeakerService(SPEAKER).silence();
         }
