@@ -491,8 +491,11 @@ impl Kernel {
     }
 
     fn switch_to(&mut self, next: ProcessId, context: &mut Context) {
-        let vectors = self.vectors[next.index()];
-        VectorRegisters::save_and_load(&mut self.vectors[self.current.index()], vectors);
+        let [save, load] = self
+            .vectors
+            .get_disjoint_mut([self.current.index(), next.index()])
+            .expect("a switch is between two processes");
+        VectorRegisters::save_and_load(save, load);
         *context = self.contexts[next.index()];
         self.deadlines[next.index()] = NEVER;
         if let Some(delivery) = self.system.take_delivery(next) {

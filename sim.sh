@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
 KERNEL_SOURCES='kernel/src kcore/src'
-ONE_NS_PER_INSTRUCTION='shift=0,sleep=off'
+ONE_NS_PER_INSTRUCTION='shift=0,sleep=on'
 TARGET=aarch64-unknown-none-softfloat
 APP_TARGET=aarch64-unknown-none
 IMAGE=target/$TARGET/release/choscormobile-kernel

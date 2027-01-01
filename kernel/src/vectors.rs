@@ -21,7 +21,7 @@ impl VectorRegisters {
         status: 0,
     };
 
-    pub fn save_and_load(save: &mut Self, load: Self) {
-        unsafe { switch_vector_registers(save, &raw const load) };
+    pub fn save_and_load(save: &mut Self, load: &Self) {
+        unsafe { switch_vector_registers(save, load) };
     }
 }

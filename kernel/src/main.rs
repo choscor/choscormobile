@@ -16,6 +16,7 @@ use core::ptr::addr_of_mut;
 use kernel::{Context, Kernel};
 
 global_asm!(include_str!("boot.s"));
+global_asm!(include_str!("copy.s"));
 global_asm!(include_str!("exceptions.s"));
 
 const SYNCHRONOUS: u64 = 0;

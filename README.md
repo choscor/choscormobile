@@ -150,15 +150,18 @@ serial console is one.
   its original rights and empty memory. Callers of a stopped process get an error instead of
   waiting forever.
 - Every 10 ms another process gets a turn, so one that never stops can't freeze the rest.
+- A process can wait for a message until a deadline. When nobody has work, the processor
+  sleeps until the next deadline, without a periodic tick.
+- Processes can use floating point. Their registers are saved and cleared like all others.
 
-Not built yet: taking back a right that was passed on, shared memory, priorities, sleep, several processor cores, and protection against speculative execution
+Not built yet: taking back a right that was passed on, shared memory, priorities, several processor cores, and protection against speculative execution
 attacks such as Spectre.
 
 ## Tested and proved
 
 | Layer | Command | What it covers |
 |---|---|---|
-| Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, 15 attacks, quotas, passing rights, restarting a crashed process, and that no process sees another's registers or memory |
+| Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, 15 attacks, quotas, passing rights, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
 | Every valid state | `cargo test --release -p choscormobile-kcore --target <your computer>` | Rights and messages: every step from all 17,789,470 valid states of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, delivers only to the process that the right names, and gives a process a new right only if the sender held it, the process created it for its own endpoint, or a supervisor restarted it. Message contents are fixed, and a waiting message carries one of 3 rights |
 | Proofs of the design | `./prove.sh` ([Verus](https://github.com/verus-lang/verus)) | Rights and messages, for any number of processes, endpoints and rights: each step keeps the system valid, calls, replies and received messages give away only the right that was attached, and nobody keeps waiting for a stopped process |
 | Proofs of the code | `./prove.sh` ([Kani](https://github.com/model-checking/kani)) | For every possible input: a new mapping makes exactly one page reachable, no page is both writable and executable, no process page runs as the kernel and no kernel page is open to processes. In a pool of 4 frames and 2 owners: an allocated frame was free, and releasing touches only its owner's frames |
@@ -197,6 +200,6 @@ What this leaves open:
 | `kernel/src/manifest.rs` | The fixed list of processes, and what each may do |
 | `kernel/src/memory.rs`, `processor.rs` | Access to physical memory and processor registers |
 | `kernel/src/board.rs` | Everything specific to the simulated board |
-| `kernel/src/boot.s`, `exceptions.s` | All the handwritten assembly files: startup, and entering and leaving the kernel |
+| `kernel/src/boot.s`, `exceptions.s`, `copy.s` | All the handwritten assembly files: startup, entering and leaving the kernel, and copying memory |
 | `kernel/build.rs`, `link.ld` | Builds the processes into the image, and where it sits in memory |
 | `user/` | The processes: console, echo, attacker and the referee that checks the result |
