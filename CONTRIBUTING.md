@@ -335,7 +335,8 @@ KiB together. `ui.quickControl` is a switch or a button that the system draws it
 icon. `run` is what it does, and `on` says whether it is on. `ui.onLink` gets the link of a widget that
 was tapped.
 
-`apps/walks.luau` has one of each. `package/src/widget.rs` has the format and
+`./app.sh apps/walks.luau --widgets` shows an app's widgets and live cards on this computer. Each
+`--tap` goes to the app first. `package/src/widget.rs` has the format and
 `apphost/tests/widgets.rs` attacks it. The limits are tested, not proved. The phone doesn't collect
 or show any of these yet.
 
