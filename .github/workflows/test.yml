@@ -194,12 +194,18 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        cores: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           submodules: true
       - run: ./sim.sh long --yes
+        env:
+          LONG_CORES: ${{ matrix.cores }}
 
   gate:
     needs: [plan, code, tests, core, kernel, phone, proofs, macos]

@@ -172,6 +172,7 @@ KEEPS_DISK=0
 STORE_KILLS=5
 MOST_SAVES_BEFORE_KILL=150
 LONG_MINUTES=${LONG_MINUTES:-180}
+LONG_CORES=${LONG_CORES:-1}
 FEWEST_LONG_ROUNDS=12
 ROUNDS_TO_WARM_UP=4
 MOST_SLOWDOWN_PERCENT=10
@@ -195,7 +196,7 @@ Usage: ./sim.sh [command] [--yes]
   storage Boot with encrypted storage, and kill the emulator while it saves
   measure Report the kernel's size and boot speed
   storm   Attack the kernel with random calls, for STORMS boots (default 1)
-  long    Use the phone for LONG_MINUTES (default 180) and look for leaks and slowdowns
+  long    Use the phone for LONG_MINUTES (default 180) on LONG_CORES (default 1), look for leaks and slowdowns
   setup   Only install what is missing
 
   --yes   Install without asking first
@@ -1536,7 +1537,8 @@ census_of_rounds() {
 
 nothing_grew() {
     census_of_rounds "$1" | awk -v warm="$ROUNDS_TO_WARM_UP" -v most="$MOST_SLOWDOWN_PERCENT" \
-        -v percent="$MOST_GROWTH_PERCENT" -v pages="$MOST_PAGES_MORE" '
+        -v percent="$MOST_GROWTH_PERCENT" -v pages="$MOST_PAGES_MORE" \
+        -v timed="$([ "$LONG_CORES" != 1 ] || echo 1)" '
         function median(from, to,    i, j, swap, sorted) {
             for (i = from; i <= to; i++) sorted[i] = work[i]
             for (i = from; i <= to; i++) for (j = i + 1; j <= to; j++)
@@ -1566,21 +1568,23 @@ nothing_grew() {
             early = median(warm + 1, warm + quarter)
             late = median(NR - quarter + 1, NR)
             printf "work for each round: %d ms early, %d ms late\n", early / 1000, late / 1000
-            if (late * 100 > early * (100 + most)) { print "the phone got slower"; grew = 1 }
+            if (timed && late * 100 > early * (100 + most)) { print "the phone got slower"; grew = 1 }
             exit grew
         }'
 }
 
 long_test() {
-    local log=target/long-test.log taps=() key rounds
+    local log=target/long-test.log taps=() counting=() key rounds
     case $LONG_MINUTES in '' | *[!0-9]*) die 'LONG_MINUTES must be a whole number' ;; esac
-    say "Using the phone for $LONG_MINUTES minutes"
+    case $LONG_CORES in [1-8]) ;; *) die 'LONG_CORES must be a number from 1 to 8' ;; esac
+    [ "$LONG_CORES" != 1 ] || counting=(-icount "$ONE_NS_PER_INSTRUCTION")
+    say "Using the phone for $LONG_MINUTES minutes on $LONG_CORES cores"
     rm -f "$LONG_ROUNDS" "$LONG_LAST_PICTURE"
     printf 'P6\n360 640\n255\n' >"$BLACK_PICTURE"
     head -c $((360 * 640 * 3)) /dev/zero >>"$BLACK_PICTURE"
     draw_expected
     prepare_packages
-    DELIVER=$DOLLY run_phone "$log" use_phone_for_long -smp 1 -icount "$ONE_NS_PER_INSTRUCTION" >/dev/null
+    DELIVER=$DOLLY run_phone "$log" use_phone_for_long -smp "$LONG_CORES" ${counting[@]+"${counting[@]}"} >/dev/null
     ! grep -a 'never saw\|PANIC\|stopped [^a]' "$log" || die "the phone did not keep working, see $log and $LONG_PICTURE"
     rounds=$(cat "$LONG_ROUNDS")
     [ "$(census_of_rounds "$log" | grep -c .)" = "$rounds" ] || die "a press of the power button was lost, see $log"
@@ -1590,7 +1594,7 @@ long_test() {
     cmp -i "$BYTES_ABOVE_APP" "$LONG_LAST_PICTURE" "$LONG_EXPECTED_PICTURE" ||
         die "the first app did not count one tap in each of $rounds rounds, see $LONG_LAST_PICTURE"
     nothing_grew "$log" || die "something grew or got slower over $rounds rounds, see $log"
-    say "Long test passed: $rounds rounds of opening six apps, one that stops at once, and turning the screen off and on lost no tap, leaked nothing and got no slower"
+    say "Long test passed: $rounds rounds of opening six apps, one that stops at once, and turning the screen off and on lost no tap and leaked nothing"
 }
 
 no_service_stopped() {
