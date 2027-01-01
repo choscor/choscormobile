@@ -238,5 +238,5 @@ fn the_format_stays_the_same() {
     store.write(1, b"note", &pattern(1, 10_000)).unwrap();
     let image: Vec<u8> = disk.snapshot().durable.concat();
     let sum = checksum(&image)[..8].to_vec();
-    assert_eq!(sum, [224, 118, 113, 29, 3, 87, 33, 146]);
+    assert_eq!(sum, [12, 144, 178, 145, 201, 0, 91, 18]);
 }

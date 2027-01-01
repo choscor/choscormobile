@@ -1,6 +1,7 @@
 use crate::simulated::{PASSCODE, QUICK, SharedDisk, create, open};
 use choscormobile_store::error::StoreError;
-use choscormobile_store::store::{erase, keep_open_word, open_word, wrong_tries};
+use choscormobile_store::store::{erase, keep_open_word, open_words, wrong_tries};
+use choscormobile_store_api::OPEN_WORDS;
 use std::collections::BTreeSet;
 
 const WRONG: &[u8] = b"wrong";
@@ -111,8 +112,10 @@ fn a_damaged_count_never_keeps_the_owner_out() {
 #[test]
 fn the_open_word_stays_while_passcodes_are_tried_and_stores_are_replaced() {
     let disk = disk_after(2);
-    assert_eq!(open_word(&mut disk.clone()), Ok(0));
-    keep_open_word(&mut disk.clone(), 77).unwrap();
+    assert_eq!(open_words(&mut disk.clone()), Ok([0; OPEN_WORDS]));
+    for (place, word) in (77..).enumerate().take(OPEN_WORDS) {
+        keep_open_word(&mut disk.clone(), place, word).unwrap();
+    }
     assert_eq!(count(&disk), 2, "keeping it forgives no wrong try");
     assert!(open(&disk, 2, WRONG).is_err());
     assert_eq!(count(&disk), 3);
@@ -120,26 +123,27 @@ fn the_open_word_stays_while_passcodes_are_tried_and_stores_are_replaced() {
     store.change_passcode(b"another", QUICK).unwrap();
     drop(store);
     let disk = SharedDisk::holding(disk.snapshot());
-    assert_eq!(open_word(&mut disk.clone()), Ok(77));
+    let expected = core::array::from_fn(|place| 77 + place as u64);
+    assert_eq!(open_words(&mut disk.clone()), Ok(expected));
 }
 
 #[test]
 fn a_cut_leaves_the_old_or_the_new_open_word_and_every_wrong_try() {
     let disk = disk_after(3);
-    keep_open_word(&mut disk.clone(), 77).unwrap();
+    keep_open_word(&mut disk.clone(), 16, 77).unwrap();
     let start = disk.snapshot();
-    keep_open_word(&mut disk.clone(), 78).unwrap();
+    keep_open_word(&mut disk.clone(), 16, 78).unwrap();
     let length = disk.snapshot().operations - start.operations;
     let mut seen = BTreeSet::new();
     for cut in 0..length {
         for torn in 0..16 {
             let disk = SharedDisk::holding(start.clone());
             disk.0.borrow_mut().fails_from = start.operations + cut;
-            keep_open_word(&mut disk.clone(), 78).unwrap_err();
+            keep_open_word(&mut disk.clone(), 16, 78).unwrap_err();
             disk.0
                 .borrow_mut()
                 .lose_power(|_, sector| torn == 15 || sector < torn % 8);
-            seen.insert(open_word(&mut disk.clone()).unwrap());
+            seen.insert(open_words(&mut disk.clone()).unwrap()[16]);
             assert_eq!(count(&disk), 3);
         }
     }

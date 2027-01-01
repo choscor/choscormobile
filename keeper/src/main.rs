@@ -27,7 +27,7 @@ use choscormobile_user::shell::{
     APPS, FILE, GIVEN, Grant, KeeperService, LIVE, Order, STORE_WINDOWS_IN_USE, TAKEN,
     TEXTS as TEXTS_BADGE, Ticket, WIDGETS, asked_about_apps, has_new_widgets, part_of,
 };
-use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
+use choscormobile_user::store::{Answer, OPEN_WORDS, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
 use choscormobile_user::texts::wants_texts;
 use core::fmt::Write as _;
@@ -46,6 +46,8 @@ const MOST_RESTARTS: u8 = 8;
 const WINDOW_OF_TEXTS: u8 = WINDOW + 1;
 const WINDOW: u8 = 6;
 const _: () = assert!(WINDOW as usize == APPS);
+const SETTINGS_WORD: u64 = 0;
+const FIRST_ALARM_WORD: u64 = 1;
 const CATALOG: &[u8] = b"catalog";
 const BOARD: &[u8] = b"board";
 const AREA_OF_PACKAGES: u32 = 1 << 31;
@@ -92,8 +94,13 @@ fn main(_: u64) {
     let _ = keeper.store.lock();
     keeper.list();
     let state = keeper.state();
-    if let Ok(word) = keeper.store.open_word() {
+    if let Ok(word) = keeper.store.open_word(SETTINGS_WORD) {
         keeper.shell.knows_settings(word);
+    }
+    for place in 0..OPEN_WORDS as u64 - FIRST_ALARM_WORD {
+        if let Ok(word @ 1..) = keeper.store.open_word(FIRST_ALARM_WORD + place) {
+            keeper.shell.knows_alarm(place, word);
+        }
     }
     keeper.report(state);
     loop {
@@ -279,8 +286,14 @@ impl Keeper {
                 self.report(outcome);
             }
             Order::KeepSettings(word) => {
-                if let Err(problem) = self.store.keep_open_word(word) {
+                if let Err(problem) = self.store.keep_open_word(SETTINGS_WORD, word) {
                     note("the settings were not saved", problem);
+                }
+            }
+            Order::KeepAlarm { place, word } => {
+                let kept = self.store.keep_open_word(FIRST_ALARM_WORD + place, word);
+                if let Err(problem) = kept {
+                    note("an alarm was not saved", problem);
                 }
             }
             Order::Lock => self.lock(),

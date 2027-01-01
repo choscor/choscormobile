@@ -1170,9 +1170,56 @@ set_timer_and_lock() {
     echo '{"execute":"quit"}'
 }
 
+set_timer_and_turn_off() {
+    local log=$1 touches=0 key
+    wait_for_phone "$log"
+    choose_passcode
+    tap "$CLOCK_APP"
+    wait_for_line 'app 2 is open\|PANIC' "$log"
+    for key in "${SET_TIMER[@]}"; do
+        sleep "$SECONDS_TO_SETTLE"
+        tap "$key"
+    done
+    sleep "$SECONDS_TO_SETTLE"
+    echo '{"execute":"quit"}'
+}
+
+ring_before_passcode() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_RINGING"
+    sleep "$SECONDS_BEFORE_ALARM"
+    shows "$RINGING_PICTURE" "$BYTES_ABOVE_RINGING"
+    tap "$STOP_ALARM"
+    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_RINGING"
+    echo '{"execute":"quit"}'
+}
+
+stay_silent() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_RINGING"
+    echo '{"execute":"quit"}'
+}
+
+restart_before_alarm() {
+    local part log=target/alarm-after-restart.log
+    say 'A timer that ends after a restart'
+    create_disk
+    KEEPS_DISK=1
+    : >"$log"
+    for part in set_timer_and_turn_off ring_before_passcode stay_silent; do
+        run_phone "target/$part.log" "$part" >>"$log"
+    done
+    KEEPS_DISK=0
+    ! grep 'never saw\|PANIC\|stopped\|not saved' "$log" || die "the timer went wrong after a restart, see $log and $INSTALL_PICTURE"
+}
+
 alarm_test() {
     ring_on_phone target/alarm-test.log speaker
-    say 'Alarm test passed: a timer of one minute showed a card on the lock screen, left the locked phone dark for its first 45 seconds, then lit the lock screen and was heard until the button muted it, stayed on the screen, and was stopped there'
+    restart_before_alarm
+    say 'Alarm test passed: a timer of one minute showed a card on the lock screen, left the locked phone dark for its first 45 seconds, then lit the lock screen and was heard until the button muted it, stayed on the screen, and was stopped there; another rang at its time after a restart, before the passcode, and once stopped it did not ring after the next restart'
 }
 
 speaker_test() {

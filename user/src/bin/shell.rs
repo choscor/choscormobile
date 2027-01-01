@@ -11,17 +11,18 @@ use choscormobile_user::button::ButtonService;
 use choscormobile_user::clock::{minute_of_day, ticks, ticks_per_second, ticks_to_ns};
 use choscormobile_user::kernel::{
     Received, Slot, is_stopped, notify, random_words, receive_until, reply, restart, stop,
+    unix_time_ns,
 };
 use choscormobile_user::layout::SURFACES_TO_READ;
 use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
 use choscormobile_user::shell::{
     APPS, ASK_TO_REMOVE, BAR, CANCEL_ALARM, CANT_OPEN, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE,
     COPIED, DARK_BARS, DECLINE, DISMISS, DREW, END_PICK, Event, GIVE, GIVES_FILE, GO_HOME, Grant,
-    HIDE_LIVE, INSTALL, KEEP_PASSCODE, KEEPER, KEEPS_FILE, KNOWN_SETTINGS, LAUNCH, LISTED, LOCK,
-    LONGEST_PICKED, MAKE_ROOM, NEXT, NEXT_ORDER, OPEN_WIDGET, Order, PICK, PICKING, PLACE_WIDGET,
-    Passcode, READ_OFFERED, READ_PICKED, READ_PLACE, READ_SETTINGS, READY, REMOVE, REPORT,
-    SET_ALARM, SILENCE, STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, TAKE_WIDGET, TEXTS, Ticket,
-    UNLOCK, outcome_from, part_of,
+    HIDE_LIVE, INSTALL, KEEP_PASSCODE, KEEPER, KEEPS_FILE, KNOWN_ALARM, KNOWN_SETTINGS, LAUNCH,
+    LISTED, LOCK, LONGEST_PICKED, MAKE_ROOM, NEXT, NEXT_ORDER, OPEN_WIDGET, Order, PICK, PICKING,
+    PLACE_WIDGET, Passcode, READ_OFFERED, READ_PICKED, READ_PLACE, READ_SETTINGS, READY, REMOVE,
+    REPORT, SET_ALARM, SILENCE, STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, TAKE_WIDGET, TEXTS,
+    Ticket, UNLOCK, outcome_from, part_of,
 };
 use choscormobile_user::sound::{SpeakerService, Tone};
 use choscormobile_user::touch::{Phase, TimedTouch, Touch, TouchService};
@@ -96,6 +97,7 @@ struct Orders {
     must_lock: bool,
     must_check: bool,
     settings: Option<u64>,
+    alarms: [Option<u64>; ALARMS],
     attempt: Option<(Attempt, Passcode)>,
     must_list: bool,
     change: Option<Order>,
@@ -116,6 +118,7 @@ struct System {
     offered: Picked,
     offered_by: Option<AppSlot>,
     alarms: Alarms<ALARMS>,
+    kept_alarms: [u64; ALARMS],
     ringer: Ringer,
     speaker_plays: bool,
     texts: NewTexts,
@@ -205,6 +208,11 @@ impl Orders {
         }
         if let Some(word) = self.settings.take() {
             return Some(Order::KeepSettings(word));
+        }
+        for (place, word) in (0..).zip(&mut self.alarms) {
+            if let Some(word) = word.take() {
+                return Some(Order::KeepAlarm { place, word });
+            }
         }
         if let HandOver::Wanted(order) = self.copy {
             self.copy = HandOver::Started;
@@ -300,6 +308,7 @@ fn main(_: u64) {
         offered: Picked::EMPTY,
         offered_by: None,
         alarms: Alarms::NONE,
+        kept_alarms: [0; ALARMS],
         ringer: Ringer::Quiet,
         speaker_plays: false,
         texts: NewTexts::NONE,
@@ -312,6 +321,10 @@ fn main(_: u64) {
     loop {
         system.turn();
     }
+}
+
+fn unix_milliseconds() -> u64 {
+    unix_time_ns() / 1_000_000
 }
 
 fn milliseconds() -> u64 {
@@ -396,8 +409,21 @@ impl System {
             self.notice_button();
             self.notice_stopped();
         }
+        self.keep_alarms();
         self.sound();
         self.show();
+    }
+
+    fn keep_alarms(&mut self) {
+        let words = self.alarms.to_words(unix_milliseconds());
+        let places = self.kept_alarms.iter_mut().zip(&mut self.orders.alarms);
+        for ((kept, order), word) in places.zip(words) {
+            if *kept != word {
+                *kept = word;
+                *order = Some(word);
+                notify(KEEPER_ENDPOINT);
+            }
+        }
     }
 
     fn deadline(&self) -> u64 {
@@ -645,6 +671,15 @@ impl System {
                 && self.orders.settings.is_none()
             {
                 self.follow(preferences);
+            }
+            return;
+        }
+        if kind == KNOWN_ALARM {
+            if let Ok(place) = usize::try_from(first)
+                && let Some(kept) = self.kept_alarms.get_mut(place)
+            {
+                *kept = second;
+                self.alarms.restore(place, second, unix_milliseconds());
             }
             return;
         }
