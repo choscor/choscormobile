@@ -6,7 +6,7 @@ use crate::canvas::Canvas;
 use crate::color::Theme;
 use crate::geometry::{PixelRect, Point, Rect, Size};
 use crate::keyboard::{Board, Press as Stroke};
-use crate::layout::{Focus, Layout};
+use crate::layout::{FURTHEST_PULL, Focus, Layout};
 use crate::motion::Motion;
 use crate::num::round;
 use crate::scene::{Scene, Target, Use};
@@ -18,6 +18,9 @@ const SLOP: f32 = 8.0;
 const HOLD_TIME: u32 = 500;
 const TAP_PAUSE: u32 = 300;
 const TAP_SPREAD: f32 = 30.0;
+const REFRESH_PULL: f32 = 60.0;
+const RETURN: f32 = 0.985;
+const LONGEST_RETURN: u32 = 1000;
 const SLOWDOWN: f32 = 0.997;
 const SLOWEST: f32 = 0.02;
 const LONGEST_STEP: u32 = 64;
@@ -47,6 +50,7 @@ pub enum Press {
 pub enum Event {
     Tap(Key, u8),
     Hold(Key),
+    Refresh(Key),
     Press(Key, bool),
     Drag {
         key: Key,
@@ -79,7 +83,7 @@ struct Held {
     target: Option<Target>,
     pressed: bool,
     drag: Option<Target>,
-    scroll: Option<(Key, Axis, f32)>,
+    scroll: Option<Target>,
     hold: Option<Key>,
     pinch: Option<Pinch>,
 }
@@ -127,6 +131,7 @@ pub struct Screen {
     held_for: u32,
     tapped: Option<Tapped>,
     waiting: Vec<Event>,
+    pulled: Option<Key>,
 }
 
 #[derive(PartialEq)]
@@ -176,6 +181,7 @@ impl Screen {
             held_for: 0,
             tapped: None,
             waiting: Vec::new(),
+            pulled: None,
         };
         screen.refresh();
         screen
@@ -187,6 +193,7 @@ impl Screen {
 
     pub fn is_moving(&self) -> bool {
         self.coast.is_some()
+            || self.pulled.is_some()
             || !self.motion.is_idle()
             || self.held.is_some_and(|held| held.hold.is_some())
     }
@@ -243,8 +250,9 @@ impl Screen {
         self.wait(milliseconds);
         let animates = !self.motion.is_idle();
         self.motion.advance(milliseconds);
+        let returns = self.spring_back(milliseconds);
         let Some(Coast { key, mut speed }) = self.coast else {
-            if animates {
+            if animates || returns {
                 self.refresh();
             }
             return;
@@ -260,6 +268,19 @@ impl Screen {
         self.coast = (!stopped).then_some(Coast { key, speed });
         self.scrolled.insert(key, moved.clamp(0.0, furthest));
         self.refresh();
+    }
+
+    fn spring_back(&mut self, milliseconds: u32) -> bool {
+        let Some(key) = self.pulled else { return false };
+        let offset = self.scrolled.entry(key).or_insert(0.0);
+        for _ in 0..milliseconds.min(LONGEST_RETURN) {
+            *offset *= RETURN;
+        }
+        if *offset > -0.5 {
+            *offset = offset.max(0.0);
+            self.pulled = None;
+        }
+        true
     }
 
     fn wait(&mut self, milliseconds: u32) {
@@ -345,11 +366,9 @@ impl Screen {
         let targets = self.scene.targets.iter();
         targets
             .filter_map(|target| match target.wants {
-                Use::Scroll {
-                    axis,
-                    reports: true,
-                    ..
-                } => Some((target.key, axis, target.area.size)),
+                Use::Scroll { axis, uses, .. } if uses.includes(TouchUse::REPORTS) => {
+                    Some((target.key, axis, target.area.size))
+                }
                 _ => None,
             })
             .collect()
@@ -395,6 +414,8 @@ impl Screen {
     fn let_go(&mut self, events: &mut Vec<Event>) {
         if let Some(held) = self.held.take() {
             release(&held, Press::Cancelled, Point::default(), events);
+            let scrolled = held.scroll.map(|target| target.key);
+            self.pulled = scrolled.filter(|key| self.scrolled.get(key).is_some_and(|&at| at < 0.0));
         }
     }
 
@@ -468,8 +489,8 @@ impl Screen {
         release(held, Press::Cancelled, Point::default(), events);
         held.target = None;
         held.pressed = false;
-        if let Use::Scroll { axis, furthest, .. } = mover.wants {
-            held.scroll = Some((mover.key, axis, furthest));
+        if matches!(mover.wants, Use::Scroll { .. }) {
+            held.scroll = Some(mover);
         } else {
             held.drag = Some(mover);
             events.push(mover.drag(Press::Began, held.start, Point::default()));
@@ -500,10 +521,23 @@ impl Screen {
             self.start_moving(&mut held, axis, events);
         }
         let elapsed = crate::num::to_f32(i32::try_from(self.since_move.max(1)).unwrap_or(1));
-        if let Some((key, axis, furthest)) = held.scroll {
+        if let Some(Target {
+            key,
+            wants:
+                Use::Scroll {
+                    axis,
+                    furthest,
+                    uses,
+                },
+            ..
+        }) = held.scroll
+        {
             let step = axis.along(held.last) - axis.along(point);
             let offset = self.scrolled.entry(key).or_insert(0.0);
-            *offset = (*offset + step).clamp(0.0, furthest);
+            let refreshes = uses.includes(TouchUse::REFRESHES);
+            let lowest = if refreshes { -FURTHEST_PULL } else { 0.0 };
+            let eased = if *offset < 0.0 { step * 0.5 } else { step };
+            *offset = (*offset + eased).clamp(lowest, furthest);
             if step.abs() > 0.0 {
                 self.speed = f32::midpoint(self.speed, step / elapsed);
                 self.since_move = 0;
@@ -553,8 +587,15 @@ impl Screen {
             return;
         }
         let is_recent = self.since_move < STALE_MOVE;
-        if let Some((key, ..)) = held.scroll {
-            if is_recent && self.speed.abs() > SLOWEST {
+        if let Some(Target { key, .. }) = held.scroll {
+            if let Some(&pull) = self.scrolled.get(&key)
+                && pull < 0.0
+            {
+                self.pulled = Some(key);
+                if pull <= -REFRESH_PULL {
+                    events.push(Event::Refresh(key));
+                }
+            } else if is_recent && self.speed.abs() > SLOWEST {
                 self.coast = Some(Coast {
                     key,
                     speed: self.speed,
@@ -754,7 +795,7 @@ impl Screen {
             if let (Use::Scroll { furthest, .. }, Some(offset)) =
                 (target.wants, self.scrolled.get_mut(&target.key))
             {
-                *offset = offset.clamp(0.0, furthest);
+                *offset = offset.clamp(-FURTHEST_PULL, furthest);
             }
         }
         self.scene = scene;

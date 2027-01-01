@@ -92,12 +92,13 @@ pub fn encode(event: &Event) -> Vec<u8> {
         Event::Focus(key, _) => (6, key),
         Event::Rows { key, .. } => (7, key),
         Event::Hold(key) => (8, key),
+        Event::Refresh(key) => (10, key),
         Event::Pinch { key, .. } => (9, key),
     };
     let mut bytes = vec![kind];
     bytes.extend(key.0.to_le_bytes());
     match event {
-        Event::Submit(_) | Event::Hold(_) => {}
+        Event::Submit(_) | Event::Hold(_) | Event::Refresh(_) => {}
         Event::Tap(_, count) => bytes.push(*count),
         Event::Press(_, on) | Event::Focus(_, on) => bytes.push(u8::from(*on)),
         Event::Drag {

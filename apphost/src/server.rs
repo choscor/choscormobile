@@ -113,7 +113,9 @@ impl Response {
         let canvas = app.canvas();
         let whole = canvas.bounds();
         let mut body = Vec::new();
-        let moving = i32::from(app.is_moving());
+        let next = app
+            .next_change()
+            .map_or(-1, |wait| i32::try_from(wait).unwrap_or(i32::MAX));
         for edge in [
             area.left,
             area.top,
@@ -121,7 +123,7 @@ impl Response {
             area.height(),
             whole.right,
             whole.bottom,
-            moving,
+            next,
         ] {
             body.extend(edge.to_le_bytes());
         }

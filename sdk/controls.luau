@@ -2,6 +2,7 @@
 
 local reactive = require("@choscormobile/reactive")
 local motion = require("@choscormobile/motion")
+local task = require("@choscormobile/task")
 local view = require("@choscormobile/view")
 
 type Drag = { at: { x: number, y: number }, size: { width: number, height: number } }
@@ -49,6 +50,8 @@ end
 
 controls.Text = text
 controls.animate = motion.animate
+controls.wait = task.wait
+controls.task = task.start
 controls.Icon = icon
 controls.Spacer = spacer
 controls.Row = row
@@ -384,6 +387,17 @@ end
 
 local List = component(function(props)
 	local window = newWindow()
+	local refreshing = reactive.state(false)
+	local function refresh()
+		if refreshing.value then
+			return
+		end
+		refreshing.value = true
+		props.refresh()
+		motion.animate("default", function()
+			refreshing.value = false
+		end)
+	end
 	return function()
 		local _ = window.moved.value
 		local draw = view.use(listKey)
@@ -405,7 +419,8 @@ local List = component(function(props)
 			end
 		end
 		window.names = names
-		local rows: { any } = { stack({}):height(before):id("before") }
+		local waiting = if refreshing.value then stack({ controls.Progress() }):frame(FILL):height(48) else false
+		local rows: { any } = { stack({ waiting }):height(before + (if waiting then 48 else 0)):id("before") }
 		for index = window.first, math.min(window.last, #items) do
 			local content = props.row(items[index])
 			local drawn = draw({ content = content, first = index == 1, last = index == #items })
@@ -419,9 +434,20 @@ local List = component(function(props)
 		scroll.look.onRows = function(report)
 			measureRows(window, report)
 		end
+		if props.refresh then
+			scroll.look.onRefresh = refresh
+		end
 		return scroll
 	end
-end)
+end, { refresh = true })
+
+function modifiers.refreshable(self, action)
+	if type(action) ~= "function" then
+		error("refreshable needs a function", 2)
+	end
+	self.look.refresh = action
+	return self
+end
 
 local SWIPE_WIDTH = 80
 local SWIPE_FULL = 0.6

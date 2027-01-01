@@ -126,6 +126,10 @@ Views take `:onTap` (also for two taps), `:onLongPress`, `:onDrag`, `:onPinch`, 
 `:swipeActions` inside a list. In the browser, hold Alt while dragging to pinch with a
 mirrored second finger. `apps/inbox.luau` shows them together.
 
+Any action can pause with `ui.wait(seconds)` without stopping the screen. `:task` runs an
+action for as long as its view is there, and `:refreshable` runs one when a list is pulled
+down.
+
 An app can use up to 64 MiB of memory and a limited number of steps for each touch. It is
 stopped when it goes over either limit. Both limits are tested, not proved.
 

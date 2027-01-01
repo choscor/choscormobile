@@ -249,11 +249,12 @@ impl TouchUse {
     pub const SLIDES_ACROSS: Self = Self(64);
     pub const SLIDES_DOWN: Self = Self(128);
     pub const PINCHES: Self = Self(256);
+    pub const REFRESHES: Self = Self(512);
 
     pub fn from_bits(bits: u32) -> Option<Self> {
         u16::try_from(bits)
             .ok()
-            .filter(|&bits| bits < 512)
+            .filter(|&bits| bits < 1024)
             .map(Self)
     }
 

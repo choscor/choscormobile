@@ -19,6 +19,7 @@ const ICON_SHARE: f32 = 1.25;
 const CARET_WIDTH: f32 = 2.0;
 const BULLET: &str = "•";
 const FIRST_LAYER: usize = 1 << 41;
+pub const FURTHEST_PULL: f32 = 120.0;
 const NAMED: u64 = 1 << 40;
 const ROUNDING: f32 = 0.01;
 
@@ -718,12 +719,12 @@ impl Layout<'_> {
                 .get(&key)
                 .copied()
                 .unwrap_or(0.0)
-                .clamp(0.0, furthest);
-            let reports = view.style.touch.includes(TouchUse::REPORTS);
+                .clamp(-FURTHEST_PULL, furthest);
+            let uses = view.style.touch;
             let wants = Use::Scroll {
                 axis,
                 furthest,
-                reports,
+                uses,
             };
             scene.targets.push(Target {
                 key,

@@ -2,10 +2,11 @@
 
 local reactive = require("@choscormobile/reactive")
 local motion = require("@choscormobile/motion")
+local task = require("@choscormobile/task")
 local view = require("@choscormobile/view")
 
 type Environment = { key: any, value: any, parent: Environment? }
-type Entry = { id: number, visit: number, style: any, changing: any, moving: any, movedAt: number }
+type Entry = { id: number, visit: number, style: any, changing: any, moving: any, movedAt: number, thread: thread?, gone: boolean? }
 type Scope = reactive.Reader & {
 	setup: any,
 	body: () -> any,
@@ -236,11 +237,11 @@ local writers: { [string]: (any) -> number? } = {
 	end,
 }
 
-local HANDLERS = { "onTap", "onPress", "onDrag", "onLongPress", "onPinch", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "animate" }
+local HANDLERS = { "onTap", "onPress", "onDrag", "onLongPress", "onPinch", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "onRefresh", "task", "animate" }
 
 local function call(action: ((...any) -> ())?, ...: any)
 	if action ~= nil then
-		action(...)
+		task.run(action, ...)
 	end
 end
 
@@ -268,16 +269,38 @@ local function hasLook(made: any): boolean
 	return false
 end
 
+local function startTask(entry: Entry)
+	local job = entry.style.task
+	if job then
+		table.insert(afterwards, function()
+			if entry.style.task and not entry.gone then
+				entry.thread = coroutine.running()
+				job.action()
+			end
+		end)
+	end
+end
+
+local function stopTask(entry: Entry)
+	local thread = entry.thread
+	entry.thread = nil
+	if thread then
+		task.cancel(thread)
+	end
+end
+
 local function track(made: any, scope: Scope, path: string): Entry
 	local entry = scope.entries[path]
 	local style = made.look
 	if not entry then
-		entry = { id = nextId, visit = visit, style = style, changing = style.onChange, moving = style.animate, movedAt = 0 }
+		local fresh: Entry = { id = nextId, visit = visit, style = style, changing = style.onChange, moving = style.animate, movedAt = 0 }
+		entry = fresh
 		nextId += 1
-		scope.entries[path] = entry
+		scope.entries[path] = fresh
 		if style.onAppear then
 			table.insert(afterwards, style.onAppear)
 		end
+		startTask(fresh)
 	elseif entry.visit == visit then
 		error(`two views have the id '{made.name}'`, 0)
 	end
@@ -288,6 +311,12 @@ local function track(made: any, scope: Scope, path: string): Entry
 		end)
 	end
 	entry.changing = change
+	local running, job = entry.style.task, style.task
+	if entry.visit ~= visit and (running and running.id) ~= (job and job.id) then
+		stopTask(entry)
+		entry.style = style
+		startTask(entry)
+	end
 	local animate, moving = style.animate, entry.moving
 	if animate and moving and animate.value ~= moving.value then
 		entry.movedAt = frames
@@ -301,6 +330,8 @@ end
 
 local function leave(entry: Entry)
 	entries[entry.id] = nil :: any
+	entry.gone = true
+	stopTask(entry)
 	if entry.style.onDisappear then
 		table.insert(afterwards, entry.style.onDisappear)
 	end
@@ -325,6 +356,7 @@ local function writeEntry(entry: Entry): number
 		+ (if style.onLongPress then 32 else 0)
 		+ (if style.onDrag then DRAG_USES[style.onDrag.along] else 0)
 		+ (if style.onPinch then 256 else 0)
+		+ (if style.onRefresh then 512 else 0)
 	if uses == 0 then
 		return count
 	end
@@ -674,10 +706,18 @@ end
 
 local runtime = {}
 
+local NEVER = 0xFFFFFFFF
+
+local function answer(drawing: string): string
+	local head = buffer.create(4)
+	buffer.writeu32(head, 0, math.min(task.nextWake() or NEVER, NEVER))
+	return buffer.tostring(head) .. drawing
+end
+
 local function frame(): string
 	local scope = root
 	if not stale or not scope then
-		return ""
+		return answer("")
 	end
 	frames += 1
 	local curve: any = motion.take()
@@ -687,11 +727,11 @@ local function frame(): string
 		local work = afterwards
 		afterwards = {}
 		for _, run in work do
-			run()
+			task.run(run)
 		end
 		curve = motion.take() or curve
 		if not stale then
-			return buffer.readstring(bytes, 0, length)
+			return answer(buffer.readstring(bytes, 0, length))
 		end
 	end
 	error("the screen keeps changing itself; look for an onAppear or onChange that never settles", 0)
@@ -747,6 +787,11 @@ local function readPinch(event: buffer): (any, boolean)
 	}, buffer.readu8(event, 5) >= 2
 end
 
+function runtime.wake(elapsed: string): string
+	task.wake(buffer.readu32(buffer.fromstring(elapsed), 0))
+	return frame()
+end
+
 function runtime.receive(message: string): string
 	local event = buffer.fromstring(message)
 	local kind = buffer.readu8(event, 0)
@@ -756,12 +801,14 @@ function runtime.receive(message: string): string
 	if kind == 1 then
 		local tap = style.onTap
 		if tap and buffer.readu8(event, 5) % tap.count == 0 then
-			tap.action()
+			call(tap.action)
 		end
 	elseif kind == 2 then
 		call(style.onPress, buffer.readu8(event, 5) == 1)
 	elseif kind == 3 then
 		call(style.onDrag and style.onDrag.action, readDrag(id, event))
+	elseif kind == 10 then
+		call(style.onRefresh)
 	elseif kind == 8 then
 		call(style.onLongPress)
 	elseif kind == 9 then

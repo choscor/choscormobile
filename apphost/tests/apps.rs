@@ -693,3 +693,119 @@ fn layers_take_the_size_of_their_view() {
         assert_eq!(at(x, y), expected, "{x} {y}");
     }
 }
+
+#[test]
+fn actions_can_wait() {
+    let mut app = screen(
+        "local words = ui.state('a')
+            return function()
+                return ui.Text(words.value):frame({ maxWidth = math.huge, maxHeight = math.huge }):onTap(function()
+                    words.value = 'b'
+                    ui.wait(1)
+                    words.value = 'c'
+                    print('first')
+                    ui.wait(0.5)
+                    print('second')
+                end)
+            end",
+    );
+    assert_eq!(app.next_change(), None);
+    app.advance(700).expect("idle");
+    app.touch(Touch::Down(TAP)).expect("down");
+    app.touch(Touch::Up(TAP)).expect("up");
+    assert_eq!(app.next_change(), Some(1000));
+    let before = fingerprint(&app);
+    app.advance(999).expect("almost");
+    assert_eq!((app.take_log().as_str(), fingerprint(&app)), ("", before));
+    app.advance(1).expect("one second");
+    assert_eq!(app.take_log(), "first\n");
+    assert_ne!(fingerprint(&app), before);
+    app.advance(10_000).expect("long");
+    assert_eq!(app.take_log(), "second\n");
+    assert_eq!(app.next_change(), None);
+}
+
+#[test]
+fn a_task_lives_as_long_as_its_view() {
+    let mut app = screen(
+        "local shown, id = ui.state(true), ui.state(1)
+            return function()
+                return ui.Column {
+                    ui.Column {}:frame({ width = 300, height = 100 }):onTap(function() shown.value = false end),
+                    ui.Column {}:frame({ width = 300, height = 100 }):onTap(function() id.value += 1 end),
+                    shown.value and ui.Text('ticking'):task(function()
+                        while true do
+                            print(`tick {id.value}`)
+                            ui.wait(1)
+                        end
+                    end, id.value),
+                }:frame({ maxHeight = math.huge, align = 'top' })
+            end",
+    );
+    assert_eq!(app.take_log(), "tick 1\n");
+    app.advance(2500).expect("ticks");
+    assert_eq!(app.take_log(), "tick 1\ntick 1\n");
+    app.touch(Touch::Down(Point { x: 180.0, y: 150.0 }))
+        .expect("down");
+    app.touch(Touch::Up(Point { x: 180.0, y: 150.0 }))
+        .expect("up");
+    assert_eq!(app.take_log(), "tick 2\n");
+    app.advance(1000).expect("tick");
+    assert_eq!(app.take_log(), "tick 2\n");
+    app.touch(Touch::Down(Point { x: 180.0, y: 50.0 }))
+        .expect("down");
+    app.touch(Touch::Up(Point { x: 180.0, y: 50.0 }))
+        .expect("up");
+    assert_eq!(app.next_change(), None);
+    app.advance(5000).expect("quiet");
+    assert_eq!(app.take_log(), "");
+}
+
+#[test]
+fn pulling_a_list_refreshes_it() {
+    let mut app = screen(
+        "local items = ui.list({ 1 })
+            return function()
+                return ui.List(items.items, function(item) return item end, function(item) return ui.Text(item) end)
+                    :refreshable(function()
+                        print('asking')
+                        ui.wait(1)
+                        items:add(#items.items + 1)
+                    end)
+            end",
+    );
+    let before = fingerprint(&app);
+    let top = Point { x: 180.0, y: 100.0 };
+    let pull = |app: &mut App, to: f32| {
+        app.touch(Touch::Down(top)).expect("down");
+        app.touch(Touch::Move(Point { x: 180.0, y: to }))
+            .expect("move");
+        app.touch(Touch::Up(Point { x: 180.0, y: to })).expect("up");
+        app.advance(900).expect("wait");
+    };
+    pull(&mut app, 130.0);
+    assert_eq!((app.take_log().as_str(), fingerprint(&app)), ("", before));
+    pull(&mut app, 250.0);
+    assert_eq!(app.take_log(), "asking\n");
+    assert_ne!(fingerprint(&app), before);
+    app.advance(5000).expect("finish");
+    assert_eq!(app.next_change(), None);
+    looks_like(&app, "refreshed", 0x7355_905C_AB62_84FB);
+}
+
+#[test]
+fn waiting_in_the_wrong_place_is_explained() {
+    assert!(
+        problem("return function() return function() ui.wait(1) return ui.Text('a') end end")
+            .contains("can't wait while it is being described")
+    );
+    assert!(
+        problem("return function() return function() return ui.Text('a'):onAppear(coroutine.yield) end end")
+            .contains("can only pause with ui.wait")
+    );
+    let mut app = screen(
+        "return function() return ui.Text('a'):task(function() ui.wait(1) error('late') end) end",
+    );
+    let late = app.advance(1000).expect_err("the error should arrive");
+    assert!(late.to_string().contains("late"));
+}

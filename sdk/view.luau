@@ -78,7 +78,7 @@ setter("grow", "number", 1)
 setter("align", "string")
 setter("textAlign", "string")
 setter("bold", "boolean", true)
-for _, name in { "onPress", "onLongPress", "onPinch", "onSubmit", "onText", "onAppear", "onDisappear" } do
+for _, name in { "onPress", "onRefresh", "onLongPress", "onPinch", "onSubmit", "onText", "onAppear", "onDisappear" } do
 	setter(name, "function")
 end
 setter("blocks", "boolean", true)
@@ -203,6 +203,14 @@ function modifiers.onTap(self, action, count)
 		error("onTap needs a function, and can take how many taps it waits for", 2)
 	end
 	self.look.onTap = { action = action, count = taps }
+	return self
+end
+
+function modifiers.task(self, action, id)
+	if type(action) ~= "function" then
+		error("task needs a function", 2)
+	end
+	self.look.task = { action = action, id = id }
 	return self
 end
 

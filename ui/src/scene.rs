@@ -28,7 +28,7 @@ pub enum Use {
     Scroll {
         axis: Axis,
         furthest: f32,
-        reports: bool,
+        uses: TouchUse,
     },
 }
 
@@ -88,8 +88,8 @@ impl Scene {
             Use::Scroll {
                 axis: along,
                 furthest,
-                ..
-            } => along == axis && furthest > 0.0,
+                uses,
+            } => along == axis && (furthest > 0.0 || uses.includes(TouchUse::REFRESHES)),
         })
     }
 

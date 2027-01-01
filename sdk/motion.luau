@@ -1,5 +1,7 @@
 --!strict
 
+local task = require("@choscormobile/task")
+
 export type Curve = string | { curve: string?, duration: number?, bounce: number? }
 type Sound = { points: { number }?, milliseconds: number, stiffness: number, damping: number }
 
@@ -46,12 +48,19 @@ function motion.read(curve: any): Sound
 	}
 end
 
-function motion.animate(curve: any, change: any)
+function motion.animate(curve: any, change: any, done: any)
 	if type(curve) == "function" then
-		curve, change = nil, curve
+		curve, change, done = nil, curve, change
 	end
-	motion.pending = motion.read(curve)
+	local sound = motion.read(curve)
+	motion.pending = sound
 	change()
+	if done then
+		task.start(function()
+			task.wait(sound.milliseconds / 1000)
+			done()
+		end)
+	end
 end
 
 function motion.take(): Sound?
