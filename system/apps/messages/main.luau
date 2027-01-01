@@ -43,7 +43,7 @@ return function()
 			then say({ en = `Draft: {draft}`, vi = `Nháp: {draft}` })
 			elseif last then (string.gsub(last.text, "%s+", " "))
 			else ""
-		return ui.Row({
+		return look.row(ui.Row({
 			look.avatar(talks.shownName(talk), 44),
 			ui.Column({
 				ui.Row({
@@ -58,7 +58,7 @@ return function()
 				:frame({ maxWidth = math.huge, align = "leading" }),
 		})
 			:gap(12)
-			:frame({ maxWidth = math.huge, align = "leading" })
+			:frame({ maxWidth = math.huge, align = "leading" }))
 			:onTap(function()
 				path:add(entry.key)
 			end)

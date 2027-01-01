@@ -605,7 +605,7 @@ install_and_use() {
 
 pick_taps() {
     local key
-    for key in "${PASSCODE[@]}" "${PASSCODE[@]}" "$CONTACTS_APP" "$PLUS" "$NAME_FIELD" "$LETTER_KEY" \
+    for key in "$CONTACTS_APP" "$PLUS" "$NAME_FIELD" "$LETTER_KEY" \
         "$NUMBER_FIELD" "${NUMBER_KEYS[@]}" "$SAVE" "$HOME_STRIP" "$MESSAGES_APP" "$PLUS" "$CHOOSE_CONTACT"; do
         echo "$key"
     done
@@ -614,13 +614,15 @@ pick_taps() {
 pick_contact() {
     local log=$1 touches=0 key
     wait_for_phone "$log"
+    choose_passcode
+    wait_for_home "$INSTALL_PICTURE"
     for key in $(pick_taps); do
         tap "$key"
         case $key in
             "$CONTACTS_APP") wait_for_line 'app 4 is open\|PANIC' "$log"; sleep "$SECONDS_TO_SETTLE" ;;
             "$MESSAGES_APP") wait_for_line 'app 6 is open\|PANIC' "$log"; sleep "$SECONDS_TO_SETTLE" ;;
-            "$PLUS" | "$SAVE" | "$HOME_STRIP" | "$NAME_FIELD" | "$NUMBER_FIELD" | "$LETTER_KEY" | \
-                "${PASSCODE[6]}") sleep "$SECONDS_TO_SETTLE" ;;
+            "$PLUS" | "$SAVE" | "$HOME_STRIP" | "$NAME_FIELD" | "$NUMBER_FIELD" | "$LETTER_KEY")
+                sleep "$SECONDS_TO_SETTLE" ;;
         esac
     done
     shows "$PICKER_PICTURE"
@@ -641,7 +643,7 @@ pick_contact() {
 pick_test() {
     local log=target/pick-test.log taps=() key
     say 'Picking a contact for another app'
-    for key in $(pick_taps); do taps+=(--tap "$key"); done
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}" $(pick_taps); do taps+=(--tap "$key"); done
     draw_here "$PICKER_PICTURE" "${taps[@]}"
     draw_here "$PICKED_PICTURE" "${taps[@]}" --tap "$FIRST_CONTACT"
     for key in "$FIRST_CONTACT" "${ASK_AGAIN[@]}" "$HOME_STRIP" "$MESSAGES_APP"; do taps+=(--tap "$key"); done
