@@ -1,10 +1,11 @@
+use crate::deposits::{Deposits, Front, RESERVED_APP};
 use crate::disk::{Disk, Randomness};
 use crate::error::StoreError;
 use crate::seal::Effort;
 use crate::store::{FileWriter, Limits, Store, erase, exists, wrong_tries};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
-use choscormobile_store_api::{Answer, Client, Operation, WINDOW_BYTES};
+use choscormobile_store_api::{Answer, Client, MOST_DEPOSITED_BYTES, Operation, WINDOW_BYTES};
 use zeroize::Zeroizing;
 
 pub trait Window {
@@ -60,7 +61,8 @@ pub struct Service<D, R> {
     random: R,
     effort: Effort,
     limits: Limits,
-    store: Option<Store<D, R>>,
+    store: Option<Store<Front<D>, R>>,
+    deposits: Deposits,
     writing: BTreeMap<u8, FileWriter>,
 }
 
@@ -72,6 +74,7 @@ impl<D: Disk + Clone, R: Randomness + Clone> Service<D, R> {
             effort,
             limits,
             store: None,
+            deposits: Deposits::CLOSED,
             writing: BTreeMap::new(),
         }
     }
@@ -86,7 +89,14 @@ impl<D: Disk + Clone, R: Randomness + Clone> Service<D, R> {
             None => Err(Answer::BadRequest),
             Some(operation) if operation.needs_manager() => {
                 if client.manages {
-                    self.manage(operation, first, second, window)
+                    self.manage(operation, [first, second, third], window)
+                } else {
+                    Err(Answer::NotAllowed)
+                }
+            }
+            Some(operation) if operation.needs_right_to_deposit() => {
+                if client.deposits {
+                    self.serve_deposits(operation, first, window)
                 } else {
                     Err(Answer::NotAllowed)
                 }
@@ -102,6 +112,7 @@ impl<D: Disk + Clone, R: Randomness + Clone> Service<D, R> {
     fn lock(&mut self) {
         self.writing.clear();
         self.store = None;
+        self.deposits.lock();
     }
 
     fn state(&mut self) -> Result<Reply, Answer> {
@@ -117,8 +128,7 @@ impl<D: Disk + Clone, R: Randomness + Clone> Service<D, R> {
     fn manage(
         &mut self,
         operation: Operation,
-        first: u64,
-        second: u64,
+        [first, second, third]: [u64; 3],
         window: &mut impl Window,
     ) -> Result<Reply, Answer> {
         match operation {
@@ -128,14 +138,17 @@ impl<D: Disk + Clone, R: Randomness + Clone> Service<D, R> {
                     return Err(Answer::AlreadyExists);
                 }
                 let (disk, random) = (self.disk.clone(), self.random.clone());
-                let made = Store::create(disk, random, &passcode, self.effort, self.limits)?;
-                self.store = Some(made);
+                let front = Front::without_deposits(disk);
+                let made = Store::create(front, random, &passcode, self.effort, self.limits)?;
+                self.opens(made);
             }
             Operation::Unlock => {
                 let passcode = take_passcode(window, first)?;
                 self.lock();
                 let (disk, random) = (self.disk.clone(), self.random.clone());
-                self.store = Some(Store::open(disk, random, &passcode, self.limits)?);
+                let front = Front::whole(disk);
+                let opened = Store::open(front, random, &passcode, self.limits)?;
+                self.opens(opened);
             }
             Operation::Lock => self.lock(),
             Operation::ChangePasscode => {
@@ -144,24 +157,26 @@ impl<D: Disk + Clone, R: Randomness + Clone> Service<D, R> {
                 self.opened()?.change_passcode(&passcode, effort)?;
             }
             Operation::RemoveApp => {
-                let app = u32::try_from(first).map_err(|_| Answer::BadRequest)?;
+                let app = app_number(first)?;
                 self.opened()?.remove_app(app)?;
             }
             Operation::Erase => {
                 self.lock();
+                self.deposits = Deposits::CLOSED;
                 erase(&mut self.disk)?;
             }
             Operation::WrongTries => {
                 return Ok(Reply::done(wrong_tries(&mut self.disk)?, 0));
             }
             Operation::Grant => {
-                let app = u32::try_from(first).map_err(|_| Answer::BadRequest)?;
+                let app = app_number(first)?;
                 let window = u8::try_from(second).map_err(|_| Answer::BadRequest)?;
                 return Ok(Reply {
                     grant: Some(Client {
                         app,
                         window,
                         manages: false,
+                        deposits: third == 1,
                     }),
                     ..NOTHING
                 });
@@ -233,7 +248,42 @@ impl<D: Disk + Clone, R: Randomness + Clone> Service<D, R> {
         }
     }
 
-    fn opened(&mut self) -> Result<&mut Store<D, R>, Answer> {
+    fn opens(&mut self, mut store: Store<Front<D>, R>) {
+        self.deposits = Deposits::open(&mut store, &mut self.disk, &mut self.random);
+        self.store = Some(store);
+    }
+
+    fn serve_deposits(
+        &mut self,
+        operation: Operation,
+        first: u64,
+        window: &mut impl Window,
+    ) -> Result<Reply, Answer> {
+        match (operation, &mut self.store) {
+            (Operation::Deposit, Some(_)) => Err(Answer::BadRequest),
+            (Operation::Deposit, None) => {
+                if first > MOST_DEPOSITED_BYTES as u64 {
+                    return Err(Answer::BadRequest);
+                }
+                let contents = take(window, first)?;
+                self.deposits.add(&mut self.disk, &contents)?;
+                Ok(NOTHING)
+            }
+            (_, None) => Err(Answer::Locked),
+            (Operation::ReadDeposit, Some(_)) => {
+                let index = u32::try_from(first).map_err(|_| Answer::NotFound)?;
+                let contents = self.deposits.read(&mut self.disk, index)?;
+                window.copy_in(&contents);
+                Ok(Reply::done(contents.len() as u64, 0))
+            }
+            (_, Some(store)) => {
+                self.deposits.clear(store, &mut self.random)?;
+                Ok(NOTHING)
+            }
+        }
+    }
+
+    fn opened(&mut self) -> Result<&mut Store<Front<D>, R>, Answer> {
         self.store.as_mut().ok_or(Answer::Locked)
     }
 
@@ -256,6 +306,13 @@ impl<D: Disk + Clone, R: Randomness + Clone> Service<D, R> {
             store.cancel_file(file);
         }
     }
+}
+
+fn app_number(number: u64) -> Result<u32, Answer> {
+    u32::try_from(number)
+        .ok()
+        .filter(|app| *app != RESERVED_APP)
+        .ok_or(Answer::BadRequest)
 }
 
 fn length_in_window(length: u64) -> Result<usize, Answer> {
