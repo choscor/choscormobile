@@ -160,6 +160,12 @@ export type View = {
 	shadow: (self: View, radius: number, { color: Color?, x: number?, y: number? }?) -> View,
 	clip: (self: View, boolean?) -> View,
 	rotation: (self: View, degrees: number) -> View,
+	rotate3d: (self: View, degrees: number, axis: "x" | "y" | "z" | { x: number?, y: number?, z: number? }, {
+		anchor: (Align | Point)?,
+		depth: number?,
+		perspective: number?,
+	}?) -> View,
+	transform: (self: View, { { number } }) -> View,
 	theme: (self: View, "light" | "dark") -> View,
 	tint: (self: View, Color) -> View,
 	fill: (self: View, Color | Gradient) -> View,

@@ -1,10 +1,12 @@
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::bend::Matrix;
 use crate::canvas::{Canvas, mix};
 use crate::color::Rgba;
-use crate::geometry::PixelRect;
-use crate::num::{cosine, coverage, index, round, sine, square_root};
+use crate::geometry::{PixelRect, Point};
+use crate::num::{cosine, coverage, floor, index, round, sine, square_root, to_f32};
 
 const PASSES: usize = 3;
 const RED: f32 = 0.2126;
@@ -50,10 +52,11 @@ pub enum Blending {
     Lighter,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Finish {
     pub effects: Effects,
     pub blending: Blending,
+    pub bend: Option<Box<Matrix>>,
 }
 
 impl Effects {
@@ -160,6 +163,42 @@ impl Canvas {
         }
     }
 
+    #[must_use]
+    pub fn bent(&self, back: &Matrix, area: PixelRect) -> Self {
+        let mut pixels = Vec::with_capacity(index(area.width()) * index(area.height()));
+        for y in area.top..area.bottom {
+            for x in area.left..area.right {
+                let middle = Point {
+                    x: to_f32(x) + 0.5,
+                    y: to_f32(y) + 0.5,
+                };
+                pixels.push(back.point(middle).map_or(0, |from| self.between(from)));
+            }
+        }
+        Self::holding(area, pixels)
+    }
+
+    fn between(&self, Point { x, y }: Point) -> u32 {
+        let (x, y) = (x - 0.5, y - 0.5);
+        let (left, top) = (floor(x), floor(y));
+        let (right, bottom) = (left.saturating_add(1), top.saturating_add(1));
+        let whole = self.size;
+        if right < whole.left || bottom < whole.top || left >= whole.right || top >= whole.bottom {
+            return 0;
+        }
+        let pixel = |x: i32, y: i32| {
+            if x < whole.left || y < whole.top || x >= whole.right || y >= whole.bottom {
+                0
+            } else {
+                self.pixel(x, y)
+            }
+        };
+        let (across, down) = (share(x - to_f32(left)), share(y - to_f32(top)));
+        let upper = blend(pixel(left, top), pixel(right, top), across);
+        let lower = blend(pixel(left, bottom), pixel(right, bottom), across);
+        blend(upper, lower, down)
+    }
+
     pub fn lay(&mut self, upper: &Self, clip: PixelRect, opacity: u8, blending: Blending) {
         let clip = clip.intersect(upper.size).intersect(self.size);
         for y in clip.top..clip.bottom {
@@ -174,6 +213,19 @@ impl Canvas {
             }
         }
     }
+}
+
+fn share(part: f32) -> u32 {
+    u32::try_from(round(part * 256.0)).unwrap_or(0).min(256)
+}
+
+const fn blend(first: u32, second: u32, amount: u32) -> u32 {
+    const EVEN: u32 = 0x00FF_00FF;
+    const HALF: u32 = 0x0080_0080;
+    let rest = 256 - amount;
+    let low = ((first & EVEN) * rest + (second & EVEN) * amount + HALF) >> 8;
+    let high = ((first >> 8) & EVEN) * rest + ((second >> 8) & EVEN) * amount + HALF;
+    (low & EVEN) | (high & !EVEN)
 }
 
 fn smooth(pixels: &mut [u32], step: usize, line: &mut [u32], radius: i32, keeps_edges: bool) {

@@ -7,7 +7,7 @@ use crate::geometry::{PixelRect, Point};
 use crate::num::{coverage, index, round, square_root, to_f32};
 use crate::paint::Pattern;
 use crate::path::{Mask, Path};
-use crate::scene::{Mark, Scene, Shape};
+use crate::scene::{Clip, Mark, Scene, Shape};
 use crate::text::{Glyph, Typesetter};
 
 #[cfg(test)]
@@ -91,6 +91,8 @@ impl Canvas {
                 Shape::Open { reach } => {
                     let area = if clip.is_empty() {
                         PixelRect::default()
+                    } else if !mark.area.is_empty() {
+                        mark.area
                     } else {
                         clip.shrink(-reach).intersect(mark.visible)
                     };
@@ -108,12 +110,18 @@ impl Canvas {
                     let Some(pane) = panes.pop() else {
                         continue;
                     };
-                    let upper = pane.finished(finish);
+                    let mut upper = pane.finished(finish);
                     let canvas = match panes.last_mut() {
                         Some(pane) => pane.mask.as_mut().unwrap_or(&mut pane.canvas),
                         None => &mut *self,
                     };
                     let clip = if canvas.is_pane { canvas.size } else { whole };
+                    if let Some(back) = &finish.bend {
+                        upper = upper.bent(back, mark.visible.intersect(clip));
+                    }
+                    if let Some(Clip { area, corner }) = mark.clip {
+                        upper.round_off(&RoundedRect::new(area, corner));
+                    }
                     canvas.lay(&upper, clip, mark.color.alpha, finish.blending);
                 }
                 _ if clip.is_empty() => {}
@@ -123,10 +131,28 @@ impl Canvas {
     }
 
     fn pane(area: PixelRect) -> Self {
+        Self::holding(area, blank(area))
+    }
+
+    pub const fn holding(area: PixelRect, pixels: Vec<u32>) -> Self {
         Self {
             size: area,
-            pixels: blank(area),
+            pixels,
             is_pane: true,
+        }
+    }
+
+    fn round_off(&mut self, outline: &RoundedRect) {
+        let PixelRect {
+            left,
+            top,
+            right,
+            bottom,
+        } = self.size;
+        let places = (top..bottom).flat_map(|y| (left..right).map(move |x| (x, y)));
+        for (pixel, (x, y)) in self.pixels.iter_mut().zip(places) {
+            let kept = outline.coverage(x, y);
+            *pixel = u32::from_be_bytes(pixel.to_be_bytes().map(|part| mix(0, part, kept)));
         }
     }
 

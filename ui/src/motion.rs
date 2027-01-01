@@ -1,8 +1,10 @@
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::mem::Discriminant;
 use core::ops::Range;
 
+use crate::bend::{Bend, Matrix, Tilt};
 use crate::color::Rgba;
 use crate::comfort::Comfort;
 use crate::effect::{Blending, Effects, Finish, blur_reach};
@@ -58,6 +60,7 @@ pub struct Look {
     pub color: Rgba,
     pub border: Rgba,
     pub effects: Effects,
+    pub bend: Bend,
 }
 
 #[derive(Clone, Debug)]
@@ -179,6 +182,45 @@ impl Effects {
     }
 }
 
+impl Bend {
+    fn toward(&self, to: &Self, amount: f32) -> Self {
+        let like = |one: &Tilt, other: &Tilt| {
+            if one.axis == Tilt::NONE.axis {
+                Tilt {
+                    degrees: one.degrees,
+                    ..*other
+                }
+            } else {
+                *one
+            }
+        };
+        let (from, into) = (like(&self.tilt, &to.tilt), like(&to.tilt, &self.tilt));
+        let mut axis = from.axis;
+        for (axis, to) in axis.iter_mut().zip(into.axis) {
+            *axis = between(*axis, to, amount);
+        }
+        let mut matrix = self.matrix;
+        for (cell, to) in matrix
+            .0
+            .iter_mut()
+            .flatten()
+            .zip(to.matrix.0.iter().flatten())
+        {
+            *cell = between(*cell, *to, amount);
+        }
+        Self {
+            tilt: Tilt {
+                degrees: between(from.degrees, into.degrees, amount),
+                axis,
+                anchor: point_between(from.anchor, into.anchor, amount),
+                depth: between(from.depth, into.depth, amount),
+                perspective: between(from.perspective, into.perspective, amount),
+            },
+            matrix,
+        }
+    }
+}
+
 impl Look {
     fn toward(&self, to: &Self, amount: f32) -> Self {
         Self {
@@ -196,6 +238,7 @@ impl Look {
             color: color_between(self.color, to.color, amount),
             border: color_between(self.border, to.border, amount),
             effects: self.effects.toward(&to.effects, amount),
+            bend: self.bend.toward(&to.bend, amount),
         }
     }
 
@@ -706,6 +749,7 @@ fn softened(marks: Vec<Mark>, effects: Effects, opacity: f32) -> Vec<Mark> {
     let finish = Finish {
         effects,
         blending: Blending::Normal,
+        bend: None,
     };
     let open = Mark {
         visible,
@@ -804,6 +848,19 @@ impl Change {
                 }
             }
             Shape::Path(path) => Shape::Path(path.map(|point| self.point(point))),
+            Shape::Close(Finish {
+                effects,
+                blending,
+                bend: Some(back),
+            }) => {
+                let change =
+                    Matrix::shift(self.point(Point::default())).after(&Matrix::zoom(self.zoom));
+                Shape::Close(Finish {
+                    effects: *effects,
+                    blending: *blending,
+                    bend: Some(Box::new(back.seen_from(&change).unwrap_or(**back))),
+                })
+            }
             Shape::Open { .. } | Shape::Cut | Shape::Close(_) => shape.clone(),
         }
     }

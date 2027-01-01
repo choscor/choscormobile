@@ -1,4 +1,4 @@
-use crate::num::round;
+use crate::num::{round, to_f32};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Point {
@@ -163,6 +163,20 @@ impl Rect {
 }
 
 impl PixelRect {
+    #[must_use]
+    pub fn to_rect(self) -> Rect {
+        Rect {
+            origin: Point {
+                x: to_f32(self.left),
+                y: to_f32(self.top),
+            },
+            size: Size {
+                width: to_f32(self.width()),
+                height: to_f32(self.height()),
+            },
+        }
+    }
+
     #[must_use]
     pub fn width(self) -> i32 {
         self.right.saturating_sub(self.left).max(0)

@@ -3,6 +3,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::Cell;
 
+use crate::bend::Bend;
 use crate::color::{Color, Theme};
 use crate::drawing::Drawing;
 use crate::effect::{Blending, Effects};
@@ -354,6 +355,7 @@ pub struct Look {
     pub effects: Effects,
     pub multiply: Option<Color>,
     pub blending: Blending,
+    pub bend: Bend,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
