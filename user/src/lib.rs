@@ -1,6 +1,7 @@
 #![no_std]
 
 pub mod attack;
+pub mod button;
 pub mod clock;
 pub mod dice;
 pub mod disk;

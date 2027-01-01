@@ -1,5 +1,5 @@
 use crate::board;
-use crate::programs::{CONSOLE, DISK_DRIVER, DISPLAY, Program, TOUCH_DRIVER};
+use crate::programs::{BUTTON_DRIVER, CONSOLE, DISK_DRIVER, DISPLAY, Program, TOUCH_DRIVER};
 use crate::screen;
 use choscormobile_disk::layout as disk_layout;
 use choscormobile_kcore::capability::{Badge, Capability, EndpointId};
@@ -29,7 +29,8 @@ const CONSOLE_PROCESS: usize = 0;
 const DISPLAY_PROCESS: usize = 1;
 const TOUCH_PROCESS: usize = 2;
 const DISK_PROCESS: usize = 3;
-const SERVICES: usize = 4;
+const BUTTON_PROCESS: usize = 4;
+const SERVICES: usize = 5;
 const OWNER_PROCESS: usize = PROCESSES - 1;
 
 const URGENCY_OF_APPS: Urgency = Urgency(0);
@@ -48,6 +49,7 @@ const fn every_urgency() -> [Urgency; PROCESSES] {
 }
 
 const CONSOLE_DEVICE_ADDRESS: u64 = 0x1000_0000;
+const BUTTON_DEVICE_ADDRESS: u64 = 0x1000_1000;
 const SMALL_QUOTA: u16 = 32;
 const SMALL_STACK_PAGES: usize = 4;
 
@@ -140,6 +142,7 @@ pub const DISK_RESULTS: Region = Region::after(DISK_REQUESTS, 1);
 pub const DISK_DESCRIPTORS: Region = Region::after(DISK_RESULTS, 1);
 pub const DISK_DATA: Region = Region::after(DISK_DESCRIPTORS, disk_layout::SLOTS as u64);
 pub const DISK_ENDPOINT: EndpointId = endpoint_of(DISK_PROCESS);
+pub const BUTTON_ENDPOINT: EndpointId = endpoint_of(BUTTON_PROCESS);
 pub const TOUCH_ENDPOINT: EndpointId = endpoint_of(TOUCH_PROCESS);
 const TOUCH_EVENTS_ADDRESS: u64 = 0x6300_0000;
 const TOUCH_RECYCLED_ADDRESS: u64 = 0x6300_1000;
@@ -210,6 +213,7 @@ static VIEWS_OF_TOUCH: [View; 2] = [
     },
 ];
 static RIGHTS_OF_TOUCH: [Capability; 2] = [receive_at(TOUCH_PROCESS), send_to(OWNER_PROCESS)];
+static RIGHTS_OF_BUTTON: [Capability; 2] = [receive_at(BUTTON_PROCESS), send_to(OWNER_PROCESS)];
 static RIGHTS_OF_CONSOLE: [Capability; 1] = [receive_at(CONSOLE_PROCESS)];
 static RIGHTS_OF_DISK: [Capability; 1] = [receive_at(DISK_PROCESS)];
 static RIGHTS_OF_DISPLAY: [Capability; 1] = [receive_at(DISPLAY_PROCESS)];
@@ -236,6 +240,16 @@ const fn console() -> Entry {
             device: board::SERIAL_PORT,
         }),
         ..service("console", &CONSOLE, &RIGHTS_OF_CONSOLE)
+    }
+}
+
+const fn button() -> Entry {
+    Entry {
+        device: Some(DeviceWindow {
+            address: BUTTON_DEVICE_ADDRESS,
+            device: board::BUTTONS,
+        }),
+        ..service("button", &BUTTON_DRIVER, &RIGHTS_OF_BUTTON)
     }
 }
 

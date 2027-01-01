@@ -60,6 +60,12 @@ test = false
 bench = false
 
 [[bin]]
+name = "choscormobile-button-driver"
+path = "src/bin/button.rs"
+test = false
+bench = false
+
+[[bin]]
 name = "choscormobile-shell-service"
 path = "src/bin/shell.rs"
 test = false

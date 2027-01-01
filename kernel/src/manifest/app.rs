@@ -1,9 +1,9 @@
 use super::{
-    CONSOLE_PROCESS, DISK_DATA, DISK_DESCRIPTORS, DISK_PROCESS, DISK_REQUESTS, DISK_RESULTS,
-    DISPLAY_PROCESS, DRAWING, DRAWING_TO_WRITE, Entry, OWNER_PROCESS, Region, SCREEN_PAGES,
-    SCREEN_PIXELS, SERVICES, TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED,
-    URGENCY_OF_APPS, View, ViewAccess, console, delivery_in, disk, display, endpoint_of,
-    receive_at, send_to, service, touch,
+    BUTTON_PROCESS, CONSOLE_PROCESS, DISK_DATA, DISK_DESCRIPTORS, DISK_PROCESS, DISK_REQUESTS,
+    DISK_RESULTS, DISPLAY_PROCESS, DRAWING, DRAWING_TO_WRITE, Entry, OWNER_PROCESS, Region,
+    SCREEN_PAGES, SCREEN_PIXELS, SERVICES, TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_PROCESS,
+    TOUCH_RECYCLED, URGENCY_OF_APPS, View, ViewAccess, button, console, delivery_in, disk, display,
+    endpoint_of, receive_at, send_to, service, touch,
 };
 use crate::programs::{APPBOX, INTRUDER, KEEPER, Program, SHELL_SERVICE, STOREBOX};
 use choscormobile_kcore::capability::{Badge, Capability, ProcessId};
@@ -222,6 +222,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     let mut entries = [const { console() }; PROCESSES];
     entries[DISPLAY_PROCESS] = display();
     entries[TOUCH_PROCESS] = touch();
+    entries[BUTTON_PROCESS] = button();
     entries[DISK_PROCESS] = disk();
     let mut surface = 0;
     while surface < SURFACES {

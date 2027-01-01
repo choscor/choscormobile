@@ -1,8 +1,8 @@
 use super::{
     CONSOLE_PROCESS, DISK_DATA, DISK_DESCRIPTORS, DISK_PROCESS, DISK_REQUESTS, DISK_RESULTS,
     DRAWING, Entry, Region, SCREEN_PIXELS, SERVICES, TOUCH_DESCRIPTORS, TOUCH_EVENTS,
-    TOUCH_RECYCLED, View, ViewAccess, console, disk, display, endpoint_of, receive_at, send_to,
-    service, touch,
+    TOUCH_RECYCLED, View, ViewAccess, button, console, disk, display, endpoint_of, receive_at,
+    send_to, service, touch,
 };
 use crate::programs::{STORE_CHECKS, STOREBOX};
 use choscormobile_kcore::capability::{Badge, Capability, ProcessId};
@@ -80,6 +80,7 @@ pub static MANIFEST: [Entry; PROCESSES] = [
     display(),
     touch(),
     disk(),
+    button(),
     Entry {
         argument: WINDOWS,
         quota: STORE_QUOTA,

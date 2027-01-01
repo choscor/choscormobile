@@ -415,6 +415,10 @@ Drivers and services are ordinary processes, and so is the serial console.
 - A touch process reads the simulator's touch screen and passes on which finger went down,
   moved or lifted, where and when. The device writes directly to memory, so the kernel alone
   chooses the addresses it writes to. The touch process can't see or change them.
+- A button process owns the simulator's power button, tells another process about each press,
+  and counts the presses until they are collected. The phone doesn't react to them yet.
+- The display can go dark and refuses drawings until it is turned on again. In the simulator that
+  only makes the picture black.
 - A disk driver reads and writes the simulator's disk in blocks of 4 KiB, up to eight at once.
   The kernel chooses which memory the disk may touch, and the driver can't change that or see
   the data that passes through. The disk stops before its driver is stopped or restarted.
@@ -485,7 +489,7 @@ tools:
 
 | Layer | Command | What it covers |
 |---|---|---|
-| Boot test | `./sim.sh test` | The real kernel in the emulator: messages, a file handed over at boot, one that is too large, refused requests, attacks, quotas, passing rights, shared memory, a picture on the screen, two fingers on the touch screen, a disk, stopping a busy process, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
+| Boot test | `./sim.sh test` | The real kernel in the emulator: messages, a file handed over at boot, one that is too large, refused requests, attacks, quotas, passing rights, shared memory, a picture on the screen, two fingers on the touch screen, the power button, a disk, stopping a busy process, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
 | Fixed permissions | `./check.sh`, and every build of the kernel | The list of processes compiled into each kernel, so the build fails when it breaks a rule. No two apps share memory, call each other or look the same to a service, except in the console's log, and no app holds a device or can stop a process or turn the phone off. Nobody receives another's messages, sees shared memory that wasn't cleared at boot, or can change where a device writes, and the quotas fit the memory. It covers the rights that processes start with, not those that a service gives out later |
 | Random attacks | `./sim.sh storm`, 40 boots every night and 1 for each change to what boots | Six programs make random kernel calls, with random rights, addresses and deadlines, while a watcher stops and restarts them, 5,000 rounds for each boot. The kernel is built with its own checks on, so after every call it tests all its messaging rules, and that stopped programs keep no memory or deadline. `STORM_SEED` repeats the same random choices, but the timing can differ slightly |
 | App test | `./sim.sh app`, and at the end of `./sim.sh test` | The home screen, the shell, the store and two apps as separate processes of the real kernel in the emulator: the first app keeps its state while the other is open and while the phone is locked. After a restart a wrong passcode opens nothing, and with the right one the app finds what it saved. After 5 wrong ones, a restart doesn't end the wait, so even the right passcode opens nothing. Below the clock the phone's screen has exactly the same pixels as the picture drawn on this computer |
@@ -554,4 +558,4 @@ What this leaves open:
 | `store-api/` | The requests and answers between the store and its clients |
 | `storebox/` | The store's process: its memory, and how it reaches the disk driver and its clients |
 | `touch/` | Turns the touch screen's raw events into fingers |
-| `user/` | The processes: console, disk, display, touch, echo, attacker and the referee that checks the result |
+| `user/` | The processes: console, disk, display, touch, button, echo, attacker and the referee that checks the result |

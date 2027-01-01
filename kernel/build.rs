@@ -4,7 +4,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SERVICES: [&str; 4] = ["console", "disk-driver", "display", "touch-driver"];
+const SERVICES: [&str; 5] = [
+    "button-driver",
+    "console",
+    "disk-driver",
+    "display",
+    "touch-driver",
+];
 const CHECKS: [&str; 3] = ["attacker", "echo", "referee"];
 const APP: [&str; 5] = ["appbox", "intruder", "keeper", "shell-service", "storebox"];
 const STORAGE: [&str; 2] = ["storebox", "store-checks"];

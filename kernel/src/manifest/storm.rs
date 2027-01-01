@@ -1,8 +1,8 @@
 use super::{
-    CONSOLE_PROCESS, DISK_DATA, DISK_DESCRIPTORS, DISK_PROCESS, DISK_REQUESTS, DISK_RESULTS,
-    DISPLAY_PROCESS, DRAWING, Entry, Region, SCREEN_PIXELS, SERVICES, TOUCH_DESCRIPTORS,
-    TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED, URGENCY_OF_APPS, console, disk, display,
-    endpoint_of, receive_at, send_to, service, touch,
+    BUTTON_PROCESS, CONSOLE_PROCESS, DISK_DATA, DISK_DESCRIPTORS, DISK_PROCESS, DISK_REQUESTS,
+    DISK_RESULTS, DISPLAY_PROCESS, DRAWING, Entry, Region, SCREEN_PIXELS, SERVICES,
+    TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED, URGENCY_OF_APPS, button,
+    console, disk, display, endpoint_of, receive_at, send_to, service, touch,
 };
 use crate::programs::{WATCHER, WILD};
 use choscormobile_kcore::capability::{Capability, ProcessId};
@@ -50,6 +50,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[CONSOLE_PROCESS] = console();
     entries[DISPLAY_PROCESS] = display();
     entries[TOUCH_PROCESS] = touch();
+    entries[BUTTON_PROCESS] = button();
     entries[DISK_PROCESS] = disk();
     entries[WATCHER_PROCESS] = Entry {
         urgency: URGENCY_OF_WATCHER,

@@ -6,6 +6,9 @@ pub const WIDTH: usize = 360;
 pub const HEIGHT: usize = 640;
 pub const DESCRIBE: u64 = 0;
 pub const SHOW: u64 = 1;
+pub const TURN: u64 = 2;
+pub const OFF: u64 = 0;
+pub const ON: u64 = 1;
 pub const SCALE_PERCENT: u64 = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,6 +66,11 @@ impl Screen {
         assert!(column < WIDTH && row < HEIGHT);
         let pixel = (DRAWING as *mut u32).wrapping_add(row * WIDTH + column);
         unsafe { pixel.write_volatile(color) };
+    }
+
+    pub fn turn(&self, is_on: bool) -> bool {
+        let wanted = if is_on { ON } else { OFF };
+        call(self.0, Message([TURN, wanted, 0, 0])).message.0[0] == 1
     }
 
     pub fn show(&self, area: Rectangle) -> bool {

@@ -74,6 +74,7 @@ extern "C" fn kernel_main(start_ticks: u64, starting_level: u64) -> ! {
     );
 
     board::enable_timer_interrupt();
+    board::enable_button_interrupt();
     touch::start();
     processor::interrupt_at(processor::end_of_time_slice());
     unsafe { enter_first_process(&raw const first) }
