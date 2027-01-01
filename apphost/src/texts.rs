@@ -86,8 +86,10 @@ impl SimulatedTexts {
     }
 
     fn work(&mut self) {
-        self.desk
-            .work(self.now, &mut self.network, &mut self.memory);
+        while self
+            .desk
+            .work(self.now, &mut self.network, &mut self.memory)
+        {}
     }
 }
 
