@@ -42,10 +42,9 @@ GUESSES_PICTURE_AFTER_RESTART=target/app-guesses-after-restart.ppm
 BYTES_ABOVE_APP=$((15 + 360 * 32 * 3))
 BYTES_ABOVE_KEYS=$((15 + 360 * 200 * 3))
 BYTES_ABOVE_CARD=$((15 + 360 * 180 * 3))
-BYTES_ABOVE_ICONS=$((15 + 360 * 400 * 3))
-FIRST_APP=52,450
-FIRST_APP_OF_NINE=52,342
-CLOCK_APP=138,450
+BYTES_ABOVE_ICONS=$((15 + 360 * 300 * 3))
+FIRST_APP=52,340
+CLOCK_APP=138,340
 SET_TIMER=("300,595" "67,339" "180,523")
 STOP_ALARM=288,189
 RINGING_PICTURE=target/alarm-rings.ppm
@@ -55,7 +54,7 @@ SECONDS_LOUD=4
 SECONDS_MUTED=15
 LONGEST_MESSAGE_SOUNDS=4
 BYTES_ABOVE_RINGING=$((15 + 360 * 150 * 3))
-SECOND_APP=137,450
+SECOND_APP=137,340
 BUTTON=138,353
 HOME_STRIP=180,630
 LOCK_BUTTON=316,85
@@ -69,11 +68,11 @@ WIDGET_PICTURE=target/widget.ppm
 PASSCODE=('97,346' '180,420' '263,494' '97,494' '180,346' '180,568' '263,568')
 WRONG_PASSCODE=('97,346' '97,346' '97,346' '97,346' '97,346' '97,346' '263,568')
 APP_PICTURE_AFTER_RESTART=target/app-after-restart.ppm
-INTRUDERS=('52,450' '137,450' '222,450' '308,450' '52,545' '137,545')
 APP_TAPS=3
-INSTALLED_APP=52,545
-CONTACTS_APP=308,450
-MESSAGES_APP=137,545
+INTRUDERS=("$FIRST_APP" "$SECOND_APP" '222,340' '308,340' '52,442' '137,442')
+INSTALLED_APP=137,544
+CONTACTS_APP=308,340
+MESSAGES_APP=137,442
 PLUS=325,70
 NAME_FIELD=150,126
 LETTER_KEY=180,488
@@ -89,7 +88,7 @@ SEND=327,379
 TEXT_PICTURE=target/text.ppm
 TEXT_ON_HOME_PICTURE=target/text-on-home.ppm
 TEXT_ON_LOCK_PICTURE=target/text-on-lock.ppm
-NEW_TEXT=180,357
+NEW_TEXT=180,255
 CHOOSE_CONTACT=150,179
 FIRST_CONTACT=150,168
 PICK_TAPS=("$CONTACTS_APP" "$PLUS" "$NAME_FIELD" "$LETTER_KEY" "$NUMBER_FIELD" "${NUMBER_KEYS[@]}" "$SAVE"
@@ -100,11 +99,13 @@ ASK_AGAIN=('29,58' "$PLUS" "$CHOOSE_CONTACT")
 LEFT_PICTURE=target/pick-left.ppm
 PICKER_PICTURE=target/pick.ppm
 PICKED_PICTURE=target/picked.ppm
-ANSWER_YES=290,359
-REMOVE_IN_MENU=70,460
+ANSWER_YES=290,336
+ANSWER_UPDATE=285,353
+REMOVE_IN_MENU=180,460
 YES_REMOVE=282,320
 OK_STOPPED=306,257
 OK_STOLEN=302,336
+OK_REFUSED=302,320
 TALLY_BUTTON=180,338
 TALLY=target/tally.pack
 DAMAGED_BYTE=8000
@@ -588,7 +589,7 @@ choose_passcode() {
     enter "${PASSCODE[@]}"
     shows "$AGAIN_PICTURE" "$BYTES_ABOVE_KEYS"
     enter "${PASSCODE[@]}"
-    shows "$HOME_PICTURE" "$BYTES_ABOVE_ICONS"
+    shows "${1:-$HOME_PICTURE}" "$BYTES_ABOVE_ICONS"
 }
 
 use_phone_again() {
@@ -710,7 +711,7 @@ prepare_packages() {
     draw_here "$STOLEN_PICTURE" "${taps[@]}" --deliver "$STOLEN_TALLY"
     taps+=(--deliver "$NEWER_TALLY")
     draw_here "$UPDATE_PICTURE" "${taps[@]}"
-    draw_here "$UPDATED_TALLY_PICTURE" "${taps[@]}" --tap "$ANSWER_YES" --tap "$INSTALLED_APP"
+    draw_here "$UPDATED_TALLY_PICTURE" "${taps[@]}" --tap "$ANSWER_UPDATE" --tap "$INSTALLED_APP"
 }
 
 shows() {
@@ -721,7 +722,7 @@ shows() {
 install_and_use() {
     local log=$1 touches=0
     wait_for_phone "$log"
-    choose_passcode
+    choose_passcode "$OFFERED_PICTURE"
     shows "$OFFERED_PICTURE" "$BYTES_ABOVE_CARD"
     tap "$ANSWER_YES"
     shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
@@ -793,17 +794,19 @@ draw_photo_steps() {
     ./app.sh apps/postcard --pack "$POSTCARD" --key "$keys/maker"
     rm -r "$keys"
     for key in "${PASSCODE[@]}" "${PASSCODE[@]}"; do taps+=(--tap "$key"); done
+    draw_here target/photo-step-0.ppm "${taps[@]}"
     for key in "${PHOTO_TAPS[@]}"; do
         step=$((step + 1))
         taps+=(--tap "$key")
-        draw_here "target/photo-step-$step.ppm" "${taps[@]}" --after 1000
+        draw_here "target/photo-step-$step.ppm" "${taps[@]}"
     done
+    draw_here target/photo-loading.ppm "${taps[@]}" --after 100
 }
 
 save_and_choose_photo() {
     local log=$1 touches=0 key step=0 above
     wait_for_phone "$log"
-    choose_passcode
+    choose_passcode target/photo-step-0.ppm
     for key in "${PHOTO_TAPS[@]}"; do
         step=$((step + 1))
         tap "$key"
@@ -820,6 +823,8 @@ photo_test() {
     draw_photo_steps
     ! cmp -s -i "$BYTES_ABOVE_APP" target/photo-step-4.ppm target/photo-step-6.ppm ||
         die 'the chosen photo did not open on this computer'
+    ! cmp -s -i "$BYTES_ABOVE_APP" target/photo-loading.ppm target/photo-step-9.ppm ||
+        die 'Photos did not show the photo on this computer'
     DELIVER=$POSTCARD run_phone "$log" save_and_choose_photo
     ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped' "$log" ||
         die "saving or choosing a photo went wrong, see $log and $INSTALL_PICTURE"
@@ -922,7 +927,7 @@ update() {
     wait_for_phone "$log"
     enter "${PASSCODE[@]}"
     shows "$UPDATE_PICTURE" "$BYTES_ABOVE_CARD"
-    tap "$ANSWER_YES"
+    tap "$ANSWER_UPDATE"
     shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
     tap "$INSTALLED_APP"
     shows "$UPDATED_TALLY_PICTURE"
@@ -951,7 +956,7 @@ install_again() {
     shows "$OFFERED_PICTURE" "$BYTES_ABOVE_CARD"
     tap "$ANSWER_YES"
     shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
-    tap "$FIRST_APP_OF_NINE"
+    tap "$FIRST_APP"
     wait_for_line 'app 1 is open\|app 1 stopped\|PANIC' "$log"
     sleep "$SECONDS_TO_SETTLE"
     tap "$HOME_STRIP"
@@ -966,7 +971,7 @@ refuse_damaged() {
     wait_for_phone "$log"
     enter "${PASSCODE[@]}"
     shows "$REFUSED_PICTURE" "$BYTES_ABOVE_CARD"
-    tap "$ANSWER_YES"
+    tap "$OK_REFUSED"
     shows "$HOME_PICTURE" "$BYTES_ABOVE_CARD"
     echo '{"execute":"quit"}'
 }
@@ -1358,7 +1363,7 @@ sees_an_app() {
 use_phone_for_long() {
     local log=$1 touches=0 rounds=0 end app
     wait_for_phone "$log"
-    choose_passcode
+    choose_passcode "$OFFERED_DOLLY_PICTURE"
     sees "$OFFERED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
     tap "$ANSWER_YES"
     sees "$INSTALLED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
@@ -1375,7 +1380,7 @@ use_phone_for_long() {
         done
         tap "$INSTALLED_APP"
         sees "$STOPPED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
-        tap "$ANSWER_YES"
+        tap "$OK_STOPPED"
         sees "$INSTALLED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
         press_button
         sees "$BLACK_PICTURE" "$BYTES_OF_HEADER"

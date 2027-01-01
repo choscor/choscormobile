@@ -4,6 +4,7 @@ local fold = require("./shared/fold")
 local newPictures = require("./shared/pictures")
 local saving = require("./shared/saving")
 local say = require("./shared/words")
+local size = require("./shared/size")
 local Viewer = require("./shared/viewer")
 local ui = require("@choscormobile/ui")
 
@@ -19,16 +20,6 @@ local PICTURES = { png = true, jpg = true, jpeg = true }
 local function isPicture(name: string): boolean
 	local ending = string.match(string.lower(name), "%.(%w+)$")
 	return ending ~= nil and (PICTURES :: any)[ending] == true
-end
-
-local function size(bytes: number): string
-	if bytes < 1024 then
-		return `{bytes} B`
-	elseif bytes < 1024 * 1024 then
-		return `{math.ceil(bytes / 1024)} KB`
-	end
-	local tenths = string.format("%.1f", bytes / 1024 / 1024)
-	return `{if ui.env.locale == "vi" then (string.gsub(tenths, "%.", ",")) else tenths} MB`
 end
 
 return function()

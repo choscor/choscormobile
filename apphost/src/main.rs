@@ -34,7 +34,7 @@ const SIMULATED_SIZE: Size = Size {
 const SETTLED: u32 = 5000;
 const SCALE: f32 = 2.0;
 const HOME: &str = "system/home.luau";
-const BUILT_IN: [&str; 8] = [
+const BUILT_IN: [&str; 9] = [
     "calculator",
     "clock",
     "notes",
@@ -43,6 +43,7 @@ const BUILT_IN: [&str; 8] = [
     "messages",
     "photos",
     "files",
+    "settings",
 ];
 const HELP: &str = "Usage: ./app.sh APP [options]
        ./app.sh --phone [options]
