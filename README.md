@@ -143,27 +143,39 @@ serial console is one.
   before it is handed out. No memory is ever both writable and executable.
 - Messages are four 64-bit words. A caller waits for its reply, and the kernel switches
   straight to the receiver.
+- A message can carry a right. The receiver gets a copy in a free slot, and the sender must
+  hold the right itself. A service can create new rights to call it, each with its own
+  badge, so it knows which client is calling.
+- A supervisor can wait until a process stops and restart it from its original image, with
+  its original rights and empty memory. Callers of a stopped process get an error instead of
+  waiting forever.
 - Every 10 ms another process gets a turn, so one that never stops can't freeze the rest.
 
-Not built yet: passing capabilities between processes, shared memory, restarting services,
-priorities, sleep, several processor cores, and protection against speculative execution
+Not built yet: taking back a right that was passed on, shared memory, priorities, sleep, several processor cores, and protection against speculative execution
 attacks such as Spectre.
 
 ## Tested and proved
 
 | Layer | Command | What it covers |
 |---|---|---|
-| Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, 15 attacks, quotas, and that no process sees another's registers or memory |
-| Every valid state | `cargo test --release -p choscormobile-kcore --target <your computer>` | Rights and messages: every step from all 6,887,984 valid states of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, gives nobody new rights, and delivers only to the process that the right names. Message contents are fixed |
-| Proofs | `cargo kani -p choscormobile-kcore` ([Kani](https://github.com/model-checking/kani) 0.69.0) | For every possible input: a new mapping makes exactly one page reachable, no page is both writable and executable, no process page runs as the kernel and no kernel page is open to processes. In a pool of 4 frames and 2 owners: an allocated frame was free, and releasing touches only its owner's frames |
+| Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, 15 attacks, quotas, passing rights, restarting a crashed process, and that no process sees another's registers or memory |
+| Every valid state | `cargo test --release -p choscormobile-kcore --target <your computer>` | Rights and messages: every step from all 17,789,470 valid states of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, delivers only to the process that the right names, and gives a process a new right only if the sender held it, the process created it for its own endpoint, or a supervisor restarted it. Message contents are fixed, and a waiting message carries one of 3 rights |
+| Proofs of the design | `./prove.sh` ([Verus](https://github.com/verus-lang/verus)) | Rights and messages, for any number of processes, endpoints and rights: each step keeps the system valid, calls, replies and received messages give away only the right that was attached, and nobody keeps waiting for a stopped process |
+| Proofs of the code | `./prove.sh` ([Kani](https://github.com/model-checking/kani)) | For every possible input: a new mapping makes exactly one page reachable, no page is both writable and executable, no process page runs as the kernel and no kernel page is open to processes. In a pool of 4 frames and 2 owners: an allocated frame was free, and releasing touches only its owner's frames |
 
 `rustc -vV` prints the name of your computer's target on its `host` line.
 
-The last two cover `kcore`, the kernel's decisions, at these small sizes. They don't cover
-`kernel`, which carries the decisions out, and they assume that the compiler, the processor
-and Kani are correct. The assembly and unsafe code in `kernel` is only tested. The messaging
-rules are checked by enumeration, not by Kani, because Kani 0.67 and 0.69 wrongly report that
-a value just written to an array of processes reads back differently.
+What this leaves open:
+
+- The Verus proof is about `proofs/messaging.rs`, a description of the messaging rules, not
+  about the code in `kcore/src/system.rs`. No tool checks that the two agree. The code itself
+  is covered by the check of every valid state, at its small size.
+- Kani can't check that code yet: versions 0.67 and 0.69 wrongly report that a value just
+  written to an array of processes reads back differently.
+- The assembly and unsafe code in `kernel` is only tested. QEMU clears stale address
+  translations by itself, so `./sim.sh test` checks that the kernel ran the instruction that
+  clears them, not its effect.
+- Everything assumes that the compiler, the processor and the proof tools are correct.
 
 ## Layout
 
@@ -178,6 +190,7 @@ a value just written to an array of processes reads back differently.
 | `apphost/` | Runs an app in a browser page on a computer |
 | `sim.sh` | Installs, builds, boots, tests and measures |
 | `.claude/skills/` | How Claude proves, tests and measures each part, and reports what is not proved |
+| `prove.sh`, `proofs/` | Runs every proof, and the proved description of the messaging rules |
 | `check.sh`, `deny.toml`, `tools/check` | The code checks and their rules |
 | `kcore/` | The kernel's decisions, without unsafe code or hardware access: rights, messages, memory ownership, page tables |
 | `kernel/src/kernel.rs` | Carries out kernel calls and switches between processes |

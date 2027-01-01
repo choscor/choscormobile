@@ -43,5 +43,8 @@ pub enum Capability {
     Receive {
         endpoint: EndpointId,
     },
+    Supervise {
+        process: ProcessId,
+    },
     PowerOff,
 }

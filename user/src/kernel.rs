@@ -1,5 +1,5 @@
 use choscormobile_kcore::abi::KernelCall;
-use choscormobile_kcore::system::{Message, Status};
+use choscormobile_kcore::system::{Message, ReceivedRight, Status};
 use core::arch::asm;
 
 #[derive(Clone, Copy)]
@@ -10,6 +10,16 @@ pub struct Received {
     pub status: Status,
     pub badge: u64,
     pub message: Message,
+    pub right: ReceivedRight,
+}
+
+impl Received {
+    pub fn right(&self) -> Option<Slot> {
+        match self.right {
+            ReceivedRight::InSlot(slot) => Some(Slot(u64::from(slot))),
+            ReceivedRight::Nothing | ReceivedRight::NoFreeSlot => None,
+        }
+    }
 }
 
 pub fn call(endpoint: Slot, message: Message) -> Received {
@@ -52,10 +62,46 @@ pub fn exit() -> ! {
     }
 }
 
+pub fn call_with_right(endpoint: Slot, message: Message, right: Slot) -> Received {
+    enter(KernelCall::Call as u64, endpoint.0, message, right.0 + 1)
+}
+
+pub fn reply_with_right_and_receive(endpoint: Slot, message: Message, right: Slot) -> Received {
+    let number = KernelCall::ReplyAndReceive as u64;
+    enter(number, endpoint.0, message, right.0 + 1)
+}
+
+pub fn create_send_right(endpoint: Slot, badge: u64) -> Option<Slot> {
+    let message = Message([badge, 0, 0, 0]);
+    enter_kernel(KernelCall::CreateSendRight as u64, endpoint.0, message).right()
+}
+
+pub fn drop_right(right: Slot) -> Status {
+    enter_kernel(KernelCall::DropRight as u64, right.0, Message::default()).status
+}
+
+pub fn wait_for_stop(process: Slot) -> Status {
+    enter_kernel(
+        KernelCall::WaitForStop as u64,
+        process.0,
+        Message::default(),
+    )
+    .status
+}
+
+pub fn restart(process: Slot) -> Status {
+    enter_kernel(KernelCall::Restart as u64, process.0, Message::default()).status
+}
+
 pub fn enter_kernel(number: u64, first: u64, message: Message) -> Received {
+    enter(number, first, message, 0)
+}
+
+fn enter(number: u64, first: u64, message: Message, attached: u64) -> Received {
     let [mut word0, mut word1, mut word2, mut word3] = message.0;
     let status: u64;
     let badge: u64;
+    let right: u64;
     unsafe {
         asm!(
             "svc #0",
@@ -65,7 +111,8 @@ pub fn enter_kernel(number: u64, first: u64, message: Message) -> Received {
             inlateout("x2") word1 => word0,
             inlateout("x3") word2 => word1,
             inlateout("x4") word3 => word2,
-            lateout("x5") word3,
+            inlateout("x5") attached => word3,
+            lateout("x6") right,
             options(nostack),
         );
     }
@@ -73,5 +120,6 @@ pub fn enter_kernel(number: u64, first: u64, message: Message) -> Received {
         status: Status::from_number(status).unwrap_or(Status::UnknownCall),
         badge,
         message: Message([word0, word1, word2, word3]),
+        right: ReceivedRight::from_number(right),
     }
 }

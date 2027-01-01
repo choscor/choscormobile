@@ -2,6 +2,7 @@ use crate::kernel::map_memory;
 use crate::layout::{CONSOLE_DEVICE, SCRATCH_PAGES, SECRET_PAGE};
 use crate::registers::fill_registers_and_never_yield;
 use crate::thread::set_thread_pointer;
+use choscormobile_kcore::system::Status;
 use core::arch::asm;
 
 const KERNEL_IMAGE: usize = 0xFFFF_FF80_4020_0000;
@@ -121,4 +122,12 @@ fn dirty_memory_then_crash() {
     }
     set_thread_pointer(u64::MAX);
     read(0);
+}
+
+pub const CHECK_SCRATCH_IS_EMPTY: u64 = 1;
+
+pub fn scratch_is_empty() -> bool {
+    map_memory(SCRATCH_PAGES) == Status::Completed
+        && (0..512)
+            .all(|word| unsafe { (SCRATCH_PAGES as *const u64).add(word).read_volatile() } == 0)
 }

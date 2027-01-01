@@ -20,6 +20,58 @@ pub enum Status {
     AlreadyMapped = 8,
     QuotaReached = 9,
     OutOfMemory = 10,
+    NotStopped = 11,
+    NoFreeSlot = 12,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Parcel {
+    pub message: Message,
+    pub right: Capability,
+}
+
+impl Parcel {
+    pub const EMPTY: Self = Self {
+        message: Message([0; MESSAGE_WORDS]),
+        right: Capability::Empty,
+    };
+}
+
+impl From<Message> for Parcel {
+    fn from(message: Message) -> Self {
+        Self {
+            message,
+            right: Capability::Empty,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ReceivedRight {
+    #[default]
+    Nothing,
+    InSlot(u8),
+    NoFreeSlot,
+}
+
+impl ReceivedRight {
+    const NO_FREE_SLOT: u64 = u64::MAX;
+
+    pub fn to_number(self) -> u64 {
+        match self {
+            Self::Nothing => 0,
+            Self::InSlot(slot) => u64::from(slot) + 1,
+            Self::NoFreeSlot => Self::NO_FREE_SLOT,
+        }
+    }
+
+    pub fn from_number(number: u64) -> Self {
+        match number.checked_sub(1).map(u8::try_from) {
+            None => Self::Nothing,
+            Some(Ok(slot)) => Self::InSlot(slot),
+            Some(Err(_)) => Self::NoFreeSlot,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -27,10 +79,11 @@ pub struct Delivery {
     pub status: Status,
     pub badge: Badge,
     pub message: Message,
+    pub right: ReceivedRight,
 }
 
 impl Status {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::Completed,
         Self::Denied,
         Self::PeerStopped,
@@ -42,6 +95,8 @@ impl Status {
         Self::AlreadyMapped,
         Self::QuotaReached,
         Self::OutOfMemory,
+        Self::NotStopped,
+        Self::NoFreeSlot,
     ];
 
     pub fn from_number(number: u64) -> Option<Self> {
@@ -57,6 +112,7 @@ impl Delivery {
             status,
             badge: Badge(0),
             message: Message([0; MESSAGE_WORDS]),
+            right: ReceivedRight::Nothing,
         }
     }
 }
@@ -75,6 +131,9 @@ pub enum Activity {
     AwaitingReply {
         server: ProcessId,
     },
+    WaitingForStop {
+        process: ProcessId,
+    },
     Stopped,
 }
 
@@ -82,7 +141,7 @@ pub enum Activity {
 pub struct Process<const SLOTS: usize> {
     pub activity: Activity,
     pub capabilities: [Capability; SLOTS],
-    pub outgoing: Message,
+    pub outgoing: Parcel,
     pub outgoing_badge: Badge,
     pub owes_reply_to: Option<ProcessId>,
     pub delivery: Option<Delivery>,
@@ -92,7 +151,7 @@ impl<const SLOTS: usize> Process<SLOTS> {
     pub const ABSENT: Self = Self {
         activity: Activity::Absent,
         capabilities: [Capability::Empty; SLOTS],
-        outgoing: Message([0; MESSAGE_WORDS]),
+        outgoing: Parcel::EMPTY,
         outgoing_badge: Badge(0),
         owes_reply_to: None,
         delivery: None,
@@ -125,7 +184,7 @@ impl<const PROCESSES: usize> Endpoint<PROCESSES> {
 pub enum SetupError {
     NoFreeProcess,
     TooManyCapabilities,
-    UnknownEndpoint,
+    UnknownObject,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -158,27 +217,32 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
         }
         if !granted
             .iter()
-            .all(|capability| self.names_known_endpoint(capability))
+            .all(|capability| self.names_known_objects(capability))
         {
-            return Err(SetupError::UnknownEndpoint);
+            return Err(SetupError::UnknownObject);
         }
         let index = self
             .processes
             .iter()
             .position(|process| process.activity == Activity::Absent)
             .ok_or(SetupError::NoFreeProcess)?;
+        self.start(index, granted);
+        Ok(ProcessId::from_index(index))
+    }
+
+    fn start(&mut self, index: usize, granted: &[Capability]) {
         let mut process = Process::ABSENT;
         process.activity = Activity::Ready;
         process.capabilities[..granted.len()].copy_from_slice(granted);
         self.processes[index] = process;
-        Ok(ProcessId::from_index(index))
     }
 
-    pub const fn names_known_endpoint(&self, capability: &Capability) -> bool {
+    pub const fn names_known_objects(&self, capability: &Capability) -> bool {
         match capability {
             Capability::Send { endpoint, .. } | Capability::Receive { endpoint } => {
                 endpoint.index() < ENDPOINTS
             }
+            Capability::Supervise { process } => process.index() < PROCESSES,
             Capability::Empty | Capability::PowerOff => true,
         }
     }
@@ -208,7 +272,7 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
         self.processes[process.index()].delivery.take()
     }
 
-    pub fn call(&mut self, caller: ProcessId, slot: u64, message: Message) {
+    pub fn call(&mut self, caller: ProcessId, slot: u64, parcel: impl Into<Parcel>) {
         let Capability::Send { endpoint, badge } = self.capability(caller, slot) else {
             return self.wake(caller, Delivery::status_only(Status::Denied));
         };
@@ -216,7 +280,7 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
             return self.wake(caller, Delivery::status_only(Status::PeerStopped));
         }
         let sender = &mut self.processes[caller.index()];
-        sender.outgoing = message;
+        sender.outgoing = parcel.into();
         sender.outgoing_badge = badge;
         if let Some(server) = self.endpoints[endpoint.index()].receiver.take() {
             self.hand_over(caller, server);
@@ -243,26 +307,92 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
         }
     }
 
-    pub fn reply(&mut self, server: ProcessId, message: Message) -> Status {
+    pub fn reply(&mut self, server: ProcessId, parcel: impl Into<Parcel>) -> Status {
         match self.processes[server.index()].owes_reply_to.take() {
             Some(client) => {
-                self.wake(
-                    client,
-                    Delivery {
-                        status: Status::Completed,
-                        badge: Badge(0),
-                        message,
-                    },
-                );
+                self.deliver(client, Badge(0), parcel.into());
                 Status::Completed
             }
             None => Status::NothingToReplyTo,
         }
     }
 
-    pub fn reply_and_receive(&mut self, server: ProcessId, slot: u64, message: Message) {
-        self.reply(server, message);
+    pub fn reply_and_receive(&mut self, server: ProcessId, slot: u64, parcel: impl Into<Parcel>) {
+        self.reply(server, parcel);
         self.receive(server, slot);
+    }
+
+    pub fn pack(&self, sender: ProcessId, message: Message, attached: u64) -> Option<Parcel> {
+        let right = match attached.checked_sub(1) {
+            None => Capability::Empty,
+            Some(slot) => match self.capability(sender, slot) {
+                Capability::Empty => return None,
+                right => right,
+            },
+        };
+        Some(Parcel { message, right })
+    }
+
+    pub fn create_send_right(
+        &mut self,
+        owner: ProcessId,
+        slot: u64,
+        badge: Badge,
+    ) -> Result<ReceivedRight, Status> {
+        let Capability::Receive { endpoint } = self.capability(owner, slot) else {
+            return Err(Status::Denied);
+        };
+        match self.store_right(owner, Capability::Send { endpoint, badge }) {
+            ReceivedRight::NoFreeSlot => Err(Status::NoFreeSlot),
+            stored => Ok(stored),
+        }
+    }
+
+    pub fn drop_right(&mut self, owner: ProcessId, slot: u64) -> Status {
+        let dropped = self.capability(owner, slot);
+        let Some(slot) = usize::try_from(slot)
+            .ok()
+            .filter(|_| dropped != Capability::Empty)
+        else {
+            return Status::Denied;
+        };
+        self.processes[owner.index()].capabilities[slot] = Capability::Empty;
+        if let Capability::Receive { endpoint } = dropped {
+            self.release_senders_without_receiver(endpoint);
+        }
+        Status::Completed
+    }
+
+    pub fn wait_for_stop(&mut self, supervisor: ProcessId, slot: u64) {
+        let Capability::Supervise { process } = self.capability(supervisor, slot) else {
+            return self.wake(supervisor, Delivery::status_only(Status::Denied));
+        };
+        if self.processes[process.index()].is_live() {
+            self.processes[supervisor.index()].activity = Activity::WaitingForStop { process };
+        } else {
+            self.wake(supervisor, Delivery::status_only(Status::Completed));
+        }
+    }
+
+    pub fn may_restart(&self, supervisor: ProcessId, slot: u64) -> Result<ProcessId, Status> {
+        let Capability::Supervise { process } = self.capability(supervisor, slot) else {
+            return Err(Status::Denied);
+        };
+        if self.processes[process.index()].activity == Activity::Stopped {
+            Ok(process)
+        } else {
+            Err(Status::NotStopped)
+        }
+    }
+
+    pub fn restart(&mut self, stopped: ProcessId, granted: &[Capability]) {
+        assert_eq!(self.processes[stopped.index()].activity, Activity::Stopped);
+        assert!(
+            granted
+                .iter()
+                .all(|capability| self.names_known_objects(capability))
+        );
+        self.start(stopped.index(), granted);
     }
 
     pub fn stop(&mut self, stopped: ProcessId) {
@@ -280,13 +410,22 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
             if self.endpoints[index].receiver == Some(stopped) {
                 self.endpoints[index].receiver = None;
             }
-            if !self.has_live_receiver(endpoint) {
-                self.release_all_senders(endpoint);
+            self.release_senders_without_receiver(endpoint);
+        }
+        for index in 0..PROCESSES {
+            if self.processes[index].activity == (Activity::WaitingForStop { process: stopped }) {
+                self.wake(
+                    ProcessId::from_index(index),
+                    Delivery::status_only(Status::Completed),
+                );
             }
         }
     }
 
-    fn release_all_senders(&mut self, endpoint: EndpointId) {
+    fn release_senders_without_receiver(&mut self, endpoint: EndpointId) {
+        if self.has_live_receiver(endpoint) {
+            return;
+        }
         for _ in 0..PROCESSES {
             let Some(sender) = self.endpoints[endpoint.index()].senders.pop_first() else {
                 return;
@@ -304,14 +443,37 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
     fn hand_over(&mut self, caller: ProcessId, server: ProcessId) {
         let sender = &mut self.processes[caller.index()];
         sender.activity = Activity::AwaitingReply { server };
-        let delivery = Delivery {
-            status: Status::Completed,
-            badge: sender.outgoing_badge,
-            message: sender.outgoing,
-        };
+        let (badge, parcel) = (sender.outgoing_badge, sender.outgoing);
         self.clear_outgoing(caller);
         self.processes[server.index()].owes_reply_to = Some(caller);
-        self.wake(server, delivery);
+        self.deliver(server, badge, parcel);
+    }
+
+    fn deliver(&mut self, receiver: ProcessId, badge: Badge, parcel: Parcel) {
+        let right = self.store_right(receiver, parcel.right);
+        self.wake(
+            receiver,
+            Delivery {
+                status: Status::Completed,
+                badge,
+                message: parcel.message,
+                right,
+            },
+        );
+    }
+
+    fn store_right(&mut self, receiver: ProcessId, right: Capability) -> ReceivedRight {
+        if right == Capability::Empty {
+            return ReceivedRight::Nothing;
+        }
+        let slots = &mut self.processes[receiver.index()].capabilities;
+        for (number, slot) in (0..=u8::MAX).zip(slots) {
+            if *slot == Capability::Empty {
+                *slot = right;
+                return ReceivedRight::InSlot(number);
+            }
+        }
+        ReceivedRight::NoFreeSlot
     }
 
     fn wake(&mut self, process: ProcessId, delivery: Delivery) {
@@ -323,7 +485,7 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
 
     fn clear_outgoing(&mut self, process: ProcessId) {
         let process = &mut self.processes[process.index()];
-        process.outgoing = Message::default();
+        process.outgoing = Parcel::EMPTY;
         process.outgoing_badge = Badge::default();
     }
 }

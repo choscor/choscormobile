@@ -1,9 +1,9 @@
 use crate::board::{self, FRAME_POOL_FRAMES, Interrupt, Serial};
-use crate::manifest::Entry;
+use crate::manifest::{MANIFEST, PROCESSES};
 use crate::memory::{PhysicalMemory, clear_frame, fill_frame, frame_page, kernel_address};
 use crate::processor;
 use choscormobile_kcore::abi::KernelCall;
-use choscormobile_kcore::capability::{Capability, ProcessId};
+use choscormobile_kcore::capability::{Badge, Capability, ProcessId};
 use choscormobile_kcore::frames::{FrameError, FramePool};
 use choscormobile_kcore::paging::{
     MapError, PAGE_BYTES, PhysicalPage, UserAccess, UserPage, map_user,
@@ -12,9 +12,8 @@ use choscormobile_kcore::system::{Activity, Delivery, Message, Status, System};
 use core::fmt::{self, Write as _};
 use core::mem::size_of;
 
-const PROCESSES: usize = 24;
-const ENDPOINTS: usize = 24;
-const SLOTS: usize = 32;
+const ENDPOINTS: usize = PROCESSES;
+const SLOTS: usize = 40;
 const USER_STACK_TOP: u64 = 0x7000_0000;
 const USER_STACK_BYTES: usize = 4 * PAGE_BYTES;
 const EXCEPTION_CLASS_SHIFT: u32 = 26;
@@ -54,10 +53,20 @@ impl Context {
         ])
     }
 
+    const fn attached(&self, call: Option<KernelCall>) -> u64 {
+        match call {
+            Some(KernelCall::Call | KernelCall::Reply | KernelCall::ReplyAndReceive) => {
+                self.registers[5]
+            }
+            _ => 0,
+        }
+    }
+
     fn deliver(&mut self, delivery: Delivery) {
         self.registers[0] = delivery.status as u64;
         self.registers[1] = delivery.badge.0;
         self.registers[2..6].copy_from_slice(&delivery.message.0);
+        self.registers[6] = delivery.right.to_number();
     }
 }
 
@@ -87,7 +96,6 @@ pub struct Kernel {
     frames: FramePool<FRAME_POOL_FRAMES, PROCESSES>,
     contexts: [Context; PROCESSES],
     user_roots: [Option<PhysicalPage>; PROCESSES],
-    names: [&'static str; PROCESSES],
     empty_user_root: Option<PhysicalPage>,
     current: ProcessId,
 }
@@ -99,7 +107,6 @@ impl Kernel {
             frames: FramePool::new(),
             contexts: [Context::EMPTY; PROCESSES],
             user_roots: [None; PROCESSES],
-            names: [""; PROCESSES],
             empty_user_root: None,
             current: ProcessId(0),
         }
@@ -109,11 +116,23 @@ impl Kernel {
         self.empty_user_root = Some(root);
     }
 
-    pub fn start_process(&mut self, entry: &Entry, granted: &[Capability]) {
-        let process = self
-            .system
-            .create_process(granted)
-            .expect("the manifest fits the kernel's tables");
+    pub fn start_every_process(&mut self) {
+        let promised: usize = MANIFEST.iter().map(|entry| usize::from(entry.quota)).sum();
+        assert!(
+            promised <= FRAME_POOL_FRAMES,
+            "the quotas exceed the memory"
+        );
+        for entry in &MANIFEST {
+            let process = self
+                .system
+                .create_process(entry.granted)
+                .expect("the manifest fits the kernel's tables");
+            self.load_program(process);
+        }
+    }
+
+    fn load_program(&mut self, process: ProcessId) {
+        let entry = &MANIFEST[process.index()];
         self.frames
             .set_quota(process, entry.quota)
             .expect("the process exists");
@@ -121,7 +140,6 @@ impl Kernel {
             .new_frame(process)
             .expect("the quota covers the program");
         self.user_roots[process.index()] = Some(root);
-        self.names[process.index()] = entry.name;
         for segment in entry.program.segments {
             self.load_segment(
                 process,
@@ -131,10 +149,9 @@ impl Kernel {
                 segment.contents,
             );
         }
-        let stack_start = USER_STACK_TOP - USER_STACK_BYTES as u64;
         self.load_segment(
             process,
-            stack_start,
+            USER_STACK_TOP - USER_STACK_BYTES as u64,
             USER_STACK_BYTES,
             UserAccess::ReadWrite,
             &[],
@@ -145,6 +162,7 @@ impl Kernel {
                 .expect("the window is free");
         }
         let context = &mut self.contexts[process.index()];
+        *context = Context::EMPTY;
         context.registers[0] = entry.argument;
         context.stack_pointer = USER_STACK_TOP;
         context.program_counter = entry.program.entry;
@@ -253,9 +271,14 @@ impl Kernel {
         let caller = self.current;
         let first = context.registers[0];
         let message = context.message();
-        match KernelCall::from_number(context.registers[8]) {
+        let number = KernelCall::from_number(context.registers[8]);
+        let Some(parcel) = self.system.pack(caller, message, context.attached(number)) else {
+            context.deliver(Delivery::status_only(Status::Denied));
+            return None;
+        };
+        match number {
             Some(KernelCall::Call) => {
-                self.system.call(caller, first, message);
+                self.system.call(caller, first, parcel);
                 match self.system.processes[caller.index()].activity {
                     Activity::AwaitingReply { server } => Some(server),
                     _ => None,
@@ -266,13 +289,13 @@ impl Kernel {
                 None
             }
             Some(KernelCall::Reply) => {
-                let status = self.system.reply(caller, message);
+                let status = self.system.reply(caller, parcel);
                 context.deliver(Delivery::status_only(status));
                 None
             }
             Some(KernelCall::ReplyAndReceive) => {
                 let client = self.system.processes[caller.index()].owes_reply_to;
-                self.system.reply_and_receive(caller, first, message);
+                self.system.reply_and_receive(caller, first, parcel);
                 client
             }
             Some(KernelCall::Yield) => {
@@ -292,10 +315,49 @@ impl Kernel {
                 context.deliver(Delivery::status_only(Status::Denied));
                 None
             }
+            Some(KernelCall::CreateSendRight) => {
+                let created = self
+                    .system
+                    .create_send_right(caller, first, Badge(message.0[0]));
+                context.deliver(match created {
+                    Ok(right) => Delivery {
+                        right,
+                        ..Delivery::status_only(Status::Completed)
+                    },
+                    Err(refused) => Delivery::status_only(refused),
+                });
+                None
+            }
+            Some(KernelCall::DropRight) => {
+                let status = self.system.drop_right(caller, first);
+                context.deliver(Delivery::status_only(status));
+                None
+            }
+            Some(KernelCall::WaitForStop) => {
+                self.system.wait_for_stop(caller, first);
+                None
+            }
+            Some(KernelCall::Restart) => {
+                let status = self.restart(caller, first);
+                context.deliver(Delivery::status_only(status));
+                None
+            }
             None => {
                 context.deliver(Delivery::status_only(Status::UnknownCall));
                 None
             }
+        }
+    }
+
+    fn restart(&mut self, supervisor: ProcessId, slot: u64) -> Status {
+        match self.system.may_restart(supervisor, slot) {
+            Ok(process) => {
+                self.system
+                    .restart(process, MANIFEST[process.index()].granted);
+                self.load_program(process);
+                Status::Completed
+            }
+            Err(refused) => refused,
         }
     }
 
@@ -304,7 +366,7 @@ impl Kernel {
         let _ = writeln!(
             Serial,
             "  [kernel] stopped {} {}: {reason}",
-            self.names[stopped.index()],
+            MANIFEST[stopped.index()].name,
             stopped.0
         );
         let empty_root = self.empty_user_root.expect("the kernel tables exist");

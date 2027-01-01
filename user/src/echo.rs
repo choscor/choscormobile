@@ -1,0 +1,2 @@
+pub const OPEN_SESSION: u64 = 0x4F50_454E;
+pub const REPORT_BADGE: u64 = 0x4241_4447;

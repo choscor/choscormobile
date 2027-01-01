@@ -1,12 +1,17 @@
 use crate::board;
 use crate::programs::{ATTACKER, CONSOLE, ECHO, Program, REFEREE};
-use choscormobile_kcore::capability::{Badge, Capability, EndpointId};
+use choscormobile_kcore::capability::{Badge, Capability, EndpointId, ProcessId};
 use choscormobile_kcore::paging::PhysicalPage;
 
-const CONSOLE_ENDPOINT: EndpointId = EndpointId(0);
-const ECHO_ENDPOINT: EndpointId = EndpointId(1);
-const FIRST_ATTACKER_ENDPOINT: u8 = 2;
-const ATTACKERS: u8 = 15;
+pub const PROCESSES: usize = ATTACKERS + 3;
+
+const ATTACKERS: usize = 15;
+const CONSOLE_PROCESS: usize = 0;
+const ECHO_PROCESS: usize = 1;
+const FIRST_ATTACKER_PROCESS: usize = 2;
+const REFEREE_PROCESS: usize = FIRST_ATTACKER_PROCESS + ATTACKERS;
+
+const REFEREE_RIGHTS: usize = 3 + 2 * ATTACKERS;
 const CONSOLE_DEVICE_ADDRESS: u64 = 0x1000_0000;
 const SMALL_QUOTA: u16 = 32;
 const REFEREE_QUOTA: u16 = 128;
@@ -22,74 +27,89 @@ pub struct Entry {
     pub argument: u64,
     pub quota: u16,
     pub device: Option<DeviceWindow>,
+    pub granted: &'static [Capability],
 }
 
-pub fn for_each_entry(mut start: impl FnMut(&Entry, &[Capability])) {
-    start(
-        &Entry {
-            name: "console",
-            program: &CONSOLE,
-            argument: 0,
-            quota: SMALL_QUOTA,
-            device: Some(DeviceWindow {
-                address: CONSOLE_DEVICE_ADDRESS,
-                device: board::SERIAL_PORT,
-            }),
-        },
-        &[receive(CONSOLE_ENDPOINT)],
-    );
-    start(
-        &Entry {
-            name: "echo",
-            program: &ECHO,
-            argument: 0,
-            quota: SMALL_QUOTA,
-            device: None,
-        },
-        &[receive(ECHO_ENDPOINT)],
-    );
-    for number in 0..ATTACKERS {
-        start(
-            &Entry {
-                name: "attacker",
-                program: &ATTACKER,
-                argument: u64::from(number),
-                quota: SMALL_QUOTA,
-                device: None,
-            },
-            &[receive(attacker_endpoint(number))],
-        );
+pub static MANIFEST: [Entry; PROCESSES] = every_entry();
+
+static SERVICE_RIGHTS: [[Capability; 1]; PROCESSES] = every_service_right();
+static RIGHTS_OF_REFEREE: [Capability; REFEREE_RIGHTS] = every_referee_right();
+
+const fn every_entry() -> [Entry; PROCESSES] {
+    let mut entries = [const { service("attacker", &ATTACKER, 0) }; PROCESSES];
+    let mut number = 0;
+    while number < ATTACKERS {
+        let process = FIRST_ATTACKER_PROCESS + number;
+        entries[process].argument = number as u64;
+        entries[process].granted = &SERVICE_RIGHTS[process];
+        number += 1;
     }
-    let mut granted = [Capability::Empty; 3 + ATTACKERS as usize];
-    granted[0] = send(CONSOLE_ENDPOINT);
-    granted[1] = Capability::PowerOff;
-    granted[2] = send(ECHO_ENDPOINT);
-    for number in 0..ATTACKERS {
-        granted[3 + usize::from(number)] = send(attacker_endpoint(number));
+    entries[CONSOLE_PROCESS] = Entry {
+        device: Some(DeviceWindow {
+            address: CONSOLE_DEVICE_ADDRESS,
+            device: board::SERIAL_PORT,
+        }),
+        ..service("console", &CONSOLE, CONSOLE_PROCESS)
+    };
+    entries[ECHO_PROCESS] = service("echo", &ECHO, ECHO_PROCESS);
+    entries[REFEREE_PROCESS] = Entry {
+        name: "referee",
+        program: &REFEREE,
+        argument: 0,
+        quota: REFEREE_QUOTA,
+        device: None,
+        granted: &RIGHTS_OF_REFEREE,
+    };
+    entries
+}
+
+const fn service(name: &'static str, program: &'static Program, process: usize) -> Entry {
+    Entry {
+        name,
+        program,
+        argument: 0,
+        quota: SMALL_QUOTA,
+        device: None,
+        granted: &SERVICE_RIGHTS[process],
     }
-    start(
-        &Entry {
-            name: "referee",
-            program: &REFEREE,
-            argument: 0,
-            quota: REFEREE_QUOTA,
-            device: None,
-        },
-        &granted,
-    );
 }
 
-const fn attacker_endpoint(number: u8) -> EndpointId {
-    EndpointId(FIRST_ATTACKER_ENDPOINT + number)
+const fn every_service_right() -> [[Capability; 1]; PROCESSES] {
+    let mut rights = [[Capability::Empty]; PROCESSES];
+    let mut process = 0;
+    while process < PROCESSES {
+        rights[process] = [Capability::Receive {
+            endpoint: endpoint_of(process),
+        }];
+        process += 1;
+    }
+    rights
 }
 
-const fn receive(endpoint: EndpointId) -> Capability {
-    Capability::Receive { endpoint }
+const fn every_referee_right() -> [Capability; REFEREE_RIGHTS] {
+    let mut rights = [Capability::Empty; REFEREE_RIGHTS];
+    rights[0] = send_to(CONSOLE_PROCESS);
+    rights[1] = Capability::PowerOff;
+    rights[2] = send_to(ECHO_PROCESS);
+    let mut number = 0;
+    while number < ATTACKERS {
+        let attacker = FIRST_ATTACKER_PROCESS + number;
+        rights[3 + number] = send_to(attacker);
+        rights[3 + ATTACKERS + number] = Capability::Supervise {
+            process: ProcessId::from_index(attacker),
+        };
+        number += 1;
+    }
+    rights
 }
 
-const fn send(endpoint: EndpointId) -> Capability {
+const fn endpoint_of(process: usize) -> EndpointId {
+    EndpointId::from_index(process)
+}
+
+const fn send_to(process: usize) -> Capability {
     Capability::Send {
-        endpoint,
+        endpoint: endpoint_of(process),
         badge: Badge(0),
     }
 }

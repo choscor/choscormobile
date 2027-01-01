@@ -2,10 +2,12 @@
 #![no_main]
 
 use choscormobile_kcore::system::{Message, Status};
-use choscormobile_user::attack::Attack;
+use choscormobile_user::attack::{Attack, CHECK_SCRATCH_IS_EMPTY};
 use choscormobile_user::clock::{ticks, ticks_to_ns};
+use choscormobile_user::echo::{OPEN_SESSION, REPORT_BADGE};
 use choscormobile_user::kernel::{
-    Slot, call, enter_kernel, map_memory, power_off, receive, reply, yield_now,
+    Slot, call, call_with_right, create_send_right, drop_right, enter_kernel, map_memory,
+    power_off, receive, reply, restart, wait_for_stop, yield_now,
 };
 use choscormobile_user::layout::{PAGE_SIZE, SCRATCH_PAGES, SECRET_PAGE};
 use choscormobile_user::registers::registers_survive_interruption;
@@ -17,7 +19,8 @@ const CONSOLE: Slot = Slot(0);
 const POWER: Slot = Slot(1);
 const ECHO: Slot = Slot(2);
 const FIRST_ATTACKER: u64 = 3;
-const EMPTY_SLOT: Slot = Slot(30);
+const FIRST_SUPERVISED: u64 = FIRST_ATTACKER + Attack::ALL.len() as u64;
+const EMPTY_SLOT: Slot = Slot(39);
 const SECRET: u64 = 0x5345_4352_4554_2121;
 const SAMPLES: usize = 200;
 const ROUND_TRIPS_PER_SAMPLE: u64 = 64;
@@ -44,9 +47,11 @@ fn main(_: u64) {
     };
     check_messages(&mut checks);
     check_refusals(&mut checks);
+    check_passing_rights(&mut checks);
     measure_round_trip(&mut checks);
     check_attacks(&mut checks);
     check_reused_memory_is_empty(&mut checks);
+    check_restart(&mut checks);
     check_quota(&mut checks);
     let verdict = checks.all_passed;
     power_off(POWER, verdict);
@@ -93,6 +98,67 @@ fn check_refusals(checks: &mut Checks) {
     checks.record(
         "mapping over existing code is refused",
         map_memory(0x40_0000) == Status::AlreadyMapped,
+    );
+}
+
+fn check_passing_rights(checks: &mut Checks) {
+    let opened = call(ECHO, Message([OPEN_SESSION, 77, 0, 0]));
+    let session = opened.right();
+    checks.record("a service can hand out a new right", session.is_some());
+    let Some(session) = session else { return };
+    let report = Message([REPORT_BADGE, 0, 0, 0]);
+    checks.record(
+        "the new right identifies its holder to the service",
+        call(session, report).message.0[0] == 77 && call(ECHO, report).message.0[0] == 0,
+    );
+    checks.record(
+        "a right that the sender does not hold cannot be passed on",
+        call_with_right(ECHO, Message::default(), EMPTY_SLOT).status == Status::Denied,
+    );
+    checks.record(
+        "a dropped right stops working",
+        drop_right(session) == Status::Completed && call(session, report).status == Status::Denied,
+    );
+    checks.record(
+        "a right to send does not allow creating more",
+        create_send_right(ECHO, 1).is_none(),
+    );
+}
+
+fn check_restart(checks: &mut Checks) {
+    let attack = Attack::DirtyMemoryThenCrash as u64;
+    let service = Slot(FIRST_ATTACKER + attack);
+    let supervised = Slot(FIRST_SUPERVISED + attack);
+    let order = Message([CHECK_SCRATCH_IS_EMPTY, 0, 0, 0]);
+    checks.record(
+        "only a supervisor can restart a process",
+        restart(service) == Status::Denied,
+    );
+    checks.record(
+        "a crashed service is unreachable",
+        call(service, order).status == Status::PeerStopped,
+    );
+    checks.record(
+        "a supervisor can restart it",
+        wait_for_stop(supervised) == Status::Completed && restart(supervised) == Status::Completed,
+    );
+    checks.record(
+        "a running process cannot be restarted",
+        restart(supervised) == Status::NotStopped,
+    );
+    checks.record(
+        "the restarted service answers, without its old memory",
+        call(service, order).message.0[0] == 1,
+    );
+    let again = Slot(FIRST_SUPERVISED + Attack::ReadKernelCode as u64);
+    let crashing = Slot(FIRST_ATTACKER + Attack::ReadKernelCode as u64);
+    let restarted = restart(again) == Status::Completed
+        && call(crashing, Message::default()).status == Status::Completed;
+    checks.record(
+        "a waiting supervisor is woken when a service crashes",
+        restarted
+            && wait_for_stop(again) == Status::Completed
+            && restart(again) == Status::Completed,
     );
 }
 

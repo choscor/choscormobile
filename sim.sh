@@ -10,6 +10,7 @@ IMAGE_WITHOUT_ZERO_FILL=target/kernel-without-zero-fill
 DIRTY_RAM=target/dirty-ram
 DIRTY_RAM_MIB=64
 RAM_MIB=512
+INSTRUCTIONS_RUN=target/instructions-run.log
 RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
 BOOT_TIMEOUT_SECONDS=30
@@ -151,9 +152,15 @@ boot_logged() {
     fi
 }
 
+stale_translations_are_cleared() {
+    grep -Eq '^OBJD-T: ([0-9a-f]{8})*[45][0-9a-f]8308d5|d50883[45][0-9a-f]' "$1"
+}
+
 boot_test() {
-    boot_logged target/boot-test.log
+    boot_logged target/boot-test.log -d in_asm -D "$INSTRUCTIONS_RUN"
     cat target/boot-test.log
+    stale_translations_are_cleared "$INSTRUCTIONS_RUN" ||
+        die 'the kernel never ran "tlbi aside1is", so a restarted process could reach old memory'
     say 'Boot test passed'
 }
 

@@ -9,10 +9,14 @@ pub enum KernelCall {
     Exit = 5,
     MapMemory = 6,
     PowerOff = 7,
+    CreateSendRight = 8,
+    DropRight = 9,
+    WaitForStop = 10,
+    Restart = 11,
 }
 
 impl KernelCall {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 12] = [
         Self::Call,
         Self::Receive,
         Self::Reply,
@@ -21,6 +25,10 @@ impl KernelCall {
         Self::Exit,
         Self::MapMemory,
         Self::PowerOff,
+        Self::CreateSendRight,
+        Self::DropRight,
+        Self::WaitForStop,
+        Self::Restart,
     ];
 
     pub fn from_number(number: u64) -> Option<Self> {

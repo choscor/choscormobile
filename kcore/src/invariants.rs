@@ -1,9 +1,9 @@
-use crate::capability::{Capability, EndpointId, ProcessId};
-use crate::system::{Activity, System};
+use crate::capability::{Badge, Capability, EndpointId, ProcessId};
+use crate::system::{Activity, Parcel, Process, System};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Violation {
-    CapabilityNamesUnknownEndpoint,
+    CapabilityNamesUnknownObject,
     SenderQueueDisagreesWithActivity,
     ReceiverDisagreesWithActivity,
     SenderAndReceiverBothWaiting,
@@ -13,6 +13,8 @@ pub enum Violation {
     StoppedProcessKeepsAuthority,
     WaitQueueHasGaps,
     WakeUpLost,
+    SupervisorWaitsForStoppedProcess,
+    OutgoingParcelWithoutSender,
 }
 
 impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
@@ -32,9 +34,10 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
         if !process
             .capabilities
             .iter()
-            .all(|capability| self.names_known_endpoint(capability))
+            .chain([&process.outgoing.right])
+            .all(|capability| self.names_known_objects(capability))
         {
-            return Some(Violation::CapabilityNamesUnknownEndpoint);
+            return Some(Violation::CapabilityNamesUnknownObject);
         }
         if !process.is_live()
             && (process.owes_reply_to.is_some()
@@ -45,6 +48,11 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
         }
         if process.activity != Activity::Ready && process.delivery.is_some() {
             return Some(Violation::WakeUpLost);
+        }
+        if !matches!(process.activity, Activity::Sending { .. })
+            && (process.outgoing != Parcel::EMPTY || process.outgoing_badge != Badge(0))
+        {
+            return Some(Violation::OutgoingParcelWithoutSender);
         }
         if let Some(client) = process.owes_reply_to
             && (matches!(process.activity, Activity::Receiving { .. })
@@ -69,6 +77,17 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
             }
             Activity::Receiving { endpoint } => {
                 (!process.can_receive_from(endpoint)).then_some(Violation::WaitingWithoutTheRight)
+            }
+            Activity::WaitingForStop { process: watched } => {
+                let right = Capability::Supervise { process: watched };
+                if !process.capabilities.contains(&right) {
+                    return Some(Violation::WaitingWithoutTheRight);
+                }
+                let live = self
+                    .processes
+                    .get(watched.index())
+                    .is_some_and(Process::is_live);
+                (!live).then_some(Violation::SupervisorWaitsForStoppedProcess)
             }
             Activity::Absent | Activity::Ready | Activity::Stopped => None,
         }

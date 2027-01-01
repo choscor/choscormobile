@@ -2,6 +2,7 @@
 
 pub mod attack;
 pub mod clock;
+pub mod echo;
 pub mod kernel;
 pub mod layout;
 pub mod registers;

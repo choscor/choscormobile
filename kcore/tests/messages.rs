@@ -1,6 +1,8 @@
 use choscormobile_kcore::capability::{Badge, Capability, EndpointId, ProcessId};
 use choscormobile_kcore::invariants::Violation;
-use choscormobile_kcore::system::{Activity, Delivery, Message, SetupError, Status, System};
+use choscormobile_kcore::system::{
+    Activity, Delivery, Message, ReceivedRight, SetupError, Status, System,
+};
 
 type TestSystem = System<4, 2, 2>;
 const SERVICE: EndpointId = EndpointId(0);
@@ -38,6 +40,7 @@ fn a_call_reaches_the_server_with_the_badge_of_the_capability() {
             status: Status::Completed,
             badge: Badge(10),
             message: MESSAGE,
+            right: ReceivedRight::Nothing,
         })
     );
     assert_eq!(system.reply(server, Message([9; 4])), Status::Completed);
@@ -147,6 +150,79 @@ fn a_server_can_call_another_service_before_replying() {
 }
 
 #[test]
+fn a_right_travels_with_a_message_and_works_for_its_receiver() {
+    let (mut system, server, first, second) = server_and_two_clients();
+    let created = system.create_send_right(server, 0, Badge(77));
+    assert_eq!(created, Ok(ReceivedRight::InSlot(1)));
+    system.call(first, 0, MESSAGE);
+    system.receive(server, 0);
+    let parcel = system.pack(server, MESSAGE, 2).unwrap();
+    system.reply(server, parcel);
+    let received = system.take_delivery(first).unwrap();
+    assert_eq!(received.right, ReceivedRight::InSlot(1));
+    assert_eq!(system.capability(first, 1), send(77));
+    assert_eq!(system.capability(second, 1), Capability::Empty);
+    assert_eq!(system.pack(second, MESSAGE, 2), None);
+}
+
+#[test]
+fn a_right_that_does_not_fit_is_reported() {
+    let (mut system, server, first, _) = server_and_two_clients();
+    system.create_send_right(server, 0, Badge(77)).unwrap();
+    for expected in [ReceivedRight::InSlot(1), ReceivedRight::NoFreeSlot] {
+        system.call(first, 0, MESSAGE);
+        system.receive(server, 0);
+        let parcel = system.pack(server, MESSAGE, 2).unwrap();
+        system.reply(server, parcel);
+        assert_eq!(system.take_delivery(first).unwrap().right, expected);
+    }
+    assert_eq!(
+        system.create_send_right(server, 0, Badge(1)),
+        Err(Status::NoFreeSlot)
+    );
+}
+
+#[test]
+fn dropping_the_last_receive_right_releases_callers() {
+    let (mut system, server, first, _) = server_and_two_clients();
+    system.call(first, 0, MESSAGE);
+    assert_eq!(system.drop_right(server, 0), Status::Completed);
+    assert_eq!(status_of(&mut system, first), Status::PeerStopped);
+    assert_eq!(system.drop_right(server, 0), Status::Denied);
+}
+
+#[test]
+fn a_supervisor_notices_a_stop_and_restarts_the_service() {
+    let (mut system, server, client, _) = server_and_two_clients();
+    let supervisor = system
+        .create_process(&[Capability::Supervise { process: server }])
+        .unwrap();
+    assert_eq!(system.may_restart(supervisor, 0), Err(Status::NotStopped));
+    assert_eq!(system.may_restart(client, 0), Err(Status::Denied));
+    system.wait_for_stop(supervisor, 0);
+    assert_eq!(system.take_delivery(supervisor), None);
+    system.stop(server);
+    assert_eq!(status_of(&mut system, supervisor), Status::Completed);
+    assert_eq!(system.may_restart(supervisor, 0), Ok(server));
+    system.restart(server, &[RECEIVE]);
+    system.call(client, 0, MESSAGE);
+    system.receive(server, 0);
+    assert_eq!(status_of(&mut system, server), Status::Completed);
+}
+
+#[test]
+fn received_rights_survive_the_trip_through_a_register() {
+    for right in [
+        ReceivedRight::Nothing,
+        ReceivedRight::InSlot(0),
+        ReceivedRight::InSlot(u8::MAX),
+        ReceivedRight::NoFreeSlot,
+    ] {
+        assert_eq!(ReceivedRight::from_number(right.to_number()), right);
+    }
+}
+
+#[test]
 fn ready_processes_take_turns() {
     let (mut system, server, first, second) = server_and_two_clients();
     assert_eq!(system.next_ready_after(server), Some(first));
@@ -167,7 +243,7 @@ fn setup_rejects_what_it_cannot_represent() {
     };
     assert_eq!(
         system.create_process(&[unknown]),
-        Err(SetupError::UnknownEndpoint)
+        Err(SetupError::UnknownObject)
     );
     assert_eq!(
         system.create_process(&[Capability::PowerOff; 3]),
