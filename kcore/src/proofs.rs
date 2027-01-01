@@ -24,7 +24,7 @@ fn allocated_frame_was_free_and_no_other_frame_changes_owner() {
     let before = any_consistent_pool();
     let owner: ProcessId = kani::any();
     let mut after = before.clone();
-    let allocated = after.allocate(owner);
+    let allocated = after.take(owner);
     assert!(after.is_consistent());
     for index in 0..FRAMES {
         let frame = FrameIndex::from_index(index);

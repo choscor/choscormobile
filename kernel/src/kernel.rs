@@ -300,9 +300,8 @@ impl Kernel {
     }
 
     fn new_frame(&mut self, process: ProcessId) -> Result<PhysicalPage, FrameError> {
-        let page = frame_page(self.frames.allocate(process)?);
-        clear_page(page);
-        Ok(page)
+        let frame = self.frames.allocate(process, &mut PhysicalMemory)?;
+        Ok(frame_page(frame))
     }
 
     fn map(

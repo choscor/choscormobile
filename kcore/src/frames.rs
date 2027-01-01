@@ -1,5 +1,7 @@
 use crate::capability::ProcessId;
 #[cfg(verus_keep_ghost)]
+pub use crate::ownership::FrameMemory;
+#[cfg(verus_keep_ghost)]
 use crate::ownership::{
     a_first_frame_is_really_held, a_held_frame_is_claimed, a_new_pool_is_well_formed,
     a_promise_change_keeps_the_pool_well_formed, a_promised_frame_is_free,
@@ -33,6 +35,11 @@ impl FrameIndex {
     pub const fn index(self) -> usize {
         self.0 as usize
     }
+}
+
+#[cfg(not(verus_keep_ghost))]
+pub trait FrameMemory {
+    fn clear(&mut self, frame: FrameIndex);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,6 +178,40 @@ impl<const FRAMES: usize, const OWNERS: usize> FramePool<FRAMES, OWNERS> {
             old(self).is_well_formed(),
         ensures
             final(self).is_well_formed(),
+            outcome is Err ==> *final(self) == *old(self) && *final(memory) == *old(memory),
+            outcome matches Ok(frame) ==> {
+                &&& final(memory).holds_only_zeros(frame.0 as nat)
+                &&& frame.0 < FRAMES
+                &&& owner.0 < OWNERS
+                &&& old(self).owner_at(frame.0 as int) is None
+                &&& final(self).owner_at(frame.0 as int) == Some(owner.0 as nat)
+                &&& old(self).held(owner.0 as int) < old(self).holdings@[owner.0 as int].quota
+                &&& final(self).held(owner.0 as int) == old(self).held(owner.0 as int) + 1
+                &&& final(self).nobody_else_changes(old(self), owner.0 as int)
+                &&& forall|other: int| 0 <= other < FRAMES && other != frame.0
+                    ==> #[trigger] final(self).owner_at(other) == old(self).owner_at(other)
+            },
+            owner.0 < OWNERS && old(self).held(owner.0 as int)
+                < old(self).holdings@[owner.0 as int].quota && (old(self).held(owner.0 as int)
+                < old(self).holdings@[owner.0 as int].guaranteed || old(self).spare() > 0)
+                ==> outcome is Ok,
+            outcome == Err::<FrameIndex, _>(FrameError::OutOfMemory) ==> old(self).spare() == 0,
+    ))]
+    pub fn allocate<Memory: FrameMemory>(
+        &mut self,
+        owner: ProcessId,
+        memory: &mut Memory,
+    ) -> Result<FrameIndex, FrameError> {
+        let frame = self.take(owner)?;
+        memory.clear(frame);
+        Ok(frame)
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(outcome =>
+        requires
+            old(self).is_well_formed(),
+        ensures
+            final(self).is_well_formed(),
             outcome is Err ==> *final(self) == *old(self),
             outcome matches Ok(frame) ==> {
                 &&& frame.0 < FRAMES
@@ -189,7 +230,7 @@ impl<const FRAMES: usize, const OWNERS: usize> FramePool<FRAMES, OWNERS> {
                 ==> outcome is Ok,
             outcome == Err::<FrameIndex, _>(FrameError::OutOfMemory) ==> old(self).spare() == 0,
     ))]
-    pub const fn allocate(&mut self, owner: ProcessId) -> Result<FrameIndex, FrameError> {
+    pub(crate) const fn take(&mut self, owner: ProcessId) -> Result<FrameIndex, FrameError> {
         if owner.index() >= OWNERS {
             return Err(FrameError::UnknownOwner);
         }

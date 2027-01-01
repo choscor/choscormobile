@@ -2,7 +2,7 @@ use crate::board::{
     DEVICE_PAGES, DEVICE_TREE, FRAME_POOL_END, FRAME_POOL_FRAMES, FRAME_POOL_START,
     MOST_DEVICE_TREE_BYTES, SHARED_MEMORY_END, SHARED_MEMORY_START,
 };
-use choscormobile_kcore::frames::FrameIndex;
+use choscormobile_kcore::frames::{FrameIndex, FrameMemory};
 use choscormobile_kcore::paging::{
     BLOCK_SIZE, Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelBlock, KernelPage,
     PAGE_BYTES, PAGE_SIZE, PhysicalPage, TableMemory, map_kernel, map_kernel_block,
@@ -107,6 +107,12 @@ impl PhysicalMemory {
         assert!(index < ENTRIES_PER_TABLE);
         assert!(is_frame(table) || is_kernel_table(table));
         kernel_register(table.address() + (index * size_of::<u64>()) as u64)
+    }
+}
+
+impl FrameMemory for PhysicalMemory {
+    fn clear(&mut self, frame: FrameIndex) {
+        clear_page(frame_page(frame));
     }
 }
 
