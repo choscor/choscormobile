@@ -3,7 +3,7 @@
 extern crate alloc;
 
 use alloc::borrow::ToOwned as _;
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -12,16 +12,17 @@ use core::ops::BitOr;
 use core::time::Duration;
 
 use choscormobile_luau::{Engine, Limits};
+use choscormobile_package::{split_sized, unpack};
 use choscormobile_ui::{
     Canvas, Clip, Comfort, Event, Insets, Key, KeyPress, Language, Picture, PictureError,
     PixelRect, Screen, Size, Spoken, Theme, Touch, WireError,
 };
 
 mod hand;
-mod package;
+mod program;
 
+pub use choscormobile_package::{About, Package, Saved, pack, unpack_all};
 pub use hand::{Contact, Hand};
-pub use package::Package;
 
 const LIMITS: Limits = Limits {
     memory: 64 << 20,
@@ -116,8 +117,6 @@ impl Program {
         Some(program)
     }
 }
-
-pub type Saved = BTreeMap<String, Vec<u8>>;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Clock {
@@ -632,39 +631,4 @@ fn read_request(bytes: &[u8]) -> Option<(Request, &[u8])> {
         data: data.to_vec(),
     };
     Some((request, rest))
-}
-
-fn split_sized(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
-    let (size, rest) = bytes.split_first_chunk()?;
-    rest.split_at_checked(usize::try_from(u32::from_le_bytes(*size)).ok()?)
-}
-
-fn unpack(bytes: &[u8]) -> Option<(String, Vec<u8>, &[u8])> {
-    let (name, rest) = split_sized(bytes)?;
-    let (value, rest) = split_sized(rest)?;
-    Some((String::from_utf8(name.to_vec()).ok()?, value.to_vec(), rest))
-}
-
-#[must_use]
-pub fn pack(saved: &Saved) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    for part in saved
-        .iter()
-        .flat_map(|(name, value)| [name.as_bytes(), value])
-    {
-        bytes.extend(u32::try_from(part.len()).unwrap_or(0).to_le_bytes());
-        bytes.extend(part);
-    }
-    bytes
-}
-
-#[must_use]
-pub fn unpack_all(mut bytes: &[u8]) -> Option<Saved> {
-    let mut saved = Saved::new();
-    while !bytes.is_empty() {
-        let (name, value, rest) = unpack(bytes)?;
-        saved.insert(name, value);
-        bytes = rest;
-    }
-    Some(saved)
 }

@@ -10,4 +10,5 @@ unsafe_code = "forbid"
 
 [dependencies]
 choscormobile-luau = { path = "../luau" }
+choscormobile-package = { path = "../package" }
 choscormobile-ui = { path = "../ui" }

@@ -279,9 +279,33 @@ down.
 An app can use up to 64 MiB of memory and a limited number of steps for each touch. It is
 stopped when it goes over either limit. Both limits are tested, not proved.
 
-The engine's compiler is built for the phone too, so that an app can arrive as source. It takes at
-most 256 KiB of source per file, 8 MiB of memory, a limited amount of work and 250 levels of
-nesting. These limits are tested, not proved.
+### How apps reach the phone
+
+An app's package holds its source, its pictures and a few words about it, and nothing else. Each app compiles its
+source in its own process, so a hostile source that breaks the compiler gains no more than the
+app's own rights. The phone never loads bytecode from a package, because the engine trusts
+bytecode. The `@choscormobile` modules are part of the system and are compiled when it is built.
+
+`./app.sh FOLDER --pack FILE` writes a package. It is a list of entries in name order, each with
+the length and bytes of its name, then the length and bytes of its contents. Lengths are 4 bytes,
+smallest first. The names are:
+
+| Entry | Contents |
+|---|---|
+| `about:color` | The color behind the icon, as `#RRGGBB` |
+| `about:icon` | The name of one of the system's icons |
+| `about:name` | The app's name, 1 to 24 characters |
+| `source:app` | The main file |
+| `source:app/NAME` | Another file that the app loads |
+| `picture:NAME` | A PNG picture |
+
+The three `about:` entries come together or not at all. The system reads only them, without
+looking at the rest of the package.
+
+Anything else is refused, and so is an entry that is out of order or there twice. A package can
+hold 1 MiB of source, with at most 256 KiB in one file. The compiler gets 8 MiB of memory, a
+limited amount of work and 250 levels of nesting for each file. These limits are tested, not
+proved, and the time they leave was measured only on a computer.
 
 ## Measure it
 
@@ -472,6 +496,7 @@ What this leaves open:
 | `ui/` | Layout, text and drawing, without unsafe code or outside crates |
 | `luau/` | The safe Rust side of the Luau engine, with its memory and time limits |
 | `third_party/luau/` | The Luau engine itself, in C++. The only other C++ is two small files around it, in `luau/src/`, and the C++ headers that its compiler needs, in `clib/include/` |
+| `package/` | How an app is packed. Holds no engine, so any program can read what an app says about itself |
 | `app/` | One running app: its engine, its screen, what it saved and what it asks for. Works without a system library |
 | `shell/` | Decides which app is on screen and who gets each touch, without unsafe code or dependencies |
 | `system/` | The home screen, with the bar and the list of running apps |

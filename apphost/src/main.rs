@@ -8,8 +8,8 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use choscormobile_apphost::app::{
-    App, AppError, Bundle, Clock, HOME_KIT, KIT, Program, Request, Saved, build, open, pack,
-    unpack_all,
+    About, App, AppError, Bundle, Clock, HOME_KIT, KIT, Package, Program, Request, Saved, build,
+    open, pack, package, unpack_all,
 };
 use choscormobile_apphost::device::{Alone, Device};
 use choscormobile_apphost::folder;
@@ -120,7 +120,13 @@ fn run() -> Result<(), Box<dyn Error>> {
         bundle.show_preview(name)?;
     }
     if let Some(file) = &options.pack {
-        fs::write(file, build(&bundle, &KIT)?.pack())?;
+        let packed = package(&bundle).pack();
+        if Package::unpack(&packed).is_none() {
+            return Err(
+                "the phone would refuse this app: see its limits in CONTRIBUTING.md".into(),
+            );
+        }
+        fs::write(file, packed)?;
         return Ok(());
     }
     if let Some(file) = options
@@ -171,9 +177,8 @@ fn installed() -> io::Result<Vec<Installed>> {
         .iter()
         .map(|(file, name, icon, color)| {
             Ok(Installed {
-                name: (*name).to_owned(),
-                icon: (*icon).to_owned(),
-                color: (*color).to_owned(),
+                about: About::new(name, icon, color)
+                    .ok_or_else(|| io::Error::other(format!("{name} can't be listed")))?,
                 bundle: folder::read(&apps.join(file))?,
             })
         })
@@ -207,7 +212,11 @@ fn pack_phone() -> Result<Vec<u8>, Box<dyn Error>> {
     parts.insert("kit".to_owned(), Program::system(&KIT)?.pack());
     parts.insert("home".to_owned(), build(&home()?, &[HOME_KIT])?.pack());
     for (id, app) in installed.iter().enumerate() {
-        parts.insert(id.to_string(), build(&app.bundle, &[])?.pack());
+        let package = Package {
+            about: Some(app.about.clone()),
+            ..package(&app.bundle)
+        };
+        parts.insert(id.to_string(), package.pack());
     }
     Ok(pack(&parts))
 }

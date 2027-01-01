@@ -1,7 +1,7 @@
 use choscormobile_ui::Screen;
 
 pub use choscormobile_app::{
-    App, AppError, Clock, HOME_KIT, KIT, Package, Program, Request, Saved, Setting, pack,
+    About, App, AppError, Clock, HOME_KIT, KIT, Package, Program, Request, Saved, Setting, pack,
     unpack_all,
 };
 
@@ -64,6 +64,7 @@ pub fn build(bundle: &Bundle, kit: &[(&str, &str)]) -> Result<Program, AppError>
 #[must_use]
 pub fn package(bundle: &Bundle) -> Package {
     Package {
+        about: None,
         main: bundle.main.clone(),
         modules: bundle.modules.clone(),
         pictures: bundle.pictures.clone(),

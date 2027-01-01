@@ -3,7 +3,7 @@
 #![expect(clippy::float_arithmetic)]
 
 use choscormobile_app::{
-    App, AppError, Clock, Contact, Hand, Program, Request, Saved, pack, unpack_all,
+    App, AppError, Clock, Contact, Hand, Package, Program, Request, Saved, pack, unpack_all,
 };
 use choscormobile_ui::{Insets, PixelRect, Point, Screen, Size, Theme};
 use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
@@ -160,18 +160,21 @@ fn points(pixels: u64, scale: f32) -> f32 {
     f32::from(u16::try_from(pixels).unwrap_or(u16::MAX)) / scale
 }
 
-fn program(argument: u64) -> Option<(Program, String)> {
-    let mut packed = unpack_all(APPS)?;
-    let mut program = Program::unpack(&packed.remove("kit")?)?;
-    let name = match argument.checked_sub(1) {
-        None => "home".into(),
-        Some(app) => format!("{app}"),
-    };
-    let own = Program::unpack(&packed.remove(&name)?)?;
-    program.modules.extend(own.modules);
-    program.pictures = own.pictures;
-    let list = String::from_utf8(packed.remove("list")?).ok()?;
-    Some((program, list))
+fn program(argument: u64) -> Result<(Program, String), AppError> {
+    let mut packed = unpack_all(APPS).unwrap_or_default();
+    let mut part = |name: &str| packed.remove(name).ok_or(AppError::DamagedPackage);
+    let system = |packed: &[u8]| Program::unpack(packed).ok_or(AppError::DamagedPackage);
+    let mut program = system(&part("kit")?)?;
+    if let Some(app) = argument.checked_sub(1) {
+        let package = Package::unpack(&part(&format!("{app}"))?);
+        program.add(&package.ok_or(AppError::DamagedPackage)?)?;
+    } else {
+        let home = system(&part("home")?)?;
+        program.modules.extend(home.modules);
+        program.pictures = home.pictures;
+    }
+    let list = String::from_utf8(part("list")?);
+    Ok((program, list.map_err(|_| AppError::DamagedPackage)?))
 }
 
 fn open(argument: u64, saved: Saved) -> Result<(App, f32), AppError> {
@@ -186,7 +189,7 @@ fn open(argument: u64, saved: Saved) -> Result<(App, f32), AppError> {
         width: points(WIDTH as u64, scale),
         height: points(height as u64, scale),
     };
-    let (mut program, list) = program(argument).unwrap_or_default();
+    let (mut program, list) = program(argument)?;
     program.seed = random_words().map_or(0, |[word, ..]| (word >> 32) as u32);
     program.clock = clock();
     program.saved = saved;
