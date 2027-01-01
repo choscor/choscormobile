@@ -11,7 +11,7 @@ use choscormobile_user::echo::{
 use choscormobile_user::kernel::{
     Slot, call, call_with_right, create_send_right, drop_right, enter_kernel, is_stopped,
     map_memory, map_pages, notify, power_off, random_words, receive, receive_until, reply, restart,
-    start_disk, stop, wait_for_notice, wait_for_stop, yield_now,
+    start_disk, stop, unix_time_ns, wait_for_notice, wait_for_stop, yield_now,
 };
 use choscormobile_user::layout::{
     PAGE_SIZE, PRIVATE_VIEW, SCRATCH_PAGES, SECRET_PAGE, SHARED_VIEW, SHARED_VIEW_BYTES, SPARE_VIEW,
@@ -109,6 +109,7 @@ fn main(_: u64) {
     check_notices(&mut checks);
     check_supervision(&mut checks);
     check_disk(&mut checks);
+    check_real_time(&mut checks);
     check_randomness(&mut checks);
     check_touch(&mut checks);
     let verdict = checks.all_passed;
@@ -356,6 +357,22 @@ fn check_disk(checks: &mut Checks) {
             && restart(DISK_SUPERVISION, 0) == Status::Completed
             && disk.read(WRITTEN_BLOCK + 1, 1)
             && disk.load_word(0, 5) == wrote(1, 5),
+    );
+}
+
+fn check_real_time(checks: &mut Checks) {
+    let unix_before = unix_time_ns();
+    let wait = ticks_per_second() / 50;
+    receive_until(OWN_REQUESTS, ticks() + wait);
+    let advanced = unix_time_ns().checked_sub(unix_before);
+    checks.record(
+        "the date and time move on while a process sleeps",
+        advanced.is_some_and(|advanced| advanced >= ticks_to_ns(wait)),
+    );
+    let _ = writeln!(
+        checks.console,
+        "  unix seconds {}",
+        unix_before / 1_000_000_000
     );
 }
 

@@ -298,6 +298,8 @@ Drivers and services are ordinary processes, and so is the serial console.
 - A process can notify another without waiting for it, if it may send to it. A notice carries
   no data.
 - A service can sleep until a notice or a deadline and still answer its caller afterwards.
+- Any process can ask for the date and time. The kernel reads the board's clock once at boot, to
+  the second, and counts on from there. Nothing can set that clock yet.
 - Any process can ask for random numbers. The kernel derives them with ChaCha20 from a seed
   that the emulator or boot loader provides, and erases the seed. Without one, it refuses.
 - Processes can use floating point. Their registers are saved and cleared like all others.

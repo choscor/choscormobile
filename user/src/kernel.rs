@@ -54,6 +54,12 @@ pub fn notify(endpoint: Slot) -> Status {
     enter_kernel(KernelCall::Notify as u64, endpoint.0, Message::default()).status
 }
 
+pub fn unix_time_ns() -> u64 {
+    enter_kernel(KernelCall::UnixTime as u64, 0, Message::default())
+        .message
+        .0[0]
+}
+
 pub fn random_words() -> Option<[u64; 4]> {
     let answer = enter_kernel(KernelCall::Random as u64, 0, Message::default());
     (answer.status == Status::Completed).then_some(answer.message.0)

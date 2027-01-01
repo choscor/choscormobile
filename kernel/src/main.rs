@@ -50,6 +50,7 @@ extern "C" fn kernel_main(start_ticks: u64, starting_level: u64) -> ! {
     let kernel = the_kernel();
     kernel.set_empty_user_root(tables.empty_user_root);
     kernel.set_randomness(seed::take());
+    kernel.read_real_time();
     kernel.start_every_process();
     let first = kernel.first_context();
     let boot_ns = processor::ticks_to_ns(processor::clock_ticks() - start_ticks);

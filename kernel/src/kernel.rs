@@ -21,6 +21,7 @@ use core::mem::size_of;
 
 const ENDPOINTS: usize = PROCESSES;
 const SLOTS: usize = 48;
+const NANOSECONDS_PER_SECOND: u64 = 1_000_000_000;
 const NEVER: u64 = u64::MAX;
 const MOST_PAGES_PER_CALL: u64 = 64;
 const USER_STACK_TOP: u64 = 0x7000_0000;
@@ -118,6 +119,7 @@ pub struct Kernel {
     notices: [bool; ENDPOINTS],
     awaited: [Option<EndpointId>; PROCESSES],
     randomness: Generator,
+    unix_ns_at_start: u64,
 }
 
 impl Kernel {
@@ -135,6 +137,7 @@ impl Kernel {
             notices: [false; ENDPOINTS],
             awaited: [None; PROCESSES],
             randomness: Generator::WITHOUT_SEED,
+            unix_ns_at_start: 0,
         }
     }
 
@@ -144,6 +147,20 @@ impl Kernel {
 
     pub const fn set_randomness(&mut self, randomness: Generator) {
         self.randomness = randomness;
+    }
+
+    pub fn read_real_time(&mut self) {
+        let now = u64::from(board::unix_seconds()) * NANOSECONDS_PER_SECOND;
+        let since_start = processor::ticks_to_ns(processor::clock_ticks());
+        self.unix_ns_at_start = now.saturating_sub(since_start);
+    }
+
+    fn unix_time(&self) -> Delivery {
+        let since_start = processor::ticks_to_ns(processor::clock_ticks());
+        Delivery {
+            message: Message([self.unix_ns_at_start + since_start, 0, 0, 0]),
+            ..Delivery::status_only(Status::Completed)
+        }
     }
 
     pub fn start_every_process(&mut self) {
@@ -572,6 +589,7 @@ impl Kernel {
             KernelCall::CreateSendRight => {
                 return self.create_send_right(caller, first, Badge(message.0[0]));
             }
+            KernelCall::UnixTime => return self.unix_time(),
             KernelCall::Random => return self.random_words(),
             KernelCall::PowerOff => {
                 if self.system.capability(caller, first) == Capability::PowerOff {
