@@ -326,6 +326,20 @@ fn a_waiting_phone_wakes_once_a_minute() {
 }
 
 #[test]
+fn a_long_rest_ends_with_the_right_time_on_the_screen() {
+    const REST: u32 = 20 * 60_000 + 30_000;
+    let mut rested = locked_phone(&[]);
+    let mut awake = locked_phone(&[]);
+    rested.advance(REST).expect("time passes");
+    for _ in 0..REST / 1000 {
+        awake.advance(1000).expect("time passes");
+    }
+    rested.take_damage();
+    awake.take_damage();
+    assert_eq!(rested.canvas().pixels(), awake.canvas().pixels());
+}
+
+#[test]
 fn the_home_screen_follows_theme_and_language() {
     let mut phone = phone_looking(&[("Một", HONEST)], Theme::Dark, Language::Vietnamese);
     press(&mut phone, "Một");

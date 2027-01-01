@@ -475,7 +475,11 @@ Drivers and services are ordinary processes, and so is the serial console.
   moved or lifted, where and when. The device writes directly to memory, so the kernel alone
   chooses the addresses it writes to. The touch process can't see or change them.
 - A button process owns the simulator's power button, tells another process about each press,
-  and counts the presses until they are collected. The phone doesn't react to them yet.
+  and counts the presses until they are collected.
+- The screen goes dark when the button is pressed, or after 30 seconds without a touch, even while
+  someone reads. That locks the phone if it has a passcode, and only the button lights the screen
+  again. Touches in the dark do nothing. The screen stays black until the home screen has drawn the
+  lock with the right time, so if the home screen can't start, the phone stays dark.
 - The display can go dark and refuses drawings until it is turned on again. In the simulator that
   only makes the picture black.
 - A disk driver reads and writes the simulator's disk in blocks of 4 KiB, up to eight at once.
@@ -556,6 +560,7 @@ tools:
 | Picking a contact | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a contact is typed in, Messages asks for one, and after a tap in Contacts both screens have exactly the pixels drawn on this computer. When the person asks again and leaves, Messages gets nothing. Cancelling and a Contacts that crashes are tested only on this computer |
 | Apps that attack | `./sim.sh app`, and as part of `./sim.sh test` | Six hostile programs in place of the apps: one asks the shell and the keeper for everything that only the home screen or the keeper may ask, and five reach for pictures, the screen and packages that aren't theirs. All are stopped and the home screen goes on |
 | Idle phone | `./sim.sh app`, and as part of `./sim.sh test` | The whole phone in the emulator with the home screen open and nobody touching it: programs enter the kernel at most 3 times in 15 seconds that don't include a change of the clock. It doesn't measure battery use, and it doesn't see a wake-up that the kernel handles alone |
+| Dark screen | `./sim.sh app`, and as part of `./sim.sh test` | The whole phone in the emulator: the button and 30 seconds without a touch both turn the screen black and lock the phone with an app open or the home screen open, a touch in the dark does nothing, 20 pictures taken while it lights up show only the lock or black, and programs enter the kernel at most 3 times in 15 dark seconds. A test of every state checks that no finger stays down. The top of the screen with the clock is compared only on this computer |
 | Storage tests | `cargo test --release -p choscormobile-store --target <your computer>` | The store that runs on the phone, on a simulated disk: a power cut at every write of eleven different steps, and for large files at the first, last and some middle writes, with the unfinished writes kept, lost or torn. Also thousands of cuts, restarts and disk errors in a row, changed, moved and outdated blocks, a full disk, wear, random requests, and a power cut at every write of counting a wrong or right passcode |
 | Storage on the phone | `./sim.sh storage`, and as part of `./sim.sh test` | The store, disk driver and kernel in the emulator: files survive a restart, apps can't reach each other's files, a stopped driver loses nothing, and killing the emulator while it saves loses no finished save. Killing it doesn't lose what the computer still holds in memory, so only the tests above cover that |
 | Text messages | `cargo test --release -p choscormobile-sms --target <your computer>` | Reading and writing SMS: every letter of the basic alphabet, every Vietnamese letter, where a long text is cut, Vietnamese numbers in every usual form, company names, delivery reports, and 800,000 random or damaged messages. Nothing is sent or received yet |

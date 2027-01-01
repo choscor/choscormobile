@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::thread;
 
 use choscormobile_shell::{
-    AppId, Area, Attempt, Edges, Effect, FREE_TRIES, Guard, Key, Outcome, Phase, Request, Shell,
-    Slot, Surface, Touch, View, WAIT_FOR_ANSWER,
+    AppId, Area, Attempt, Edges, Effect, FREE_TRIES, Guard, Key, Light, Outcome, Phase, Request,
+    Shell, Slot, Surface, Touch, View, WAIT_FOR_ANSWER, WAIT_FOR_TOUCH,
 };
 
 const SLOTS: usize = 2;
@@ -29,6 +29,8 @@ enum Input {
     Wait(u32),
     Lock,
     Unlock,
+    Darken,
+    Wake,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -69,7 +71,13 @@ fn every_input() -> Vec<Input> {
         inputs.push(Input::TookEvent(surface));
         inputs.push(Input::Drew(surface));
     }
-    inputs.extend([Input::Wait(WAIT_FOR_ANSWER), Input::Lock, Input::Unlock]);
+    inputs.extend([
+        Input::Wait(WAIT_FOR_ANSWER),
+        Input::Lock,
+        Input::Unlock,
+        Input::Darken,
+        Input::Wake,
+    ]);
     inputs
 }
 
@@ -102,6 +110,8 @@ fn apply(shell: &mut Small, input: Input) -> Vec<Effect> {
         Input::Wait(time) => shell.advance(time, &mut effect),
         Input::Lock => shell.lock(&mut effect),
         Input::Unlock => shell.unlock(&mut effect),
+        Input::Darken => shell.darken(&mut effect),
+        Input::Wake => shell.wake(&mut effect),
     }
     effects
 }
@@ -162,8 +172,12 @@ fn step(before: &World, input: Input) -> World {
                 assert!(stopped.is_some(), "only a running app is stopped");
                 held.retain(|(holder, _)| *holder != Surface::App(slot));
             }
-            Effect::Pause(slot) | Effect::Resume(slot) => {
-                assert!(after.live[usize::from(slot.0)].is_some());
+            Effect::Pause(surface) | Effect::Resume(surface) => {
+                let runs = match surface {
+                    Surface::Home => after.home_runs,
+                    Surface::App(slot) => after.live[usize::from(slot.0)].is_some(),
+                };
+                assert!(runs, "a stopped program is not told to rest or go on");
             }
             Effect::Touch(surface, touch) => check_touch(&after, &mut held, surface, touch, front),
             Effect::StopHome => {
@@ -179,7 +193,7 @@ fn step(before: &World, input: Input) -> World {
             Effect::Report => {}
         }
     }
-    check_valid(before, &after, &held, &effects);
+    check_valid(before, input, &after, &held, &effects);
     after.held = held
         .iter()
         .map(|(surface, finger)| (number(*surface), *finger))
@@ -208,7 +222,7 @@ fn check_touch(world: &World, held: &mut Held, surface: Surface, touch: Touch, f
     }
 }
 
-fn check_valid(before: &World, after: &World, held: &Held, effects: &[Effect]) {
+fn check_valid(before: &World, input: Input, after: &World, held: &Held, effects: &[Effect]) {
     let shell = &after.shell;
     for (slot, app) in (0..).map(Slot).zip(after.live) {
         assert_eq!(shell.app_in(slot), app);
@@ -218,6 +232,9 @@ fn check_valid(before: &World, after: &World, held: &Held, effects: &[Effect]) {
         held.iter().all(|(surface, _)| *surface == front),
         "no finger stays with an app that is out of view"
     );
+    if matches!(input, Input::Darken) {
+        assert!(held.is_empty(), "no finger stays down on a dark screen");
+    }
     if let View::App(slot) = shell.view() {
         let latest = shell.recent().next().map(|(slot, _)| slot);
         let expected = shell.picks_for(slot).unwrap_or(slot);
@@ -450,6 +467,31 @@ fn only_a_checked_passcode_opens_the_phone() {
     }
     println!("{} states of the lock", seen.len());
     assert!(seen.len() > 100, "the search stopped early");
+}
+
+#[test]
+fn the_screen_lights_up_only_after_home_drew_what_it_was_told() {
+    let mut light = Light::NEW;
+    assert!(!light.advance(WAIT_FOR_TOUCH - 1));
+    light.touched();
+    assert!(!light.advance(WAIT_FOR_TOUCH - 1));
+    assert!(light.advance(1), "nobody touched it for long enough");
+    light.darken();
+    light.touched();
+    assert!(!light.home_answered());
+    assert!(!light.advance(u32::MAX));
+    assert_eq!(light, Light::Off, "only waking ends the darkness");
+    assert_eq!(light.next_change(), None, "a dark screen waits for nothing");
+    assert!(light.wake());
+    assert!(!light.wake(), "a phone that wakes is not woken again");
+    for _ in 0..3 {
+        assert!(light.home_answered() && !light.is_on());
+        light.home_has_news();
+    }
+    assert!(light.home_answered() && !light.is_on());
+    assert!(light.home_answered() && light.is_on());
+    assert!(!light.home_answered());
+    assert!(!light.wake(), "a lit phone needs no waking");
 }
 
 #[test]

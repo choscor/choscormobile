@@ -3,9 +3,10 @@
 
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_shell::{
-    AppId, Area, Attempt, CONTACTS, Edges, Effect, Guard, Outcome, Phase as Contact, Report,
+    AppId, Area, Attempt, CONTACTS, Edges, Effect, Guard, Light, Outcome, Phase as Contact, Report,
     Request, Shell, Slot as AppSlot, Surface, Touch as Contacted, is_passcode,
 };
+use choscormobile_user::button::ButtonService;
 use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
 use choscormobile_user::kernel::{
     Received, Slot, is_stopped, notify, random_words, receive_until, reply, restart, stop,
@@ -29,8 +30,10 @@ const FIRST_SURFACE: u64 = 3;
 const FIRST_SUPERVISED: u64 = FIRST_SURFACE + SURFACES as u64;
 const KEEPER_ENDPOINT: Slot = Slot(FIRST_SUPERVISED + SURFACES as u64);
 const KEEPER_PROCESS: Slot = Slot(KEEPER_ENDPOINT.0 + 1);
+const BUTTON: Slot = Slot(KEEPER_PROCESS.0 + 1);
 const BLANK: u32 = 0xFFFF_FFFF;
 const LONGEST_SLEEP: u32 = 60_000;
+const LONGEST_DARKNESS: u32 = 3_600_000;
 const MILLISECONDS_PER_FRAME: u32 = 16;
 const NANOSECONDS_PER_MILLISECOND: u64 = 1_000_000;
 const WAITING_EVENTS: usize = 64;
@@ -75,6 +78,7 @@ struct Orders {
 
 struct System {
     guard: Guard,
+    light: Light,
     orders: Orders,
     tickets: [Option<Ticket>; APPS],
     shell: Shell<APPS>,
@@ -211,6 +215,7 @@ fn main(_: u64) {
     let edges = Edges::new(side(WIDTH), side(HEIGHT), side(BAR), side(STRIP));
     let mut system = System {
         guard: Guard::NEW,
+        light: Light::NEW,
         orders: Orders::default(),
         tickets: [None; APPS],
         shell: Shell::new(edges).locked(),
@@ -307,19 +312,30 @@ impl System {
         self.pass_time();
         if request.status == Status::Notified {
             self.collect_touches();
+            self.notice_button();
             self.notice_stopped();
         }
         self.show();
     }
 
     fn deadline(&self) -> u64 {
-        let changes = [self.shell.next_change(), self.guard.next_change()];
+        let is_on = self.light.is_on();
+        let changes = [
+            self.shell.next_change(),
+            self.guard.next_change().filter(|_| is_on),
+            self.light.next_change(),
+        ];
+        let longest = if is_on {
+            LONGEST_SLEEP
+        } else {
+            LONGEST_DARKNESS
+        };
         let wanted = match changes.into_iter().flatten().min() {
             Some(0) => MILLISECONDS_PER_FRAME,
-            Some(change) => change.min(LONGEST_SLEEP),
-            None => LONGEST_SLEEP,
+            Some(change) => change.min(longest),
+            None => longest,
         };
-        let wanted = if self.damage.is_some() {
+        let wanted = if is_on && self.damage.is_some() {
             wanted.min(MILLISECONDS_PER_FRAME)
         } else {
             wanted
@@ -344,7 +360,47 @@ impl System {
             if self.guard.advance(elapsed) {
                 self.apply(Effect::Report);
             }
+            if self.light.advance(elapsed) {
+                self.darken();
+            }
         }
+    }
+
+    fn darken(&mut self) {
+        self.light.darken();
+        self.lock();
+        self.change(|shell, effects| shell.darken(|effect| effects.push(effect)));
+        Screen(DISPLAY).turn(false);
+    }
+
+    fn wake(&mut self) {
+        if self.light.wake() {
+            self.change(|shell, effects| shell.wake(|effect| effects.push(effect)));
+        }
+    }
+
+    fn notice_button(&mut self) {
+        if ButtonService(BUTTON).take_presses() == 0 {
+            return;
+        }
+        if self.light == Light::Off {
+            self.wake();
+        } else {
+            self.darken();
+        }
+    }
+
+    fn must_draw_again(&mut self) -> bool {
+        if !self.light.home_answered() {
+            return false;
+        }
+        let is_drawn = self.light.is_on();
+        if is_drawn {
+            Screen(DISPLAY).turn(true);
+        } else {
+            notify(endpoint(Surface::Home));
+        }
+        !is_drawn
     }
 
     fn respond(&mut self, request: &Received) {
@@ -361,12 +417,12 @@ impl System {
         let wanted = match kind {
             NEXT => {
                 let event = self.waiting[number(from)].pop();
-                if event.is_none() {
-                    self.shell.answered(from);
-                } else {
-                    self.shell.took_event(from);
-                }
                 reply(Event::to_message(event));
+                if event.is_some() {
+                    self.shell.took_event(from);
+                } else if from != Surface::Home || !self.must_draw_again() {
+                    self.shell.answered(from);
+                }
                 return;
             }
             DREW => {
@@ -384,7 +440,7 @@ impl System {
             }
             UNLOCK | LOCK if from == Surface::Home => {
                 let is_done = if kind == LOCK {
-                    self.lock()
+                    self.shell.in_front() == Surface::Home && self.lock()
                 } else {
                     self.unlock([first, second, third])
                 };
@@ -524,7 +580,7 @@ impl System {
     }
 
     fn lock(&mut self) -> bool {
-        let is_done = self.shell.in_front() == Surface::Home && self.guard.close();
+        let is_done = self.guard.close();
         if is_done {
             self.orders.must_lock = true;
             notify(KEEPER_ENDPOINT);
@@ -553,7 +609,9 @@ impl System {
         let was_open = self.guard.is_open();
         self.guard.learn(outcome);
         self.guard.recall(wrong_tries);
-        if self.guard.is_open() && !was_open {
+        if self.guard.is_open() && !self.light.is_on() {
+            self.lock();
+        } else if self.guard.is_open() && !was_open {
             self.change(|shell, effects| shell.unlock(|effect| effects.push(effect)));
             for slot in (0..).take(APPS) {
                 if let Some(app) = self.shell.app_in(AppSlot(slot)) {
@@ -583,6 +641,10 @@ impl System {
 
     fn collect_touches(&mut self) {
         while let Some(TimedTouch { touch, .. }) = TouchService(TOUCH).next_touch() {
+            if !self.light.is_on() {
+                continue;
+            }
+            self.light.touched();
             let contact = Contacted {
                 finger: touch.finger,
                 phase: match touch.phase {
@@ -630,8 +692,8 @@ impl System {
                 stop(process(Surface::App(slot)));
                 self.forget_store(slot.0);
             }
-            Effect::Pause(slot) => self.send(Surface::App(slot), Event::Pause),
-            Effect::Resume(slot) => self.send(Surface::App(slot), Event::Resume),
+            Effect::Pause(surface) => self.send(surface, Event::Pause),
+            Effect::Resume(surface) => self.send(surface, Event::Resume),
             Effect::Touch(surface, touch) => {
                 let side = |pixels: i32| u32::try_from(pixels).unwrap_or(0);
                 let touch = Touch {
@@ -661,6 +723,9 @@ impl System {
             Effect::StartHome => {
                 self.waiting[number(Surface::Home)] = Waiting::EMPTY;
                 start(Surface::Home, 0);
+                if self.light == Light::Off {
+                    self.send(Surface::Home, Event::Pause);
+                }
                 self.home_runs = true;
                 self.orders.must_list = true;
                 notify(KEEPER_ENDPOINT);
@@ -677,6 +742,9 @@ impl System {
     }
 
     fn send(&mut self, surface: Surface, event: Event) {
+        if surface == Surface::Home {
+            self.light.home_has_news();
+        }
         if self.waiting[number(surface)].push(event) {
             notify(endpoint(surface));
         } else {
@@ -685,8 +753,9 @@ impl System {
     }
 
     fn show(&mut self) {
-        let is_early = self.now < self.drawn_at + u64::from(MILLISECONDS_PER_FRAME);
-        let Some(damage) = self.damage.filter(|_| !is_early) else {
+        let is_hidden =
+            !self.light.is_on() || self.now < self.drawn_at + u64::from(MILLISECONDS_PER_FRAME);
+        let Some(damage) = self.damage.filter(|_| !is_hidden) else {
             return;
         };
         self.damage = None;
