@@ -2,6 +2,7 @@ use crate::board::{self, FRAME_POOL_FRAMES, Interrupt, Serial};
 use crate::disk;
 use crate::manifest::{
     DISK_ENDPOINT, MANIFEST, PROCESSES, Region, SCREEN_PIXELS, SHARED_REGIONS, TOUCH_ENDPOINT,
+    URGENCIES,
 };
 use crate::memory::{PhysicalMemory, clear_page, fill_frame, frame_page, kernel_address};
 use crate::processor;
@@ -324,7 +325,7 @@ impl Kernel {
         let mut context = Context::EMPTY;
         let first = self
             .system
-            .next_ready_after(self.current)
+            .next_to_run_after(self.current, &URGENCIES)
             .expect("the manifest starts at least one process");
         self.switch_to(first, &mut context);
         context
@@ -352,7 +353,7 @@ impl Kernel {
             Interrupt::Device { slot } => woken = self.handle_device(slot),
             Interrupt::Unexpected => {}
         });
-        let next = self.system.next_ready_after(self.current);
+        let next = self.system.next_to_run_after(self.current, &URGENCIES);
         self.resume(context, woken.or_else(|| next.filter(|_| slice_is_over)));
     }
 
@@ -495,7 +496,7 @@ impl Kernel {
                 }
             });
             self.wake_receivers_past_their_deadline();
-            if let Some(ready) = self.system.next_ready_after(self.current) {
+            if let Some(ready) = self.system.next_to_run_after(self.current, &URGENCIES) {
                 self.slice_end = processor::end_of_time_slice();
                 self.set_timer(self.slice_end);
                 return ready;
@@ -547,7 +548,7 @@ impl Kernel {
             }
             Some(KernelCall::Yield) => {
                 context.deliver(Delivery::status_only(Status::Completed));
-                self.system.next_ready_after(caller)
+                self.system.next_to_run_after(caller, &URGENCIES)
             }
             Some(KernelCall::Exit) => self.stop_current(StopReason::Finished),
             Some(KernelCall::WaitForStop) => {
@@ -680,12 +681,11 @@ impl Kernel {
     fn resume(&mut self, context: &mut Context, preferred: Option<ProcessId>) {
         debug_assert_eq!(self.system.violation(), None);
         let system = &self.system;
-        let is_ready =
-            |process: &ProcessId| system.processes[process.index()].activity == Activity::Ready;
+        let may_run = |process: &ProcessId| system.may_run(*process, &URGENCIES);
         let next = preferred
-            .filter(is_ready)
-            .or_else(|| Some(self.current).filter(is_ready))
-            .or_else(|| self.system.next_ready_after(self.current))
+            .filter(may_run)
+            .or_else(|| Some(self.current).filter(may_run))
+            .or_else(|| system.next_to_run_after(self.current, &URGENCIES))
             .unwrap_or_else(|| self.sleep_until_a_process_is_ready());
         if next != self.current {
             self.contexts[self.current.index()] = *context;
