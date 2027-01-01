@@ -94,6 +94,8 @@ name = "choscormobile-appbox"
 version = "0.0.0"
 dependencies = [
  "choscormobile-app",
+ "choscormobile-kcore",
+ "choscormobile-sms",
  "choscormobile-ui",
  "choscormobile-user",
 ]
@@ -104,7 +106,9 @@ version = "0.0.0"
 dependencies = [
  "choscormobile-app",
  "choscormobile-catalog",
+ "choscormobile-modem",
  "choscormobile-shell",
+ "choscormobile-sms",
  "choscormobile-ui",
 ]
 
@@ -200,6 +204,16 @@ dependencies = [
  "choscormobile-kcore",
  "choscormobile-store",
  "choscormobile-store-api",
+ "choscormobile-user",
+]
+
+[[package]]
+name = "choscormobile-textbox"
+version = "0.0.0"
+dependencies = [
+ "choscormobile-kcore",
+ "choscormobile-modem",
+ "choscormobile-sms",
  "choscormobile-user",
 ]
 

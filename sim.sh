@@ -65,6 +65,13 @@ LETTER_KEY=180,488
 NUMBER_FIELD=180,280
 NUMBER_KEYS=('180,588' '298,538' '180,588' '62,438' '180,438' '298,438' '62,488' '180,488' '298,488' '62,538')
 SAVE=322,58
+ECHO_NUMBER=('180,588' '298,538' '180,588' '180,588' '180,588' '180,588' '180,588' '180,588' '180,588' '62,438')
+CONTINUE=180,253
+WORDS=150,584
+WORD_KEYS=('218,488' '257,438')
+TEXT_TAPS=("$MESSAGES_APP" "$PLUS" "$NAME_FIELD" "${ECHO_NUMBER[@]}" "$CONTINUE" "$WORDS" "${WORD_KEYS[@]}")
+SEND=327,379
+TEXT_PICTURE=target/text.ppm
 CHOOSE_CONTACT=150,179
 FIRST_CONTACT=150,168
 PICK_TAPS=("$CONTACTS_APP" "$PLUS" "$NAME_FIELD" "$LETTER_KEY" "$NUMBER_FIELD" "${NUMBER_KEYS[@]}" "$SAVE"
@@ -115,7 +122,7 @@ SECONDS_STILL_LIT=20
 BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
-PHONE_TESTS=(install_test dark_test app_test idle_test pick_test alarm_test intruder_test hoarder_test)
+PHONE_TESTS=(install_test dark_test app_test idle_test pick_test text_test alarm_test intruder_test hoarder_test)
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
 KEEPS_DISK=0
@@ -694,6 +701,66 @@ pick_test() {
         die "picking a contact went wrong, see $log and $INSTALL_PICTURE"
     [ "$(grep -c 'app 4 is open to pick' "$log")" = 2 ] || die 'Contacts did not open to pick'
     say 'Pick test passed: Contacts opened in a place of its own, and Messages got the contact that was picked, and nothing when the person left'
+}
+
+draw_text_steps() {
+    local taps=() key step=0
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}"; do taps+=(--tap "$key"); done
+    for key in "${TEXT_TAPS[@]}"; do
+        step=$((step + 1))
+        taps+=(--tap "$key")
+        draw_here "target/text-step-$step.ppm" "${taps[@]}"
+    done
+}
+
+write_texts() {
+    local log=$1 touches=0 key step=0
+    wait_for_phone "$log"
+    choose_passcode
+    for key in "${TEXT_TAPS[@]}"; do
+        step=$((step + 1))
+        tap "$key"
+        shows "target/text-step-$step.ppm"
+    done
+    tap "$SEND"
+    wait_for_line 'texts: 0 waiting, 1 delivered\|PANIC' "$log"
+    for key in "${WORD_KEYS[@]}"; do tap "$key"; done
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$SEND"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$HOME_STRIP"
+    shows "$HOME_PICTURE" "$BYTES_ABOVE_ICONS"
+    tap "$LOCK_BUTTON"
+    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_KEYS"
+    wait_for_line 'texts: [01] waiting, 2 delivered\|PANIC' "$log"
+    enter "${PASSCODE[@]}"
+    wait_for_line 'texts: 0 waiting, 2 delivered\|PANIC' "$log"
+    take_picture "$TEXT_PICTURE"
+    echo '{"execute":"quit"}'
+}
+
+find_sent_texts() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    enter "${PASSCODE[@]}"
+    wait_for_line 'texts: 0 waiting, 2 delivered\|PANIC' "$log"
+    echo '{"execute":"quit"}'
+}
+
+text_test() {
+    local log=target/text-test.log second_log=target/text-after-restart.log
+    say 'Sending texts to a number that answers'
+    draw_text_steps
+    create_disk
+    KEEPS_DISK=1
+    run_phone "$log" write_texts
+    run_phone "$second_log" find_sent_texts
+    KEEPS_DISK=0
+    ! grep 'never saw\|PANIC\|stopped' "$log" "$second_log" || die "texting went wrong, see $log and $TEXT_PICTURE"
+    grep 'texts: 1 waiting' "$log" >/dev/null || die 'no answer arrived'
+    grep 'texts: 0 waiting, 2 delivered' "$log" >/dev/null || die 'Messages did not take both answers'
+    grep 'texts: 0 waiting, 2 delivered' "$second_log" >/dev/null || die 'the sent texts were lost when the phone restarted'
+    say 'Text test passed: two texts were sent, delivered and answered through the simulated network, and the phone still knew them after a restart'
 }
 
 remove_installed_app() {

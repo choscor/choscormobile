@@ -5,12 +5,14 @@ use super::{
     delivery_in, disk, display, endpoint_of, receive_at, send_to, service, speaker, touch,
     with_regions_of_services,
 };
-use crate::programs::{APPBOX, HOARDER, INTRUDER, KEEPER, Program, SHELL_SERVICE, STOREBOX};
+use crate::programs::{
+    APPBOX, HOARDER, INTRUDER, KEEPER, MODEMBOX, Program, SHELL_SERVICE, STOREBOX, TEXTBOX,
+};
 use choscormobile_kcore::capability::{Badge, Capability, ProcessId};
 use choscormobile_kcore::paging::PAGE_SIZE;
 use choscormobile_kcore::system::Urgency;
 
-pub const PROCESSES: usize = SERVICES + 2 + SURFACES + 1;
+pub const PROCESSES: usize = SERVICES + 4 + SURFACES + 1;
 
 const SURFACES: usize = 7;
 const APPS: u64 = SURFACES as u64 - 1;
@@ -27,6 +29,14 @@ const SHELL_STACK_PAGES: usize = 32;
 const SHELL_RIGHTS: usize = 6 + 2 * SURFACES;
 const STORE_PROCESS: usize = SERVICES;
 const KEEPER_PROCESS: usize = SERVICES + 1;
+const TEXTS_PROCESS: usize = SERVICES + 2;
+const MODEM_PROCESS: usize = SERVICES + 3;
+const TEXTS_QUOTA: u16 = 160;
+const TEXTS_STACK_PAGES: usize = 16;
+const MODEM_ADDRESS: u64 = 0x6B00_0000;
+const MODEM_PAGE: Region = Region::after(region_of(SURFACES - 1), 1);
+const BADGE_OF_TEXTS: Badge = Badge(SURFACES as u64 + 1);
+const BADGE_OF_MESSAGES: Badge = Badge(1);
 const STORE_QUOTA: u16 = 6500;
 const STORE_STACK_PAGES: usize = 16;
 const DISK_DATA_ADDRESS: u64 = 0x6410_0000;
@@ -34,14 +44,16 @@ const WINDOW_ADDRESS: u64 = 0x6500_0000;
 const WINDOWS_ADDRESS_IN_STORE: u64 = 0x6600_0000;
 const PAGES_PER_WINDOW: u64 = 16;
 const WINDOW_OF_KEEPER: usize = SURFACES - 1;
+const WINDOW_OF_TEXTS: usize = SURFACES;
+const WINDOW_COUNT: usize = SURFACES + 1;
 const MANAGER_OF_STORE: Badge = Badge(1 << 63 | (WINDOW_OF_KEEPER as u64) << 32);
-const WINDOWS: Region = Region::after(SOUND_SAMPLES, SURFACES as u64 * PAGES_PER_WINDOW);
+const WINDOWS: Region = Region::after(SOUND_SAMPLES, WINDOW_COUNT as u64 * PAGES_PER_WINDOW);
 const LIST_PAGES: u64 = 5;
 const PACKAGE_PAGES: u64 = 1 + (1 << 20) / PAGE_SIZE;
 const PACKAGES: Region = Region::after(DELIVERY_REGION, LIST_PAGES + APPS * PACKAGE_PAGES);
 const PACKAGE_ADDRESS: u64 = 0x6900_0000;
 const PACKAGES_ADDRESS: u64 = 0x6A00_0000;
-const OWN_REGIONS: usize = 3 + SURFACES;
+const OWN_REGIONS: usize = 4 + SURFACES;
 const DELIVERY_REGION: Region = Region::after(WINDOWS, 1 + MOST_DELIVERED_PAGES);
 const MOST_DELIVERED_PAGES: u64 = 256;
 const APP_PROGRAM: &Program = if cfg!(feature = "intruder") {
@@ -88,7 +100,7 @@ static VIEWS_OF_KEEPER: [View; 3] = [
         is_cleared_on_start: false,
     },
 ];
-static RIGHTS_OF_KEEPER: [Capability; 5] = [
+static RIGHTS_OF_KEEPER: [Capability; 8] = [
     receive_at(KEEPER_PROCESS),
     Capability::Send {
         endpoint: endpoint_of(SHELL_PROCESS),
@@ -100,7 +112,35 @@ static RIGHTS_OF_KEEPER: [Capability; 5] = [
     },
     supervise(STORE_PROCESS),
     send_to(CONSOLE_PROCESS),
+    Capability::Send {
+        endpoint: endpoint_of(TEXTS_PROCESS),
+        badge: BADGE_OF_MESSAGES,
+    },
+    supervise(TEXTS_PROCESS),
+    supervise(MODEM_PROCESS),
 ];
+static VIEWS_OF_TEXTS: [View; 2] = [window_of(WINDOW_OF_TEXTS), MODEM_VIEW];
+static VIEWS_OF_MODEM: [View; 1] = [MODEM_VIEW];
+const MODEM_VIEW: View = View {
+    address: MODEM_ADDRESS,
+    region: MODEM_PAGE,
+    access: ViewAccess::ReadWrite,
+    is_cleared_on_start: false,
+};
+static RIGHTS_OF_TEXTS: [Capability; 5] = [
+    receive_at(TEXTS_PROCESS),
+    send_to(MODEM_PROCESS),
+    Capability::Send {
+        endpoint: endpoint_of(KEEPER_PROCESS),
+        badge: BADGE_OF_TEXTS,
+    },
+    Capability::Send {
+        endpoint: endpoint_of(SHELL_PROCESS),
+        badge: BADGE_OF_TEXTS,
+    },
+    send_to(CONSOLE_PROCESS),
+];
+static RIGHTS_OF_MODEM: [Capability; 2] = [receive_at(MODEM_PROCESS), send_to(TEXTS_PROCESS)];
 static VIEWS_OF_HOME: [View; 2] = [surface_to_draw(0), package_of(0)];
 static VIEWS_OF_APPS: [[View; 3]; SURFACES] = every_view_of_an_app();
 static RIGHTS_OF_HOME: [Capability; 3] = rights_of_surface(0);
@@ -121,7 +161,11 @@ const fn region_of(surface: usize) -> Region {
 }
 
 const fn process_of(surface: usize) -> usize {
-    KEEPER_PROCESS + 1 + surface
+    MODEM_PROCESS + 1 + surface
+}
+
+pub const fn reads_messages_from_strangers(process: usize) -> bool {
+    process == TEXTS_PROCESS || process == MODEM_PROCESS
 }
 
 pub const fn is_app(process: usize) -> bool {
@@ -132,9 +176,10 @@ const fn own_regions() -> [Region; OWN_REGIONS] {
     let mut regions = [WINDOWS; OWN_REGIONS];
     regions[1] = DELIVERY_REGION;
     regions[2] = PACKAGES;
+    regions[3] = MODEM_PAGE;
     let mut surface = 0;
     while surface < SURFACES {
-        regions[3 + surface] = region_of(surface);
+        regions[4 + surface] = region_of(surface);
         surface += 1;
     }
     regions
@@ -294,7 +339,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     }
     entries[STORE_PROCESS] = Entry {
         urgency: URGENCY_OF_SHELL,
-        argument: SURFACES as u64,
+        argument: WINDOW_COUNT as u64,
         guaranteed: STORE_QUOTA,
         quota: STORE_QUOTA,
         stack_pages: STORE_STACK_PAGES,
@@ -309,6 +354,21 @@ const fn every_entry() -> [Entry; PROCESSES] {
         views: &VIEWS_OF_KEEPER,
         reports_to: Some(endpoint_of(SHELL_PROCESS)),
         ..service("keeper", &KEEPER, &RIGHTS_OF_KEEPER)
+    };
+    entries[TEXTS_PROCESS] = Entry {
+        urgency: URGENCY_OF_SHELL,
+        guaranteed: TEXTS_QUOTA,
+        quota: TEXTS_QUOTA,
+        stack_pages: TEXTS_STACK_PAGES,
+        views: &VIEWS_OF_TEXTS,
+        reports_to: Some(endpoint_of(KEEPER_PROCESS)),
+        ..service("texts", &TEXTBOX, &RIGHTS_OF_TEXTS)
+    };
+    entries[MODEM_PROCESS] = Entry {
+        urgency: URGENCY_OF_SHELL,
+        views: &VIEWS_OF_MODEM,
+        reports_to: Some(endpoint_of(KEEPER_PROCESS)),
+        ..service("modem", &MODEMBOX, &RIGHTS_OF_MODEM)
     };
     entries[SHELL_PROCESS] = Entry {
         urgency: URGENCY_OF_SHELL,

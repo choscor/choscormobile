@@ -27,6 +27,11 @@ pub struct Encoded {
 }
 
 impl Encoded {
+    pub const UNREADABLE: Self = Self {
+        octets: [0; MOST_OCTETS],
+        length: 0,
+    };
+
     pub(crate) const fn new(octets: [u8; MOST_OCTETS], length: usize) -> Self {
         Self {
             octets,

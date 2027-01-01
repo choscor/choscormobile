@@ -15,6 +15,6 @@ pub use guard::{Attempt, FREE_TRIES, Guard, Key, LONGEST_PASSCODE, Outcome, is_p
 pub use light::{Light, WAIT_FOR_TOUCH};
 pub use report::Report;
 pub use shell::{
-    AppId, CONTACTS, Effect, FILES, PHOTOS, Phase, Request, Shell, Slot, Surface, Touch, Trouble,
-    View, WAIT_FOR_ANSWER,
+    AppId, CONTACTS, Effect, FILES, MESSAGES, PHOTOS, Phase, Request, Shell, Slot, Surface, Touch,
+    Trouble, View, WAIT_FOR_ANSWER,
 };

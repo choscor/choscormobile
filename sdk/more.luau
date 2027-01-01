@@ -400,6 +400,7 @@ function more.RemotePicture(address: string, options: any): any
 end
 more.phone = system.phone
 more.files = system.files
+more.texts = system.texts
 
 local tableKey, TableStyle = styled("table", function(given)
 	return column({ given.header, controls.Divider(), given.rows }):frame(WHOLE)

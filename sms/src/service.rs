@@ -48,6 +48,7 @@ pub struct Service {
     next_number: u32,
     wait_until: Option<i64>,
     is_locked: bool,
+    waiting_while_locked: usize,
 }
 
 impl Service {
@@ -72,10 +73,15 @@ impl Service {
             sent,
             wait_until: None,
             is_locked: false,
+            waiting_while_locked: 0,
         }
     }
 
     pub fn lock(&mut self) {
+        if self.is_locked {
+            return;
+        }
+        self.waiting_while_locked = self.pile.waiting();
         self.pile.hide();
         self.is_locked = true;
     }
@@ -131,11 +137,24 @@ impl Service {
         Ok(self.next_number - 1)
     }
 
+    pub fn states(&self) -> impl Iterator<Item = (u32, State)> {
+        let sent = self.sent.iter();
+        sent.map(|sent| (sent.number, sent.sending.state()))
+    }
+
     pub fn state_of(&self, number: u32) -> Option<State> {
         self.sent
             .iter()
             .find(|sent| sent.number == number)
             .map(|sent| sent.sending.state())
+    }
+
+    pub fn waiting(&self) -> usize {
+        if self.is_locked {
+            self.waiting_while_locked
+        } else {
+            self.pile.waiting()
+        }
     }
 
     pub fn next_text(&self, now: i64) -> Option<Text> {
@@ -227,6 +246,8 @@ impl Service {
         }
         if !self.is_locked {
             self.pile.add(Kept { record, message });
+        } else if message.body.place().is_none_or(|place| place.number == 1) {
+            self.waiting_while_locked += 1;
         }
         Outcome::Yes
     }

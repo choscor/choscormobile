@@ -29,6 +29,12 @@ pub struct Pile {
     next_record: u32,
 }
 
+impl Text {
+    pub fn key(&self) -> Option<u32> {
+        self.parts.first().map(|part| part.record)
+    }
+}
+
 impl Pile {
     pub fn new(kept: Vec<Kept>, taken: VecDeque<Kept>, first_unused: u32) -> Self {
         let known = kept.iter().chain(&taken);
@@ -78,7 +84,15 @@ impl Pile {
         })
     }
 
+    pub fn waiting(&self) -> usize {
+        self.whole().count()
+    }
+
     fn next_whole(&self) -> Option<Text> {
+        self.whole().next()
+    }
+
+    fn whole(&self) -> impl Iterator<Item = Text> {
         self.kept
             .iter()
             .filter(|kept| {
@@ -88,7 +102,7 @@ impl Pile {
                     .is_none_or(|place| place.number == 1)
             })
             .map(|first| self.text_with(first))
-            .find(|text| text.is_whole)
+            .filter(|text| text.is_whole)
     }
 
     pub fn make_room_to_remember(&mut self, text: &Text) -> Vec<u32> {
