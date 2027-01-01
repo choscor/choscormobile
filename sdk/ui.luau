@@ -19,6 +19,19 @@ export type Align = "center" | "top" | "bottom" | "leading" | "trailing" | "topL
 export type Insets = { top: number?, trailing: number?, bottom: number?, leading: number? }
 export type Point = { x: number, y: number }
 export type Size = { width: number, height: number }
+export type Rect = { x: number, y: number, width: number, height: number }
+export type Scroller = {
+	scrollTo: (self: Scroller, id: string | number, ("top" | "center" | "bottom" | "leading" | "trailing")?) -> (),
+	scrollToOffset: (self: Scroller, number) -> (),
+}
+export type Env = {
+	read theme: "light" | "dark",
+	read width: number,
+	read height: number,
+	read scale: number,
+	read textSize: number,
+	read phase: "active" | "background",
+}
 export type Frame = {
 	width: number?,
 	height: number?,
@@ -96,6 +109,15 @@ export type View = {
 	task: <T>(self: View, () -> (), id: T?) -> View,
 	searchable: (self: View, State<string>, prompt: string?) -> View,
 	overlay: (self: View, View, Align?) -> View,
+	aspectRatio: (self: View, ratio: number, ("fit" | "fill")?) -> View,
+	fixedSize: (self: View, ("horizontal" | "vertical")?) -> View,
+	layoutPriority: (self: View, number) -> View,
+	zIndex: (self: View, number) -> View,
+	hidden: (self: View, boolean?) -> View,
+	touchable: (self: View, boolean) -> View,
+	onResize: (self: View, (Rect) -> ()) -> View,
+	onScroll: (self: View, ({ offset: number, furthest: number }) -> ()) -> View,
+	scroller: (self: View, Scroller) -> View,
 	onTap: (self: View, () -> (), count: number?) -> View,
 	onLongPress: (self: View, () -> ()) -> View,
 	onPinch: (self: View, (Pinch, ended: boolean) -> ()) -> View,
@@ -141,6 +163,9 @@ type Ui = {
 	key: <T>(name: string, default: T) -> Key<T>,
 	use: <T>(Key<T>) -> T,
 	dismiss: () -> (),
+	env: Env,
+	effect: (() -> ()) -> (),
+	scroller: () -> Scroller,
 	animate: (Curve, () -> (), done: (() -> ())?) -> (),
 	wait: (seconds: number) -> (),
 	task: (() -> ()) -> { cancel: () -> () },
@@ -150,6 +175,8 @@ type Ui = {
 	Stack: ({ Child }) -> View,
 	Group: ({ Child }) -> View,
 	Spacer: () -> View,
+	Empty: () -> View,
+	Measured: ((Size) -> View) -> View,
 	Divider: () -> View,
 	Scroll: ("vertical" | "horizontal", { Child }) -> View,
 	Each: <T>({ read T }, key: (T) -> string | number, (T) -> View) -> View,
@@ -209,6 +236,9 @@ local ui: { [string]: any } = {
 	component = view.component,
 	key = view.key,
 	use = view.use,
+	effect = function(action: () -> ())
+		view.effect(action)
+	end,
 }
 
 for name, control in controls :: any do

@@ -124,6 +124,12 @@ pub struct Style {
     pub gradient: Option<Gradient>,
     pub shadow: Option<Shadow>,
     pub clip: bool,
+    pub hidden: bool,
+    pub aspect: Option<Aspect>,
+    pub fixed: (bool, bool),
+    pub priority: f32,
+    pub depth: f32,
+    pub jump: Option<Jump>,
     pub turn: f32,
     pub theme: Option<Theme>,
     pub tint: Option<Color>,
@@ -154,6 +160,25 @@ pub struct Shown {
     pub name: String,
     pub fit: Fit,
     pub density: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aspect {
+    pub ratio: f32,
+    pub covers: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Jump {
+    pub number: u32,
+    pub to: JumpTo,
+    pub glides: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum JumpTo {
+    Offset(f32),
+    Child { name: u32, share: f32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -269,6 +294,12 @@ impl Style {
         gradient: None,
         shadow: None,
         clip: false,
+        hidden: false,
+        aspect: None,
+        fixed: (false, false),
+        priority: 0.0,
+        depth: 0.0,
+        jump: None,
         turn: 0.0,
         theme: None,
         tint: None,
@@ -295,11 +326,19 @@ impl TouchUse {
     pub const SLIDES_DOWN: Self = Self(128);
     pub const PINCHES: Self = Self(256);
     pub const REFRESHES: Self = Self(512);
+    pub const MEASURES: Self = Self(1024);
+    pub const TRACKS: Self = Self(2048);
+    pub const UNTOUCHED: Self = Self(4096);
+
+    #[must_use]
+    pub const fn only(self, wanted: Self) -> Self {
+        Self(self.0 & wanted.0)
+    }
 
     pub fn from_bits(bits: u32) -> Option<Self> {
         u16::try_from(bits)
             .ok()
-            .filter(|&bits| bits < 1024)
+            .filter(|&bits| bits < 8192)
             .map(Self)
     }
 

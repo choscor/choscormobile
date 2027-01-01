@@ -1,6 +1,7 @@
 --!strict
 
 local reactive = require("@choscormobile/reactive")
+local env = require("@choscormobile/env")
 local motion = require("@choscormobile/motion")
 local task = require("@choscormobile/task")
 local view = require("@choscormobile/view")
@@ -14,6 +15,8 @@ type Scope = reactive.Reader & {
 	props: any,
 	children: { [string]: Scope },
 	entries: { [string]: Entry },
+	effects: { reactive.Reader },
+	gone: boolean?,
 	number: number,
 	environment: Environment?,
 	used: { [any]: any },
@@ -219,6 +222,8 @@ local function writeShape(made: any)
 	writeLength(made.to)
 end
 
+local seeking: { id: any, at: number }? = nil
+
 local writers: { [string]: (any) -> number? } = {
 	padding = function(value)
 		writeByte(1)
@@ -301,6 +306,40 @@ local writers: { [string]: (any) -> number? } = {
 	rotation = measure(33),
 	theme = choice(34, { light = 0, dark = 1 }, "theme"),
 	tint = paint(35),
+	hidden = function(value)
+		writeByte(36)
+		writeByte(if value then 1 else 0)
+		return 1
+	end,
+	aspectRatio = function(value)
+		writeByte(37)
+		writeLength(value.ratio)
+		writeByte(if value.covers then 1 else 0)
+		return 1
+	end,
+	fixedSize = function(value)
+		writeByte(38)
+		writeByte(if value.across then 1 else 0)
+		writeByte(if value.down then 1 else 0)
+		return 1
+	end,
+	layoutPriority = measure(39),
+	zIndex = measure(40),
+	scroller = function(jump)
+		writeByte(41)
+		writeWhole(jump.number)
+		writeByte(if jump.glides then 1 else 0)
+		if jump.id == nil then
+			writeByte(0)
+			writeLength(jump.offset)
+		else
+			writeByte(1)
+			seeking = { id = jump.id, at = length }
+			writeWhole(0)
+			writeLength(jump.share)
+		end
+		return 1
+	end,
 	scale = measure(27),
 	layer = function(value)
 		writeByte(29)
@@ -320,7 +359,7 @@ local writers: { [string]: (any) -> number? } = {
 	end,
 }
 
-local HANDLERS = { "onTap", "onPress", "onDrag", "onLongPress", "onPinch", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "onRefresh", "task", "animate" }
+local HANDLERS = { "onTap", "onPress", "onDrag", "onLongPress", "onPinch", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "onRefresh", "onResize", "onScroll", "task", "animate" }
 
 local function call(action: ((...any) -> ())?, ...: any)
 	if action ~= nil then
@@ -329,7 +368,7 @@ local function call(action: ((...any) -> ())?, ...: any)
 end
 
 local function handles(made: any): boolean
-	if made.kind == "Scroll" or made.kind == "Field" then
+	if made.look.touchable == false or made.kind == "Scroll" or made.kind == "Field" then
 		return true
 	end
 	for _, name in HANDLERS do
@@ -345,7 +384,7 @@ local function hasLook(made: any): boolean
 		return true
 	end
 	for name in made.look do
-		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" or name == "onLongPress" or name == "onPinch" or name == "animate" then
+		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" or name == "onLongPress" or name == "onPinch" or name == "onResize" or name == "animate" or name == "touchable" then
 			return true
 		end
 	end
@@ -440,6 +479,9 @@ local function writeEntry(entry: Entry): number
 		+ (if style.onDrag then DRAG_USES[style.onDrag.along] else 0)
 		+ (if style.onPinch then 256 else 0)
 		+ (if style.onRefresh then 512 else 0)
+		+ (if style.onResize then 1024 else 0)
+		+ (if style.onScroll then 2048 else 0)
+		+ (if style.touchable == false then 4096 else 0)
 	if uses == 0 then
 		return count
 	end
@@ -479,6 +521,7 @@ local function newScope(setup: any, props: any): Scope
 		props = props,
 		children = {},
 		entries = {},
+		effects = {},
 		number = scopes,
 		environment = nil,
 		used = {},
@@ -488,6 +531,30 @@ local function newScope(setup: any, props: any): Scope
 		visit = 0,
 	}
 	return scope
+end
+
+function view.effect(action: () -> ())
+	local scope: Scope = view.starting
+	if not scope or reactive.reader() then
+		error("effect belongs at the start of a component, before its body", 2)
+	end
+	local waiting = true
+	local reader: any = { sources = {}, acts = true }
+	local function run()
+		waiting = false
+		if not scope.gone then
+			reactive.watch(reader, action :: () -> any)
+		end
+	end
+	function reader.invalidate()
+		if not waiting then
+			waiting = true
+			stale = true
+			table.insert(afterwards, run)
+		end
+	end
+	table.insert(scope.effects, reader)
+	table.insert(afterwards, run)
 end
 
 local function begin(scope: Scope, setup: any, props: any): () -> any
@@ -502,6 +569,10 @@ local function begin(scope: Scope, setup: any, props: any): () -> any
 end
 
 local function dispose(scope: Scope)
+	scope.gone = true
+	for _, reader in scope.effects do
+		reactive.forget(reader)
+	end
 	reactive.forget(scope)
 	for _, entry in scope.entries do
 		leave(entry)
@@ -645,6 +716,11 @@ local function writeChildren(made: any, scope: Scope, path: string): number
 			local place = if child.name then `{path}/{type(child.name)}:{child.name}` else `{path}/{index}`
 			if child.name or made.kind == "Group" then
 				slot = nameFor(scope, place)
+				local sought = seeking
+				if sought and sought.id == child.name then
+					buffer.writeu32(bytes, sought.at, slot :: number)
+					seeking = nil
+				end
 			elseif index ~= emitted + 1 then
 				order = index
 			end
@@ -779,6 +855,7 @@ end
 local function writeAll(scope: Scope, curve: any)
 	visit += 1
 	length = 0
+	seeking = nil
 	emitted = 0
 	slot, order = nil, nil
 	environment = nil
@@ -890,6 +967,11 @@ local function readPinch(event: buffer): (any, boolean)
 	}, buffer.readu8(event, 5) >= 2
 end
 
+function runtime.surround(text: string): string
+	env.update(text)
+	return frame()
+end
+
 function runtime.wake(elapsed: string): string
 	task.wake(buffer.readu32(buffer.fromstring(elapsed), 0))
 	return frame()
@@ -910,6 +992,15 @@ function runtime.receive(message: string): string
 		call(style.onPress, buffer.readu8(event, 5) == 1)
 	elseif kind == 3 then
 		call(style.onDrag and style.onDrag.action, readDrag(id, event))
+	elseif kind == 11 then
+		call(style.onResize, {
+			x = buffer.readf32(event, 5),
+			y = buffer.readf32(event, 9),
+			width = buffer.readf32(event, 13),
+			height = buffer.readf32(event, 17),
+		})
+	elseif kind == 12 then
+		call(style.onScroll, { offset = buffer.readf32(event, 5), furthest = buffer.readf32(event, 9) })
 	elseif kind == 10 then
 		call(style.onRefresh)
 	elseif kind == 8 then

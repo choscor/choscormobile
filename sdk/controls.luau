@@ -2,6 +2,7 @@
 
 local drawing = require("@choscormobile/drawing")
 local reactive = require("@choscormobile/reactive")
+local env = require("@choscormobile/env")
 local motion = require("@choscormobile/motion")
 local task = require("@choscormobile/task")
 local view = require("@choscormobile/view")
@@ -27,6 +28,34 @@ local function icon(name: string): any
 	local made = new("Icon")
 	made.text = name
 	return made
+end
+
+controls.env = env.values
+
+function controls.Empty(): any
+	return new("Group", {})
+end
+
+local SHARES = { top = 0, leading = 0, center = 0.5, bottom = 1, trailing = 1 }
+
+function controls.scroller(): any
+	local jump: any = reactive.state(false)
+	local number = 0
+	local function go(target: any)
+		number += 1
+		target.number = number
+		target.glides = motion.pending ~= nil
+		jump.value = target
+	end
+	return {
+		jump = jump,
+		scrollTo = function(_, id: any, place: string?)
+			go({ id = id, share = (SHARES :: any)[place or "top"] or 0 })
+		end,
+		scrollToOffset = function(_, offset: number)
+			go({ offset = math.max(offset, 0) })
+		end,
+	}
 end
 
 function controls.Picture(name: string, options: any): any
@@ -56,6 +85,26 @@ end
 
 local function labelled(label: any): any
 	return if type(label) == "table" then label else text(label)
+end
+
+local Measured = component(function(props)
+	local size: any = reactive.state(false)
+	return function()
+		local known = size.value
+		return stack({ if known then props.draw(known) else false }):frame(WHOLE):onResize(function(area)
+			local before = size.value
+			if not before or before.width ~= area.width or before.height ~= area.height then
+				size.value = table.freeze({ width = area.width, height = area.height })
+			end
+		end)
+	end
+end)
+
+function controls.Measured(draw: (any) -> any): any
+	if type(draw) ~= "function" then
+		error("Measured needs a function that gets a size and returns a view", 2)
+	end
+	return Measured({ draw = draw })
 end
 
 for name, make in drawing :: any do
@@ -462,9 +511,24 @@ local List = component(function(props)
 		if props.refresh then
 			scroll.look.onRefresh = refresh
 		end
+		scroll.look.onScroll = props.onScroll
+		local jump = props.scroller
+		if jump then
+			if jump.id ~= nil then
+				local offset = 0
+				for _, name in names do
+					if name == jump.id then
+						break
+					end
+					offset += heightOf(window, name)
+				end
+				jump = { number = jump.number, glides = jump.glides, offset = offset }
+			end
+			scroll.look.scroller = jump
+		end
 		return scroll
 	end
-end, { refresh = true })
+end, { refresh = true, scroller = true, onScroll = true })
 
 function modifiers.refreshable(self, action)
 	if type(action) ~= "function" then

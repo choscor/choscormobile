@@ -896,3 +896,132 @@ fn an_app_can_be_a_folder_with_pictures() {
             .contains("there is no picture 'x'")
     );
 }
+
+#[test]
+fn surroundings_reach_the_app() {
+    let mut app = screen(
+        "return function()
+            return ui.Measured(function(size)
+                print(`{ui.env.theme} {ui.env.width} {size.width}x{size.height} {ui.env.textSize} {ui.env.phase}`)
+                return ui.Text('Hello')
+            end)
+        end",
+    );
+    assert_eq!(app.take_log(), "light 360 360x800 1 active\n");
+    let small = fingerprint(&app);
+    app.set_text_scale(2.0).expect("text");
+    assert_eq!(app.take_log(), "light 360 360x800 2 active\n");
+    assert_ne!(fingerprint(&app), small);
+    app.set_theme(Theme::Dark).expect("theme");
+    app.set_active(false).expect("phase");
+    app.take_log();
+    let sideways = Size {
+        width: 800.0,
+        height: 360.0,
+    };
+    app.resize(sideways).expect("turn");
+    let log = app.take_log();
+    assert!(log.ends_with("dark 800 800x360 2 background\n"), "{log}");
+    assert_eq!(app.canvas().bounds().right, 1600);
+}
+
+#[test]
+fn effects_follow_what_they_read() {
+    let mut app = screen(
+        "local count, double = ui.state(1), ui.state(0)
+            ui.effect(function()
+                double.value = count.value * 2
+                print(`effect {count.value}`)
+            end)
+            return function()
+                return ui.Text(double.value):frame({ maxWidth = math.huge, maxHeight = math.huge })
+                    :onTap(function() count.value += 1 end)
+            end",
+    );
+    assert_eq!(app.take_log(), "effect 1\n");
+    tap(&mut app, TAP);
+    assert_eq!(app.take_log(), "effect 2\n");
+}
+
+#[test]
+fn scrollers_find_views_by_id() {
+    let mut app = screen(
+        "local scroller, seen = ui.scroller(), ui.state(0)
+            return function()
+                local rows = {}
+                for index = 1, 100 do
+                    rows[index] = ui.Column {}:frame({ width = 200, height = 50 }):id(index):onResize(function(area)
+                        if index == 40 then print(`row {area.y}`) end
+                    end)
+                end
+                return ui.Column {
+                    ui.Column {}:frame({ width = 300, height = 50 }):onTap(function()
+                        scroller:scrollTo(40, 'center')
+                    end),
+                    ui.Column {}:frame({ width = 300, height = 50 }):onTap(function()
+                        ui.animate('default', function() scroller:scrollToOffset(0) end)
+                    end),
+                    ui.Scroll('vertical', { ui.Column(rows):gap(10) }):scroller(scroller)
+                        :onScroll(function(place) seen.value = place.offset end),
+                    ui.Text(`at {seen.value}`):onChange(seen.value, function(offset) print(`offset {offset}`) end),
+                }
+            end",
+    );
+    app.take_log();
+    app.touch(Touch::Down(TAP)).expect("down");
+    app.touch(Touch::Up(TAP)).expect("up");
+    let log = app.take_log();
+    assert!(log.contains("offset 20"), "{log}");
+    let second = Point { x: 180.0, y: 75.0 };
+    app.touch(Touch::Down(second)).expect("down");
+    app.touch(Touch::Up(second)).expect("up");
+    assert!(app.is_moving());
+    app.advance(5000).expect("glide");
+    let log = app.take_log();
+    assert!(log.ends_with("offset 0\n"), "{log}");
+}
+
+#[test]
+fn layout_choices_look_right() {
+    let app = screen(
+        "local long = 'This text is much too long for one line of this screen'
+            return function()
+                local wide = { maxWidth = math.huge }
+                return ui.Column {
+                    ui.Column {}:frame(wide):aspectRatio(3):background('accent'),
+                    ui.Column {}:frame({ height = 40 }):aspectRatio(1):background('danger'),
+                    ui.Row { ui.Text(long), ui.Text(long):layoutPriority(1) }:gap(8),
+                    ui.Stack {
+                        ui.Column {}:frame({ width = 60, height = 60 }):background('accent'):zIndex(1),
+                        ui.Column {}:frame({ width = 120, height = 30 }):background('warning'),
+                    },
+                    ui.Row { ui.Text('a'), ui.Text('gone'):hidden(), ui.Text('b'), ui.Empty() }:gap(8),
+                    ui.Column { ui.Text(long):fixedSize('horizontal') }:frame({ width = 200 }):clip(),
+                }:gap(16)
+            end",
+    );
+    looks_like(&app, "layout", 0xB4AE_F445_59B1_8F77);
+}
+
+#[test]
+fn long_lists_scroll_to_rows_they_have_not_made() {
+    let mut app = screen(
+        "local scroller = ui.scroller()
+            local items = {}
+            for index = 1, 1000 do items[index] = { id = index } end
+            return function()
+                return ui.Column {
+                    ui.Column {}:frame({ width = 300, height = 50 }):onTap(function()
+                        scroller:scrollTo(500)
+                    end),
+                    ui.List(items, function(item) return item.id end, function(item)
+                        return ui.Column {}:frame({ width = 200, height = 50 })
+                            :onAppear(function() if item.id == 500 then print('made') end end)
+                    end):scroller(scroller),
+                }
+            end",
+    );
+    assert_eq!(app.take_log(), "");
+    tap(&mut app, TAP);
+    assert_eq!(app.take_log(), "made\n");
+}

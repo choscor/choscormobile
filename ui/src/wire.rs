@@ -5,14 +5,14 @@ use core::fmt;
 
 use crate::color::{Color, Rgba, Theme};
 use crate::drawing::{Drawing, Outline, Step};
-use crate::geometry::{Insets, Point, Size};
+use crate::geometry::{Insets, Point, Rect, Size};
 use crate::icon::Icon;
 use crate::motion::{Curve, Pose, Timing, Transition};
 use crate::paint::{Gradient, Spread};
 use crate::screen::{Event, Press};
 use crate::view::{
-    Align, Axis, Border, Columns, Field, Fit, Font, Key, Keyboard, Kind, Layer, Shadow, Shown,
-    Style, TouchUse, View, Weight,
+    Align, Aspect, Axis, Border, Columns, Field, Fit, Font, Jump, JumpTo, Key, Keyboard, Kind,
+    Layer, Shadow, Shown, Style, TouchUse, View, Weight,
 };
 
 const DEEPEST_VIEW: usize = 64;
@@ -103,6 +103,8 @@ pub fn encode(event: &Event) -> Vec<u8> {
         Event::Rows { key, .. } => (7, key),
         Event::Hold(key) => (8, key),
         Event::Refresh(key) => (10, key),
+        Event::Measured(key, _) => (11, key),
+        Event::Scrolled { key, .. } => (12, key),
         Event::Pinch { key, .. } => (9, key),
     };
     let mut bytes = vec![kind];
@@ -141,6 +143,17 @@ pub fn encode(event: &Event) -> Vec<u8> {
             for length in [offset, viewport].into_iter().chain(sizes) {
                 bytes.extend(length.to_le_bytes());
             }
+        }
+        Event::Measured(_, Rect { origin, size }) => {
+            for length in [origin.x, origin.y, size.width, size.height] {
+                bytes.extend(length.to_le_bytes());
+            }
+        }
+        Event::Scrolled {
+            offset, furthest, ..
+        } => {
+            bytes.extend(offset.to_le_bytes());
+            bytes.extend(furthest.to_le_bytes());
         }
         Event::Text(_, text) => bytes.extend(text.as_bytes()),
     }
@@ -334,6 +347,7 @@ impl Reader<'_> {
             33 => style.turn = self.signed(property)?,
             34 => style.theme = Some(self.choice(property, &[Theme::Light, Theme::Dark])?),
             35 => style.tint = Some(self.color(property)?),
+            36..=41 => self.placing(property, style)?,
             28 => style.order = Some(self.whole()?),
             24 => {
                 let pose = self.choice(property, &POSES)?;
@@ -348,6 +362,43 @@ impl Reader<'_> {
             }
             27 => style.zoom = self.length(property)?.min(LARGEST_ZOOM),
             22 => style.down.largest = Some(self.length(property)?),
+            property => return Err(WireError::UnknownProperty(property)),
+        }
+        Ok(())
+    }
+
+    fn placing(&mut self, property: u8, style: &mut Style) -> Result<(), WireError> {
+        match property {
+            36 => style.hidden = self.choice(property, &[false, true])?,
+            37 => {
+                let ratio = self.length(property)?;
+                if !(0.01..=100.0).contains(&ratio) {
+                    return Err(WireError::BadLength { property });
+                }
+                let covers = self.choice(property, &[false, true])?;
+                style.aspect = Some(Aspect { ratio, covers });
+            }
+            38 => {
+                style.fixed = (
+                    self.choice(property, &[false, true])?,
+                    self.choice(property, &[false, true])?,
+                );
+            }
+            39 => style.priority = self.signed(property)?,
+            40 => style.depth = self.signed(property)?,
+            41 => {
+                let number = self.whole()?;
+                let glides = self.choice(property, &[false, true])?;
+                let to = if self.choice(property, &[false, true])? {
+                    JumpTo::Child {
+                        name: self.whole()?,
+                        share: self.length(property)?.min(1.0),
+                    }
+                } else {
+                    JumpTo::Offset(self.length(property)?)
+                };
+                style.jump = Some(Jump { number, to, glides });
+            }
             property => return Err(WireError::UnknownProperty(property)),
         }
         Ok(())

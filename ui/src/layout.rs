@@ -14,7 +14,7 @@ use crate::picture::Picture;
 use crate::scene::{Clip, Mark, Scene, Shape, Target, Use};
 use crate::text::{TextBlock, Typesetter, Typography};
 use crate::view::{
-    Align, Axis, Columns, Field, Fit, Font, Key, Kind, Layer, Limits, Shadow, Shown, Style,
+    Align, Aspect, Axis, Columns, Field, Fit, Font, Key, Kind, Layer, Limits, Shadow, Shown, Style,
     TouchUse, View, Weight,
 };
 
@@ -42,6 +42,7 @@ struct Inherited {
     disabled: bool,
     theme: Option<Theme>,
     tint: Option<Color>,
+    text_scale: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -76,6 +77,8 @@ pub struct Layout<'a> {
     pub type_setter: &'a Typesetter,
     pub theme: Theme,
     pub scale: f32,
+    pub text_scale: f32,
+    pub seek: Option<u32>,
     pub scrolled: &'a BTreeMap<Key, f32>,
     pub focus: Option<Focus>,
     pub motion: &'a Motion,
@@ -238,6 +241,7 @@ impl Inherited {
         disabled: false,
         theme: None,
         tint: None,
+        text_scale: 1.0,
     };
 
     fn with(self, style: &Style) -> Self {
@@ -248,15 +252,20 @@ impl Inherited {
             text_align: style.text_align.unwrap_or(self.text_align),
             line_limit: style.line_limit.or(self.line_limit),
             opacity: self.opacity * style.opacity.unwrap_or(1.0),
-            disabled: self.disabled || style.disabled,
+            disabled: self.disabled || style.disabled || style.touch.includes(TouchUse::UNTOUCHED),
             theme: style.theme.or(self.theme),
             tint: style.tint.or(self.tint),
+            text_scale: self.text_scale,
         }
+    }
+
+    const fn points(self) -> f32 {
+        self.font.points() * self.text_scale
     }
 
     fn typography(self) -> Typography {
         Typography {
-            points: self.font.points(),
+            points: self.points(),
             weight: self.weight.unwrap_or_else(|| self.font.weight()),
             leading_share: self.text_align.across(),
             line_limit: self.line_limit,
@@ -265,7 +274,7 @@ impl Inherited {
 
     const fn field_typography(self, field: &Field) -> Typography {
         Typography {
-            points: self.font.points(),
+            points: self.points(),
             weight: match self.weight {
                 Some(weight) => weight,
                 None => self.font.weight(),
@@ -276,13 +285,45 @@ impl Inherited {
     }
 }
 
+fn by_depth<T>(mut views: Vec<(T, &View)>) -> Vec<(T, &View)> {
+    if views.iter().any(|(_, view)| view.style.depth.abs() > 0.0) {
+        views.sort_by(|(_, first), (_, second)| first.style.depth.total_cmp(&second.style.depth));
+    }
+    views
+}
+
+fn fixed_size(style: &Style, offer: Size) -> (Option<f32>, Option<f32>) {
+    let Some(Aspect { ratio, covers }) = style.aspect else {
+        return (style.width, style.height);
+    };
+    let width = style.width.unwrap_or(offer.width);
+    let height = style.height.unwrap_or(offer.height);
+    let across = height * ratio;
+    let by_width = match (style.width, style.height) {
+        (Some(_), None) => true,
+        (None, Some(_)) => false,
+        _ => (width <= across) != covers || across >= ENDLESS,
+    };
+    if width >= ENDLESS && height >= ENDLESS {
+        (style.width, style.height)
+    } else if by_width && width < ENDLESS {
+        (Some(width), Some(width / ratio))
+    } else {
+        (Some(across), Some(height))
+    }
+}
+
 fn growth(view: &View, axis: Axis) -> Option<f32> {
     let style = &view.style;
     let fixed = match axis {
         Axis::Across => style.width,
         Axis::Down => style.height,
     };
-    if fixed.is_some() {
+    let held = match axis {
+        Axis::Across => style.fixed.0,
+        Axis::Down => style.fixed.1,
+    };
+    if fixed.is_some() || held || style.aspect.is_some() {
         return None;
     }
     let own_axis = match view.kind {
@@ -323,7 +364,7 @@ pub fn shown_place(field: &Field, place: usize) -> usize {
 }
 
 impl Place {
-    const fn whole(area: Rect) -> Self {
+    const fn whole(area: Rect, inherited: Inherited) -> Self {
         Self {
             area,
             visible: area,
@@ -334,7 +375,7 @@ impl Place {
             origin: area.origin,
             animate: None,
             clip: None,
-            inherited: Inherited::BASE,
+            inherited,
         }
     }
 }
@@ -349,7 +390,7 @@ impl Layout<'_> {
             origin: Point::default(),
             size: screen,
         };
-        let place = Place::whole(whole);
+        let place = Place::whole(whole, self.base());
         self.fill(place, Color::Background, 0.0, &mut scene);
         self.add(
             view,
@@ -362,8 +403,15 @@ impl Layout<'_> {
         scene
     }
 
+    const fn base(&self) -> Inherited {
+        Inherited {
+            text_scale: self.text_scale,
+            ..Inherited::BASE
+        }
+    }
+
     pub fn add(&self, view: &View, room: Rect, scene: &mut Scene) {
-        let inherited = Inherited::BASE;
+        let inherited = self.base();
         let area = aligned(
             self.measure(view, room.size, inherited),
             room,
@@ -371,13 +419,13 @@ impl Layout<'_> {
         );
         let place = Place {
             area,
-            ..Place::whole(room)
+            ..Place::whole(room, inherited)
         };
         self.place(view, 0, place, scene);
     }
 
     pub fn field_place(&self, view: &View, key: Key, area: Rect, point: Point) -> Option<usize> {
-        let (field, style, inherited) = find_field(view, key, Inherited::BASE)?;
+        let (field, style, inherited) = find_field(view, key, self.base())?;
         let inner = area.shrink(style.padding);
         let style = inherited.field_typography(field);
         let text = shown_text(field);
@@ -405,7 +453,7 @@ impl Layout<'_> {
     }
 
     pub fn rows(&self, view: &View, key: Key, room: Size) -> Vec<(Option<u32>, f32)> {
-        let Some((scroll, axis, inherited)) = find_scroll(view, key, Inherited::BASE) else {
+        let Some((scroll, axis, inherited)) = find_scroll(view, key, self.base()) else {
             return Vec::new();
         };
         let room = axis.size(ENDLESS, axis.cross(room));
@@ -428,13 +476,14 @@ impl Layout<'_> {
     fn measure_afresh(&self, view: &View, offer: Size, inherited: Inherited) -> Size {
         let style = &view.style;
         let inherited = inherited.with(style);
+        let offer = Size {
+            width: if style.fixed.0 { ENDLESS } else { offer.width },
+            height: if style.fixed.1 { ENDLESS } else { offer.height },
+        };
+        let (width, height) = fixed_size(style, offer);
         let room = Size {
-            width: style
-                .width
-                .unwrap_or_else(|| style.across.offer(offer.width)),
-            height: style
-                .height
-                .unwrap_or_else(|| style.down.offer(offer.height)),
+            width: width.unwrap_or_else(|| style.across.offer(offer.width)),
+            height: height.unwrap_or_else(|| style.down.offer(offer.height)),
         };
         let inner = room.shrink(style.padding);
         let content = match &view.kind {
@@ -464,7 +513,7 @@ impl Layout<'_> {
             }
             Kind::Field(field) => self.measure_field(field, inner, inherited),
             Kind::Icon(_) => {
-                let side = inherited.font.points() * ICON_SHARE;
+                let side = inherited.points() * ICON_SHARE;
                 Size {
                     width: side,
                     height: side,
@@ -492,12 +541,8 @@ impl Layout<'_> {
         };
         let natural = content.expand(style.padding);
         Size {
-            width: style
-                .width
-                .unwrap_or_else(|| style.across.apply(natural.width, offer.width)),
-            height: style
-                .height
-                .unwrap_or_else(|| style.down.apply(natural.height, offer.height)),
+            width: width.unwrap_or_else(|| style.across.apply(natural.width, offer.width)),
+            height: height.unwrap_or_else(|| style.down.apply(natural.height, offer.height)),
         }
     }
 
@@ -568,17 +613,36 @@ impl Layout<'_> {
         if !endless {
             let wanted: f32 = steady.iter().map(|(_, main)| main).sum();
             if wanted > left {
-                steady.sort_by(|(_, first), (_, second)| first.total_cmp(second));
-                let mut waiting = steady.len();
-                for &(place, main) in &steady {
-                    let share = left / count_to_f32(waiting);
+                let rank = |place: usize| {
+                    view.children
+                        .get(place)
+                        .map_or(0.0, |child| child.style.priority)
+                };
+                steady.sort_by(|&(first, small), &(second, large)| {
+                    let order = rank(second).total_cmp(&rank(first));
+                    order.then(small.total_cmp(&large))
+                });
+                for (position, &(place, main)) in steady.iter().enumerate() {
+                    let rest = steady.iter().skip(position);
+                    let equals = rest
+                        .take_while(|(other, _)| rank(*other).total_cmp(&rank(place)).is_eq())
+                        .count();
+                    let lesser: f32 = steady
+                        .iter()
+                        .skip(position + equals)
+                        .filter_map(|&(other, _)| view.children.get(other))
+                        .map(|child| {
+                            let least = axis.size(0.0, axis.cross(room));
+                            axis.main(self.measure(child, least, inherited))
+                        })
+                        .sum();
+                    let share = (left - lesser).max(0.0) / count_to_f32(equals);
                     if let (Some(child), Some(size), true) =
                         (view.children.get(place), sizes.get_mut(place), main > share)
                     {
                         *size = self.measure(child, axis.size(share, axis.cross(room)), inherited);
                     }
                     left = (left - sizes.get(place).map_or(0.0, |&size| axis.main(size))).max(0.0);
-                    waiting -= 1;
                 }
             } else {
                 left -= wanted;
@@ -828,6 +892,7 @@ impl Layout<'_> {
     fn may_show(&self, view: &View, area: Rect, room: &Place) -> bool {
         let style = &view.style;
         let steady = self.motion.is_idle()
+            && self.seek.is_none()
             && style.zoom <= 1.0
             && style.turn.abs() <= 0.0
             && style.shadow.is_none()
@@ -845,10 +910,16 @@ impl Layout<'_> {
     }
 
     fn add_target(view: &View, place: &Place, scene: &mut Scene) {
-        if let Some(key) = view.style.key.filter(|_| !place.inherited.disabled) {
+        if let Some(key) = view.style.key {
+            let uses = if place.inherited.disabled {
+                view.style.touch.only(TouchUse::MEASURES)
+            } else {
+                view.style.touch
+            };
             let wants = match view.kind {
-                Kind::Field(_) => Some(Use::Field),
-                _ => (view.style.touch != TouchUse::NONE).then_some(Use::Touch(view.style.touch)),
+                Kind::Scroll(_) => None,
+                Kind::Field(_) => (!place.inherited.disabled).then_some(Use::Field),
+                _ => (uses != TouchUse::NONE).then_some(Use::Touch(uses)),
             };
             if let Some(wants) = wants {
                 let area = place.rest.rect(place.area);
@@ -885,7 +956,7 @@ impl Layout<'_> {
             Kind::Column => self.place_line(view, inner, Axis::Down, 0.0, scene),
             Kind::Row => self.place_line(view, inner, Axis::Across, 0.0, scene),
             Kind::Stack => {
-                for (slot, child) in view.children.iter().enumerate() {
+                for (slot, child) in by_depth(view.children.iter().enumerate().collect()) {
                     let size = self.measure_layer(child, inner.area.size, inner.inherited);
                     let area = aligned(size, inner.area, style.align);
                     self.place(child, slot, Place { area, ..inner }, scene);
@@ -954,7 +1025,7 @@ impl Layout<'_> {
                 },
             );
         }
-        if view.kind == Kind::Offstage {
+        if view.kind == Kind::Offstage || style.hidden {
             return;
         }
         let place = Place {
@@ -984,6 +1055,9 @@ impl Layout<'_> {
             area: place.area.shrink(style.padding),
             ..place
         };
+        if style.name.is_some() && style.name == self.seek {
+            scene.landmark = Some(place.rest.rect(place.area));
+        }
         Self::add_target(view, &place, scene);
         self.place_layers(view, Layer::Behind, place, scene);
         self.place_content(view, inner, scene);
@@ -1019,6 +1093,7 @@ impl Layout<'_> {
             origin: scrolled_origin(room.area.origin, axis, moved),
             ..room
         };
+        let mut areas = Vec::new();
         for (slot, (child, &size)) in view.children.iter().zip(&sizes).enumerate() {
             if child.kind == Kind::Offstage {
                 self.place(child, slot, room, scene);
@@ -1032,9 +1107,12 @@ impl Layout<'_> {
             };
             let area = Rect { origin, size };
             if self.may_show(child, area, &room) {
-                self.place(child, slot, Place { area, ..room }, scene);
+                areas.push(((slot, area), child));
             }
             along += axis.main(size) + view.style.gap;
+        }
+        for ((slot, area), child) in by_depth(areas) {
+            self.place(child, slot, Place { area, ..room }, scene);
         }
     }
 
@@ -1146,7 +1224,7 @@ impl Layout<'_> {
     }
 
     fn place_icon(&self, icon: Icon, room: Place, align: Align, scene: &mut Scene) {
-        let edge = room.inherited.font.points() * ICON_SHARE;
+        let edge = room.inherited.points() * ICON_SHARE;
         let size = Size {
             width: edge,
             height: edge,
@@ -1166,7 +1244,7 @@ impl Layout<'_> {
         self.mark(shape, place, color, None, scene);
     }
     fn write(&self, block: TextBlock, place: Place, color: Color, scene: &mut Scene) {
-        let bleed = Insets::all(place.inherited.font.points() * 0.25);
+        let bleed = Insets::all(place.inherited.points() * 0.25);
         let area = Rect {
             origin: Point {
                 x: place.area.origin.x - bleed.leading,
@@ -1316,8 +1394,7 @@ fn find_field(view: &View, key: Key, inherited: Inherited) -> Option<(&Field, &S
         Kind::Field(field) if view.style.key == Some(key) => Some((field, &view.style, inherited)),
         Kind::Offstage => None,
         _ => view
-            .children
-            .iter()
+            .parts()
             .find_map(|child| find_field(child, key, inherited)),
     }
 }
@@ -1328,8 +1405,7 @@ fn find_scroll(view: &View, key: Key, inherited: Inherited) -> Option<(&View, Ax
         Kind::Scroll(axis) if view.style.key == Some(key) => Some((view, axis, inherited)),
         Kind::Offstage => None,
         _ => view
-            .children
-            .iter()
+            .parts()
             .find_map(|child| find_scroll(child, key, inherited)),
     }
 }

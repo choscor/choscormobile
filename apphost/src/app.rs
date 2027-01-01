@@ -3,7 +3,8 @@ use std::time::Duration;
 
 use choscormobile_luau::{Engine, Limits};
 use choscormobile_ui::{
-    Canvas, Event, KeyPress, Picture, PictureError, PixelRect, Screen, Touch, WireError,
+    Canvas, Event, KeyPress, Picture, PictureError, PixelRect, Screen, Size, Theme, Touch,
+    WireError,
 };
 
 const LIMITS: Limits = Limits {
@@ -13,7 +14,7 @@ const LIMITS: Limits = Limits {
 const LONGEST_GAP: u32 = 10_000;
 const MOST_ROUNDS: usize = 8;
 const RUNTIME: &str = "@choscormobile/runtime";
-const KIT: [(&str, &str); 8] = [
+const KIT: [(&str, &str); 9] = [
     (
         "@choscormobile/motion",
         include_str!("../../sdk/motion.luau"),
@@ -22,6 +23,7 @@ const KIT: [(&str, &str); 8] = [
         "@choscormobile/drawing",
         include_str!("../../sdk/drawing.luau"),
     ),
+    ("@choscormobile/env", include_str!("../../sdk/env.luau")),
     ("@choscormobile/task", include_str!("../../sdk/task.luau")),
     (
         "@choscormobile/reactive",
@@ -48,6 +50,7 @@ pub struct App {
     screen: Screen,
     unseen: u32,
     sleeps: Option<u32>,
+    is_active: bool,
 }
 
 #[derive(Debug)]
@@ -112,7 +115,9 @@ impl App {
             screen,
             unseen: 0,
             sleeps: None,
+            is_active: true,
         };
+        app.surround()?;
         app.run("start", names.as_bytes())?;
         app.settle()?;
         Ok(app)
@@ -121,6 +126,46 @@ impl App {
     pub fn touch(&mut self, touch: Touch) -> Result<(), AppError> {
         let events = self.screen.touch(touch);
         self.deliver(&events)
+    }
+
+    pub fn set_theme(&mut self, theme: Theme) -> Result<(), AppError> {
+        self.screen.set_theme(theme);
+        self.surround()
+    }
+
+    pub fn set_text_scale(&mut self, text_scale: f32) -> Result<(), AppError> {
+        self.screen.set_text_scale(text_scale);
+        self.surround()
+    }
+
+    pub fn resize(&mut self, size: Size) -> Result<(), AppError> {
+        self.screen.resize(size);
+        self.surround()
+    }
+
+    pub fn set_active(&mut self, is_active: bool) -> Result<(), AppError> {
+        self.is_active = is_active;
+        self.surround()
+    }
+
+    fn surround(&mut self) -> Result<(), AppError> {
+        let Size { width, height } = self.screen.size();
+        let theme = match self.screen.theme() {
+            Theme::Light => "light",
+            Theme::Dark => "dark",
+        };
+        let phase = if self.is_active {
+            "active"
+        } else {
+            "background"
+        };
+        let text = format!(
+            "theme={theme} width={width} height={height} scale={} textSize={} phase={phase}",
+            self.screen.scale(),
+            self.screen.text_scale(),
+        );
+        self.run("surround", text.as_bytes())?;
+        self.settle()
     }
 
     pub fn type_key(&mut self, key: &KeyPress) -> Result<(), AppError> {

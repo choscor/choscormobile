@@ -12,7 +12,7 @@ use crate::num::round;
 use crate::picture::Picture;
 use crate::scene::{Scene, Target, Use};
 use crate::text::Typesetter;
-use crate::view::{Axis, Field, Key, Kind, TouchUse, View};
+use crate::view::{Axis, Field, Jump, JumpTo, Key, Kind, TouchUse, View};
 use crate::wire::FIRST_SYSTEM_KEY;
 
 const SLOP: f32 = 8.0;
@@ -22,6 +22,9 @@ const TAP_SPREAD: f32 = 30.0;
 const REFRESH_PULL: f32 = 60.0;
 const RETURN: f32 = 0.985;
 const LONGEST_RETURN: u32 = 1000;
+const GLIDE_TIME: u32 = 350;
+const SMALLEST_TEXT: f32 = 0.5;
+const LARGEST_TEXT: f32 = 4.0;
 const SLOWDOWN: f32 = 0.997;
 const SLOWEST: f32 = 0.02;
 const LONGEST_STEP: u32 = 64;
@@ -52,6 +55,12 @@ pub enum Event {
     Tap(Key, u8),
     Hold(Key),
     Refresh(Key),
+    Measured(Key, Rect),
+    Scrolled {
+        key: Key,
+        offset: f32,
+        furthest: f32,
+    },
     Press(Key, bool),
     Drag {
         key: Key,
@@ -134,6 +143,19 @@ pub struct Screen {
     waiting: Vec<Event>,
     pulled: Option<Key>,
     pictures: BTreeMap<String, Picture>,
+    measured: BTreeMap<Key, Rect>,
+    tracked: BTreeMap<Key, (f32, f32)>,
+    jumps: BTreeMap<Key, u32>,
+    glide: Option<Glide>,
+    text_scale: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Glide {
+    key: Key,
+    from: f32,
+    to: f32,
+    elapsed: u32,
 }
 
 #[derive(PartialEq)]
@@ -185,6 +207,11 @@ impl Screen {
             waiting: Vec::new(),
             pulled: None,
             pictures: BTreeMap::new(),
+            measured: BTreeMap::new(),
+            tracked: BTreeMap::new(),
+            jumps: BTreeMap::new(),
+            glide: None,
+            text_scale: 1.0,
         };
         screen.refresh();
         screen
@@ -201,6 +228,7 @@ impl Screen {
     pub fn is_moving(&self) -> bool {
         self.coast.is_some()
             || self.pulled.is_some()
+            || self.glide.is_some()
             || !self.motion.is_idle()
             || self.held.is_some_and(|held| held.hold.is_some())
     }
@@ -227,6 +255,9 @@ impl Screen {
         collect_keys(&self.view, &mut keys);
         self.scrolled.retain(|key, _| keys.contains(key));
         self.reported.retain(|key, _| keys.contains(key));
+        self.measured.retain(|key, _| keys.contains(key));
+        self.tracked.retain(|key, _| keys.contains(key));
+        self.jumps.retain(|key, _| keys.contains(key));
         self.restore(&anchors);
         if let Some(focus) = self.focus {
             if let Some(field) = find_field(&mut self.view, focus.key) {
@@ -250,6 +281,9 @@ impl Screen {
                 .change(&before, &marks, &after.sight.unwrap_or_default());
         }
         self.refresh();
+        if self.jump() {
+            self.refresh();
+        }
     }
 
     pub fn advance(&mut self, milliseconds: u32) {
@@ -257,7 +291,7 @@ impl Screen {
         self.wait(milliseconds);
         let animates = !self.motion.is_idle();
         self.motion.advance(milliseconds);
-        let returns = self.spring_back(milliseconds);
+        let returns = self.spring_back(milliseconds) | self.glide(milliseconds);
         let Some(Coast { key, mut speed }) = self.coast else {
             if animates || returns {
                 self.refresh();
@@ -366,7 +400,140 @@ impl Screen {
                 });
             }
         }
+        self.report_places(&mut events);
         events
+    }
+
+    fn report_places(&mut self, events: &mut Vec<Event>) {
+        for target in &self.scene.targets {
+            let key = target.key;
+            match target.wants {
+                Use::Touch(uses)
+                    if uses.includes(TouchUse::MEASURES)
+                        && self.measured.get(&key) != Some(&target.area) =>
+                {
+                    self.measured.insert(key, target.area);
+                    events.push(Event::Measured(key, target.area));
+                }
+                Use::Scroll { furthest, uses, .. } if uses.includes(TouchUse::TRACKS) => {
+                    let offset = self.scrolled.get(&key).copied().unwrap_or(0.0);
+                    if self.tracked.get(&key) != Some(&(offset, furthest)) {
+                        self.tracked.insert(key, (offset, furthest));
+                        events.push(Event::Scrolled {
+                            key,
+                            offset,
+                            furthest,
+                        });
+                    }
+                }
+                Use::Touch(_) | Use::Scroll { .. } | Use::Field => {}
+            }
+        }
+    }
+
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.theme = theme;
+        self.refresh();
+    }
+
+    pub fn set_text_scale(&mut self, text_scale: f32) {
+        self.text_scale = text_scale.clamp(SMALLEST_TEXT, LARGEST_TEXT);
+        self.view.forget_sizes();
+        self.refresh();
+    }
+
+    pub fn resize(&mut self, size: Size) {
+        self.size = size;
+        self.canvas = Canvas::new(
+            round(size.width * self.scale),
+            round(size.height * self.scale),
+        );
+        self.let_go(&mut Vec::new());
+        self.motion = Motion::default();
+        self.scene = Scene::default();
+        self.refresh();
+        self.damage = self.canvas.bounds();
+    }
+
+    pub const fn size(&self) -> Size {
+        self.size
+    }
+
+    pub const fn theme(&self) -> Theme {
+        self.theme
+    }
+
+    pub const fn scale(&self) -> f32 {
+        self.scale
+    }
+
+    pub const fn text_scale(&self) -> f32 {
+        self.text_scale
+    }
+
+    fn jump(&mut self) -> bool {
+        let mut jumped = false;
+        let mut jumps = Vec::new();
+        collect_jumps(&self.view, &mut jumps);
+        for (key, axis, jump) in jumps {
+            let Some(target) = self.scene.target(key).copied() else {
+                continue;
+            };
+            if self.jumps.insert(key, jump.number) == Some(jump.number) {
+                continue;
+            }
+            let viewport = target.area.size;
+            let to = match jump.to {
+                JumpTo::Offset(offset) => offset,
+                JumpTo::Child { name, share } => {
+                    let layout = Layout {
+                        seek: Some(name),
+                        ..self.layout()
+                    };
+                    let scene = layout.scene(&self.view, self.room(), self.size, false);
+                    let Some(found) = scene.landmark else {
+                        continue;
+                    };
+                    let length = |size: Size| {
+                        axis.along(Point {
+                            x: size.width,
+                            y: size.height,
+                        })
+                    };
+                    let now = self.scrolled.get(&key).copied().unwrap_or(0.0);
+                    let hidden = axis.along(found.origin) - axis.along(target.area.origin);
+                    now + hidden - (length(viewport) - length(found.size)) * share
+                }
+            };
+            self.coast = None;
+            let from = self.scrolled.get(&key).copied().unwrap_or(0.0);
+            let to = to.max(0.0);
+            if jump.glides {
+                self.glide = Some(Glide {
+                    key,
+                    from,
+                    to,
+                    elapsed: 0,
+                });
+            } else {
+                self.scrolled.insert(key, to);
+            }
+            jumped = true;
+        }
+        jumped
+    }
+
+    fn glide(&mut self, milliseconds: u32) -> bool {
+        let Some(mut glide) = self.glide else {
+            return false;
+        };
+        glide.elapsed = glide.elapsed.saturating_add(milliseconds).min(GLIDE_TIME);
+        let share = |whole: u32| crate::num::to_f32(i32::try_from(whole).unwrap_or(i32::MAX));
+        let left = 1.0 - share(glide.elapsed) / share(GLIDE_TIME);
+        let offset = glide.to + (glide.from - glide.to) * left * left * left;
+        self.scrolled.insert(glide.key, offset);
+        self.glide = (glide.elapsed < GLIDE_TIME).then_some(glide);
+        true
     }
 
     fn reporting(&self) -> Vec<(Key, Axis, Size)> {
@@ -428,7 +595,7 @@ impl Screen {
 
     fn touch_down(&mut self, point: Point, events: &mut Vec<Event>) {
         self.let_go(events);
-        let was_moving = self.coast.take().is_some();
+        let was_moving = self.coast.take().is_some() | self.glide.take().is_some();
         self.speed = 0.0;
         self.flick = Point::default();
         self.since_move = 0;
@@ -754,6 +921,8 @@ impl Screen {
             type_setter: &self.type_setter,
             theme: self.theme,
             scale: self.scale,
+            text_scale: self.text_scale,
+            seek: None,
             scrolled: &self.scrolled,
             focus: self.focus,
             motion: &self.motion,
@@ -859,6 +1028,17 @@ fn release(held: &Held, phase: Press, speed: Point, events: &mut Vec<Event>) {
         && target.takes(TouchUse::PRESSES)
     {
         events.push(Event::Press(target.key, false));
+    }
+}
+
+fn collect_jumps(view: &View, jumps: &mut Vec<(Key, Axis, Jump)>) {
+    if let (Kind::Scroll(axis), Some(key), Some(jump)) =
+        (&view.kind, view.style.key, view.style.jump)
+    {
+        jumps.push((key, *axis, jump));
+    }
+    for child in view.parts() {
+        collect_jumps(child, jumps);
     }
 }
 

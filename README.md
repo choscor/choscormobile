@@ -138,6 +138,12 @@ mirrored second finger. `apps/inbox.luau` shows them together.
 An app can also be a folder: `main.luau`, more files that it loads with
 `require("./name")`, and `.png` pictures that it shows with `ui.Picture("name")`.
 
+Sizes come from the views themselves. `:aspectRatio`, `:fixedSize` and `:layoutPriority` change
+how a view shares space, `ui.Measured` builds a view from the space it gets, and `:onResize`
+reports where a view ended up. `ui.scroller()` scrolls to a row or a place, `:onScroll` reports
+the place, and `ui.env` holds the theme, screen size and text size. A screen that reads a value
+from `ui.env` changes with it. `ui.effect` runs an action again whenever a state it read changes.
+
 Any action can pause with `ui.wait(seconds)` without stopping the screen. `:task` runs an
 action for as long as its view is there, and `:refreshable` runs one when a list is pulled
 down.

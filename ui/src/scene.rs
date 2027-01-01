@@ -57,6 +57,7 @@ pub struct Scene {
     pub marks: Vec<Mark>,
     pub targets: Vec<Target>,
     pub sight: Option<Sight>,
+    pub landmark: Option<Rect>,
 }
 
 impl Scene {

@@ -43,6 +43,7 @@ function view.use<T>(key: Key<T>): T
 end
 
 view.starting = nil :: any
+view.effect = nil :: any
 view.disabledKey = view.key("disabled", false)
 
 function view.component(setup: (any) -> () -> any, takes: { [string]: true }?): (any) -> any
@@ -78,7 +79,7 @@ setter("grow", "number", 1)
 setter("align", "string")
 setter("textAlign", "string")
 setter("bold", "boolean", true)
-for _, name in { "onPress", "onRefresh", "onLongPress", "onPinch", "onSubmit", "onText", "onAppear", "onDisappear" } do
+for _, name in { "onPress", "onRefresh", "onResize", "onScroll", "onLongPress", "onPinch", "onSubmit", "onText", "onAppear", "onDisappear" } do
 	setter(name, "function")
 end
 setter("blocks", "boolean", true)
@@ -267,6 +268,31 @@ end
 
 setter("scale", "number")
 setter("rotation", "number")
+setter("hidden", "boolean", true)
+setter("touchable", "boolean")
+setter("layoutPriority", "number")
+setter("zIndex", "number")
+
+function modifiers.aspectRatio(self, ratio, mode)
+	if type(ratio) ~= "number" or ratio < 0.01 or ratio > 100 then
+		error("aspectRatio needs width divided by height", 2)
+	end
+	self.look.aspectRatio = { ratio = ratio, covers = mode == "fill" }
+	return self
+end
+
+function modifiers.fixedSize(self, axis)
+	self.look.fixedSize = { across = axis ~= "vertical", down = axis ~= "horizontal" }
+	return self
+end
+
+function modifiers.scroller(self, scroller)
+	if type(scroller) ~= "table" or not scroller.jump then
+		error("scroller needs a ui.scroller()", 2)
+	end
+	self.look.scroller = scroller.jump.value or nil
+	return self
+end
 setter("clip", "boolean", true)
 setter("theme", "string")
 
