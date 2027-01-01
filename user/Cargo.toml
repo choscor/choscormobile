@@ -63,3 +63,15 @@ name = "choscormobile-store-checks"
 path = "src/bin/store_checks.rs"
 test = false
 bench = false
+
+[[bin]]
+name = "choscormobile-watcher"
+path = "src/bin/watcher.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "choscormobile-wild"
+path = "src/bin/wild.rs"
+test = false
+bench = false

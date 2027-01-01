@@ -16,7 +16,7 @@ PREPARED_BLOCK=3
 WRITTEN_BLOCK=9
 TEST_DATE=2031-02-03T04:05:06
 TEST_DATE_UNIX_SECONDS=1927857906
-DIRTY_RAM_MIB=96
+DIRTY_RAM_MIB=160
 RAM_MIB=512
 INSTRUCTIONS_RUN=target/instructions-run.log
 SCREENSHOT=target/screen.ppm
@@ -28,6 +28,9 @@ APP_TAPS=3
 RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
 BOOT_TIMEOUT_SECONDS=30
+STORM_TIMEOUT_SECONDS=300
+STORMS=${STORMS:-1}
+STORM_SEED=${STORM_SEED:-}
 LATEST_WAKE_INSTRUCTIONS=100000
 SECONDS_BETWEEN_TOUCHES=0.02
 SECONDS_BETWEEN_TAPS=0.1
@@ -48,6 +51,7 @@ Usage: ./sim.sh [command] [--yes]
   app     Boot with an app on the screen, tap it, and check the picture
   storage Boot with encrypted storage, and kill the emulator while it saves
   measure Report the kernel's size and boot speed
+  storm   Attack the kernel with random calls, for STORMS boots (default 1)
   setup   Only install what is missing
 
   --yes   Install without asking first
@@ -149,6 +153,14 @@ build() {
     create_dirty_ram
 }
 
+build_storm() {
+    say 'Building random attacks, with every kernel rule checked while it runs'
+    CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true \
+        rustup run "$RUST_VERSION" cargo build --release --locked --features storm
+    remove_zero_fill_from_image
+    create_dirty_ram
+}
+
 build_with_app() {
     say 'Building with an app'
     get_app_engine
@@ -215,7 +227,7 @@ boot_logged() {
     shift
     (emulate -monitor none -serial stdio "$@") >"$log" 2>&1 </dev/null &
     pid=$!
-    trap 'kill "$pid" 2>/dev/null || true' EXIT
+    trap 'kill -9 "$pid" 2>/dev/null || true' EXIT
     while kill -0 "$pid" 2>/dev/null; do
         if [ "$waited" -ge $((BOOT_TIMEOUT_SECONDS * 10)) ]; then
             cat "$log"
@@ -380,6 +392,19 @@ storage_test() {
     ! grep -a "$SAVED_TEXT" "$DISK" >/dev/null || die 'saved text is readable on the disk'
     KEEPS_DISK=0
     say "Storage test passed: $STORE_KILLS kills while saving lost no finished save"
+}
+
+storm() {
+    local number seed log=target/storm.log
+    case $STORMS in '' | 0* | *[!0-9]*) die 'STORMS must be a whole number above 0' ;; esac
+    for number in $(seq "$STORMS"); do
+        seed=${STORM_SEED:-$(od -An -tu4 -N4 /dev/urandom | tr -d ' ')}
+        say "Storm $number of $STORMS. Repeat it with STORM_SEED=$seed ./sim.sh storm"
+        BOOT_TIMEOUT_SECONDS=$STORM_TIMEOUT_SECONDS boot_logged "$log" \
+            -seed "$seed" -rtc base="$TEST_DATE",clock=vm -icount "$ONE_NS_PER_INSTRUCTION"
+        ! grep -aE 'stopped (console|display|touch|disk|watcher) ' "$log" || die "a service stopped, see $log"
+        grep -a 'storm:' "$log"
+    done
 }
 
 random_sample() { grep -a 'random sample' "$1" || die "no random sample in $1"; }
@@ -558,7 +583,7 @@ for arg in "$@"; do
     case $arg in
         --yes) ASSUME_YES=1 ;;
         -h | --help | help) usage; exit ;;
-        run | test | app | storage | measure | setup) [ -z "$COMMAND" ] || die 'give one command'; COMMAND=$arg ;;
+        run | test | app | storage | storm | measure | setup) [ -z "$COMMAND" ] || die 'give one command'; COMMAND=$arg ;;
         *) usage >&2; exit 2 ;;
     esac
 done
@@ -569,6 +594,7 @@ case ${COMMAND:-run} in
     test) build; boot_test; build_with_storage; storage_test; build_with_app; app_test ;;
     app) build_with_app; app_test ;;
     storage) build_with_storage; storage_test ;;
+    storm) build_storm; storm ;;
     measure) build; measure ;;
     run) build; say 'Booting (Ctrl-C stops it)'; emulate -monitor none -serial stdio ;;
 esac

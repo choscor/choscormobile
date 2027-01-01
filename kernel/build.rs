@@ -16,6 +16,7 @@ const SOURCES: [&str; 5] = [
     "store-api/src",
     "touch/src",
 ];
+const STORM: [&str; 2] = ["watcher", "wild"];
 const SOURCES_OF_APP: [&str; 10] = [
     "app",
     "appbox",
@@ -50,6 +51,8 @@ fn main() {
         (&APP, &["user", "appbox"], &SOURCES_OF_APP)
     } else if env::var_os("CARGO_FEATURE_STORAGE").is_some() {
         (&STORAGE, &["user", "storebox"], &SOURCES_OF_STORAGE)
+    } else if env::var_os("CARGO_FEATURE_STORM").is_some() {
+        (&STORM, &["user"], &[])
     } else {
         (&CHECKS, &["user"], &[])
     };
