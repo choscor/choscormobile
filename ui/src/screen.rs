@@ -21,6 +21,7 @@ use crate::view::{Axis, Field, Jump, JumpTo, Key, Kind, Snap, TouchUse, View};
 use crate::wire::FIRST_SYSTEM_KEY;
 use crate::words::Language;
 
+mod ring;
 mod select;
 
 const SLOP: f32 = 8.0;
@@ -183,6 +184,7 @@ pub struct Screen {
     measured: BTreeMap<Key, Rect>,
     watched: BTreeSet<Key>,
     heard: Option<Key>,
+    ring: Option<Key>,
     tracked: BTreeMap<Key, (f32, f32, Pace)>,
     jumps: BTreeMap<Key, u32>,
     wishes: BTreeMap<Key, bool>,
@@ -259,6 +261,7 @@ impl Screen {
             measured: BTreeMap::new(),
             watched: BTreeSet::new(),
             heard: None,
+            ring: None,
             tracked: BTreeMap::new(),
             jumps: BTreeMap::new(),
             wishes: BTreeMap::new(),
@@ -406,6 +409,7 @@ impl Screen {
         self.measured.retain(|key, _| keys.contains(key));
         self.watched.retain(|key| keys.contains(key));
         self.heard = self.heard.filter(|key| keys.contains(key));
+        self.ring = self.ring.filter(|key| keys.contains(key));
         self.tracked.retain(|key, _| keys.contains(key));
         self.jumps.retain(|key, _| keys.contains(key));
         self.restore(&anchors);
@@ -876,6 +880,7 @@ impl Screen {
 
     fn touch_down(&mut self, point: Point, events: &mut Vec<Event>) {
         self.let_go(events);
+        self.move_ring(None, events);
         let was_moving = self.coast.take().is_some() | self.glide.take().is_some();
         self.speed = 0.0;
         self.flick = Point::default();
@@ -1187,6 +1192,17 @@ impl Screen {
             .map(|(&key, &wish)| (key, wish))
             .collect();
         for &(key, wish) in &changed {
+            let is_field = find_field(&mut self.view, key).is_some();
+            if !is_field {
+                let has_ring = self.ring.and_then(|ring| self.ring_owner(ring)) == Some(key);
+                if wish && !has_ring {
+                    self.blur(&mut events);
+                    self.move_ring(self.ring_inside(key), &mut events);
+                } else if !wish && has_ring {
+                    self.move_ring(None, &mut events);
+                }
+                continue;
+            }
             let has_focus = self.focus.is_some_and(|focus| focus.key == key);
             if wish && !has_focus {
                 let end = find_field(&mut self.view, key).map_or(0, |field| field.text.len());
@@ -1400,6 +1416,7 @@ impl Screen {
                 .marks
                 .extend(self.motion.ghost_marks(false, self.scale));
         }
+        scene.marks.extend(self.ring_mark(&scene));
         if let Some(board) = self.board {
             let Rect { origin, size } = edges.safe;
             let origin = Point {
@@ -1532,8 +1549,7 @@ fn find_snap(view: &View, key: Key) -> Option<(Snap, f32)> {
 }
 
 fn collect_wishes(view: &View, wishes: &mut BTreeMap<Key, bool>) {
-    if let (Kind::Field(_), Some(key), Some(wish)) = (&view.kind, view.style.key, view.style.focus)
-    {
+    if let (Some(key), Some(wish)) = (view.style.key, view.style.focus) {
         wishes.insert(key, wish);
     }
     for child in view.parts() {

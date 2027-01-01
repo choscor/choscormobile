@@ -253,6 +253,7 @@ export type View = {
 	onAdjust: (self: View, (up: boolean) -> ()) -> View,
 	describe: (self: View, Words) -> View,
 	language: (self: View, code: string) -> View,
+	focusable: (self: View, (boolean | State<boolean>)?) -> View,
 	screenReaderFocus: (self: View, State<boolean>) -> View,
 	onScroll: (self: View, ({ offset: number, furthest: number, phase: ScrollPhase }) -> ()) -> View,
 	onScrollPhase: (self: View, (now: ScrollPhase, before: ScrollPhase) -> ()) -> View,

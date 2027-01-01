@@ -3574,6 +3574,87 @@ fn a_screen_reader_moves_to_a_view_and_back() {
 }
 
 #[test]
+fn a_keyboard_moves_a_ring_between_controls() {
+    let mut app = start(&app("return function()
+        local name, level, there = ui.state(''), ui.state(0.5), ui.state(false)
+        return function() return ui.Column({
+            ui.Button('First', function() print('first') end),
+            ui.Button('Out', function() print('out') end):focusable(false),
+            ui.Button('Off', function() print('off') end):disabled(),
+            ui.TextField('Name', name),
+            ui.Slider(level):describe({ label = 'Level' }),
+            ui.Button('Last', function() there.value = true end):width(100),
+            ui.Text(`card {there.value}`):focusable(there),
+            ui.Text('plain'),
+        }) end end"));
+    let plain = fingerprint(&app);
+    let press = |app: &mut App, keys: &str| {
+        app.press(keys).expect("press");
+        app.take_log()
+    };
+    press(&mut app, "tab");
+    assert_ne!(fingerprint(&app), plain);
+    assert_eq!(press(&mut app, "return"), "first\n");
+    press(&mut app, "tab");
+    app.type_key(&KeyPress::Text("Lan".into())).expect("type");
+    assert_eq!(find(&app, "Name").value, "Lan");
+    let before = find(&app, "Level").value;
+    press(&mut app, "tab");
+    app.type_key(&KeyPress::Right).expect("right");
+    assert_ne!(find(&app, "Level").value, before);
+    assert_eq!(find(&app, "Name").value, "Lan");
+    press(&mut app, "tab");
+    find(&app, "card false");
+    press(&mut app, "space");
+    find(&app, "card true");
+    press(&mut app, "shift+tab");
+    find(&app, "card false");
+    press(&mut app, "tab");
+    find(&app, "card true");
+    press(&mut app, "tab");
+    find(&app, "card false");
+    assert_eq!(press(&mut app, "space"), "first\n");
+    press(&mut app, "shift+tab");
+    find(&app, "card true");
+    tap(&mut app, Point { x: 350.0, y: 790.0 });
+    find(&app, "card false");
+    assert_eq!(press(&mut app, "return"), "");
+}
+
+#[test]
+fn the_ring_scrolls_to_what_it_reaches_and_stays_in_a_sheet() {
+    let mut app = start(&app("return function()
+        local open = ui.state(false)
+        return function()
+            local rows = {}
+            for index = 1, 60 do
+                rows[index] = ui.Button(`Row {index}`, function()
+                    print(`row {index}`)
+                    open.value = true
+                end)
+            end
+            return ui.Scroll('vertical', rows):sheet(open, function()
+                return ui.Button('Inside', function() print('inside') end)
+            end)
+        end end"));
+    assert!(!app.spoken().iter().any(|item| item.label == "Row 60"));
+    for _ in 0..59 {
+        app.press("tab").expect("tab");
+    }
+    let area = find(&app, "Row 59").area;
+    assert!(area.origin.y > 0.0 && area.origin.y + area.size.height < 800.0);
+    app.press("shift+tab").expect("back");
+    app.press("return").expect("return");
+    assert_eq!(app.take_log(), "row 58\n");
+    app.advance(1000).expect("time");
+    for _ in 0..5 {
+        app.press("tab").expect("tab");
+    }
+    app.press("return").expect("return");
+    assert_eq!(app.take_log(), "inside\n");
+}
+
+#[test]
 fn groups_and_languages_reach_the_screen_reader() {
     let mail = screen(
         "return function() return ui.Column({

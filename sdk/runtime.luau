@@ -544,7 +544,7 @@ local function call(action: ((...any) -> ())?, ...: any)
 end
 
 local function handles(made: any): boolean
-	if made.look.touchable == false or made.kind == "Scroll" or made.kind == "Field" then
+	if made.look.touchable == false or made.look.focusable ~= nil or made.kind == "Scroll" or made.kind == "Field" then
 		return true
 	end
 	for _, name in HANDLERS do
@@ -560,7 +560,7 @@ local function hasLook(made: any): boolean
 		return true
 	end
 	for name in made.look do
-		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" or name == "onLongPress" or name == "onPinch" or name == "onResize" or name == "onVisible" or name == "onAdjust" or name == "onHeard" or name == "animate" or name == "touchable" then
+		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" or name == "onLongPress" or name == "onPinch" or name == "onResize" or name == "onVisible" or name == "onAdjust" or name == "onHeard" or name == "animate" or name == "touchable" or name == "focusable" then
 			return true
 		end
 	end
@@ -676,6 +676,7 @@ local function writeEntry(entry: Entry): number
 		+ (if style.onResize then 1024 else 0)
 		+ (if style.onVisible then 2097152 else 0)
 		+ (if style.onHeard then 4194304 else 0)
+		+ (if style.focusable then 8388608 elseif style.focusable == false then 16777216 else 0)
 		+ (if style.onScroll or style.onScrollPhase then 2048 else 0)
 		+ (if style.onAdjust then 8192 else 0)
 		+ (if style.scroll then scrollUses(style.scroll) else 0)

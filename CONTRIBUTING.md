@@ -249,7 +249,10 @@ numbers into links. `:findBar(ui.finder())` finds words in every `ui.RichText` i
 
 An app's folder can have a `previews.luau` that returns functions by name, each returning a view.
 `./app.sh APP --preview NAME` shows that view without the app. `:shortcut("ctrl+s", action)` and
-`:onKey` hear a keyboard when nobody is typing in a field.
+`:onKey` hear a keyboard when nobody is typing in a field. Tab and shift+tab move a ring between
+buttons, fields and sliders, the space bar or return presses, and left and right change a slider.
+`:focusable(false)` leaves a view out, and `:focusable(state)` says when the ring is on it and can
+move it there.
 
 `ui.Pages` turns pages sideways, `:snaps` makes any scroll view stop at pages or views, and
 `:pinned` keeps a header at the top of one. A sheet follows the finger, closes when it is
