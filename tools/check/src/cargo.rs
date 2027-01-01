@@ -106,6 +106,11 @@ pub fn lints(repository: &Repository) -> Result<(), String> {
             &lints::BARE_METAL,
         )?;
         clippy(
+            |member| member.bare_metal,
+            &["--target", BARE_METAL, "--all-features"],
+            &lints::BARE_METAL,
+        )?;
+        clippy(
             |member| member.bare_metal && member.library,
             &["--tests", "--target", HOST],
             &lints::TESTS,

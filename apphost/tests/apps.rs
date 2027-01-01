@@ -2327,3 +2327,21 @@ fn labels(app: &App) -> String {
     let labels = app.spoken().into_iter().map(|item| item.label + "\n");
     labels.collect()
 }
+
+#[test]
+fn random_numbers_follow_the_seed_of_the_system() {
+    let drawn = |seed: u32| {
+        let main = app(
+            "return function() return function() return ui.Text(math.random(1, 1000000000)) end end",
+        );
+        let bundle = Bundle {
+            main,
+            seed,
+            ..Bundle::default()
+        };
+        let app = open(&bundle, Screen::new(SIZE, 1.0, Theme::Light)).expect("open");
+        labels(&app)
+    };
+    assert_eq!(drawn(7), drawn(7));
+    assert_ne!(drawn(7), drawn(u32::MAX));
+}

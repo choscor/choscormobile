@@ -10,6 +10,7 @@ pub struct Bundle {
     pub pictures: Vec<(String, Vec<u8>)>,
     pub saved: Saved,
     pub clock: Clock,
+    pub seed: u32,
 }
 
 pub fn start(source: &str, screen: Screen) -> Result<App, AppError> {
@@ -21,6 +22,10 @@ pub fn start(source: &str, screen: Screen) -> Result<App, AppError> {
 }
 
 pub fn open(bundle: &Bundle, screen: Screen) -> Result<App, AppError> {
+    App::open(&build(bundle)?, screen)
+}
+
+pub fn build(bundle: &Bundle) -> Result<Program, AppError> {
     let kit = KIT.map(|(name, source)| (name.to_owned(), source));
     let own = bundle
         .modules
@@ -32,11 +37,11 @@ pub fn open(bundle: &Bundle, screen: Screen) -> Result<App, AppError> {
         .chain(own)
         .map(|(name, source)| Ok((name, compile(source)?)))
         .collect::<Result<_, AppError>>()?;
-    let program = Program {
+    Ok(Program {
         modules,
         pictures: bundle.pictures.clone(),
         saved: bundle.saved.clone(),
         clock: bundle.clock,
-    };
-    App::open(&program, screen)
+        seed: bundle.seed,
+    })
 }
