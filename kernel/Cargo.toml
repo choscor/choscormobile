@@ -1,0 +1,11 @@
+[package]
+name = "kernel"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "kernel"
+path = "src/main.rs"
+test = false
+bench = false
