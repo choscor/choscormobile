@@ -1,0 +1,33 @@
+[package]
+name = "user"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+kcore = { path = "../kcore" }
+
+[lib]
+test = false
+doctest = false
+bench = false
+
+[[bin]]
+name = "attacker"
+test = false
+bench = false
+
+[[bin]]
+name = "console"
+test = false
+bench = false
+
+[[bin]]
+name = "echo"
+test = false
+bench = false
+
+[[bin]]
+name = "referee"
+test = false
+bench = false

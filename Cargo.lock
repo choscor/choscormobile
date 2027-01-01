@@ -11,8 +11,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kcore"
+version = "0.0.0"
+
+[[package]]
 name = "kernel"
 version = "0.0.0"
+dependencies = [
+ "kcore",
+]
 
 [[package]]
 name = "luau"
@@ -21,3 +28,10 @@ version = "0.0.0"
 [[package]]
 name = "ui"
 version = "0.0.0"
+
+[[package]]
+name = "user"
+version = "0.0.0"
+dependencies = [
+ "kcore",
+]

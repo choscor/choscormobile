@@ -1,0 +1,200 @@
+use kcore::capability::ProcessId;
+use kcore::frames::{FrameError, FrameIndex, FramePool};
+use kcore::paging::{
+    Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelPage, MapError, PAGE_SIZE,
+    PhysicalPage, TableMemory, USER_END, USER_START, UserAccess, UserPage, lookup, map_kernel,
+    map_user,
+};
+use std::collections::{HashMap, HashSet, VecDeque};
+
+const FIRST: ProcessId = ProcessId(0);
+const SECOND: ProcessId = ProcessId(1);
+
+fn pool_with_quotas(first: u16, second: u16) -> FramePool<5, 2> {
+    let mut pool = FramePool::new();
+    pool.set_quota(FIRST, first).unwrap();
+    pool.set_quota(SECOND, second).unwrap();
+    pool
+}
+
+#[test]
+fn quotas_and_exhaustion_are_reported() {
+    let mut pool = pool_with_quotas(2, 9);
+    assert!(pool.allocate(FIRST).is_ok());
+    assert!(pool.allocate(FIRST).is_ok());
+    assert_eq!(pool.allocate(FIRST), Err(FrameError::QuotaReached));
+    for _ in 0..3 {
+        assert!(pool.allocate(SECOND).is_ok());
+    }
+    assert_eq!(pool.allocate(SECOND), Err(FrameError::OutOfMemory));
+    assert_eq!(pool.allocate(ProcessId(2)), Err(FrameError::UnknownOwner));
+    assert_eq!(pool.release_all(FIRST), 2);
+    assert!(pool.allocate(SECOND).is_ok());
+}
+
+#[test]
+fn no_frame_has_two_owners_in_any_reachable_pool() {
+    let start = pool_with_quotas(4, 4);
+    let mut seen = HashSet::from([format!("{start:?}")]);
+    let mut waiting = VecDeque::from([start]);
+    while let Some(before) = waiting.pop_front() {
+        for owner in [FIRST, SECOND] {
+            let mut allocated = before.clone();
+            if let Ok(frame) = allocated.allocate(owner) {
+                assert_eq!(before.owner_of(frame), None);
+                assert_eq!(allocated.owner_of(frame), Some(owner));
+            }
+            let mut released_one = before.clone();
+            released_one.release_one(owner);
+            let mut released_all = before.clone();
+            released_all.release_all(owner);
+            assert_eq!(released_all.held_by(owner), 0);
+            assert!((0..5).all(|index| released_all.owner_of(FrameIndex(index)) != Some(owner)));
+            for after in [allocated, released_one, released_all] {
+                assert!(after.is_consistent());
+                if seen.insert(format!("{after:?}")) {
+                    waiting.push_back(after);
+                }
+            }
+        }
+    }
+    println!("{} pools", seen.len());
+    assert!(seen.len() > 100);
+}
+
+#[derive(Default)]
+struct HostTables {
+    entries: HashMap<(u64, usize), Descriptor>,
+    tables: u64,
+}
+
+impl HostTables {
+    fn zeroed_table(&mut self) -> Result<PhysicalPage, ()> {
+        self.tables += 1;
+        PhysicalPage::new(0x4000_0000 + self.tables * PAGE_SIZE).ok_or(())
+    }
+}
+
+impl TableMemory for HostTables {
+    fn read(&self, table: PhysicalPage, index: usize) -> Descriptor {
+        assert!(index < ENTRIES_PER_TABLE);
+        self.entries
+            .get(&(table.address(), index))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    fn write(&mut self, table: PhysicalPage, index: usize, descriptor: Descriptor) {
+        assert!(index < ENTRIES_PER_TABLE);
+        self.entries.insert((table.address(), index), descriptor);
+    }
+}
+
+#[test]
+fn mapped_pages_are_found_and_their_neighbours_are_not() {
+    let mut tables = HostTables::default();
+    let root = tables.zeroed_table().unwrap();
+    let addresses = [
+        USER_START,
+        0x1F_F000,
+        0x20_0000,
+        0x3FFF_F000,
+        0x4000_0000,
+        USER_END - PAGE_SIZE,
+    ];
+    let target = |index: usize| PhysicalPage::new(0x8000_0000 + index as u64 * PAGE_SIZE).unwrap();
+    for (index, address) in addresses.iter().enumerate() {
+        let page = UserPage::new(*address).unwrap();
+        let access = UserAccess::ReadWrite;
+        map_user(
+            &mut tables,
+            root,
+            page,
+            target(index),
+            access,
+            HostTables::zeroed_table,
+        )
+        .unwrap();
+    }
+    for (index, address) in addresses.iter().enumerate() {
+        let found = lookup(&tables, root, address + 0x123).unwrap();
+        assert_eq!(found.target(), target(index));
+        for neighbour in [address - PAGE_SIZE, address + PAGE_SIZE] {
+            assert_eq!(
+                lookup(&tables, root, neighbour).is_some(),
+                addresses.contains(&neighbour)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_page_is_never_silently_replaced() {
+    let mut tables = HostTables::default();
+    let root = tables.zeroed_table().unwrap();
+    let page = UserPage::new(USER_START).unwrap();
+    let mut map = |access| {
+        let target = PhysicalPage::new(0x8000_0000).unwrap();
+        map_user(
+            &mut tables,
+            root,
+            page,
+            target,
+            access,
+            HostTables::zeroed_table,
+        )
+    };
+    assert_eq!(map(UserAccess::ReadOnly), Ok(()));
+    assert_eq!(map(UserAccess::ReadWrite), Err(MapError::AlreadyMapped));
+}
+
+#[test]
+fn running_out_of_tables_is_reported() {
+    let mut tables = HostTables::default();
+    let root = tables.zeroed_table().unwrap();
+    let page = KernelPage::new(KERNEL_START).unwrap();
+    let target = PhysicalPage::new(0).unwrap();
+    let result = map_kernel(
+        &mut tables,
+        root,
+        page,
+        target,
+        KernelAccess::ReadWrite,
+        |_| Err("none left"),
+    );
+    assert_eq!(result, Err(MapError::NoTable("none left")));
+}
+
+#[test]
+fn no_access_kind_is_both_writable_and_executable() {
+    let target = PhysicalPage::new(0x4000_0000).unwrap();
+    for access in UserAccess::ALL {
+        let page = access.descriptor(target);
+        assert!(page.user_may_access() && !page.kernel_may_execute());
+        assert!(!(page.anyone_may_write() && page.user_may_execute()));
+        assert_eq!(page.target(), target);
+    }
+    for access in KernelAccess::ALL {
+        let page = access.descriptor(target);
+        assert!(!page.user_may_access());
+        assert!(!(page.anyone_may_write() && page.kernel_may_execute()));
+    }
+}
+
+#[test]
+fn addresses_outside_the_allowed_ranges_are_refused() {
+    for address in [
+        0,
+        USER_START - PAGE_SIZE,
+        USER_START + 1,
+        USER_END,
+        u64::MAX,
+    ] {
+        assert_eq!(UserPage::new(address), None);
+    }
+    for address in [0, USER_END, KERNEL_START - PAGE_SIZE, KERNEL_START + 8] {
+        assert_eq!(KernelPage::new(address), None);
+    }
+    assert_eq!(PhysicalPage::new(1), None);
+    assert_eq!(PhysicalPage::new(1 << 48), None);
+}

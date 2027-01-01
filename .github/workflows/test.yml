@@ -26,6 +26,7 @@ jobs:
       boot: ${{ steps.changed.outputs.boot }}
       setup: ${{ steps.changed.outputs.setup }}
       apps: ${{ steps.changed.outputs.apps }}
+      logic: ${{ steps.changed.outputs.logic }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -43,6 +44,7 @@ jobs:
           changed setup sim.sh rust-toolchain.toml .cargo .github
           changed boot . ':!*.md' ':!.claude' ':!check.sh' ':!deny.toml' ':!tools' ':!app.sh' ':!.luaurc' ':!apphost' ':!apps' ':!luau' ':!sdk' ':!third_party' ':!ui'
           changed apps app.sh apphost apps luau sdk third_party ui Cargo.toml Cargo.lock rust-toolchain.toml .github
+          changed logic kcore Cargo.lock rust-toolchain.toml .github
       - run: ./check.sh
       - if: steps.changed.outputs.checker == 'true'
         run: ./check.sh planted
@@ -86,8 +88,49 @@ jobs:
           submodules: true
       - run: cargo test --locked --target host-tuple --package apphost --package luau --package ui
 
+  logic:
+    needs: checks
+    if: needs.checks.outputs.logic == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - run: cargo test --release --locked -p kcore --target x86_64-unknown-linux-gnu
+
+  proofs:
+    needs: checks
+    if: needs.checks.outputs.logic == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      KANI_VERSION: 0.69.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.kani
+            ~/.cargo/bin/cargo-kani
+            ~/.cargo/bin/kani
+          key: kani-${{ env.KANI_VERSION }}-ubuntu-24.04
+      - name: Install Kani
+        run: |
+          command -v cargo-kani || cargo +stable install --locked kani-verifier --version "$KANI_VERSION"
+          cargo +stable kani setup
+      - name: Prove memory ownership and page tables
+        shell: bash
+        run: cargo +stable kani -p kcore --output-format terse -j 4 | tee proofs.log
+      - name: Check that no proof is vacuous
+        run: awk '/cover properties satisfied/ { for (i = 2; i < NF; i++) if ($i == "of") { seen++; if ($(i - 1) != $(i + 1)) bad = 1 } } END { exit bad || !seen }' proofs.log
+
   gate:
-    needs: [checks, boot, boot-macos, apps]
+    needs: [checks, boot, boot-macos, apps, logic, proofs]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2

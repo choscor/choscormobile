@@ -1,0 +1,177 @@
+#![no_std]
+#![no_main]
+
+use core::fmt::Write as _;
+use kcore::system::{Message, Status};
+use user::attack::Attack;
+use user::clock::{ticks, ticks_to_ns};
+use user::kernel::{Slot, call, enter_kernel, map_memory, power_off, receive, reply, yield_now};
+use user::layout::{PAGE_SIZE, SCRATCH_PAGES, SECRET_PAGE};
+use user::registers::registers_survive_interruption;
+use user::text::Console;
+use user::thread::{set_thread_pointer, thread_pointer};
+
+const CONSOLE: Slot = Slot(0);
+const POWER: Slot = Slot(1);
+const ECHO: Slot = Slot(2);
+const FIRST_ATTACKER: u64 = 3;
+const EMPTY_SLOT: Slot = Slot(30);
+const SECRET: u64 = 0x5345_4352_4554_2121;
+const SAMPLES: usize = 200;
+const ROUND_TRIPS_PER_SAMPLE: u64 = 64;
+
+user::program!(main);
+
+struct Checks {
+    console: Console,
+    all_passed: bool,
+}
+
+impl Checks {
+    fn record(&mut self, name: impl core::fmt::Display, passed: bool) {
+        let verdict = if passed { "ok    " } else { "FAILED" };
+        let _ = writeln!(self.console, "  {verdict} {name}");
+        self.all_passed &= passed;
+    }
+}
+
+fn main(_: u64) {
+    let mut checks = Checks {
+        console: Console(CONSOLE),
+        all_passed: true,
+    };
+    check_messages(&mut checks);
+    check_refusals(&mut checks);
+    measure_round_trip(&mut checks);
+    check_attacks(&mut checks);
+    check_reused_memory_is_empty(&mut checks);
+    check_quota(&mut checks);
+    let verdict = checks.all_passed;
+    power_off(POWER, verdict);
+}
+
+fn check_messages(checks: &mut Checks) {
+    let message = Message([1, u64::MAX, 3, 0x1234_5678_9ABC_DEF0]);
+    let answer = call(ECHO, message);
+    checks.record(
+        "two processes exchange a message",
+        answer.status == Status::Completed && answer.message == message,
+    );
+}
+
+fn check_refusals(checks: &mut Checks) {
+    let nothing = Message::default();
+    checks.record(
+        "calling without a capability is denied",
+        call(EMPTY_SLOT, nothing).status == Status::Denied,
+    );
+    checks.record(
+        "receiving with a send-only capability is denied",
+        receive(ECHO).status == Status::Denied,
+    );
+    checks.record(
+        "powering off without the capability is denied",
+        power_off(EMPTY_SLOT, false) == Status::Denied,
+    );
+    checks.record(
+        "replying to nobody is refused",
+        reply(nothing) == Status::NothingToReplyTo,
+    );
+    checks.record(
+        "an unknown kernel call is refused",
+        enter_kernel(u64::MAX, 0, nothing).status == Status::UnknownCall,
+    );
+    let forbidden = [0, 0x5000_0001, 0x40_0000_0000, 0xFFFF_FF80_4020_0000];
+    checks.record(
+        "mapping memory at a forbidden address is refused",
+        forbidden
+            .into_iter()
+            .all(|address| map_memory(address) == Status::BadAddress),
+    );
+    checks.record(
+        "mapping over existing code is refused",
+        map_memory(0x40_0000) == Status::AlreadyMapped,
+    );
+}
+
+fn measure_round_trip(checks: &mut Checks) {
+    let mut samples = [0_u64; SAMPLES];
+    for sample in &mut samples {
+        let start = ticks();
+        for _ in 0..ROUND_TRIPS_PER_SAMPLE {
+            call(ECHO, Message::default());
+        }
+        *sample = ticks_to_ns(ticks() - start) / ROUND_TRIPS_PER_SAMPLE;
+    }
+    samples.sort_unstable();
+    let _ = writeln!(
+        checks.console,
+        "METRIC message_round_trip_ns median={} p99={} max={} samples={SAMPLES}",
+        samples[SAMPLES / 2 - 1],
+        samples[SAMPLES * 99 / 100 - 1],
+        samples[SAMPLES - 1],
+    );
+}
+
+fn check_attacks(checks: &mut Checks) {
+    let secret = SECRET_PAGE as *mut u64;
+    let mapped = map_memory(SECRET_PAGE) == Status::Completed;
+    checks.record("a process can ask for its own memory", mapped);
+    if mapped {
+        unsafe { secret.write_volatile(SECRET) };
+    }
+    checks.record(
+        "a new process starts with empty registers",
+        thread_pointer() == 0,
+    );
+    set_thread_pointer(SECRET);
+    for attack in Attack::ALL {
+        let attacker = Slot(FIRST_ATTACKER + attack as u64);
+        let started = call(attacker, Message::default()).status == Status::Completed;
+        let contained = if attack == Attack::NeverYield {
+            yield_now();
+            yield_now();
+            true
+        } else {
+            call(attacker, Message::default()).status == Status::PeerStopped
+        };
+        checks.record(
+            format_args!("attack contained: {attack:?}"),
+            started && contained,
+        );
+    }
+    checks.record(
+        "registers survive interruption by another process",
+        registers_survive_interruption(),
+    );
+    checks.record(
+        "the attacked process kept its private register",
+        thread_pointer() == SECRET,
+    );
+    if mapped {
+        let intact = unsafe { secret.read_volatile() } == SECRET;
+        checks.record("the attacked process kept its secret", intact);
+    }
+}
+
+fn check_reused_memory_is_empty(checks: &mut Checks) {
+    let pages = 8;
+    let empty = (0..pages).all(|page| {
+        let address = SCRATCH_PAGES + page * PAGE_SIZE;
+        map_memory(address) == Status::Completed
+            && (0..PAGE_SIZE / 8)
+                .all(|word| unsafe { (address as *const u64).add(word).read_volatile() } == 0)
+    });
+    checks.record("memory from a stopped process arrives empty", empty);
+}
+
+fn check_quota(checks: &mut Checks) {
+    let first_unused = SCRATCH_PAGES + 64 * PAGE_SIZE;
+    let refusal = (0..10_000)
+        .map(|page| map_memory(first_unused + page * PAGE_SIZE))
+        .find(|status| *status != Status::Completed);
+    checks.record(
+        "a process cannot take more memory than its quota",
+        refusal == Some(Status::QuotaReached),
+    );
+}

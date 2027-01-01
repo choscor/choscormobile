@@ -1,8 +1,9 @@
 # ChoscorMobile
 
-An operating system for mobile phones, written from scratch in Rust. It is at the
-very beginning: today it boots on a simulated ARM64 machine, prints a message and
-turns itself off. The kernel design is still being decided.
+An operating system for mobile phones, written from scratch in Rust. It is at an early
+stage: today a small kernel boots on a simulated ARM64 machine and runs 18 isolated
+processes. They exchange messages, 15 of them attack the system, and the kernel contains
+each attack. Then it turns itself off.
 
 ## Run it
 
@@ -13,16 +14,21 @@ turns itself off. The kernel design is still being decided.
 The first run offers to install what is missing: [QEMU](https://www.qemu.org/) (the
 emulator), a C compiler (Rust's build scripts link with it) and [rustup](https://rustup.rs/)
 (which installs the Rust version pinned in `rust-toolchain.toml`, and adds itself to your
-shell's `PATH`). You should see:
+shell's `PATH`). You should see
+(shortened here):
 
 ```
-ChoscorMobile: hello from Rust on bare-metal ARM64
-  privilege level : EL1
-  image in memory : 77 KiB
-  memory check    : passed
-METRIC boot_ns 963000
-METRIC loaded_bytes 12304
-METRIC memory_bytes 77856
+ChoscorMobile kernel
+  privilege level : EL1, started at EL1
+METRIC boot_ns 2689440
+METRIC loaded_bytes 94208
+METRIC memory_bytes 311296
+  ok     two processes exchange a message
+  ok     calling without a capability is denied
+  ...
+  [kernel] stopped attacker 2: data access at 0xffffff8040200000
+  ok     attack contained: ReadKernelCode
+  ...
 BOOT OK
 ```
 
@@ -115,13 +121,46 @@ METRIC message_round_trip_ns median=900 p99=1200 max=4000 samples=10000
 
 QEMU's `virt` board is a generic ARM64 computer, not a model of any phone.
 
-- **It shows** that our code runs at kernel privilege on an emulated ARM64 processor.
+- **It shows** that processes run isolated from each other and from the kernel on an
+  emulated ARM64 processor.
   Later it can also stand in for a display, touch input, storage and a network.
 - **It doesn't show** that the system runs on a real phone. It has no cellular modem
   (so no SMS), Wi-Fi or Bluetooth chip, no phone bootloader, and none of a phone's own
   drivers. Its speed and battery use say nothing about real hardware.
 
-The boot test is a test, not a proof. Nothing is formally verified yet.
+## The kernel
+
+The kernel is a microkernel. It does only what must be privileged: memory, processes,
+messages between them, and time. Drivers and services are ordinary processes; even the
+serial console is one.
+
+- A process can use only what it was given. Each right is a capability in the process's
+  own table, and processes name rights by position in that table.
+- Each process has its own address space and a fixed memory quota. Memory is cleared
+  before it is handed out. No memory is ever both writable and executable.
+- Messages are four 64-bit words. A caller waits for its reply, and the kernel switches
+  straight to the receiver.
+- Every 10 ms another process gets a turn, so one that never stops can't freeze the rest.
+
+Not built yet: passing capabilities between processes, shared memory, restarting services,
+priorities, sleep, several processor cores, and protection against speculative execution
+attacks such as Spectre.
+
+## Tested and proved
+
+| Layer | Command | What it covers |
+|---|---|---|
+| Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, 15 attacks, quotas, and that no process sees another's registers or memory |
+| Every valid state | `cargo test --release -p kcore --target <your computer>` | Rights and messages: every step from all 6,887,984 valid states of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, gives nobody new rights, and delivers only to the process that the right names. Message contents are fixed |
+| Proofs | `cargo kani -p kcore` ([Kani](https://github.com/model-checking/kani) 0.69.0) | For every possible input: a new mapping makes exactly one page reachable, no page is both writable and executable, no process page runs as the kernel and no kernel page is open to processes. In a pool of 4 frames and 2 owners: an allocated frame was free, and releasing touches only its owner's frames |
+
+`rustc -vV` prints the name of your computer's target on its `host` line.
+
+The last two cover `kcore`, the kernel's decisions, at these small sizes. They don't cover
+`kernel`, which carries the decisions out, and they assume that the compiler, the processor
+and Kani are correct. The assembly and unsafe code in `kernel` is only tested. The messaging
+rules are checked by enumeration, not by Kani, because Kani 0.67 and 0.69 wrongly report that
+a value just written to an array of processes reads back differently.
 
 ## Layout
 
@@ -136,7 +175,11 @@ The boot test is a test, not a proof. Nothing is formally verified yet.
 | `apphost/` | Runs an app in a browser page on a computer |
 | `sim.sh` | Installs, builds, boots, tests and measures |
 | `check.sh`, `deny.toml`, `tools/check` | The code checks and their rules |
-| `kernel/src/boot.s` | All the handwritten startup assembly: note the time, set the stack, clear memory, enter Rust |
-| `kernel/src/main.rs` | The boot message and memory check |
-| `kernel/src/board.rs` | Everything specific to the simulated board: serial port and power-off |
-| `kernel/link.ld` | Where the image sits in memory |
+| `kcore/` | The kernel's decisions, without unsafe code or hardware access: rights, messages, memory ownership, page tables |
+| `kernel/src/kernel.rs` | Carries out kernel calls and switches between processes |
+| `kernel/src/manifest.rs` | The fixed list of processes, and what each may do |
+| `kernel/src/memory.rs`, `processor.rs` | Access to physical memory and processor registers |
+| `kernel/src/board.rs` | Everything specific to the simulated board |
+| `kernel/src/boot.s`, `exceptions.s` | All the handwritten assembly files: startup, and entering and leaving the kernel |
+| `kernel/build.rs`, `link.ld` | Builds the processes into the image, and where it sits in memory |
+| `user/` | The processes: console, echo, attacker and the referee that checks the result |
