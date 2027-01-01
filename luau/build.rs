@@ -6,13 +6,21 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::thread;
 
-const PARTS: [&str; 5] = ["Ast", "Bytecode", "Common", "Compiler", "VM"];
 const ENGINE: &str = "../third_party/luau";
-const OWN: [&str; 2] = ["compile", "shim"];
-const PHONE_LIBRARY: &str = "../clib/include";
-const PHONE_PARTS: [&str; 1] = ["VM"];
-const PHONE_OWN: [&str; 1] = ["shim"];
+const RUNNING: &str = "VM";
+const COMPILING: [&str; 4] = ["Ast", "Bytecode", "Common", "Compiler"];
+const RUNNING_OWN: &str = "src/shim.cpp";
+const COMPILING_OWN: &str = "src/compile.cpp";
+const OWN_LIBRARY: &str = "../clib/include";
 const NOT_ON_PHONE: [&str; 2] = ["lgcdebug", "loslib"];
+const NOT_NEEDED: [&str; 6] = [
+    "BytecodeDump",
+    "BytecodeGraph",
+    "PrettyPrinter",
+    "Sccp",
+    "TimeTrace",
+    "lcode",
+];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Machine {
@@ -20,7 +28,14 @@ enum Machine {
     ThisComputer,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Compiling,
+    Running,
+}
+
 struct Unit {
+    role: Role,
     source: PathBuf,
     object: PathBuf,
 }
@@ -28,10 +43,10 @@ struct Unit {
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo::rerun-if-changed=src");
     println!("cargo::rerun-if-changed=build.rs");
-    println!("cargo::rerun-if-changed={PHONE_LIBRARY}");
+    println!("cargo::rerun-if-changed={OWN_LIBRARY}");
     println!("cargo::rerun-if-env-changed=CXX");
     println!("cargo::rerun-if-env-changed=CLIPPY_ARGS");
-    for part in PARTS {
+    for part in parts() {
         println!("cargo::rerun-if-changed={ENGINE}/{part}");
     }
     let only_linting = env::var_os("CLIPPY_ARGS").is_some();
@@ -80,32 +95,43 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn parts() -> impl Iterator<Item = &'static str> {
+    COMPILING.into_iter().chain([RUNNING])
+}
+
 fn units(output: &Path, machine: Machine) -> Result<Vec<Unit>, Box<dyn Error>> {
-    let (own, parts): (&[&str], &[&str]) = match machine {
-        Machine::Phone => (&PHONE_OWN, &PHONE_PARTS),
-        Machine::ThisComputer => (&OWN, &PARTS),
-    };
-    let mut units: Vec<Unit> = own
-        .iter()
-        .map(|name| Unit {
-            source: format!("src/{name}.cpp").into(),
-            object: output.join(format!("{name}.o")),
-        })
-        .collect();
-    for part in parts {
+    let mut units = vec![
+        Unit {
+            role: Role::Compiling,
+            source: COMPILING_OWN.into(),
+            object: output.join("compile.o"),
+        },
+        Unit {
+            role: Role::Running,
+            source: RUNNING_OWN.into(),
+            object: output.join("shim.o"),
+        },
+    ];
+    for part in parts() {
+        let role = if part == RUNNING {
+            Role::Running
+        } else {
+            Role::Compiling
+        };
         for entry in fs::read_dir(Path::new(ENGINE).join(part).join("src"))? {
             let source = entry?.path();
-            if source
-                .extension()
-                .is_some_and(|extension| extension == "cpp")
-            {
-                let name = source.file_stem().unwrap_or_default().to_string_lossy();
-                if machine == Machine::Phone && NOT_ON_PHONE.contains(&name.as_ref()) {
-                    continue;
-                }
-                let object = output.join(format!("{part}-{name}.o"));
-                units.push(Unit { source, object });
+            let name = source.file_stem().unwrap_or_default().to_string_lossy();
+            let is_left_out = NOT_NEEDED.contains(&name.as_ref())
+                || (machine == Machine::Phone && NOT_ON_PHONE.contains(&name.as_ref()));
+            if is_left_out || source.extension().is_none_or(|ending| ending != "cpp") {
+                continue;
             }
+            let object = output.join(format!("{part}-{name}.o"));
+            units.push(Unit {
+                role,
+                source,
+                object,
+            });
         }
     }
     units.sort_by(|first, second| first.object.cmp(&second.object));
@@ -134,43 +160,43 @@ fn compile_all(units: &[Unit], machine: Machine) -> Result<(), Box<dyn Error>> {
 }
 
 fn compile(unit: &Unit, machine: Machine) -> Result<(), Box<dyn Error>> {
-    let mut command = match machine {
-        Machine::Phone => {
-            let mut command = Command::new("clang++");
-            command.args(["--target=aarch64-unknown-none-elf", "-ffreestanding"]);
-            command.args(["-nostdinc++", "-nostdlibinc", "-fno-threadsafe-statics"]);
-            command.args(["-ffunction-sections", "-fdata-sections"]);
-            command.arg(format!("-I{PHONE_LIBRARY}"));
-            command
-        }
-        Machine::ThisComputer => {
-            let compiler = env::var("CXX").unwrap_or_else(|_| "c++".into());
-            let mut command = Command::new(compiler);
-            command.args(["-fPIC", "-fstack-protector-strong"]);
-            command
+    let has_own_library = machine == Machine::Phone || unit.role == Role::Compiling;
+    let mut command = if has_own_library {
+        let mut command = Command::new("clang++");
+        command.args(["-nostdinc++", "-nostdlibinc", "-fno-threadsafe-statics"]);
+        command.args(["-isystem", OWN_LIBRARY]);
+        command
+    } else {
+        Command::new(env::var("CXX").unwrap_or_else(|_| "c++".into()))
+    };
+    match machine {
+        Machine::Phone => command.args([
+            "--target=aarch64-unknown-none-elf",
+            "-ffreestanding",
+            "-ffunction-sections",
+            "-fdata-sections",
+        ]),
+        Machine::ThisComputer => command.args(["-fPIC", "-fstack-protector-strong"]),
+    };
+    match unit.role {
+        Role::Compiling => command.args([
+            "-Os",
+            "-fignore-exceptions",
+            "-fno-asynchronous-unwind-tables",
+            "-fno-c++-static-destructors",
+            "-fwrapv",
+        ]),
+        Role::Running => {
+            command.args(["-O2", "-fno-exceptions", "-fno-rtti", "-DLUA_USE_LONGJMP=1"])
         }
     };
-    command.args([
-        "-std=c++17",
-        "-O2",
-        "-fno-math-errno",
-        "-fvisibility=hidden",
-    ]);
-    command.args(["-DLUA_USE_LONGJMP=1", "-c"]);
-    for part in PARTS {
-        command.arg(format!("-I{ENGINE}/{part}/include"));
-    }
-    if unit.source.starts_with(Path::new(ENGINE).join("VM")) {
-        command.args(["-fno-exceptions", "-fno-rtti"]);
+    command.args(["-std=c++17", "-fno-math-errno", "-fvisibility=hidden", "-c"]);
+    for part in parts() {
+        command.arg("-isystem");
+        command.arg(format!("{ENGINE}/{part}/include"));
     }
     if unit.source.starts_with("src") {
-        command.args([
-            "-Wall",
-            "-Wextra",
-            "-Werror",
-            "-fno-exceptions",
-            "-fno-rtti",
-        ]);
+        command.args(["-Wall", "-Wextra", "-Werror"]);
     }
     run(command.arg(&unit.source).arg("-o").arg(&unit.object))
 }

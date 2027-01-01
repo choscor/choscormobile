@@ -3,19 +3,27 @@
 extern crate alloc;
 
 mod ffi;
+#[cfg(test)]
+mod tests;
+mod workshop;
 
 use alloc::alloc::{alloc, dealloc, realloc};
 use alloc::borrow::ToOwned as _;
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::alloc::Layout;
 use core::ffi::{c_char, c_void};
 use core::fmt;
 use core::ptr::{self, NonNull};
+use workshop::Workshop;
 
 const ALIGNMENT: usize = 16;
 const LONGEST_LOG: usize = 64 * 1024;
+const LONGEST_SOURCE: usize = 256 << 10;
+const COMPILER_MEMORY: usize = 8 << 20;
+const COMPILER_REQUESTS: u64 = 200_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
@@ -62,7 +70,6 @@ impl Engine {
         }
     }
 
-    #[cfg(not(target_os = "none"))]
     pub fn add(&mut self, name: &str, source: &str) -> Result<(), Error> {
         self.load(name, &compile(source)?)
     }
@@ -114,16 +121,26 @@ impl Drop for Engine {
     }
 }
 
-#[cfg(not(target_os = "none"))]
 pub fn compile(source: &str) -> Result<Vec<u8>, Error> {
-    let mut length = 0;
-    let start = unsafe { ffi::choscormobile_compile(source.into(), &raw mut length) };
-    if start.is_null() {
-        return Err(Error("there is not enough memory to compile".to_owned()));
+    #[cfg(target_os = "none")]
+    choscormobile_clib::run_constructors();
+    if source.len() > LONGEST_SOURCE {
+        return Err(Error("the source is too long to compile".to_owned()));
     }
-    let bytecode = unsafe { ffi::Text { start, length }.bytes() }.to_vec();
-    unsafe { ffi::choscormobile_compile_free(start) };
-    Ok(bytecode)
+    let mut workshop = Workshop::new(COMPILER_MEMORY, COMPILER_REQUESTS);
+    let mut output = ffi::Text::EMPTY;
+    unsafe { ffi::choscormobile_compile(&raw mut workshop, source.into(), &raw mut output) };
+    if output.length == 0 {
+        let reason = if workshop.is_worn_out() {
+            "work"
+        } else {
+            "memory"
+        };
+        return Err(Error(format!(
+            "the source takes too much {reason} to compile"
+        )));
+    }
+    Ok(unsafe { output.bytes() }.to_vec())
 }
 
 unsafe fn finish(succeeded: bool, output: ffi::Text) -> Result<Vec<u8>, Error> {

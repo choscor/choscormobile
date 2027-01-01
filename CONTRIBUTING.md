@@ -265,6 +265,10 @@ down.
 An app can use up to 64 MiB of memory and a limited number of steps for each touch. It is
 stopped when it goes over either limit. Both limits are tested, not proved.
 
+The engine's compiler is built for the phone too, so that an app can arrive as source. It takes at
+most 256 KiB of source per file, 8 MiB of memory, a limited amount of work and 250 levels of
+nesting. These limits are tested, not proved.
+
 ## Measure it
 
 ```sh
@@ -436,7 +440,7 @@ What this leaves open:
 | `sdk/` | What apps are written with: `ui.luau` is the public part |
 | `ui/` | Layout, text and drawing, without unsafe code or outside crates |
 | `luau/` | The safe Rust side of the Luau engine, with its memory and time limits |
-| `third_party/luau/` | The Luau engine itself, in C++. The only other C++ is two small files around it, in `luau/src/` |
+| `third_party/luau/` | The Luau engine itself, in C++. The only other C++ is two small files around it, in `luau/src/`, and the C++ headers that its compiler needs, in `clib/include/` |
 | `app/` | One running app: its engine, its screen, what it saved and what it asks for. Works without a system library |
 | `shell/` | Decides which app is on screen and who gets each touch, without unsafe code or dependencies |
 | `system/` | The home screen, with the bar and the list of running apps |

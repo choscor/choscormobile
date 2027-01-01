@@ -1,0 +1,319 @@
+#pragma once
+
+#include <initializer_list>
+#include <ctype.h>
+#include <stdio.h>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace std
+{
+
+class string
+{
+public:
+    static constexpr size_t npos = string_view::npos;
+    using value_type = char;
+    using iterator = char*;
+    using const_iterator = const char*;
+
+    string() noexcept = default;
+    string(const char* text)
+        : string(string_view(text))
+    {
+    }
+    string(const char* start, size_t count)
+        : string(string_view(start, count))
+    {
+    }
+    explicit string(string_view text)
+    {
+        append(text);
+    }
+    string(size_t count, char letter)
+    {
+        resize(count, letter);
+    }
+    template<typename I, typename = decltype(*declval<I>())>
+    string(I first, I last)
+    {
+        for (; first != last; ++first)
+            push_back(*first);
+    }
+
+    operator string_view() const noexcept
+    {
+        return string_view(data(), size());
+    }
+
+    string& operator=(const char* text)
+    {
+        return *this = string(text);
+    }
+    string& operator=(char letter)
+    {
+        return *this = string(1, letter);
+    }
+    string& operator=(string_view text)
+    {
+        return *this = string(text);
+    }
+
+    size_t size() const noexcept
+    {
+        return letters.empty() ? 0 : letters.size() - 1;
+    }
+    size_t length() const noexcept
+    {
+        return size();
+    }
+    size_t capacity() const noexcept
+    {
+        return letters.capacity() == 0 ? 0 : letters.capacity() - 1;
+    }
+    bool empty() const noexcept
+    {
+        return size() == 0;
+    }
+    const char* c_str() const noexcept
+    {
+        return letters.empty() ? "" : letters.data();
+    }
+    const char* data() const noexcept
+    {
+        return c_str();
+    }
+    char* data() noexcept
+    {
+        if (letters.empty())
+            letters.push_back('\0');
+        return letters.data();
+    }
+    char* begin() noexcept
+    {
+        return data();
+    }
+    char* end() noexcept
+    {
+        return data() + size();
+    }
+    const char* begin() const noexcept
+    {
+        return data();
+    }
+    const char* end() const noexcept
+    {
+        return data() + size();
+    }
+    char& operator[](size_t place)
+    {
+        check(place <= size());
+        return data()[place];
+    }
+    const char& operator[](size_t place) const
+    {
+        check(place <= size());
+        return data()[place];
+    }
+    char& back()
+    {
+        check(!empty());
+        return data()[size() - 1];
+    }
+    const char& back() const
+    {
+        check(!empty());
+        return data()[size() - 1];
+    }
+    const char& front() const
+    {
+        check(!empty());
+        return data()[0];
+    }
+
+    void reserve(size_t count)
+    {
+        letters.reserve(count + 1);
+    }
+    void clear() noexcept
+    {
+        letters.clear();
+    }
+    void resize(size_t count, char letter = '\0')
+    {
+        if (!letters.empty())
+            letters.pop_back();
+        letters.resize(count, letter);
+        letters.push_back('\0');
+    }
+    void push_back(char letter)
+    {
+        if (letters.empty())
+            letters.push_back('\0');
+        letters.back() = letter;
+        letters.push_back('\0');
+    }
+    void pop_back()
+    {
+        check(!empty());
+        resize(size() - 1);
+    }
+    string& assign(const char* start, size_t count)
+    {
+        return *this = string(start, count);
+    }
+    string& append(const char* start, size_t count)
+    {
+        return append(string_view(start, count));
+    }
+    string& append(size_t count, char letter)
+    {
+        resize(size() + count, letter);
+        return *this;
+    }
+    string& append(string_view text)
+    {
+        if (text.empty())
+            return *this;
+        const size_t before = size();
+        if (before + text.size() + 1 > letters.capacity())
+        {
+            vector<char> wider;
+            wider.reserve((before + text.size() + 1) * 2);
+            wider.resize(before + text.size() + 1);
+            if (before > 0)
+                memcpy(wider.data(), letters.data(), before);
+            memcpy(wider.data() + before, text.data(), text.size());
+            letters = std::move(wider);
+            return *this;
+        }
+        letters.resize(before + text.size() + 1);
+        memmove(letters.data() + before, text.data(), text.size());
+        letters.back() = '\0';
+        return *this;
+    }
+    string& operator+=(string_view text)
+    {
+        return append(text);
+    }
+    string& operator+=(const char* text)
+    {
+        return append(string_view(text));
+    }
+    string& operator+=(char letter)
+    {
+        push_back(letter);
+        return *this;
+    }
+
+    char* erase(const char* first, const char* last)
+    {
+        return letters.erase(first, last);
+    }
+    string& erase(size_t from, size_t count = npos)
+    {
+        check(from <= size());
+        const size_t left = size() - from;
+        if (left > 0)
+            letters.erase(letters.data() + from, letters.data() + from + (count < left ? count : left));
+        return *this;
+    }
+    string substr(size_t from, size_t count = npos) const
+    {
+        return string(string_view(*this).substr(from, count));
+    }
+    size_t find(char letter, size_t from = 0) const noexcept
+    {
+        return string_view(*this).find(letter, from);
+    }
+    size_t find(string_view wanted, size_t from = 0) const noexcept
+    {
+        return string_view(*this).find(wanted, from);
+    }
+    size_t find_first_of(string_view wanted, size_t from = 0) const noexcept
+    {
+        return string_view(*this).find_first_of(wanted, from);
+    }
+    size_t find_first_not_of(string_view wanted, size_t from = 0) const noexcept
+    {
+        return string_view(*this).find_first_not_of(wanted, from);
+    }
+    size_t find_last_of(string_view wanted) const noexcept
+    {
+        return string_view(*this).find_last_of(wanted);
+    }
+    int compare(size_t from, size_t count, string_view other) const
+    {
+        return string_view(*this).substr(from, count).compare(other);
+    }
+    int compare(string_view other) const noexcept
+    {
+        return string_view(*this).compare(other);
+    }
+
+private:
+    static void check(bool is_right)
+    {
+        if (!is_right)
+            abort();
+    }
+
+    vector<char> letters;
+};
+
+inline bool operator==(const string& one, const string& other) noexcept
+{
+    return string_view(one) == string_view(other);
+}
+
+inline bool operator==(const string& one, const char* other) noexcept
+{
+    return string_view(one) == string_view(other);
+}
+
+inline bool operator!=(const string& one, const string& other) noexcept
+{
+    return !(one == other);
+}
+
+inline bool operator!=(const string& one, const char* other) noexcept
+{
+    return !(one == other);
+}
+
+inline bool operator<(const string& one, const string& other) noexcept
+{
+    return string_view(one) < string_view(other);
+}
+
+inline string operator+(string one, string_view other)
+{
+    one.append(other);
+    return one;
+}
+
+inline string operator+(const char* one, const string& other)
+{
+    return string(one) + string_view(other);
+}
+
+inline string operator+(string one, char other)
+{
+    one.push_back(other);
+    return one;
+}
+
+inline string to_string(long long value)
+{
+    char room[24];
+    const int size = snprintf(room, sizeof(room), "%lld", value);
+    return string(room, static_cast<size_t>(size));
+}
+
+template<>
+struct hash<string> : hash<string_view>
+{
+};
+
+}

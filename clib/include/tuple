@@ -1,0 +1,100 @@
+#pragma once
+
+#include <stddef.h>
+#include <utility>
+
+namespace std
+{
+
+template<typename... Ts>
+struct tuple
+{
+};
+
+template<typename T, typename... Ts>
+struct tuple<T, Ts...>
+{
+    T first;
+    tuple<Ts...> rest;
+
+    constexpr tuple()
+        : first()
+        , rest()
+    {
+    }
+    constexpr tuple(const tuple&) = default;
+    constexpr tuple(tuple&&) = default;
+    template<typename U, typename... Us, typename = enable_if_t<sizeof...(Us) == sizeof...(Ts) && is_constructible_v<T, U&&>>>
+    constexpr tuple(U&& first, Us&&... rest)
+        : first(std::forward<U>(first))
+        , rest(std::forward<Us>(rest)...)
+    {
+    }
+
+    tuple& operator=(const tuple&) = default;
+    template<typename... Us>
+    tuple& operator=(tuple<Us...>&& other)
+    {
+        assign(std::move(other));
+        return *this;
+    }
+    template<typename A, typename B>
+    tuple& operator=(pair<A, B>&& other)
+    {
+        first = std::move(other.first);
+        rest.first = std::move(other.second);
+        return *this;
+    }
+    template<typename U, typename... Us>
+    void assign(tuple<U, Us...>&& other)
+    {
+        first = std::move(other.first);
+        if constexpr (sizeof...(Us) > 0)
+            rest.assign(std::move(other.rest));
+    }
+};
+
+template<typename... Ts>
+constexpr tuple<Ts&...> tie(Ts&... places) noexcept
+{
+    return tuple<Ts&...>(places...);
+}
+
+template<size_t Place, typename T, typename... Ts>
+constexpr auto& get(tuple<T, Ts...>& all) noexcept
+{
+    if constexpr (Place == 0)
+        return all.first;
+    else
+        return get<Place - 1>(all.rest);
+}
+
+template<size_t Place, typename T, typename... Ts>
+constexpr auto&& get(tuple<T, Ts...>&& all) noexcept
+{
+    if constexpr (Place == 0)
+        return static_cast<T&&>(all.first);
+    else
+        return get<Place - 1>(std::move(all.rest));
+}
+
+template<typename T>
+struct tuple_size;
+template<typename... Ts>
+struct tuple_size<tuple<Ts...>> : integral_constant<size_t, sizeof...(Ts)>
+{
+};
+template<size_t Place, typename T>
+struct tuple_element;
+template<typename T, typename... Ts>
+struct tuple_element<0, tuple<T, Ts...>>
+{
+    using type = T;
+};
+template<size_t Place, typename T, typename... Ts>
+struct tuple_element<Place, tuple<T, Ts...>>
+{
+    using type = typename tuple_element<Place - 1, tuple<Ts...>>::type;
+};
+
+}

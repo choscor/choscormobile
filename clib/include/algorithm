@@ -1,0 +1,148 @@
+#pragma once
+
+#include <iterator>
+#include <stddef.h>
+#include <utility>
+
+namespace std
+{
+
+template<typename T>
+constexpr const T& min(const T& one, const T& other)
+{
+    return other < one ? other : one;
+}
+
+template<typename T>
+constexpr const T& max(const T& one, const T& other)
+{
+    return one < other ? other : one;
+}
+
+template<typename I, typename T>
+constexpr I find(I first, I last, const T& wanted)
+{
+    while (first != last && !(*first == wanted))
+        ++first;
+    return first;
+}
+
+template<typename I, typename F>
+constexpr I find_if(I first, I last, F fits)
+{
+    while (first != last && !fits(*first))
+        ++first;
+    return first;
+}
+
+template<typename I, typename T>
+constexpr ptrdiff_t count(I first, I last, const T& wanted)
+{
+    ptrdiff_t found = 0;
+    for (; first != last; ++first)
+        found += *first == wanted ? 1 : 0;
+    return found;
+}
+
+template<typename I, typename J>
+constexpr bool equal(I first, I last, J other)
+{
+    for (; first != last; ++first, ++other)
+        if (!(*first == *other))
+            return false;
+    return true;
+}
+
+template<typename I, typename J>
+constexpr J copy(I first, I last, J to)
+{
+    for (; first != last; ++first, ++to)
+        *to = *first;
+    return to;
+}
+
+template<typename I, typename F>
+constexpr I remove_if(I first, I last, F fits)
+{
+    first = find_if(first, last, fits);
+    if (first == last)
+        return first;
+    for (I next = first; ++next != last;)
+        if (!fits(*next))
+            *first++ = std::move(*next);
+    return first;
+}
+
+template<typename I, typename T>
+constexpr I remove(I first, I last, const T& unwanted)
+{
+    return remove_if(
+        first,
+        last,
+        [&](const auto& value)
+        {
+            return value == unwanted;
+        }
+    );
+}
+
+template<typename I, typename T, typename F>
+constexpr I lower_bound(I first, I last, const T& wanted, F comes_before)
+{
+    size_t left = static_cast<size_t>(last - first);
+    while (left > 0)
+    {
+        const size_t half = left / 2;
+        if (comes_before(first[half], wanted))
+        {
+            first += half + 1;
+            left -= half + 1;
+        }
+        else
+            left = half;
+    }
+    return first;
+}
+
+template<typename I, typename F>
+constexpr void sink(I first, size_t place, size_t count, F& comes_before)
+{
+    while (place * 2 + 1 < count)
+    {
+        size_t child = place * 2 + 1;
+        if (child + 1 < count && comes_before(first[child], first[child + 1]))
+            ++child;
+        if (!comes_before(first[place], first[child]))
+            return;
+        swap(first[place], first[child]);
+        place = child;
+    }
+}
+
+template<typename I, typename F>
+constexpr void sort(I first, I last, F comes_before)
+{
+    const size_t count = static_cast<size_t>(last - first);
+    for (size_t place = count / 2; place > 0; --place)
+        sink(first, place - 1, count, comes_before);
+    for (size_t left = count; left > 1; --left)
+    {
+        swap(first[0], first[left - 1]);
+        sink(first, 0, left - 1, comes_before);
+    }
+}
+
+template<typename I>
+constexpr void sort(I first, I last)
+{
+    sort(
+        first,
+        last,
+        [](const auto& one, const auto& other)
+        {
+            return one < other;
+        }
+    );
+}
+
+}

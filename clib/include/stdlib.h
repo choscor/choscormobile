@@ -13,6 +13,11 @@ unsigned long strtoul(const char* text, char** end, int base);
 unsigned long long strtoull(const char* text, char** end, int base);
 }
 
+inline int atoi(const char* text)
+{
+    return static_cast<int>(strtoul(text, nullptr, 10));
+}
+
 inline int abs(int value)
 {
     return __builtin_abs(value);

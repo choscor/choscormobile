@@ -1,3 +1,4 @@
+use crate::workshop::Workshop;
 use core::ffi::{c_char, c_void};
 use core::marker::{PhantomData, PhantomPinned};
 
@@ -40,10 +41,7 @@ unsafe extern "C" {
         steps: u64,
         output: *mut Text,
     ) -> bool;
-    #[cfg(not(target_os = "none"))]
-    pub fn choscormobile_compile(source: Text, length: *mut usize) -> *mut c_char;
-    #[cfg(not(target_os = "none"))]
-    pub fn choscormobile_compile_free(bytecode: *mut c_char);
+    pub fn choscormobile_compile(workshop: *mut Workshop, source: Text, output: *mut Text);
     pub fn choscormobile_engine_memory(engine: *const Engine) -> usize;
 }
 

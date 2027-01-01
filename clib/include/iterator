@@ -1,0 +1,99 @@
+#pragma once
+
+#include <initializer_list>
+#include <stddef.h>
+#include <utility>
+
+namespace std
+{
+
+struct forward_iterator_tag
+{
+};
+
+template<typename T>
+constexpr auto begin(T& all) -> decltype(all.begin())
+{
+    return all.begin();
+}
+
+template<typename T>
+constexpr auto end(T& all) -> decltype(all.end())
+{
+    return all.end();
+}
+
+template<typename T, size_t Count>
+constexpr T* begin(T (&all)[Count]) noexcept
+{
+    return all;
+}
+
+template<typename T, size_t Count>
+constexpr T* end(T (&all)[Count]) noexcept
+{
+    return all + Count;
+}
+
+template<typename T, size_t Count>
+constexpr size_t size(const T (&)[Count]) noexcept
+{
+    return Count;
+}
+
+template<typename I>
+constexpr ptrdiff_t distance(I first, I last)
+{
+    return last - first;
+}
+
+template<typename I>
+class reverse_iterator
+{
+public:
+    constexpr explicit reverse_iterator(I place)
+        : place(place)
+    {
+    }
+    constexpr decltype(auto) operator*() const
+    {
+        I before = place;
+        return *--before;
+    }
+    constexpr auto operator->() const
+    {
+        return &**this;
+    }
+    constexpr reverse_iterator& operator++()
+    {
+        --place;
+        return *this;
+    }
+    constexpr reverse_iterator operator+(ptrdiff_t steps) const
+    {
+        return reverse_iterator(place - steps);
+    }
+    constexpr reverse_iterator operator-(ptrdiff_t steps) const
+    {
+        return reverse_iterator(place + steps);
+    }
+    constexpr bool operator==(const reverse_iterator& other) const
+    {
+        return place == other.place;
+    }
+    constexpr bool operator!=(const reverse_iterator& other) const
+    {
+        return place != other.place;
+    }
+
+private:
+    I place;
+};
+
+template<typename I>
+constexpr reverse_iterator<I> make_reverse_iterator(I place)
+{
+    return reverse_iterator<I>(place);
+}
+
+}

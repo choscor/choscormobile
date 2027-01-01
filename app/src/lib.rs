@@ -18,8 +18,10 @@ use choscormobile_ui::{
 };
 
 mod hand;
+mod package;
 
 pub use hand::{Contact, Hand};
+pub use package::Package;
 
 const LIMITS: Limits = Limits {
     memory: 64 << 20,
@@ -202,6 +204,7 @@ pub enum AppError {
     Screen(WireError),
     Picture(String, PictureError),
     TooMuchSaved,
+    DamagedPackage,
 }
 
 impl fmt::Display for AppError {
@@ -210,6 +213,7 @@ impl fmt::Display for AppError {
             Self::Code(error) => error.fmt(formatter),
             Self::Screen(error) => error.fmt(formatter),
             Self::TooMuchSaved => formatter.write_str("the app saved more than 1 MiB"),
+            Self::DamagedPackage => formatter.write_str("the app's package is damaged"),
             Self::Picture(name, error) => write!(formatter, "{name}: {error}"),
         }
     }

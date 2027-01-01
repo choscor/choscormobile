@@ -1,0 +1,158 @@
+#pragma once
+
+#include <algorithm>
+#include <functional>
+#include <iterator>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+
+namespace std
+{
+
+class string_view
+{
+public:
+    static constexpr size_t npos = static_cast<size_t>(-1);
+
+    constexpr string_view() noexcept = default;
+    constexpr string_view(const char* start, size_t count) noexcept
+        : start(start)
+        , count(count)
+    {
+    }
+    constexpr string_view(const char* text) noexcept
+        : start(text)
+        , count(__builtin_strlen(text))
+    {
+    }
+
+    constexpr const char* data() const noexcept
+    {
+        return start;
+    }
+    constexpr size_t size() const noexcept
+    {
+        return count;
+    }
+    constexpr size_t length() const noexcept
+    {
+        return count;
+    }
+    constexpr bool empty() const noexcept
+    {
+        return count == 0;
+    }
+    constexpr const char* begin() const noexcept
+    {
+        return start;
+    }
+    constexpr const char* end() const noexcept
+    {
+        return start + count;
+    }
+    constexpr const char& operator[](size_t place) const
+    {
+        if (place >= count)
+            abort();
+        return start[place];
+    }
+    constexpr const char& front() const
+    {
+        return (*this)[0];
+    }
+    constexpr const char& back() const
+    {
+        return (*this)[count - 1];
+    }
+    constexpr string_view substr(size_t from, size_t wanted = npos) const
+    {
+        if (from > count)
+            abort();
+        const size_t left = count - from;
+        return string_view(start + from, wanted < left ? wanted : left);
+    }
+    constexpr void remove_prefix(size_t size)
+    {
+        *this = substr(size);
+    }
+    constexpr void remove_suffix(size_t size)
+    {
+        if (size > count)
+            abort();
+        count -= size;
+    }
+    constexpr size_t find(char letter, size_t from = 0) const noexcept
+    {
+        for (size_t place = from; place < count; ++place)
+            if (start[place] == letter)
+                return place;
+        return npos;
+    }
+    size_t find(string_view wanted, size_t from = 0) const noexcept
+    {
+        for (size_t place = from; place <= count && wanted.count <= count - place; ++place)
+            if (memcmp(start + place, wanted.start, wanted.count) == 0)
+                return place;
+        return npos;
+    }
+    size_t find_first_of(string_view letters, size_t from = 0) const noexcept
+    {
+        for (size_t place = from; place < count; ++place)
+            if (letters.find(start[place]) != npos)
+                return place;
+        return npos;
+    }
+    size_t find_first_not_of(string_view letters, size_t from = 0) const noexcept
+    {
+        for (size_t place = from; place < count; ++place)
+            if (letters.find(start[place]) == npos)
+                return place;
+        return npos;
+    }
+    size_t find_last_of(string_view letters) const noexcept
+    {
+        for (size_t place = count; place > 0; --place)
+            if (letters.find(start[place - 1]) != npos)
+                return place - 1;
+        return npos;
+    }
+    int compare(string_view other) const noexcept
+    {
+        const size_t shared = count < other.count ? count : other.count;
+        const int order = shared == 0 ? 0 : memcmp(start, other.start, shared);
+        if (order != 0)
+            return order;
+        return count < other.count ? -1 : (count > other.count ? 1 : 0);
+    }
+
+private:
+    const char* start = nullptr;
+    size_t count = 0;
+};
+
+inline bool operator==(string_view one, string_view other) noexcept
+{
+    return one.size() == other.size() && one.compare(other) == 0;
+}
+
+inline bool operator!=(string_view one, string_view other) noexcept
+{
+    return !(one == other);
+}
+
+inline bool operator<(string_view one, string_view other) noexcept
+{
+    return one.compare(other) < 0;
+}
+
+template<>
+struct hash<string_view>
+{
+    size_t operator()(string_view text) const noexcept
+    {
+        return hash_bytes(text.data(), text.size());
+    }
+};
+
+}

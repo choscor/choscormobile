@@ -1,0 +1,117 @@
+#pragma once
+
+#include <algorithm>
+#include <memory>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <utility>
+
+namespace std
+{
+
+template<typename T = void>
+struct equal_to
+{
+    constexpr bool operator()(const T& one, const T& other) const
+    {
+        return one == other;
+    }
+};
+
+inline size_t hash_bytes(const void* start, size_t size) noexcept
+{
+    const unsigned char* bytes = static_cast<const unsigned char*>(start);
+    uint64_t mixed = 0xCBF29CE484222325;
+    for (size_t place = 0; place < size; ++place)
+        mixed = (mixed ^ bytes[place]) * 0x100000001B3;
+    return mixed ^ (mixed >> 32);
+}
+
+template<typename T>
+struct hash
+{
+    size_t operator()(const T& value) const noexcept
+    {
+        if constexpr (__is_enum(T) || __is_integral(T))
+            return static_cast<size_t>(value);
+        else if constexpr (__is_pointer(T))
+            return reinterpret_cast<size_t>(value);
+        else
+        {
+            static_assert(__is_floating_point(T), "this type has no hash");
+            const T number = value == 0 ? 0 : value;
+            return hash_bytes(&number, sizeof(number));
+        }
+    }
+};
+
+template<typename F>
+class function;
+
+template<typename R, typename... Args>
+class function<R(Args...)>
+{
+public:
+    function() noexcept = default;
+    function(nullptr_t) noexcept {}
+    function(const function& other)
+        : held(other.held ? other.held->copy() : nullptr)
+    {
+    }
+    function(function&& other) noexcept = default;
+    template<typename F, typename = enable_if_t<!is_same_v<decay_t<F>, function> && is_invocable<F&, Args...>::value>>
+    function(F&& action)
+        : held(new Held<decay_t<F>>(std::forward<F>(action)))
+    {
+    }
+    function& operator=(const function& other)
+    {
+        held = unique_ptr<Base>(other.held ? other.held->copy() : nullptr);
+        return *this;
+    }
+    function& operator=(function&& other) noexcept = default;
+
+    explicit operator bool() const noexcept
+    {
+        return static_cast<bool>(held);
+    }
+    R operator()(Args... args) const
+    {
+        if (!held)
+            abort();
+        return held->call(std::forward<Args>(args)...);
+    }
+
+private:
+    struct Base
+    {
+        virtual ~Base() {}
+        virtual R call(Args... args) = 0;
+        virtual Base* copy() const = 0;
+    };
+
+    template<typename F>
+    struct Held final : Base
+    {
+        F action;
+
+        template<typename G>
+        explicit Held(G&& action)
+            : action(std::forward<G>(action))
+        {
+        }
+        R call(Args... args) override
+        {
+            return action(std::forward<Args>(args)...);
+        }
+        Base* copy() const override
+        {
+            return new Held(action);
+        }
+    };
+
+    unique_ptr<Base> held;
+};
+
+}
