@@ -1,0 +1,26 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  boot:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./sim.sh test --yes
+      - run: ./sim.sh measure
+      - run: cargo fmt --check
+      - run: cargo clippy --release --locked -- -D warnings
+      - if: runner.os == 'Linux'
+        run: shellcheck sim.sh
