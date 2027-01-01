@@ -6,7 +6,7 @@ use std::process::Command;
 
 const SERVICES: [&str; 4] = ["console", "disk-driver", "display", "touch-driver"];
 const CHECKS: [&str; 3] = ["attacker", "echo", "referee"];
-const APP: [&str; 3] = ["appbox", "intruder", "shell-service"];
+const APP: [&str; 5] = ["appbox", "intruder", "keeper", "shell-service", "storebox"];
 const STORAGE: [&str; 2] = ["storebox", "store-checks"];
 const SOURCES: [&str; 6] = [
     "user",
@@ -17,7 +17,7 @@ const SOURCES: [&str; 6] = [
     "touch/src",
 ];
 const STORM: [&str; 2] = ["watcher", "wild"];
-const SOURCES_OF_APP: [&str; 11] = [
+const SOURCES_OF_APP: [&str; 13] = [
     "app",
     "appbox",
     "apphost/src",
@@ -25,6 +25,8 @@ const SOURCES_OF_APP: [&str; 11] = [
     "clib",
     "luau",
     "sdk",
+    "store",
+    "storebox",
     "system",
     "third_party/luau",
     "ui",
@@ -49,7 +51,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", layout.display());
     let runs_app = env::var_os("CARGO_FEATURE_APP").is_some();
     let (own, packages, sources): (&[&str], &[&str], &[&str]) = if runs_app {
-        (&APP, &["user", "appbox"], &SOURCES_OF_APP)
+        (&APP, &["user", "appbox", "storebox"], &SOURCES_OF_APP)
     } else if env::var_os("CARGO_FEATURE_STORAGE").is_some() {
         (&STORAGE, &["user", "storebox"], &SOURCES_OF_STORAGE)
     } else if env::var_os("CARGO_FEATURE_STORM").is_some() {

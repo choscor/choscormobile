@@ -2,11 +2,13 @@
 #![no_main]
 
 use choscormobile_kcore::system::{Message, Status};
+use choscormobile_shell::Outcome;
 use choscormobile_user::kernel::{Slot, call, exit, is_stopped, stop};
 use choscormobile_user::layout::{DRAWING, SURFACE, SURFACES_TO_READ};
 use choscormobile_user::screen::{DESCRIBE, HEIGHT, Rectangle, WIDTH};
 use choscormobile_user::shell::{
-    CLOSE, DISMISS, GO_HOME, LAUNCH, READ_PLACE, SURFACE_SPACING, ShellService,
+    CLOSE, DISMISS, GO_HOME, KeeperService, LAUNCH, LOCK, NEXT_ORDER, READ_PLACE, SURFACE_SPACING,
+    ShellService, Ticket, claim_store,
 };
 use choscormobile_user::text::Console;
 use core::fmt::Write as _;
@@ -14,6 +16,8 @@ use core::fmt::Write as _;
 const CONSOLE: Slot = Slot(0);
 const SHELL: Slot = Slot(1);
 const OWN_REQUESTS: Slot = Slot(2);
+const KEEPER: Slot = Slot(3);
+const GUESSES: u64 = 64;
 const SLOTS: u64 = 48;
 const RED: u32 = 0xFFFF_0000;
 
@@ -54,8 +58,16 @@ fn freeze(console: &mut Console) {
     if place.message != Message::default() {
         let _ = writeln!(console, "FAILED an app learned which apps run");
     }
+    let order = call(SHELL, Message([NEXT_ORDER, 0, 0, 0]));
+    if order.message != Message::default() {
+        let _ = writeln!(console, "FAILED an app got an order for the keeper");
+    }
+    if (0..GUESSES).any(|guess| claim_store(KEEPER, Ticket(guess)).is_some()) {
+        let _ = writeln!(console, "FAILED an app opened the store without a ticket");
+    }
+    KeeperService(SHELL).report(Outcome::Failed, 0);
     for slot in (0..SLOTS).map(Slot) {
-        let is_known = [CONSOLE.0, SHELL.0, OWN_REQUESTS.0].contains(&slot.0);
+        let is_known = [CONSOLE.0, SHELL.0, OWN_REQUESTS.0, KEEPER.0].contains(&slot.0);
         let answers = call(slot, Message([DESCRIBE, 0, 0, 0])).status != Status::Denied;
         if !is_known && answers || is_stopped(slot) || stop(slot) != Status::Denied {
             let _ = writeln!(console, "FAILED an app holds right {}", slot.0);
@@ -68,7 +80,7 @@ fn freeze(console: &mut Console) {
 }
 
 fn ask_for_everything(shell: &mut ShellService, console: &mut Console) {
-    for request in [LAUNCH, CLOSE, GO_HOME, DISMISS] {
+    for request in [LAUNCH, CLOSE, GO_HOME, DISMISS, LOCK] {
         if shell.ask(request, 1) {
             let _ = writeln!(console, "FAILED the shell did what an app asked");
         }

@@ -6,7 +6,11 @@ local system = require("@choscormobile/system") :: any
 export type Installed = { id: number, name: string, icon: string, color: string }
 export type Card = { id: number, x: number, y: number, width: number, height: number }
 export type Place = {
-	view: "home" | "switcher" | "app",
+	view: "home" | "switcher" | "app" | "lock",
+	lock: ("wait" | "new" | "closed" | "checking" | "failed")?,
+	wrong: number?,
+	rest: number?,
+	key: number?,
 	front: number?,
 	stopped: number?,
 	silent: number?,
@@ -36,6 +40,14 @@ end
 
 function home.back()
 	system.ask("home", "")
+end
+
+function home.lock()
+	system.ask("lock", "")
+end
+
+function home.unlock(passcode: string)
+	system.ask("unlock", passcode)
 end
 
 function home.dismiss()

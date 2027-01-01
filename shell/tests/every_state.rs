@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::thread;
 
 use choscormobile_shell::{
-    AppId, Area, Edges, Effect, Phase, Request, Shell, Slot, Surface, Touch, View, WAIT_FOR_ANSWER,
+    AppId, Area, Attempt, Edges, Effect, FREE_TRIES, Guard, Key, Outcome, Phase, Request, Shell,
+    Slot, Surface, Touch, View, WAIT_FOR_ANSWER,
 };
 
 const SLOTS: usize = 2;
@@ -25,6 +26,8 @@ enum Input {
     Answered(Surface),
     Drew(Surface),
     Wait(u32),
+    Lock,
+    Unlock,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -62,7 +65,7 @@ fn every_input() -> Vec<Input> {
         inputs.push(Input::Answered(surface));
         inputs.push(Input::Drew(surface));
     }
-    inputs.push(Input::Wait(WAIT_FOR_ANSWER));
+    inputs.extend([Input::Wait(WAIT_FOR_ANSWER), Input::Lock, Input::Unlock]);
     inputs
 }
 
@@ -74,8 +77,11 @@ fn apply(shell: &mut Small, input: Input) -> Vec<Effect> {
         Input::Request(from, request) => {
             let before = shell.clone();
             let is_allowed = shell.request(from, request, &mut effect);
-            if from != Surface::Home || before.in_front() != Surface::Home {
-                assert!(!is_allowed, "only the visible home screen may ask");
+            if before.is_locked() || from != Surface::Home || before.in_front() != Surface::Home {
+                assert!(
+                    !is_allowed,
+                    "only the visible and unlocked home screen may ask"
+                );
                 assert_eq!(*shell, before, "a refused request changes nothing");
             }
         }
@@ -83,6 +89,8 @@ fn apply(shell: &mut Small, input: Input) -> Vec<Effect> {
         Input::Answered(surface) => shell.answered(surface),
         Input::Drew(surface) => shell.drew(surface, EDGES.window, &mut effect),
         Input::Wait(time) => shell.advance(time, &mut effect),
+        Input::Lock => shell.lock(&mut effect),
+        Input::Unlock => shell.unlock(&mut effect),
     }
     effects
 }
@@ -187,6 +195,10 @@ fn check_valid(before: &World, after: &World, held: &Held, effects: &[Effect]) {
     if let View::App(slot) = shell.view() {
         let latest = shell.recent().next().map(|(slot, _)| slot);
         assert_eq!(latest, Some(slot), "the shown app runs and is the latest");
+    }
+    if shell.is_locked() {
+        assert_eq!(shell.view(), View::Home, "a locked phone shows no app");
+        assert_eq!(shell.motion(), None, "a locked phone shows no app");
     }
     let live = after.live.iter().flatten().count();
     let recent: HashSet<_> = shell.recent().map(|(slot, _)| slot).collect();
@@ -329,4 +341,84 @@ fn cards_do_not_overlap_or_leave_the_window() {
             }
         }
     }
+}
+
+#[test]
+fn only_a_checked_passcode_opens_the_phone() {
+    let outcomes = [
+        Outcome::Missing,
+        Outcome::Closed,
+        Outcome::Opened,
+        Outcome::Wrong,
+        Outcome::Failed,
+    ];
+    let mut seen = HashSet::from([Guard::NEW]);
+    let mut newest = vec![Guard::NEW];
+    while let Some(guard) = newest.pop() {
+        let mut found = Vec::new();
+        for outcome in outcomes {
+            let mut next = guard;
+            next.learn(outcome);
+            let was_checked = guard.key() == Key::Checking && outcome == Outcome::Opened;
+            assert!(!next.is_open() || guard.is_open() || was_checked);
+            found.push(next);
+        }
+        for wrong in 0..=FREE_TRIES + 1 {
+            let mut next = guard;
+            next.recall(wrong);
+            assert_eq!(next.key(), guard.key());
+            assert!(next.wrong_tries() >= guard.wrong_tries());
+            assert!(next.rests() >= guard.rests());
+            found.push(next);
+        }
+        let mut next = guard;
+        let attempt = next.attempt();
+        if guard.key() != Key::Missing && guard.rests() > 0 {
+            assert_eq!(attempt, None, "a resting phone takes no passcode");
+        }
+        if attempt == Some(Attempt::Create) {
+            assert_eq!(
+                guard.key(),
+                Key::Missing,
+                "only a new phone gets a passcode"
+            );
+        }
+        found.push(next);
+        let mut next = guard;
+        next.close();
+        assert!(!next.is_open());
+        found.push(next);
+        let mut next = guard;
+        next.advance(u32::MAX);
+        assert_eq!(next.key(), guard.key());
+        found.push(next);
+        for next in found {
+            if next.wrong_tries() <= FREE_TRIES * 3 && seen.insert(next) {
+                newest.push(next);
+            }
+        }
+    }
+    println!("{} states of the lock", seen.len());
+    assert!(seen.len() > 100, "the search stopped early");
+}
+
+#[test]
+fn guessing_gets_slower() {
+    let mut guard = Guard::NEW;
+    guard.learn(Outcome::Closed);
+    let mut waited = 0_u64;
+    for _ in 0..20 {
+        guard.advance(guard.rests());
+        assert_eq!(guard.attempt(), Some(Attempt::Unlock));
+        guard.learn(Outcome::Wrong);
+        waited += u64::from(guard.rests());
+    }
+    let hour = 3_600_000;
+    assert_eq!(guard.rests(), hour);
+    assert!(waited > 9 * u64::from(hour), "20 guesses took {waited} ms");
+    let mut restarted = Guard::NEW;
+    restarted.learn(Outcome::Closed);
+    restarted.recall(guard.wrong_tries());
+    assert_eq!(restarted.rests(), hour);
+    assert_eq!(restarted.attempt(), None);
 }

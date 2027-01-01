@@ -96,6 +96,7 @@ pub struct Shell<const SLOTS: usize> {
     home_runs: bool,
     home_unanswered: Option<u32>,
     home_rests: u32,
+    is_locked: bool,
 }
 
 impl<const SLOTS: usize> Shell<SLOTS> {
@@ -115,7 +116,19 @@ impl<const SLOTS: usize> Shell<SLOTS> {
             home_runs: true,
             home_unanswered: None,
             home_rests: 0,
+            is_locked: false,
         }
+    }
+
+    #[must_use]
+    pub const fn locked(mut self) -> Self {
+        self.is_locked = true;
+        self
+    }
+
+    #[must_use]
+    pub const fn is_locked(&self) -> bool {
+        self.is_locked
     }
 
     #[must_use]
@@ -182,13 +195,26 @@ impl<const SLOTS: usize> Shell<SLOTS> {
         apps.chain(self.home_unanswered).chain(home).min()
     }
 
+    pub fn lock(&mut self, mut effect: impl FnMut(Effect)) {
+        self.show(View::Home, &mut effect);
+        self.is_locked = true;
+        self.motion = None;
+        effect(Effect::Report);
+        effect(Effect::Draw(self.edges.screen));
+    }
+
+    pub fn unlock(&mut self, mut effect: impl FnMut(Effect)) {
+        self.is_locked = false;
+        effect(Effect::Report);
+    }
+
     pub fn request(
         &mut self,
         from: Surface,
         request: Request,
         mut effect: impl FnMut(Effect),
     ) -> bool {
-        if from != Surface::Home || self.in_front() != Surface::Home {
+        if self.is_locked || from != Surface::Home || self.in_front() != Surface::Home {
             return false;
         }
         match request {
@@ -359,7 +385,9 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     fn finish_gesture(&mut self, across: i32, down: i32, effect: &mut impl FnMut(Effect)) {
         let far = self.edges.strip().height() * 2;
         let upward = down.saturating_neg();
-        if upward >= far && upward >= across.saturating_abs() {
+        if self.is_locked {
+            self.show(View::Home, effect);
+        } else if upward >= far && upward >= across.saturating_abs() {
             let has_apps = self.recent().next().is_some();
             self.show(if has_apps { View::Switcher } else { View::Home }, effect);
         } else if across.saturating_abs() >= far {

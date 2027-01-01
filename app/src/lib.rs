@@ -364,6 +364,10 @@ impl App {
         self.settle()
     }
 
+    pub const fn saved(&self) -> &Saved {
+        &self.saved
+    }
+
     pub fn take_saved(&mut self) -> Option<&Saved> {
         core::mem::take(&mut self.has_saved).then_some(&self.saved)
     }

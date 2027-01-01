@@ -66,6 +66,12 @@ test = false
 bench = false
 
 [[bin]]
+name = "choscormobile-keeper"
+path = "src/bin/keeper.rs"
+test = false
+bench = false
+
+[[bin]]
 name = "choscormobile-intruder"
 path = "src/bin/intruder.rs"
 test = false

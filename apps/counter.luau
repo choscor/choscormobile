@@ -2,7 +2,7 @@
 local ui = require("@choscormobile/ui")
 
 return function()
-	local count = ui.state(0)
+	local count = ui.saved("count", 0)
 
 	return function()
 		return ui.Column {

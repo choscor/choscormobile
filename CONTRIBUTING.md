@@ -85,7 +85,7 @@ describes its screen, which redraws when the state it reads changes. This is all
 local ui = require("@choscormobile/ui")
 
 return function()
-	local count = ui.state(0)
+	local count = ui.saved("count", 0)
 
 	return function()
 		return ui.Column {
@@ -142,6 +142,10 @@ This opens the home screen with the example apps. Tap the strip at the bottom ed
 up to see the running apps, and pull it sideways for the app used before this one. Up to 6 apps
 run at once, and opening another closes the one unused for longest.
 
+`./app.sh --lock` starts at the lock screen instead. The phone asks for a passcode of 6 to 23 digits,
+and after 5 wrong ones it makes each further guess wait longer, from 30 seconds up to an hour.
+On the kernel, a restart doesn't end the wait but starts it again in full.
+
 The home screen is a Luau app, `system/home.luau`. A small Rust part, `shell/`, decides what is on
 screen and who gets each touch:
 
@@ -150,11 +154,15 @@ screen and who gets each touch:
 - Only the home screen can open and close apps, and only while it is in front itself.
 - Going home needs nothing from the app. An app that crashes is closed, and so is one that
   doesn't answer for 4 seconds.
+- On the kernel, the passcode opens the encrypted storage. Only the keeper, a small process in
+  `user/src/bin/keeper.rs`, can open and close it. For each app that starts, the shell makes a
+  random ticket, which the app gives to the keeper once for a right to its own files. What an app
+  keeps with `ui.saved` is there again after a restart.
 - An app that asks for a file, a photo, a contact or what was copied gets nothing, because the
   phone has no permissions yet. `--give` works only for an app that runs alone.
 
 `shell/tests/every_state.rs` checks these rules in every state that 2 app slots, 3 apps and 2
-fingers can reach. That is a test at a small size, not a proof for all sizes. On this
+fingers can reach, locked or not. That is a test at a small size, not a proof for all sizes. On this
 computer all apps run in one process, which shows the behavior and not the isolation. `./sim.sh app`
 runs the same shell and home screen on the kernel, with every app in its own process.
 
@@ -412,7 +420,7 @@ tools:
 |---|---|---|
 | Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, attacks, quotas, passing rights, shared memory, a picture on the screen, two fingers on the touch screen, a disk, stopping a busy process, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
 | Random attacks | `./sim.sh storm`, 40 boots every night and 1 for each change to what boots | Six programs make random kernel calls, with random rights, addresses and deadlines, while a watcher stops and restarts them, 5,000 rounds for each boot. The kernel is built with its own checks on, so after every call it tests all its messaging rules, and that stopped programs keep no memory or deadline. `STORM_SEED` repeats the same random choices, but the timing can differ slightly |
-| App test | `./sim.sh app`, and at the end of `./sim.sh test` | The home screen, the shell and two apps as separate processes of the real kernel in the emulator: the first app keeps its state while the other is open, and below the clock the phone's screen has exactly the same pixels as the picture drawn on this computer |
+| App test | `./sim.sh app`, and at the end of `./sim.sh test` | The home screen, the shell, the store and two apps as separate processes of the real kernel in the emulator: the first app keeps its state while the other is open and while the phone is locked. After a restart a wrong passcode opens nothing, and with the right one the app finds what it saved. After 5 wrong ones, a restart doesn't end the wait, so even the right passcode opens nothing. Below the clock the phone's screen has exactly the same pixels as the picture drawn on this computer |
 | Storage tests | `cargo test --release -p choscormobile-store --target <your computer>` | The store that runs on the phone, on a simulated disk: a power cut at every write of eleven different steps, and for large files at the first, last and some middle writes, with the unfinished writes kept, lost or torn. Also thousands of cuts, restarts and disk errors in a row, changed, moved and outdated blocks, a full disk, wear, random requests, and a power cut at every write of counting a wrong or right passcode |
 | Storage on the phone | `./sim.sh storage`, and as part of `./sim.sh test` | The store, disk driver and kernel in the emulator: files survive a restart, apps can't reach each other's files, a stopped driver loses nothing, and killing the emulator while it saves loses no finished save. Killing it doesn't lose what the computer still holds in memory, so only the tests above cover that |
 | Every valid state | `cargo test --release -p choscormobile-kcore --target <your computer>` | Rights and messages: every step from every valid state of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, delivers only to the process that the right names, and gives a process a new right only if the sender held it, the process created it for its own endpoint, or a supervisor restarted it. Message contents are fixed, and a waiting message carries one of 3 rights |
@@ -436,6 +444,10 @@ What this leaves open:
   proves it. NCC Group reviewed an early version of the ChaCha20-Poly1305 crate in 2020, and we
   know of no such review of the Argon2 crate.
 - That a power cut never mixes two saves is tested, not proved.
+- Someone who copies the phone's storage can try passcodes on another computer, where the waiting
+  times don't apply. Only the slow Argon2 step holds them back, so a passcode of 6 digits is weak
+  against that. A real phone needs a secret inside its chip.
+- Locking the phone closes the storage, but apps that are running stay in memory.
 - Everything assumes that the compiler, the processor and the proof tools are correct.
 
 ## Layout
@@ -460,7 +472,7 @@ What this leaves open:
 | `check.sh`, `deny.toml`, `tools/check` | The code checks and their rules |
 | `kcore/` | The kernel's decisions, without unsafe code or hardware access: rights, messages, memory ownership, page tables |
 | `kernel/src/kernel.rs` | Carries out kernel calls and switches between processes |
-| `kernel/src/manifest.rs`, `manifest/` | The fixed lists of processes, and what each may do: `checks.rs` with the referee and the attackers, `storage.rs` with the store, and `app.rs` with the shell, the home screen and 6 places for apps |
+| `kernel/src/manifest.rs`, `manifest/` | The fixed lists of processes, and what each may do: `checks.rs` with the referee and the attackers, `storage.rs` with the store, and `app.rs` with the store, its keeper, the shell, the home screen and 6 places for apps |
 | `kernel/src/memory.rs`, `processor.rs` | Access to physical memory and processor registers |
 | `kernel/src/board.rs` | Everything specific to the simulated board |
 | `kernel/src/boot.s`, `exceptions.s`, `copy.s` | All the handwritten assembly files: startup, entering and leaving the kernel, and copying memory. Jumping out of an error in the app engine takes a few more lines, in `clib/src/jump.rs` |

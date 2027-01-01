@@ -22,12 +22,21 @@ INSTRUCTIONS_RUN=target/instructions-run.log
 SCREENSHOT=target/screen.ppm
 APP_PICTURE=target/app.ppm
 EXPECTED_APP_PICTURE=target/app-expected.ppm
+NEW_APP_PICTURE=target/app-new.ppm
+HOME_PICTURE=target/home.ppm
+BYTES_ABOVE_APP=$((15 + 360 * 32 * 3))
+BYTES_ABOVE_ICONS=$((15 + 360 * 400 * 3))
 FIRST_APP=52,450
 SECOND_APP=137,450
 BUTTON=180,345
 HOME_STRIP=180,630
+LOCK_BUTTON=316,85
+PASSCODE=('97,346' '180,420' '263,494' '97,494' '180,346' '180,568' '263,568')
+WRONG_PASSCODE=('97,346' '97,346' '97,346' '97,346' '97,346' '97,346' '263,568')
+APP_PICTURE_AFTER_RESTART=target/app-after-restart.ppm
 INTRUDERS=('52,450' '137,450' '222,450' '308,450')
 APP_TAPS=3
+GUESSES=7
 RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
 BOOT_TIMEOUT_SECONDS=30
@@ -325,33 +334,133 @@ tap() {
     sleep "$SECONDS_BETWEEN_TAPS"
 }
 
-use_phone() {
-    local log=$1 touches=0 _
+enter() {
+    local key
+    for key in "$@"; do tap "$key"; done
+    sleep "$SECONDS_TO_SETTLE"
+}
+
+wait_for_phone() {
     echo '{"execute":"qmp_capabilities"}'
-    wait_for_line 'app 0 is open\|app 0 stopped\|PANIC' "$log"
+    wait_for_line 'app 0 is open\|app 0 stopped\|PANIC' "$1"
     sleep "$SECONDS_TO_SETTLE"
+}
+
+draw_here() {
+    local picture=$1
+    shift
+    rustup run "$RUST_VERSION" cargo run --quiet --locked --target host-tuple \
+        --package choscormobile-apphost -- --phone --lock --simulated "$@" --picture "$picture" >&2
+}
+
+draw_expected() {
+    local taps=() key _
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}"; do taps+=(--tap "$key"); done
+    draw_here "$HOME_PICTURE" "${taps[@]}"
+    taps+=(--tap "$FIRST_APP")
+    draw_here "$NEW_APP_PICTURE" "${taps[@]}"
+    for _ in $(seq "$APP_TAPS"); do taps+=(--tap "$BUTTON"); done
+    draw_here "$EXPECTED_APP_PICTURE" "${taps[@]}"
+}
+
+take_picture() {
+    printf '{"execute":"screendump","arguments":{"filename":"%s"}}\n' "$1"
+}
+
+wait_for_picture() {
+    local above=${3:-$BYTES_ABOVE_APP} _
+    for _ in $(seq $((BOOT_TIMEOUT_SECONDS * 5))); do
+        take_picture "$1"
+        sleep 0.2
+        ! cmp -s -i "$above" "$1" "$2" || return 0
+    done
+}
+
+wait_for_home() {
+    wait_for_picture "$1" "$HOME_PICTURE" "$BYTES_ABOVE_ICONS"
+}
+
+choose_passcode() {
+    enter "${PASSCODE[@]}"
+    enter "${PASSCODE[@]}"
+}
+
+use_phone_again() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
     tap "$FIRST_APP"
-    wait_for_line 'app 1 is open\|app 1 stopped\|PANIC' "$log"
-    sleep "$SECONDS_TO_SETTLE"
-    for _ in $(seq "$APP_TAPS"); do tap "$BUTTON"; done
-    tap "$HOME_STRIP"
-    sleep "$SECONDS_TO_SETTLE"
+    enter "${WRONG_PASSCODE[@]}"
+    tap "$FIRST_APP"
+    enter "${PASSCODE[@]}"
+    wait_for_home "$APP_PICTURE_AFTER_RESTART"
+    echo 'the passcode was typed' >>"$log"
     tap "$SECOND_APP"
     wait_for_line 'app 2 is open\|app 2 stopped\|PANIC' "$log"
     sleep "$SECONDS_TO_SETTLE"
     tap "$HOME_STRIP"
+    wait_for_home "$APP_PICTURE_AFTER_RESTART"
+    tap "$FIRST_APP"
+    wait_for_line 'app 1 is open\|app 1 stopped\|PANIC' "$log"
+    wait_for_picture "$APP_PICTURE_AFTER_RESTART" "$EXPECTED_APP_PICTURE"
+    echo '{"execute":"quit"}'
+}
+
+run_phone() {
+    local log=$1
+    : >"$log"
+    "$2" "$log" | (emulate -device virtio-multitouch-device -monitor none \
+        -qmp stdio -chardev "file,id=serial,path=$log,append=on" \
+        -serial chardev:serial) >"${log%.log}-control.log"
+    cat "$log"
+}
+
+use_phone() {
+    local log=$1 touches=0 _
+    wait_for_phone "$log"
+    choose_passcode
+    wait_for_home "$APP_PICTURE"
+    tap "$FIRST_APP"
+    wait_for_line 'app 1 is open\|app 1 stopped\|PANIC' "$log"
+    wait_for_picture "$APP_PICTURE" "$NEW_APP_PICTURE"
+    for _ in $(seq "$APP_TAPS"); do tap "$BUTTON"; done
+    wait_for_picture "$APP_PICTURE" "$EXPECTED_APP_PICTURE"
+    tap "$HOME_STRIP"
+    wait_for_home "$APP_PICTURE"
+    tap "$SECOND_APP"
+    wait_for_line 'app 2 is open\|app 2 stopped\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$HOME_STRIP"
+    wait_for_home "$APP_PICTURE"
+    tap "$LOCK_BUTTON"
+    enter "${PASSCODE[@]}"
+    wait_for_home "$APP_PICTURE"
+    tap "$FIRST_APP"
+    wait_for_picture "$APP_PICTURE" "$EXPECTED_APP_PICTURE"
+    echo '{"execute":"quit"}'
+}
+
+guess_too_often() {
+    local log=$1 touches=0 _
+    wait_for_phone "$log"
+    for _ in $(seq "$GUESSES"); do enter "${WRONG_PASSCODE[@]}"; done
+    echo '{"execute":"quit"}'
+}
+
+guess_after_restart() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    enter "${PASSCODE[@]}"
     sleep "$SECONDS_TO_SETTLE"
     tap "$FIRST_APP"
     sleep "$SECONDS_TO_SETTLE"
-    printf '{"execute":"screendump","arguments":{"filename":"%s"}}\n' "$APP_PICTURE"
     echo '{"execute":"quit"}'
 }
 
 meet_intruders() {
     local log=$1 touches=0 icon attack=0
-    echo '{"execute":"qmp_capabilities"}'
-    wait_for_line 'app 0 is open\|app 0 stopped\|PANIC' "$log"
-    sleep "$SECONDS_TO_SETTLE"
+    wait_for_phone "$log"
+    choose_passcode
+    wait_for_home "$APP_PICTURE"
     for icon in "${INTRUDERS[@]}"; do
         attack=$((attack + 1))
         tap "$icon"
@@ -367,10 +476,8 @@ meet_intruders() {
 
 intruder_test() {
     local log=target/intruder-test.log
-    : >"$log"
-    meet_intruders "$log" | (emulate -device virtio-multitouch-device -monitor none \
-        -qmp stdio -serial "file:$log") >target/intruder-test-control.log
-    cat "$log"
+    draw_expected
+    run_phone "$log" meet_intruders
     ! grep 'FAILED\|PANIC\|stopped home\|stopped shell' "$log" >/dev/null || die 'an intruder got through'
     [ "$(grep -c 'intruder [1-4] is open' "$log")" = 4 ] || die 'the home screen did not open every intruder'
     [ "$(grep -c 'stopped app .*data access' "$log")" = 3 ] || die 'the kernel did not stop every spy'
@@ -379,20 +486,27 @@ intruder_test() {
 }
 
 app_test() {
-    local log=target/app-test.log taps=(--tap "$FIRST_APP") below_bar=$((15 + 360 * 32 * 3)) _
-    : >"$log"
-    rm -f "$APP_PICTURE" "$EXPECTED_APP_PICTURE"
-    use_phone "$log" | (emulate -device virtio-multitouch-device -monitor none \
-        -qmp stdio -serial "file:$log") >target/app-test-control.log
-    cat "$log"
-    for _ in $(seq "$APP_TAPS"); do taps+=(--tap "$BUTTON"); done
-    rustup run "$RUST_VERSION" cargo run --quiet --locked --target host-tuple \
-        --package choscormobile-apphost -- --phone --simulated "${taps[@]}" --picture "$EXPECTED_APP_PICTURE"
-    ! grep 'stopped' "$log" >/dev/null || die 'a part of the phone stopped'
+    local log=target/app-test.log second_log=target/app-after-restart.log
+    local guess_log=target/app-guesses.log last_log=target/app-after-guesses.log
+    rm -f "$APP_PICTURE" "$APP_PICTURE_AFTER_RESTART" "$EXPECTED_APP_PICTURE"
+    draw_expected
+    create_disk
+    KEEPS_DISK=1
+    run_phone "$log" use_phone
+    run_phone "$second_log" use_phone_again
+    run_phone "$guess_log" guess_too_often
+    run_phone "$last_log" guess_after_restart
+    KEEPS_DISK=0
+    ! grep 'stopped' "$log" "$second_log" "$guess_log" "$last_log" || die 'a part of the phone stopped'
     [ "$(grep -c 'app [012] is open' "$log")" = 3 ] || die 'the home screen and two apps did not open once each'
-    cmp -i "$below_bar" "$APP_PICTURE" "$EXPECTED_APP_PICTURE" ||
+    cmp -i "$BYTES_ABOVE_APP" "$APP_PICTURE" "$EXPECTED_APP_PICTURE" ||
         die "the phone and this computer draw the app differently, see $APP_PICTURE and $EXPECTED_APP_PICTURE"
-    say "App test passed: the first app kept its $APP_TAPS taps while another was open, and the screen below the clock matches the picture drawn on this computer"
+    [ "$(sed -n '/the passcode was typed/,$p' "$second_log" | grep -c 'is open')" = 2 ] ||
+        die 'an app opened before the right passcode was typed'
+    cmp -i "$BYTES_ABOVE_APP" "$APP_PICTURE_AFTER_RESTART" "$EXPECTED_APP_PICTURE" ||
+        die "the app lost what it saved when the phone restarted, see $APP_PICTURE_AFTER_RESTART"
+    ! grep 'app 1 is open' "$guess_log" "$last_log" || die 'a restart ended the wait after wrong passcodes'
+    say "App test passed: a restart did not end the wait after wrong passcodes, and the first app kept its $APP_TAPS taps while another was open, while the phone was locked and after a restart, and the screen below the clock matches the picture drawn on this computer"
 }
 
 last_save() {

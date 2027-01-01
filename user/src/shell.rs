@@ -3,6 +3,7 @@ use crate::layout::{PAGE_SIZE, SURFACE};
 use crate::screen::{HEIGHT, Rectangle, WIDTH};
 use crate::touch::TimedTouch;
 use choscormobile_kcore::system::{MESSAGE_WORDS, Message, Status};
+use choscormobile_shell::{LONGEST_PASSCODE, Outcome};
 
 pub const BAR: usize = 32;
 pub const STRIP: usize = 24;
@@ -17,13 +18,37 @@ pub const CLOSE: u64 = 3;
 pub const GO_HOME: u64 = 4;
 pub const DISMISS: u64 = 5;
 pub const READ_PLACE: u64 = 6;
+pub const UNLOCK: u64 = 7;
+pub const LOCK: u64 = 8;
+pub const STORE_CLOSED: u64 = 9;
+pub const NEXT_ORDER: u64 = 10;
+pub const REPORT: u64 = 11;
+pub const READY: u64 = 12;
+pub const KEEPER: u64 = SURFACES as u64;
+pub const STORE_WINDOWS_IN_USE: u64 = SURFACES as u64;
 pub const NO_APP: u64 = u64::MAX;
 
 const NOTHING: u64 = 0;
 const PAUSE: u64 = 5;
 const RESUME: u64 = 6;
 const PLACE: u64 = 7;
+const STORAGE: u64 = 8;
+const ORDER_CREATE: u64 = 1;
+const ORDER_UNLOCK: u64 = 2;
+const ORDER_LOCK: u64 = 3;
+const ORDER_CHECK: u64 = 4;
+const ORDER_GRANT: u64 = 5;
+const OUTCOMES: [Outcome; 5] = [
+    Outcome::Missing,
+    Outcome::Closed,
+    Outcome::Opened,
+    Outcome::Wrong,
+    Outcome::Failed,
+];
 pub const PLACE_BYTES_PER_MESSAGE: usize = (MESSAGE_WORDS - 1) * size_of::<u64>();
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Ticket(pub u64);
 
 #[derive(Clone, Copy)]
 pub enum Event {
@@ -31,6 +56,7 @@ pub enum Event {
     Pause,
     Resume,
     Place,
+    Storage(Ticket),
 }
 
 impl Event {
@@ -41,6 +67,7 @@ impl Event {
             Some(Self::Pause) => Message([PAUSE, 0, 0, 0]),
             Some(Self::Resume) => Message([RESUME, 0, 0, 0]),
             Some(Self::Place) => Message([PLACE, 0, 0, 0]),
+            Some(Self::Storage(Ticket(ticket))) => Message([STORAGE, ticket, 0, 0]),
         }
     }
 
@@ -49,6 +76,7 @@ impl Event {
             PAUSE => Some(Self::Pause),
             RESUME => Some(Self::Resume),
             PLACE => Some(Self::Place),
+            STORAGE => Some(Self::Storage(Ticket(message.0[1]))),
             _ => TimedTouch::from_message(message).map(Self::Touch),
         }
     }
@@ -80,6 +108,15 @@ impl ShellService {
         answer.status == Status::Completed && answer.message.0[0] == 1
     }
 
+    pub fn unlock(&self, passcode: &[u8]) -> bool {
+        let Some(passcode) = Passcode::new(passcode) else {
+            return false;
+        };
+        let [first, second, third] = passcode.to_words();
+        let answer = call(self.0, Message([UNLOCK, first, second, third]));
+        answer.status == Status::Completed && answer.message.0[0] == 1
+    }
+
     pub fn read_place(&self, mut take: impl FnMut(&[u8])) {
         let mut offset = 0;
         loop {
@@ -96,4 +133,116 @@ impl ShellService {
             }
         }
     }
+}
+
+#[derive(Clone, Copy)]
+pub struct Passcode {
+    bytes: [u8; LONGEST_PASSCODE],
+    length: u8,
+}
+
+impl Passcode {
+    pub fn new(passcode: &[u8]) -> Option<Self> {
+        let mut bytes = [0; LONGEST_PASSCODE];
+        bytes.get_mut(..passcode.len())?.copy_from_slice(passcode);
+        let length = u8::try_from(passcode.len()).ok()?;
+        Some(Self { bytes, length })
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes[..usize::from(self.length)]
+    }
+
+    pub fn from_words(words: [u64; 3]) -> Option<Self> {
+        let mut all = [0; LONGEST_PASSCODE + 1];
+        for (chunk, word) in all.chunks_mut(size_of::<u64>()).zip(words) {
+            chunk.copy_from_slice(&word.to_le_bytes());
+        }
+        let [length, bytes @ ..] = all;
+        Self::new(bytes.get(..usize::from(length))?)
+    }
+
+    pub fn to_words(self) -> [u64; 3] {
+        let mut words = [u64::from(self.length), 0, 0];
+        for (place, byte) in (1..).zip(self.bytes) {
+            words[place / 8] |= u64::from(byte) << (place % 8 * 8);
+        }
+        words
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Order {
+    Create(Passcode),
+    Unlock(Passcode),
+    Lock,
+    Check,
+    Grant { slot: u8, app: u8, ticket: Ticket },
+}
+
+impl Order {
+    pub fn to_message(order: Option<Self>) -> Message {
+        let with = |kind, [first, second, third]: [u64; 3]| Message([kind, first, second, third]);
+        match order {
+            None => Message::default(),
+            Some(Self::Create(passcode)) => with(ORDER_CREATE, passcode.to_words()),
+            Some(Self::Unlock(passcode)) => with(ORDER_UNLOCK, passcode.to_words()),
+            Some(Self::Lock) => with(ORDER_LOCK, [0; 3]),
+            Some(Self::Check) => with(ORDER_CHECK, [0; 3]),
+            Some(Self::Grant { slot, app, ticket }) => {
+                with(ORDER_GRANT, [slot.into(), app.into(), ticket.0])
+            }
+        }
+    }
+
+    fn from_message(Message([kind, first, second, third]): Message) -> Option<Self> {
+        let passcode = || Passcode::from_words([first, second, third]);
+        match kind {
+            ORDER_CREATE => passcode().map(Self::Create),
+            ORDER_UNLOCK => passcode().map(Self::Unlock),
+            ORDER_LOCK => Some(Self::Lock),
+            ORDER_CHECK => Some(Self::Check),
+            ORDER_GRANT => Some(Self::Grant {
+                slot: u8::try_from(first).ok()?,
+                app: u8::try_from(second).ok()?,
+                ticket: Ticket(third),
+            }),
+            _ => None,
+        }
+    }
+}
+
+pub struct KeeperService(pub Slot);
+
+impl KeeperService {
+    pub fn next_order(&self) -> Option<Order> {
+        let answer = call(self.0, Message([NEXT_ORDER, 0, 0, 0]));
+        (answer.status == Status::Completed)
+            .then(|| Order::from_message(answer.message))
+            .flatten()
+    }
+
+    pub fn report(&self, outcome: Outcome, wrong_tries: u8) {
+        call(
+            self.0,
+            Message([REPORT, outcome as u64, wrong_tries.into(), 0]),
+        );
+    }
+
+    pub fn is_ready(&self, slot: u8, ticket: Ticket) {
+        call(self.0, Message([READY, slot.into(), ticket.0, 0]));
+    }
+}
+
+pub fn outcome_from(number: u64) -> Option<Outcome> {
+    OUTCOMES
+        .into_iter()
+        .find(|outcome| *outcome as u64 == number)
+}
+
+pub fn claim_store(keeper: Slot, ticket: Ticket) -> Option<Slot> {
+    let answer = call(keeper, Message([ticket.0, 0, 0, 0]));
+    (answer.status == Status::Completed)
+        .then(|| answer.right())
+        .flatten()
 }

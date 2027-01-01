@@ -3,26 +3,31 @@
 
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_shell::{
-    AppId, Area, Edges, Effect, Phase as Contact, Report, Request, Shell, Slot as AppSlot, Surface,
-    Touch as Contacted,
+    AppId, Area, Attempt, Edges, Effect, Guard, Outcome, Phase as Contact, Report, Request, Shell,
+    Slot as AppSlot, Surface, Touch as Contacted, is_passcode,
 };
 use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
-use choscormobile_user::kernel::{Received, is_stopped};
-use choscormobile_user::kernel::{Slot, notify, receive_until, reply, restart, stop};
+use choscormobile_user::kernel::{
+    Received, Slot, is_stopped, notify, random_words, receive_until, reply, restart, stop,
+};
 use choscormobile_user::layout::SURFACES_TO_READ;
 use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
 use choscormobile_user::shell::{
-    APPS, BAR, CLOSE, DISMISS, DREW, Event, GO_HOME, LAUNCH, NEXT, PLACE_BYTES_PER_MESSAGE,
-    READ_PLACE, STRIP, SURFACE_SPACING, SURFACES,
+    APPS, BAR, CLOSE, DISMISS, DREW, Event, GO_HOME, KEEPER, LAUNCH, LOCK, NEXT, NEXT_ORDER, Order,
+    PLACE_BYTES_PER_MESSAGE, Passcode, READ_PLACE, READY, REPORT, STORE_CLOSED, STRIP,
+    SURFACE_SPACING, SURFACES, Ticket, UNLOCK, outcome_from,
 };
 use choscormobile_user::touch::{Phase, TimedTouch, Touch, TouchService};
 use core::fmt::{self, Write as _};
+use core::mem::take;
 
 const REQUESTS: Slot = Slot(0);
 const DISPLAY: Slot = Slot(1);
 const TOUCH: Slot = Slot(2);
 const FIRST_SURFACE: u64 = 3;
 const FIRST_SUPERVISED: u64 = FIRST_SURFACE + SURFACES as u64;
+const KEEPER_ENDPOINT: Slot = Slot(FIRST_SUPERVISED + SURFACES as u64);
+const KEEPER_PROCESS: Slot = Slot(KEEPER_ENDPOINT.0 + 1);
 const BLANK: u32 = 0xFFFF_FFFF;
 const LONGEST_SLEEP: u32 = 60_000;
 const MILLISECONDS_PER_FRAME: u32 = 16;
@@ -50,7 +55,18 @@ struct Effects {
     count: usize,
 }
 
+#[derive(Default)]
+struct Orders {
+    must_lock: bool,
+    must_check: bool,
+    attempt: Option<(Attempt, Passcode)>,
+    grants: [Option<(AppId, Ticket)>; APPS],
+}
+
 struct System {
+    guard: Guard,
+    orders: Orders,
+    tickets: [Option<Ticket>; APPS],
     shell: Shell<APPS>,
     waiting: [Waiting; SURFACES],
     place: Place,
@@ -99,6 +115,27 @@ impl Waiting {
     }
 }
 
+impl Orders {
+    fn next(&mut self) -> Option<Order> {
+        if take(&mut self.must_lock) {
+            return Some(Order::Lock);
+        }
+        if let Some((attempt, passcode)) = self.attempt.take() {
+            return Some(match attempt {
+                Attempt::Create => Order::Create(passcode),
+                Attempt::Unlock => Order::Unlock(passcode),
+            });
+        }
+        if take(&mut self.must_check) {
+            return Some(Order::Check);
+        }
+        (0..).zip(&mut self.grants).find_map(|(slot, grant)| {
+            let (AppId(app), ticket) = grant.take()?;
+            Some(Order::Grant { slot, app, ticket })
+        })
+    }
+}
+
 impl fmt::Write for Place {
     fn write_str(&mut self, text: &str) -> fmt::Result {
         let end = self.length + text.len();
@@ -127,7 +164,10 @@ fn main(_: u64) {
     let side = |pixels: usize| i32::try_from(pixels).unwrap_or(0);
     let edges = Edges::new(side(WIDTH), side(HEIGHT), side(BAR), side(STRIP));
     let mut system = System {
-        shell: Shell::new(edges, u8::MAX),
+        guard: Guard::NEW,
+        orders: Orders::default(),
+        tickets: [None; APPS],
+        shell: Shell::new(edges, u8::MAX).locked(),
         waiting: [Waiting::EMPTY; SURFACES],
         place: Place {
             bytes: [0; LONGEST_PLACE],
@@ -241,15 +281,22 @@ impl System {
         if elapsed > 0 {
             self.now = now;
             self.change(|shell, effects| shell.advance(elapsed, |effect| effects.push(effect)));
+            if self.guard.advance(elapsed) {
+                self.apply(Effect::Report);
+            }
         }
     }
 
     fn respond(&mut self, request: &Received) {
+        if request.badge == KEEPER {
+            self.respond_to_keeper(request);
+            return;
+        }
         let Some(from) = surface(request.badge) else {
             reply(Message::default());
             return;
         };
-        let [kind, first, second, _] = request.message.0;
+        let [kind, first, second, third] = request.message.0;
         let app = u8::try_from(first).map(AppId).ok();
         let wanted = match kind {
             NEXT => {
@@ -273,6 +320,23 @@ impl System {
                 reply(self.part_of_place(first));
                 return;
             }
+            UNLOCK | LOCK if from == Surface::Home => {
+                let is_done = if kind == LOCK {
+                    self.lock()
+                } else {
+                    self.unlock([first, second, third])
+                };
+                reply(Message([u64::from(is_done), 0, 0, 0]));
+                return;
+            }
+            STORE_CLOSED => {
+                reply(Message::default());
+                if self.guard.is_open() {
+                    self.orders.must_check = true;
+                    notify(KEEPER_ENDPOINT);
+                }
+                return;
+            }
             LAUNCH => app.map(Request::Open),
             CLOSE => app.map(Request::Close),
             GO_HOME => Some(Request::GoHome),
@@ -285,6 +349,91 @@ impl System {
                 .is_some_and(|wanted| shell.request(from, wanted, |effect| effects.push(effect)));
         });
         reply(Message([u64::from(is_allowed), 0, 0, 0]));
+    }
+
+    fn respond_to_keeper(&mut self, request: &Received) {
+        let [kind, first, second, _] = request.message.0;
+        if kind == NEXT_ORDER {
+            reply(Order::to_message(self.orders.next()));
+            return;
+        }
+        reply(Message::default());
+        if kind == REPORT
+            && let Some(outcome) = outcome_from(first)
+        {
+            self.learn(outcome, u8::try_from(second).unwrap_or(u8::MAX));
+            return;
+        }
+        let Ok(slot) = u8::try_from(first) else {
+            return;
+        };
+        let Some(place) = self.tickets.get_mut(usize::from(slot)) else {
+            return;
+        };
+        if kind == READY
+            && let Some(ticket) = place.take_if(|ticket| ticket.0 == second)
+        {
+            self.send(Surface::App(AppSlot(slot)), Event::Storage(ticket));
+        }
+    }
+
+    fn order_store(&mut self, slot: u8, app: AppId) {
+        let Some([first, ..]) = random_words() else {
+            return;
+        };
+        let ticket = Ticket(first);
+        self.tickets[usize::from(slot)] = Some(ticket);
+        self.orders.grants[usize::from(slot)] = Some((app, ticket));
+        notify(KEEPER_ENDPOINT);
+    }
+
+    fn forget_store(&mut self, slot: u8) {
+        self.tickets[usize::from(slot)] = None;
+        self.orders.grants[usize::from(slot)] = None;
+    }
+
+    fn lock(&mut self) -> bool {
+        let is_done = self.shell.in_front() == Surface::Home && self.guard.close();
+        if is_done {
+            self.orders.must_lock = true;
+            notify(KEEPER_ENDPOINT);
+            self.change(|shell, effects| shell.lock(|effect| effects.push(effect)));
+        }
+        is_done
+    }
+
+    fn unlock(&mut self, words: [u64; 3]) -> bool {
+        let Some(passcode) = Passcode::from_words(words) else {
+            return false;
+        };
+        if !is_passcode(passcode.bytes()) {
+            return false;
+        }
+        let Some(attempt) = self.guard.attempt() else {
+            return false;
+        };
+        self.orders.attempt = Some((attempt, passcode));
+        notify(KEEPER_ENDPOINT);
+        self.apply(Effect::Report);
+        true
+    }
+
+    fn learn(&mut self, outcome: Outcome, wrong_tries: u8) {
+        let was_open = self.guard.is_open();
+        self.guard.learn(outcome);
+        self.guard.recall(wrong_tries);
+        if self.guard.is_open() && !was_open {
+            self.change(|shell, effects| shell.unlock(|effect| effects.push(effect)));
+            for slot in (0..).take(APPS) {
+                if let Some(app) = self.shell.app_in(AppSlot(slot)) {
+                    self.order_store(slot, app);
+                }
+            }
+        } else if was_open && !self.guard.is_open() {
+            self.change(|shell, effects| shell.lock(|effect| effects.push(effect)));
+        } else {
+            self.apply(Effect::Report);
+        }
     }
 
     fn part_of_place(&self, offset: u64) -> Message {
@@ -322,6 +471,9 @@ impl System {
             self.home_runs = false;
             self.stopped(Surface::Home);
         }
+        if is_stopped(KEEPER_PROCESS) {
+            self.learn(Outcome::Failed, 0);
+        }
         for slot in (0..).map(AppSlot).take(APPS) {
             let surface = Surface::App(slot);
             if self.shell.app_in(slot).is_some() && is_stopped(process(surface)) {
@@ -340,9 +492,11 @@ impl System {
                 let surface = Surface::App(slot);
                 self.waiting[number(surface)] = Waiting::EMPTY;
                 start(surface, u64::from(app.0) + 1);
+                self.order_store(slot.0, app);
             }
             Effect::Stop(slot) => {
                 stop(process(Surface::App(slot)));
+                self.forget_store(slot.0);
             }
             Effect::Pause(slot) => self.send(Surface::App(slot), Event::Pause),
             Effect::Resume(slot) => self.send(Surface::App(slot), Event::Resume),
@@ -379,7 +533,7 @@ impl System {
             }
             Effect::Report => {
                 self.place.length = 0;
-                let _ = write!(self.place, "{}", Report(&self.shell));
+                let _ = write!(self.place, "{}", Report(&self.shell, &self.guard));
                 self.send(Surface::Home, Event::Place);
             }
             Effect::Draw(area) => {
