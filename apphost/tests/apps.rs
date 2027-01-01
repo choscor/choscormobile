@@ -600,3 +600,96 @@ fn wrong_animations_are_explained() {
         assert!(found.contains(expected), "{found}");
     }
 }
+
+fn slide(app: &mut App, from: Point, to: Point) {
+    app.touch(Touch::Down(from)).expect("down");
+    app.advance(50).expect("wait");
+    app.touch(Touch::Move(to)).expect("move");
+    app.advance(200).expect("wait");
+    app.touch(Touch::Up(to)).expect("up");
+    app.advance(5000).expect("settle");
+}
+
+#[test]
+fn inbox_swipes_searches_and_zooms() {
+    let mut app = start(include_str!("../../apps/inbox.luau"));
+    looks_like(&app, "inbox", 0x6F6F_8611_ABDD_2244);
+    let whole = fingerprint(&app);
+    let row = Point { x: 300.0, y: 130.0 };
+    slide(&mut app, row, Point { x: 240.0, y: 132.0 });
+    looks_like(&app, "inbox-swiped", 0xA80E_E47B_83E9_4314);
+    tap(&mut app, Point { x: 100.0, y: 130.0 });
+    assert_eq!(fingerprint(&app), whole);
+    slide(&mut app, row, Point { x: 240.0, y: 132.0 });
+    tap(&mut app, Point { x: 320.0, y: 130.0 });
+    looks_like(&app, "inbox-deleted", 0xAF0C_3AC3_8975_CBA8);
+    slide(&mut app, row, Point { x: 10.0, y: 132.0 });
+    looks_like(&app, "inbox-deleted-again", 0x1CE7_60FD_3860_CFF0);
+
+    let left = Point { x: 60.0, y: 130.0 };
+    slide(&mut app, left, Point { x: 350.0, y: 132.0 });
+    looks_like(&app, "inbox-badge", 0xC25B_0DF8_548B_7B10);
+    app.touch(Touch::Down(left)).expect("down");
+    app.advance(600).expect("hold");
+    app.touch(Touch::Up(left)).expect("up");
+    app.advance(5000).expect("settle");
+    looks_like(&app, "inbox-held", 0xC317_80E7_0B7C_C041);
+    tap(&mut app, Point { x: 180.0, y: 430.0 });
+    tap(&mut app, Point { x: 180.0, y: 68.0 });
+    for letter in ["z", "z"] {
+        app.type_key(&KeyPress::Text(letter.into())).expect("key");
+    }
+    looks_like(&app, "inbox-searched", 0x9544_A23B_1C94_081F);
+}
+
+#[test]
+fn pictures_zoom_with_two_taps_or_two_fingers() {
+    let mut app = start(include_str!("../../apps/inbox.luau"));
+    tap(&mut app, Point { x: 270.0, y: 770.0 });
+    let plain = fingerprint(&app);
+    let middle = Point { x: 180.0, y: 400.0 };
+    for _ in 0..2 {
+        app.touch(Touch::Down(middle)).expect("down");
+        app.touch(Touch::Up(middle)).expect("up");
+    }
+    app.advance(5000).expect("settle");
+    looks_like(&app, "picture-zoomed", 0x626E_22EA_E872_72C6);
+    for _ in 0..2 {
+        app.touch(Touch::Down(middle)).expect("down");
+        app.touch(Touch::Up(middle)).expect("up");
+    }
+    app.advance(5000).expect("settle");
+    assert_eq!(fingerprint(&app), plain);
+    app.touch(Touch::Down(middle)).expect("down");
+    for x in [200.0, 220.0] {
+        app.touch(Touch::Second(Point { x, y: 400.0 }))
+            .expect("second");
+    }
+    looks_like(&app, "picture-zoomed", 0x626E_22EA_E872_72C6);
+    app.touch(Touch::SecondUp).expect("second up");
+    app.advance(5000).expect("settle");
+    assert_eq!(fingerprint(&app), plain);
+}
+
+#[test]
+fn layers_take_the_size_of_their_view() {
+    let app = screen(
+        "return function() return ui.Column {}:frame({ width = 100, height = 100 })
+            :background(ui.Column {}:frame({ maxWidth = math.huge, maxHeight = math.huge }):background('danger'))
+            :overlay(ui.Column {}:frame({ width = 20, height = 20 }):background('accent'), 'topTrailing') end",
+    );
+    let pixels = app.canvas().pixels();
+    let at = |x: usize, y: usize| pixels[y * 2 * 720 + x * 2];
+    let (blank, behind, over) = (at(10, 10), at(135, 355), at(225, 355));
+    assert!(blank != behind && behind != over && over != blank);
+    for (x, y, expected) in [
+        (129, 400, blank),
+        (131, 448, behind),
+        (209, 355, behind),
+        (211, 369, over),
+        (211, 371, behind),
+        (231, 400, blank),
+    ] {
+        assert_eq!(at(x, y), expected, "{x} {y}");
+    }
+}

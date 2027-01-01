@@ -10,12 +10,15 @@ use crate::motion::{Curve, Look, Motion, Seen, Sight, child_id};
 use crate::num::{ceil, count_to_f32, round};
 use crate::scene::{Mark, Scene, Shape, Target, Use};
 use crate::text::{TextBlock, Typesetter, Typography};
-use crate::view::{Align, Axis, Field, Font, Key, Kind, Limits, Style, TouchUse, View, Weight};
+use crate::view::{
+    Align, Axis, Field, Font, Key, Kind, Layer, Limits, Style, TouchUse, View, Weight,
+};
 
 const ENDLESS: f32 = 1_000_000_000.0;
 const ICON_SHARE: f32 = 1.25;
 const CARET_WIDTH: f32 = 2.0;
 const BULLET: &str = "•";
+const FIRST_LAYER: usize = 1 << 41;
 const NAMED: u64 = 1 << 40;
 const ROUNDING: f32 = 0.01;
 
@@ -540,6 +543,15 @@ impl Layout<'_> {
         }
     }
 
+    fn place_layers(&self, view: &View, layer: Layer, place: Place, scene: &mut Scene) {
+        let layers = (FIRST_LAYER..).zip(&view.layers);
+        for (slot, child) in layers.filter(|(_, child)| child.style.layer == layer) {
+            let size = self.measure_layer(child, place.area.size, place.inherited);
+            let area = aligned(size, place.area, Align::Center);
+            self.place(child, slot, Place { area, ..place }, scene);
+        }
+    }
+
     fn add_target(view: &View, place: &Place, scene: &mut Scene) {
         if let Some(key) = view.style.key.filter(|_| !place.inherited.disabled) {
             let wants = match view.kind {
@@ -619,6 +631,7 @@ impl Layout<'_> {
             ..place
         };
         Self::add_target(view, &place, scene);
+        self.place_layers(view, Layer::Behind, place, scene);
         match &view.kind {
             Kind::Column => self.place_line(view, inner, Axis::Down, 0.0, scene),
             Kind::Row => self.place_line(view, inner, Axis::Across, 0.0, scene),
@@ -640,6 +653,7 @@ impl Layout<'_> {
             Kind::Icon(icon) => self.place_icon(*icon, inner, style.align, scene),
             Kind::Spacer | Kind::Offstage => {}
         }
+        self.place_layers(view, Layer::Over, place, scene);
         if shown.border.alpha > 0 {
             let width = style.border.map_or(1.0, |border| border.width) * place.map.zoom;
             let corner = round(shown.corner * place.map.zoom * self.scale);

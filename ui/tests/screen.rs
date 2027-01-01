@@ -1,6 +1,6 @@
 use choscormobile_ui::{
-    Align, Color, Curve, Event, Insets, Key, Kind, PixelRect, Point, Pose, Screen, Size, Theme,
-    Touch, TouchUse, Transition, View, decode,
+    Align, Axis, Color, Curve, Event, Insets, Key, Kind, PixelRect, Point, Pose, Press, Screen,
+    Size, Theme, Touch, TouchUse, Transition, View, decode,
 };
 
 const SIZE: Size = Size {
@@ -114,7 +114,7 @@ fn disabled_views_ignore_touches() {
     let middle = Point { x: 50.0, y: 50.0 };
     let mut screen = draw(view.clone());
     assert_eq!(screen.touch(Touch::Down(middle)), []);
-    assert_eq!(screen.touch(Touch::Up(middle)), [Event::Tap(Key(7))]);
+    assert_eq!(screen.touch(Touch::Up(middle)), [Event::Tap(Key(7), 1)]);
     view.style.disabled = true;
     screen.show(View::new(Kind::Stack, vec![view]));
     screen.touch(Touch::Down(middle));
@@ -124,7 +124,7 @@ fn disabled_views_ignore_touches() {
 fn scroller() -> View {
     let mut rows = vec![block(100.0, 40.0, Color::Accent)];
     rows.extend((0..9).map(|_| block(100.0, 40.0, Color::Danger)));
-    let mut scroll = View::new(Kind::Scroll(choscormobile_ui::Axis::Down), rows);
+    let mut scroll = View::new(Kind::Scroll(Axis::Down), rows);
     scroll.style.key = Some(Key(1));
     scroll
 }
@@ -209,8 +209,10 @@ fn damaged_messages_never_crash() {
     message.extend([5, 2, 3, 0, 0, 200, 66, 6, 0, 3, 0, 0, 0, 0]);
     message.extend([6, 0, 1, 11, 2, 0, 0, 0, 1, 0, 0, 0]);
     message.extend([
-        3, 3, 11, 3, 0, 0, 0, 14, 7, 18, 0, 0, 0, 0, 128, 63, 0, 0, 0, 0,
+        3, 6, 11, 3, 0, 0, 0, 14, 103, 1, 0, 0, 18, 0, 0, 0, 0, 128, 63,
     ]);
+    message.extend([26, 0, 0, 128, 64, 0, 0, 0, 192, 27, 0, 0, 0, 64]);
+    message.extend([24, 2, 1, 0, 0, 30, 67, 0, 0, 200, 65, 0, 0, 0, 0]);
     message.extend([8, 4, 0, 0, 0, b'b', b'a', b'c', b'k', 0, 0, 0, 0, 0]);
     assert!(decode(&message).is_ok());
 
@@ -238,6 +240,8 @@ fn damaged_messages_never_crash() {
                 y: f32::from(u8::try_from(next(100)).expect("byte")),
             };
             screen.touch(Touch::Down(point));
+            screen.touch(Touch::Second(Point { x: 10.0, y: 90.0 }));
+            screen.advance(30);
             screen.touch(Touch::Up(point));
         }
     }
@@ -391,7 +395,7 @@ fn shifted_and_scaled_views_are_touched_where_they_are_drawn() {
     assert!(
         screen
             .touch(Touch::Up(inside))
-            .contains(&Event::Tap(Key(7)))
+            .contains(&Event::Tap(Key(7), 1))
     );
     let outside = Point { x: 45.0, y: 50.0 };
     screen.touch(Touch::Down(outside));
@@ -420,4 +424,106 @@ fn added_views_appear_where_they_will_stay() {
         assert_eq!(area_of(&screen, Color::Danger), rect(10, 50, 90, 60));
         screen.advance(30);
     }
+}
+
+fn touchable(key: u32, uses: TouchUse, inside: View) -> View {
+    let mut view = View::new(Kind::Stack, vec![inside]);
+    view.style.key = Some(Key(key));
+    view.style.touch = uses;
+    view
+}
+
+const MIDDLE: Point = Point { x: 50.0, y: 50.0 };
+
+#[test]
+fn holding_still_is_a_long_press_and_not_a_tap() {
+    let inner = touchable(1, TouchUse::TAPS, block(60.0, 60.0, Color::Accent));
+    let mut screen = draw(touchable(2, TouchUse::HOLDS, inner));
+    screen.touch(Touch::Down(MIDDLE));
+    assert!(screen.is_moving());
+    screen.advance(499);
+    assert_eq!(screen.take_reports(), []);
+    screen.advance(1);
+    assert_eq!(screen.take_reports(), [Event::Hold(Key(2))]);
+    assert_eq!(screen.touch(Touch::Up(MIDDLE)), []);
+    screen.touch(Touch::Down(MIDDLE));
+    screen.touch(Touch::Move(Point { x: 70.0, y: 50.0 }));
+    screen.advance(1000);
+    assert_eq!(screen.take_reports(), []);
+}
+
+#[test]
+fn quick_taps_are_counted() {
+    let mut screen = draw(touchable(
+        1,
+        TouchUse::TAPS,
+        block(60.0, 60.0, Color::Accent),
+    ));
+    let mut tap = |pause| {
+        screen.advance(pause);
+        screen.touch(Touch::Down(MIDDLE));
+        screen.touch(Touch::Up(MIDDLE))
+    };
+    for (pause, count) in [(0, 1), (200, 2), (200, 3), (400, 1)] {
+        assert_eq!(tap(pause), [Event::Tap(Key(1), count)]);
+    }
+}
+
+#[test]
+fn a_sideways_slide_leaves_taps_and_scrolling_alone() {
+    let inner = touchable(1, TouchUse::TAPS, block(100.0, 300.0, Color::Accent));
+    let row = touchable(2, TouchUse::SLIDES_ACROSS, inner);
+    let mut scroll = View::new(Kind::Scroll(Axis::Down), vec![row]);
+    scroll.style.key = Some(Key(3));
+    let mut screen = draw(scroll);
+    screen.touch(Touch::Down(MIDDLE));
+    assert_eq!(screen.touch(Touch::Up(MIDDLE)), [Event::Tap(Key(1), 1)]);
+    screen.touch(Touch::Down(MIDDLE));
+    screen.advance(10);
+    let events = screen.touch(Touch::Move(Point { x: 30.0, y: 52.0 }));
+    let phases: Vec<_> = events
+        .iter()
+        .map(|event| match event {
+            Event::Drag {
+                key, phase, speed, ..
+            } => (*key, *phase, speed.x),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        phases,
+        [(Key(2), Press::Began, 0.0), (Key(2), Press::Moved, -1000.0)]
+    );
+    screen.touch(Touch::Up(Point { x: 30.0, y: 52.0 }));
+    screen.touch(Touch::Down(MIDDLE));
+    assert_eq!(screen.touch(Touch::Move(Point { x: 52.0, y: 20.0 })), []);
+    screen.touch(Touch::Cancel);
+}
+
+#[test]
+fn two_fingers_pinch() {
+    let mut screen = draw(touchable(
+        1,
+        TouchUse::PINCHES,
+        block(100.0, 100.0, Color::Accent),
+    ));
+    let second = Point { x: 60.0, y: 50.0 };
+    let apart = Point { x: 70.0, y: 50.0 };
+    screen.touch(Touch::Down(MIDDLE));
+    let pinch = |phase, to| Event::Pinch {
+        key: Key(1),
+        phase,
+        from: [MIDDLE, second],
+        to: [MIDDLE, to],
+    };
+    assert_eq!(
+        screen.touch(Touch::Second(second)),
+        [pinch(Press::Began, second)]
+    );
+    assert_eq!(
+        screen.touch(Touch::Second(apart)),
+        [pinch(Press::Moved, apart)]
+    );
+    assert_eq!(screen.touch(Touch::SecondUp), [pinch(Press::Ended, apart)]);
+    assert_eq!(screen.touch(Touch::Up(MIDDLE)), []);
 }

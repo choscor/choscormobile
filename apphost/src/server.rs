@@ -168,6 +168,9 @@ fn parse_touch(body: &str) -> Option<Touch> {
     if phase == "cancel" {
         return Some(Touch::Cancel);
     }
+    if phase == "second-up" {
+        return Some(Touch::SecondUp);
+    }
     let mut number = || {
         words
             .next()?
@@ -182,6 +185,7 @@ fn parse_touch(body: &str) -> Option<Touch> {
     match phase {
         "down" => Some(Touch::Down(point)),
         "move" => Some(Touch::Move(point)),
+        "second" => Some(Touch::Second(point)),
         "up" => Some(Touch::Up(point)),
         _ => None,
     }

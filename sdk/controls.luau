@@ -334,6 +334,11 @@ local listKey, ListStyle = styled("list", function(parts)
 end)
 controls.ListStyle = ListStyle
 
+local SwipeButton = ButtonStyle(function(parts)
+	return parts.label:opacity(if parts.pressed then FADED else 1)
+end)
+
+local SwipeRow: any
 local FIRST_ROWS = 30
 local USUAL_HEIGHT = 48
 
@@ -402,8 +407,12 @@ local List = component(function(props)
 		window.names = names
 		local rows: { any } = { stack({}):height(before):id("before") }
 		for index = window.first, math.min(window.last, #items) do
-			local parts = { content = props.row(items[index]), first = index == 1, last = index == #items }
-			rows[#rows + 1] = stack({ draw(parts) }):frame(FILL):id(names[index])
+			local content = props.row(items[index])
+			local drawn = draw({ content = content, first = index == 1, last = index == #items })
+			if content.swipe then
+				drawn = SwipeRow({ content = drawn, actions = content.swipe })
+			end
+			rows[#rows + 1] = stack({ drawn }):frame(FILL):id(names[index])
 		end
 		rows[#rows + 1] = stack({}):height(after):id("after")
 		local scroll = controls.Scroll("vertical", rows)
@@ -413,6 +422,108 @@ local List = component(function(props)
 		return scroll
 	end
 end)
+
+local SWIPE_WIDTH = 80
+local SWIPE_FULL = 0.6
+
+local swipeKey, SwipeActionStyle = styled("swipe action", function(parts)
+	return column({ parts.icon, parts.label:lineLimit(1) })
+		:gap(4)
+		:frame(WHOLE)
+		:background("separator")
+end)
+controls.SwipeActionStyle = SwipeActionStyle
+
+local opened = reactive.state(false :: any)
+
+SwipeRow = component(function(props)
+	local shift = reactive.state(0)
+	local me = {}
+	local from = 0
+	local function settle(to: number)
+		motion.animate("snappy", function()
+			shift.value = to
+			if to ~= 0 then
+				opened.value = me
+			elseif opened.value == me then
+				opened.value = false
+			end
+		end)
+	end
+	local function buttons(actions: { any }, side: string): any
+		local draw = view.use(swipeKey)
+		local made = {}
+		for index, action in actions do
+			made[index] = controls.Button(
+				draw({
+					label = text(action.label),
+					icon = action.icon and icon(action.icon) or false,
+					role = action.role or "normal",
+				}),
+				function()
+					settle(0)
+					action.run()
+				end
+			)
+				:style(SwipeButton)
+				:width(SWIPE_WIDTH)
+				:frame({ maxHeight = math.huge })
+		end
+		return row(made):frame(WHOLE):align(side)
+	end
+	return function()
+		local leading, trailing = props.actions.leading or {}, props.actions.trailing or {}
+		local here = shift.value
+		local most, least = #leading * SWIPE_WIDTH, -#trailing * SWIPE_WIDTH
+		local function onDrag(drag: any, ended: boolean)
+			if drag.moved.x == 0 and not ended then
+				from = shift.value
+			end
+			local wanted = math.clamp(
+				from + drag.moved.x,
+				if least < 0 then -drag.size.width else 0,
+				if most > 0 then drag.size.width else 0
+			)
+			if not ended then
+				shift.value = wanted
+				return
+			end
+			local first = if wanted > 0 then leading[1] else trailing[1]
+			if first and props.actions.full ~= false and math.abs(wanted) > drag.size.width * SWIPE_FULL then
+				settle(0)
+				first.run()
+				return
+			end
+			local heading = wanted + drag.speed.x * 0.15
+			settle(if heading < least / 2 and wanted < 0 then least elseif heading > most / 2 and wanted > 0 then most else 0)
+		end
+		local content = stack({ props.content }):frame(FILL):background("background"):offset(here, 0)
+		if here ~= 0 and opened.value == me then
+			content:overlay(stack({}):frame(WHOLE):onTap(function()
+				settle(0)
+			end))
+		end
+		local made = stack({ content }):frame(FILL)
+		if here ~= 0 then
+			made:background(if here < 0 then buttons(trailing, "trailing") else buttons(leading, "leading"))
+		end
+		return made
+			:onDrag(onDrag, "horizontal")
+			:onChange(opened.value, function(now)
+				if now and now ~= me and shift.value ~= 0 then
+					settle(0)
+				end
+			end)
+	end
+end)
+
+function modifiers.swipeActions(self, actions)
+	if type(actions) ~= "table" or not (actions.leading or actions.trailing) then
+		error("swipeActions needs leading or trailing actions", 2)
+	end
+	self.swipe = actions
+	return self
+end
 
 function controls.List(items: { any }, key: (any) -> any, draw: (any) -> any): any
 	return List({ items = items, key = key, row = draw })
@@ -449,6 +560,30 @@ end
 
 local backKey = view.key("back", false :: any)
 
+local searchKey, SearchStyle = styled("search", function(parts)
+	return row({
+		icon("search"),
+		parts.field,
+		if parts.empty then false else controls.Button(icon("close"), parts.clear),
+	})
+		:gap(8)
+		:padding({ leading = 16, trailing = 16, top = 8, bottom = 8 })
+end)
+controls.SearchStyle = SearchStyle
+
+local Search = component(function(props)
+	return function()
+		local words = props.words
+		return view.use(searchKey)({
+			field = controls.TextField(props.prompt, words):frame(FILL),
+			empty = words.value == "",
+			clear = function()
+				words.value = ""
+			end,
+		})
+	end
+end)
+
 local screenKey, ScreenStyle = styled("screen", function(parts)
 	local title = parts.title:font("heading"):lineLimit(1)
 	local back = parts.back and controls.Button(icon("back"), parts.back)
@@ -463,6 +598,7 @@ local screenKey, ScreenStyle = styled("screen", function(parts)
 			:height(48)
 			:padding({ leading = 16, trailing = 16 })
 			:gap(8),
+		parts.search,
 		parts.content,
 	}):frame({ maxWidth = math.huge, maxHeight = math.huge, align = "top" })
 end)
@@ -480,10 +616,11 @@ local Screen = component(function(props)
 			back = view.use(backKey),
 			leading = leading,
 			trailing = trailing,
+			search = props.search and Search(props.search),
 			content = column(props.children):frame(FILL):grow():align("top"),
 		})
 	end
-end, { toolbar = true })
+end, { toolbar = true, search = true })
 
 function controls.Screen(title: string, children: { any }): any
 	return Screen({ title = title, children = children })
@@ -492,6 +629,59 @@ end
 function modifiers.toolbar(self, items)
 	self.look.toolbar = items
 	return self
+end
+
+function modifiers.searchable(self, words, prompt)
+	self.look.search = { words = words, prompt = prompt or "Search" }
+	return self
+end
+
+local tabsKey, TabsStyle = styled("tabs", function(parts)
+	local buttons = {}
+	for index, tab in parts.tabs do
+		local mark = if tab.badge then text(tab.badge):font("caption"):offset(16, -6) else false
+		buttons[index] = column({ stack({ tab.icon, mark }), tab.label:font("caption"):lineLimit(1) })
+			:gap(4)
+			:frame(FILL)
+			:opacity(if tab.chosen then 1 else FADED)
+			:onTap(tab.choose)
+	end
+	return column({
+		parts.content,
+		divider(),
+		row(buttons):frame(FILL):padding({ top = 8, bottom = 8 }),
+	}):frame(WHOLE)
+end)
+controls.TabsStyle = TabsStyle
+
+local Tabs = component(function(props)
+	local visited: { [any]: true } = {}
+	return function()
+		local chosen = props.chosen
+		visited[chosen.value] = true
+		local pages, tabs = {}, {}
+		for index, tab in props.tabs do
+			local isChosen = tab.value == chosen.value
+			pages[index] = if visited[tab.value] then stack({ tab.view() }):frame(WHOLE):id(tab.value) else false
+			if pages[index] and not isChosen then
+				pages[index].kind = "Offstage"
+			end
+			tabs[index] = {
+				label = text(tab.label),
+				icon = icon(tab.icon),
+				badge = tab.badge or false,
+				chosen = isChosen,
+				choose = function()
+					chosen.value = tab.value
+				end,
+			}
+		end
+		return view.use(tabsKey)({ tabs = tabs, content = stack(pages):frame(WHOLE):grow() })
+	end
+end)
+
+function controls.Tabs(chosen: any, tabs: { any }): any
+	return Tabs({ chosen = chosen, tabs = tabs })
 end
 
 local Navigation = component(function(props)
@@ -620,7 +810,7 @@ local Alert = component(function(props)
 end)
 
 function modifiers.sheet(self, shown, content)
-	return self:overlay(Overlay({
+	return self:present(Overlay({
 		shown = shown,
 		draw = function(close)
 			return Sheet({ content = content, close = close })
@@ -629,7 +819,7 @@ function modifiers.sheet(self, shown, content)
 end
 
 function modifiers.cover(self, shown, content)
-	return self:overlay(Overlay({
+	return self:present(Overlay({
 		shown = shown,
 		draw = function()
 			return Cover({ content = content })
@@ -638,7 +828,7 @@ function modifiers.cover(self, shown, content)
 end
 
 function modifiers.alert(self, shown, options)
-	return self:overlay(Overlay({
+	return self:present(Overlay({
 		shown = shown,
 		draw = function(close)
 			return Alert({ options = options, close = close })

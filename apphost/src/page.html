@@ -15,7 +15,7 @@
 	const screen = document.getElementById("screen");
 	const problem = document.getElementById("problem");
 	const context = screen.getContext("2d");
-	let held = false;
+	const fingers = [];
 	let waiting = Promise.resolve();
 
 	function draw(answer) {
@@ -47,18 +47,36 @@
 		send("/touch", `${phase} ${(event.clientX - area.left) * scale} ${(event.clientY - area.top) * scale}`);
 	}
 
+	function mirrored(event) {
+		const area = screen.getBoundingClientRect();
+		return { clientX: area.left + area.right - event.clientX, clientY: area.top + area.bottom - event.clientY };
+	}
+
 	screen.addEventListener("pointerdown", (event) => {
-		held = true;
+		if (fingers.length === 2) return;
+		fingers.push(event.pointerId);
 		screen.setPointerCapture(event.pointerId);
-		touch("down", event);
+		touch(fingers.length === 1 ? "down" : "second", event);
+		if (event.altKey && fingers.length === 1) {
+			fingers.push("mirror");
+			touch("second", mirrored(event));
+		}
 	});
-	screen.addEventListener("pointermove", (event) => held && touch("move", event));
+	screen.addEventListener("pointermove", (event) => {
+		const finger = fingers.indexOf(event.pointerId);
+		if (finger < 0) return;
+		touch(finger === 0 ? "move" : "second", event);
+		if (fingers[1] === "mirror") touch("second", mirrored(event));
+	});
 	screen.addEventListener("pointerup", (event) => {
-		held = false;
-		touch("up", event);
+		const finger = fingers.indexOf(event.pointerId);
+		if (finger < 0) return;
+		if (finger === 1) send("/touch", "second-up");
+		else touch("up", event);
+		fingers.length = finger;
 	});
 	screen.addEventListener("pointercancel", () => {
-		held = false;
+		fingers.length = 0;
 		send("/touch", "cancel");
 	});
 	addEventListener("keydown", (event) => {
@@ -69,7 +87,7 @@
 		event.preventDefault();
 	});
 	addEventListener("wheel", (event) => {
-		if (held) return;
+		if (fingers.length > 0) return;
 		const end = { clientX: event.clientX - event.deltaX, clientY: event.clientY - event.deltaY };
 		touch("down", event);
 		touch("move", end);

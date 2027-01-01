@@ -24,7 +24,9 @@ function view.new(kind: string, children: { any }?): any
 		name = false,
 		takes = false,
 		provided = false,
-		overlays = false,
+		presents = false,
+		layers = false,
+		swipe = false,
 	}, viewRules)
 end
 
@@ -76,7 +78,7 @@ setter("grow", "number", 1)
 setter("align", "string")
 setter("textAlign", "string")
 setter("bold", "boolean", true)
-for _, name in { "onTap", "onPress", "onDrag", "onSubmit", "onText", "onAppear", "onDisappear" } do
+for _, name in { "onPress", "onLongPress", "onPinch", "onSubmit", "onText", "onAppear", "onDisappear" } do
 	setter(name, "function")
 end
 setter("blocks", "boolean", true)
@@ -87,8 +89,27 @@ local function checkColor(name: string, color: any)
 	end
 end
 
+local function addLayer(self: any, depth: number, layer: any, align: string?)
+	local layers = self.layers or {}
+	local holder = view.new("Stack", { layer }):frame({ maxWidth = math.huge, maxHeight = math.huge }):align(align or "center")
+	holder.look.layer = depth
+	table.insert(layers, holder)
+	self.layers = layers
+	return self
+end
+
+function modifiers.overlay(self, layer, align)
+	if type(layer) ~= "table" or not layer.kind then
+		error("overlay needs a view", 2)
+	end
+	return addLayer(self, 2, layer, align)
+end
+
 for _, name in { "background", "color" } do
-	modifiers[name] = function(self, color)
+	modifiers[name] = function(self, color, align)
+		if name == "background" and type(color) == "table" and color.kind then
+			return addLayer(self, 1, color, align)
+		end
 		checkColor(name, color)
 		self.look[name] = color
 		return self
@@ -176,6 +197,26 @@ function modifiers.onChange(self, value, action)
 	return self
 end
 
+function modifiers.onTap(self, action, count)
+	local taps = count or 1
+	if type(action) ~= "function" or taps < 1 or taps % 1 ~= 0 then
+		error("onTap needs a function, and can take how many taps it waits for", 2)
+	end
+	self.look.onTap = { action = action, count = taps }
+	return self
+end
+
+function modifiers.onDrag(self, action, along)
+	local direction = along or "any"
+	if type(action) ~= "function" then
+		error("onDrag needs a function", 2)
+	elseif direction ~= "any" and direction ~= "horizontal" and direction ~= "vertical" then
+		error("a drag goes 'horizontal', 'vertical' or 'any' way", 2)
+	end
+	self.look.onDrag = { action = action, along = direction }
+	return self
+end
+
 local POSES = { none = 0, fade = 1, leading = 2, trailing = 3, top = 4, bottom = 5, scale = 6 }
 
 function modifiers.transition(self, name, curve)
@@ -202,10 +243,10 @@ end
 
 setter("scale", "number")
 
-function modifiers.overlay(self, overlay)
-	local overlays = self.overlays or {}
-	table.insert(overlays, overlay)
-	self.overlays = overlays
+function modifiers.present(self, overlay)
+	local presents = self.presents or {}
+	table.insert(presents, overlay)
+	self.presents = presents
 	return self
 end
 

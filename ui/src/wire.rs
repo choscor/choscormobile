@@ -9,7 +9,7 @@ use crate::icon::Icon;
 use crate::motion::{Curve, Pose, Transition};
 use crate::screen::{Event, Press};
 use crate::view::{
-    Align, Axis, Border, Field, Font, Key, Keyboard, Kind, Style, TouchUse, View, Weight,
+    Align, Axis, Border, Field, Font, Key, Keyboard, Kind, Layer, Style, TouchUse, View, Weight,
 };
 
 const DEEPEST_VIEW: usize = 64;
@@ -73,32 +73,52 @@ pub fn decode(bytes: &[u8]) -> Result<View, WireError> {
     }
 }
 
+const fn phase_byte(phase: Press) -> u8 {
+    match phase {
+        Press::Began => 0,
+        Press::Moved => 1,
+        Press::Ended => 2,
+        Press::Cancelled => 3,
+    }
+}
+
 pub fn encode(event: &Event) -> Vec<u8> {
     let (kind, key) = match event {
-        Event::Tap(key) => (1, key),
+        Event::Tap(key, _) => (1, key),
         Event::Press(key, _) => (2, key),
         Event::Drag { key, .. } => (3, key),
         Event::Text(key, _) => (4, key),
         Event::Submit(key) => (5, key),
         Event::Focus(key, _) => (6, key),
         Event::Rows { key, .. } => (7, key),
+        Event::Hold(key) => (8, key),
+        Event::Pinch { key, .. } => (9, key),
     };
     let mut bytes = vec![kind];
     bytes.extend(key.0.to_le_bytes());
     match event {
-        Event::Tap(_) | Event::Submit(_) => {}
+        Event::Submit(_) | Event::Hold(_) => {}
+        Event::Tap(_, count) => bytes.push(*count),
         Event::Press(_, on) | Event::Focus(_, on) => bytes.push(u8::from(*on)),
         Event::Drag {
-            phase, at, size, ..
+            phase,
+            at,
+            size,
+            speed,
+            ..
         } => {
-            bytes.push(match phase {
-                Press::Began => 0,
-                Press::Moved => 1,
-                Press::Ended => 2,
-                Press::Cancelled => 3,
-            });
-            for length in [at.x, at.y, size.width, size.height] {
+            bytes.push(phase_byte(*phase));
+            for length in [at.x, at.y, size.width, size.height, speed.x, speed.y] {
                 bytes.extend(length.to_le_bytes());
+            }
+        }
+        Event::Pinch {
+            phase, from, to, ..
+        } => {
+            bytes.push(phase_byte(*phase));
+            for point in from.iter().chain(to) {
+                bytes.extend(point.x.to_le_bytes());
+                bytes.extend(point.y.to_le_bytes());
             }
         }
         Event::Rows {
@@ -220,7 +240,12 @@ impl Reader<'_> {
         let children = (0..self.whole()?)
             .map(|_| self.view(depth + 1))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(View::styled(kind, style, children))
+        let (children, layers) = children
+            .into_iter()
+            .partition(|child| child.style.layer == Layer::Inside);
+        let mut view = View::styled(kind, style, children);
+        view.layers = layers;
+        Ok(view)
     }
 
     fn property(&mut self, style: &mut Style) -> Result<(), WireError> {
@@ -247,9 +272,8 @@ impl Reader<'_> {
             12 => style.disabled = self.choice(property, &[false, true])?,
             13 => style.opacity = Some(self.length(property)?),
             14 => {
-                let value = self.byte()?;
-                style.touch = TouchUse::from_bits(value)
-                    .ok_or(WireError::UnknownValue { property, value })?;
+                let bits = self.whole()?;
+                style.touch = TouchUse::from_bits(bits).ok_or(WireError::BadLength { property })?;
             }
             15 => {
                 style.weight = Some(self.choice(property, &[Weight::Regular, Weight::Semibold])?);
@@ -267,6 +291,9 @@ impl Reader<'_> {
             20 => style.across.largest = Some(self.length(property)?),
             21 => style.down.smallest = self.length(property)?,
             23 => style.name = Some(self.whole()?),
+            29 => {
+                style.layer = self.choice(property, &LAYERS)?;
+            }
             28 => style.order = Some(self.whole()?),
             24 => {
                 let pose = self.choice(property, &POSES)?;
@@ -325,6 +352,7 @@ impl Reader<'_> {
     }
 }
 
+const LAYERS: [Layer; 3] = [Layer::Inside, Layer::Behind, Layer::Over];
 const POSES: [Pose; 7] = [
     Pose::Still,
     Pose::Faded,

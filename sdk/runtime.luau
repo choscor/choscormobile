@@ -218,6 +218,11 @@ local writers: { [string]: (any) -> number? } = {
 		return 1
 	end,
 	scale = measure(27),
+	layer = function(value)
+		writeByte(29)
+		writeByte(value)
+		return 1
+	end,
 	frame = function(value)
 		local count = 0
 		for index, name in { "minWidth", "maxWidth", "minHeight", "maxHeight" } do
@@ -231,7 +236,7 @@ local writers: { [string]: (any) -> number? } = {
 	end,
 }
 
-local HANDLERS = { "onTap", "onPress", "onDrag", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "animate" }
+local HANDLERS = { "onTap", "onPress", "onDrag", "onLongPress", "onPinch", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "animate" }
 
 local function call(action: ((...any) -> ())?, ...: any)
 	if action ~= nil then
@@ -252,8 +257,11 @@ local function handles(made: any): boolean
 end
 
 local function hasLook(made: any): boolean
+	if made.layers then
+		return true
+	end
 	for name in made.look do
-		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" or name == "animate" then
+		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" or name == "onLongPress" or name == "onPinch" or name == "animate" then
 			return true
 		end
 	end
@@ -298,6 +306,8 @@ local function leave(entry: Entry)
 	end
 end
 
+local DRAG_USES: { [string]: number } = { any = 4, horizontal = 64, vertical = 128 }
+
 local function writeEntry(entry: Entry): number
 	writeByte(11)
 	writeWhole(entry.id)
@@ -310,14 +320,16 @@ local function writeEntry(entry: Entry): number
 	end
 	local uses = (if style.onTap then 1 else 0)
 		+ (if style.onPress then 2 else 0)
-		+ (if style.onDrag then 4 else 0)
 		+ (if style.blocks then 8 else 0)
 		+ (if style.onRows then 16 else 0)
+		+ (if style.onLongPress then 32 else 0)
+		+ (if style.onDrag then DRAG_USES[style.onDrag.along] else 0)
+		+ (if style.onPinch then 256 else 0)
 	if uses == 0 then
 		return count
 	end
 	writeByte(14)
-	writeByte(uses)
+	writeWhole(uses)
 	return count + 1
 end
 
@@ -600,6 +612,11 @@ local function writePlain(made: any, scope: Scope, path: string): number
 	local written = if kind == "Component"
 		then writeComponent(made, scope, path)
 		else writeChildren(made, scope, path)
+	if made.layers then
+		for index, layer in made.layers do
+			written += writeViews(layer, scope, `{path}/layer:{index}`)
+		end
+	end
 	emitted = outer + 1
 	buffer.writeu32(bytes, children, written)
 	return 1
@@ -613,8 +630,8 @@ function writeViews(made: any, scope: Scope, path: string): number
 		end
 	end
 	local count = writePlain(made, scope, path)
-	if made.overlays then
-		for index, overlay in made.overlays do
+	if made.presents then
+		for index, overlay in made.presents do
 			table.insert(overlays, {
 				view = overlay,
 				scope = scope,
@@ -712,7 +729,22 @@ local function readDrag(id: number, event: buffer): (any, boolean)
 		at = at,
 		moved = { x = at.x - start.x, y = at.y - start.y },
 		size = { width = buffer.readf32(event, 14), height = buffer.readf32(event, 18) },
+		speed = { x = buffer.readf32(event, 22), y = buffer.readf32(event, 26) },
 	}, ended
+end
+
+local function readPinch(event: buffer): (any, boolean)
+	local places = {}
+	for index = 0, 7 do
+		places[index + 1] = buffer.readf32(event, 6 + index * 4)
+	end
+	local x1, y1, x2, y2 = places[3] - places[1], places[4] - places[2], places[7] - places[5], places[8] - places[6]
+	local before, now = math.max(math.sqrt(x1 * x1 + y1 * y1), 1), math.sqrt(x2 * x2 + y2 * y2)
+	return {
+		scale = now / before,
+		rotation = math.deg(math.atan2(x1 * y2 - y1 * x2, x1 * x2 + y1 * y2)),
+		center = { x = (places[5] + places[7]) / 2, y = (places[6] + places[8]) / 2 },
+	}, buffer.readu8(event, 5) >= 2
 end
 
 function runtime.receive(message: string): string
@@ -722,11 +754,18 @@ function runtime.receive(message: string): string
 	local entry = entries[id]
 	local style = if entry then entry.style else {}
 	if kind == 1 then
-		call(style.onTap)
+		local tap = style.onTap
+		if tap and buffer.readu8(event, 5) % tap.count == 0 then
+			tap.action()
+		end
 	elseif kind == 2 then
 		call(style.onPress, buffer.readu8(event, 5) == 1)
 	elseif kind == 3 then
-		call(style.onDrag, readDrag(id, event))
+		call(style.onDrag and style.onDrag.action, readDrag(id, event))
+	elseif kind == 8 then
+		call(style.onLongPress)
+	elseif kind == 9 then
+		call(style.onPinch, readPinch(event))
 	elseif kind == 4 then
 		call(style.onText, string.sub(message, 6))
 	elseif kind == 5 then
