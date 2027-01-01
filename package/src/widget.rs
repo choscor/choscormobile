@@ -2,11 +2,14 @@ use alloc::borrow::ToOwned as _;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::split_sized;
+use crate::{ICONS, split_sized};
 
 const MOST_BYTES: usize = 256 << 10;
 const MOST_WIDGET_BYTES: usize = 64 << 10;
 const MOST_WIDGETS: usize = 16;
+const MOST_LIVE: usize = 2;
+const MOST_LIVE_BYTES: usize = 64 << 10;
+const MOST_CONTROLS: usize = 8;
 const MOST_MOMENTS: usize = 32;
 const LONGEST_NAME: usize = 64;
 const LONGEST_TITLE: usize = 48;
@@ -18,6 +21,8 @@ pub enum Extent {
     Small,
     Medium,
     Large,
+    Compact,
+    Expanded,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,7 +47,18 @@ pub struct Moment {
 }
 
 impl Extent {
-    const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+    const ALL: [Self; 5] = [
+        Self::Small,
+        Self::Medium,
+        Self::Large,
+        Self::Compact,
+        Self::Expanded,
+    ];
+
+    #[must_use]
+    pub const fn is_live(self) -> bool {
+        matches!(self, Self::Compact | Self::Expanded)
+    }
 
     #[must_use]
     pub const fn name(self) -> &'static str {
@@ -50,23 +66,38 @@ impl Extent {
             Self::Small => "small",
             Self::Medium => "medium",
             Self::Large => "large",
+            Self::Compact => "compact",
+            Self::Expanded => "expanded",
         }
     }
 }
 
 impl Widget {
     #[must_use]
-    pub fn read_all(mut bytes: &[u8]) -> Option<Vec<Self>> {
-        if bytes.len() > MOST_BYTES {
+    pub fn read_all(bytes: &[u8]) -> Option<Vec<Self>> {
+        let widgets = Self::read_any(bytes, MOST_WIDGETS, MOST_BYTES)?;
+        let is_home = |face: &Face| !face.extent.is_live();
+        let faces = widgets.iter().flat_map(|widget| &widget.faces).all(is_home);
+        faces.then_some(widgets)
+    }
+
+    #[must_use]
+    pub fn read_live(bytes: &[u8]) -> Option<Vec<Self>> {
+        let cards = Self::read_any(bytes, MOST_LIVE, MOST_LIVE_BYTES)?;
+        let is_live = |face: &Face| face.extent.is_live() && face.moments.len() <= 1;
+        let faces = cards.iter().flat_map(|card| &card.faces).all(is_live);
+        faces.then_some(cards)
+    }
+
+    fn read_any(mut bytes: &[u8], most: usize, most_bytes: usize) -> Option<Vec<Self>> {
+        if bytes.len() > most_bytes {
             return None;
         }
         let mut widgets: Vec<Self> = Vec::new();
         while !bytes.is_empty() {
             let (widget, rest) = split_sized(bytes)?;
             let widget = Self::read(widget)?;
-            if widgets.len() >= MOST_WIDGETS
-                || widgets.iter().any(|known| known.name == widget.name)
-            {
+            if widgets.len() >= most || widgets.iter().any(|known| known.name == widget.name) {
                 return None;
             }
             widgets.push(widget);
@@ -164,6 +195,54 @@ impl Moment {
             bytes = rest;
         }
         Some(moments)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Control {
+    pub name: String,
+    pub title: String,
+    pub icon: String,
+    pub is_on: Option<bool>,
+}
+
+impl Control {
+    #[must_use]
+    pub fn read_all(mut bytes: &[u8]) -> Option<Vec<Self>> {
+        let mut controls: Vec<Self> = Vec::new();
+        while !bytes.is_empty() {
+            let (name, rest) = words(bytes, LONGEST_NAME)?;
+            let (title, rest) = words(rest, LONGEST_TITLE)?;
+            let (icon, rest) = words(rest, LONGEST_NAME)?;
+            let (state, rest) = rest.split_first()?;
+            let is_on = *[Some(false), Some(true), None].get(usize::from(*state))?;
+            let is_known = ICONS.contains(&icon.as_str());
+            let is_double = controls.iter().any(|known| known.name == name);
+            let is_full = controls.len() >= MOST_CONTROLS;
+            if name.is_empty() || title.is_empty() || !is_known || is_double || is_full {
+                return None;
+            }
+            controls.push(Self {
+                name,
+                title,
+                icon,
+                is_on,
+            });
+            bytes = rest;
+        }
+        Some(controls)
+    }
+
+    #[must_use]
+    pub fn write_all(controls: &[Self]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for control in controls {
+            for text in [&control.name, &control.title, &control.icon] {
+                push(&mut bytes, text.as_bytes());
+            }
+            bytes.push(control.is_on.map_or(2, u8::from));
+        }
+        bytes
     }
 }
 

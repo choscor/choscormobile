@@ -15,7 +15,7 @@ use alloc::vec::Vec;
 use about::ABOUT;
 pub use about::About;
 pub use icons::ICONS;
-pub use widget::{Extent, Face, Moment, Widget};
+pub use widget::{Control, Extent, Face, Moment, Widget};
 
 pub type Saved = BTreeMap<String, Vec<u8>>;
 

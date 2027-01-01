@@ -1182,7 +1182,7 @@ local function describeWidget(widget: any): { any }
 	return reactive.watch(scope, function()
 		local faces = {}
 		for _, size in widget.sizes do
-			table.insert(faces, widget.views(size))
+			table.insert(faces, widget.views(size) or false)
 		end
 		return faces
 	end)
@@ -1321,6 +1321,16 @@ end
 function runtime.know(name: string): string
 	pictures[name] = true
 	return answer("")
+end
+
+function runtime.link(text: string): string
+	widgets.link(text)
+	return frame()
+end
+
+function runtime.control(name: string): string
+	widgets.control(name)
+	return frame()
 end
 
 function runtime.surround(text: string): string

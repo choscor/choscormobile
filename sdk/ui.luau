@@ -471,6 +471,9 @@ type Ui = {
 	buzz: (("light" | "medium" | "strong" | "success" | "warning" | "failure")?) -> (),
 	saved: <T>(name: string, initial: T) -> State<T>,
 	widget: (name: string, WidgetOptions) -> (),
+	liveCard: (name: string, { title: string, about: string?, views: ("compact" | "expanded") -> View? }) -> (),
+	quickControl: (name: string, { title: string, icon: string, on: (() -> boolean)?, run: () -> () }) -> (),
+	onLink: ((link: string) -> ()) -> (),
 	now: () -> Date,
 	clock: () -> number,
 	date: ({ year: number, month: number, day: number, hour: number?, minute: number?, second: number? }) -> Date,
@@ -611,6 +614,9 @@ local ui: { [string]: any } = {
 	buzz = system.buzz,
 	saved = saved.saved,
 	widget = widgets.widget,
+	liveCard = widgets.liveCard,
+	quickControl = widgets.quickControl,
+	onLink = widgets.onLink,
 	effect = function(action: () -> ())
 		view.effect(action)
 	end,

@@ -340,11 +340,24 @@ function modifiers.font(self, font)
 	return self
 end
 
+local EDGES: { [string]: boolean } = { top = true, trailing = true, bottom = true, leading = true }
+local LENGTHS: { [string]: boolean } = { width = true, height = true, minWidth = true, maxWidth = true, minHeight = true, maxHeight = true, align = true }
+
+local function checkNames(name: string, given: any, known: { [string]: boolean })
+	for key in given do
+		if not known[key] then
+			error(`{name} has no '{key}'`, 3)
+		end
+	end
+end
+
 function modifiers.padding(self, amount)
 	if type(amount) == "number" then
 		amount = { top = amount, trailing = amount, bottom = amount, leading = amount }
 	elseif type(amount) ~= "table" then
 		error("padding needs a number or a table of edges", 2)
+	else
+		checkNames("padding", amount, EDGES)
 	end
 	self.look.padding = amount
 	return self
@@ -354,6 +367,7 @@ function modifiers.frame(self, frame)
 	if type(frame) ~= "table" then
 		error("frame needs a table of sizes", 2)
 	end
+	checkNames("frame", frame, LENGTHS)
 	self.look.frame = frame
 	if frame.width then
 		self.look.width = frame.width

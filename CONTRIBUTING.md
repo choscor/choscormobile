@@ -296,9 +296,17 @@ screen's `home.Widget(name)` draws them inside its own frame. It removes touches
 refuses scroll views, text fields, pictures, views nested deeper than 24, and anything past these
 limits for one entry: 200 views, 8 KiB of words, 500 steps in paths, 16 shadows or gradients, and 5
 blurs, masks or other effects. An app can have 16 widgets with 32 entries for each size, 64 KiB for a
-widget and 256 KiB together. `package/src/widget.rs` has the format and
+widget and 256 KiB together.
+
+`ui.liveCard` shows what is going on right now, such as a timer. Its `views` gets `"compact"` or
+`"expanded"` and returns a view, or `nil` while there is nothing to show. An app can have two, of 64
+KiB together. `ui.quickControl` is a switch or a button that the system draws itself from a title and an
+icon. `run` is what it does, and `on` says whether it is on. `ui.onLink` gets the link of a widget that
+was tapped.
+
+`apps/walks.luau` has one of each. `package/src/widget.rs` has the format and
 `apphost/tests/widgets.rs` attacks it. The limits are tested, not proved. The phone doesn't collect
-or show widgets yet.
+or show any of these yet.
 
 ### Wait and limits
 
