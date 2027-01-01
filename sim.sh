@@ -90,6 +90,7 @@ ANSWER_YES=290,359
 REMOVE_IN_MENU=70,460
 YES_REMOVE=282,320
 OK_STOPPED=306,257
+OK_STOLEN=302,336
 TALLY_BUTTON=180,338
 TALLY=target/tally.pack
 DAMAGED_BYTE=8000
@@ -829,7 +830,7 @@ refuse_stolen() {
     wait_for_phone "$log"
     enter "${PASSCODE[@]}"
     shows "$STOLEN_PICTURE" "$BYTES_ABOVE_CARD"
-    tap "$ANSWER_YES"
+    tap "$OK_STOLEN"
     shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
     tap "$INSTALLED_APP"
     shows "$USED_TALLY_PICTURE"
