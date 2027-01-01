@@ -5,6 +5,7 @@ use core::fmt;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 pub const SERIAL_PORT: PhysicalPage = device_page(0x0900_0000);
+pub const BUTTONS: PhysicalPage = device_page(0x0903_0000);
 pub const DEVICE_PAGES: [PhysicalPage; 9] = [
     SERIAL_PORT,
     device_page(REAL_TIME_CLOCK),
@@ -40,6 +41,8 @@ const INTERRUPT_DISTRIBUTOR: u64 = 0x0800_0000;
 const DISTRIBUTOR_CONTROL: u64 = INTERRUPT_DISTRIBUTOR;
 const DISTRIBUTOR_ENABLE: u64 = INTERRUPT_DISTRIBUTOR + 0x100;
 const DISTRIBUTOR_TARGETS: u64 = INTERRUPT_DISTRIBUTOR + 0x800;
+const DISTRIBUTOR_TRIGGERS: u64 = INTERRUPT_DISTRIBUTOR + 0xC00;
+const INTERRUPTS_PER_TRIGGER_REGISTER: u32 = 16;
 const FIRST_PROCESSOR_ONLY: u8 = 1;
 const INTERRUPT_CPU_INTERFACE: u64 = 0x0801_0000;
 const CPU_CONTROL: u64 = INTERRUPT_CPU_INTERFACE;
@@ -49,6 +52,7 @@ const CPU_END_OF_INTERRUPT: u64 = INTERRUPT_CPU_INTERFACE + 0x10;
 const ACCEPT_EVERY_PRIORITY: u32 = 0xFF;
 const INTERRUPT_NUMBER_MASK: u32 = 0x3FF;
 const TIMER_INTERRUPT: u32 = 30;
+const BUTTON_INTERRUPT: u32 = 39;
 const FIRST_DEVICE_INTERRUPT: u32 = 48;
 
 const PSCI_SYSTEM_OFF: u64 = 0x8400_0008;
@@ -109,7 +113,18 @@ pub fn enable_timer_interrupt() {
 #[expect(clippy::cast_possible_truncation)]
 pub fn enable_device_interrupt(slot: usize) {
     assert!(slot < DEVICE_SLOTS);
-    let number = FIRST_DEVICE_INTERRUPT + slot as u32;
+    enable_interrupt(FIRST_DEVICE_INTERRUPT + slot as u32);
+}
+
+pub fn enable_button_interrupt() {
+    let register =
+        DISTRIBUTOR_TRIGGERS + u64::from(BUTTON_INTERRUPT / INTERRUPTS_PER_TRIGGER_REGISTER) * 4;
+    let happens_once_per_press = 2 << (BUTTON_INTERRUPT % INTERRUPTS_PER_TRIGGER_REGISTER * 2);
+    write_register(register, read_register(register) | happens_once_per_press);
+    enable_interrupt(BUTTON_INTERRUPT);
+}
+
+fn enable_interrupt(number: u32) {
     let target = kernel_register::<u8>(DISTRIBUTOR_TARGETS + u64::from(number));
     unsafe { target.write_volatile(FIRST_PROCESSOR_ONLY) };
     let enable = DISTRIBUTOR_ENABLE + u64::from(number / 32) * 4;
@@ -119,6 +134,7 @@ pub fn enable_device_interrupt(slot: usize) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Interrupt {
     Timer,
+    Button,
     Device { slot: usize },
     Unexpected,
 }
@@ -128,6 +144,7 @@ pub fn handle_interrupt(action: impl FnOnce(Interrupt)) {
     let number = acknowledged & INTERRUPT_NUMBER_MASK;
     action(match number.checked_sub(FIRST_DEVICE_INTERRUPT) {
         _ if number == TIMER_INTERRUPT => Interrupt::Timer,
+        _ if number == BUTTON_INTERRUPT => Interrupt::Button,
         Some(slot) if (slot as usize) < DEVICE_SLOTS => Interrupt::Device {
             slot: slot as usize,
         },

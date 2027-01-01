@@ -1,9 +1,9 @@
 use super::{
-    CONSOLE_PROCESS, DISK_DATA, DISK_DESCRIPTORS, DISK_PROCESS, DISK_REQUESTS, DISK_RESULTS,
-    DISPLAY_PROCESS, DRAWING, DRAWING_TO_WRITE, Entry, Region, SCREEN_PIXELS, SERVICES,
-    TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED, URGENCY_OF_APPS, View,
-    ViewAccess, console, delivery_in, disk, display, endpoint_of, receive_at, send_to, service,
-    touch,
+    BUTTON_PROCESS, CONSOLE_PROCESS, DISK_DATA, DISK_DESCRIPTORS, DISK_PROCESS, DISK_REQUESTS,
+    DISK_RESULTS, DISPLAY_PROCESS, DRAWING, DRAWING_TO_WRITE, Entry, Region, SCREEN_PIXELS,
+    SERVICES, TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED, URGENCY_OF_APPS,
+    View, ViewAccess, button, console, delivery_in, disk, display, endpoint_of, receive_at,
+    send_to, service, touch,
 };
 use crate::programs::{ATTACKER, ECHO, REFEREE};
 use choscormobile_kcore::capability::{Capability, ProcessId};
@@ -16,7 +16,7 @@ const ECHO_PROCESS: usize = SERVICES;
 const SPARE_PROCESS: usize = SERVICES + 1;
 const FIRST_ATTACKER_PROCESS: usize = SERVICES + 2;
 const REFEREE_PROCESS: usize = PROCESSES - 1;
-const REFEREE_RIGHTS: usize = 10 + 2 * ATTACKERS;
+const REFEREE_RIGHTS: usize = 11 + 2 * ATTACKERS;
 const REFEREE_QUOTA: u16 = 128;
 const URGENCY_OF_REFEREE: Urgency = Urgency(1);
 
@@ -111,6 +111,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[CONSOLE_PROCESS] = console();
     entries[DISPLAY_PROCESS] = display();
     entries[TOUCH_PROCESS] = touch();
+    entries[BUTTON_PROCESS] = button();
     entries[DISK_PROCESS] = disk();
     entries[ECHO_PROCESS] = Entry {
         urgency: URGENCY_OF_APPS,
@@ -154,7 +155,8 @@ const fn every_referee_right() -> [Capability; REFEREE_RIGHTS] {
     rights[6] = supervise(SPARE_PROCESS);
     rights[7] = send_to(DISK_PROCESS);
     rights[8] = supervise(DISK_PROCESS);
-    rights[REFEREE_RIGHTS - 1] = receive_at(REFEREE_PROCESS);
+    rights[REFEREE_RIGHTS - 2] = receive_at(REFEREE_PROCESS);
+    rights[REFEREE_RIGHTS - 1] = send_to(BUTTON_PROCESS);
     let mut number = 0;
     while number < ATTACKERS {
         let attacker = FIRST_ATTACKER_PROCESS + number;

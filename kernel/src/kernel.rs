@@ -1,7 +1,7 @@
 use crate::board::{self, FRAME_POOL_FRAMES, Interrupt, Serial};
 use crate::manifest::{
-    DISK_ENDPOINT, MANIFEST, PROCESSES, Region, SCREEN_PIXELS, SHARED_REGIONS, TOUCH_ENDPOINT,
-    URGENCIES,
+    BUTTON_ENDPOINT, DISK_ENDPOINT, MANIFEST, PROCESSES, Region, SCREEN_PIXELS, SHARED_REGIONS,
+    TOUCH_ENDPOINT, URGENCIES,
 };
 use crate::memory::{PhysicalMemory, clear_page, constant_page, fill_frame, frame_page};
 use crate::processor;
@@ -357,6 +357,7 @@ impl Kernel {
         let mut woken = None;
         board::handle_interrupt(|interrupt| match interrupt {
             Interrupt::Timer => slice_is_over = self.handle_timer(),
+            Interrupt::Button => woken = self.notify(BUTTON_ENDPOINT),
             Interrupt::Device { slot } => woken = self.handle_device(slot),
             Interrupt::Unexpected => {}
         });

@@ -17,6 +17,7 @@ WRITTEN_BLOCK=9
 TEST_DATE=2031-02-03T04:05:06
 TEST_DATE_UNIX_SECONDS=1927857906
 DIRTY_RAM_MIB=168
+SECONDS_TO_RELEASE_BUTTON=0.3
 DELIVERY=target/delivery
 MOST_DELIVERED_BYTES_IN_TEST=4096
 RAM_MIB=512
@@ -299,6 +300,8 @@ lift_finger() {
     touch_screen "{\"type\":\"mtt\",\"data\":{\"type\":\"end\",\"slot\":$1,\"tracking-id\":-1,\"axis\":\"x\",\"value\":0}}"
 }
 
+press_button() { echo '{"execute":"system_powerdown"}'; }
+
 wait_for_line() {
     for _ in $(seq $((BOOT_TIMEOUT_SECONDS * 10))); do
         ! grep "$1" "$2" >/dev/null || return 0
@@ -318,6 +321,11 @@ use_screen() {
     done
     lift_finger 1
     lift_finger 0
+    wait_for_line "waiting for the button\|$finished" "$log"
+    press_button
+    wait_for_line "button pressed\|$finished" "$log"
+    sleep "$SECONDS_TO_RELEASE_BUTTON"
+    press_button
     wait_for_line "$finished" "$log"
     printf '{"execute":"screendump","arguments":{"filename":"%s"}}\n' "$SCREENSHOT"
     echo '{"execute":"quit"}'
@@ -330,7 +338,8 @@ screen_test() {
     use_screen "$log" | (emulate -device virtio-multitouch-device -no-shutdown -monitor none \
         -qmp stdio -serial "file:$log") >target/screen-test-control.log
     if ! tr -d '\r' <"$log" | grep -x 'BOOT OK' >/dev/null ||
-        ! grep 'two fingers on the screen reach the app' "$log" >/dev/null; then
+        ! grep 'two fingers on the screen reach the app' "$log" >/dev/null ||
+        ! grep 'each press of the button arrives once' "$log" >/dev/null; then
         cat "$log"
         die 'the screen and touch test failed'
     fi

@@ -3,6 +3,7 @@
 
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_user::attack::{Attack, CHECK_SCRATCH_IS_EMPTY};
+use choscormobile_user::button::ButtonService;
 use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
 use choscormobile_user::disk::{BLOCK_BYTES, Disk, SLOTS};
 use choscormobile_user::echo::{
@@ -40,9 +41,11 @@ const WRITTEN_BLOCK: u64 = 9;
 const WRITTEN_WORD: u64 = 0x7070_6120_6D6F_7266;
 const FIRST_SUPERVISED: u64 = FIRST_ATTACKER + Attack::ALL.len() as u64;
 const OWN_REQUESTS: Slot = Slot(FIRST_SUPERVISED + Attack::ALL.len() as u64);
+const BUTTON: Slot = Slot(OWN_REQUESTS.0 + 1);
 const EMPTY_SLOT: Slot = Slot(47);
 const TOP_COLORS: [u32; 3] = [0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF];
 const BOTTOM_COLOR: u32 = 0xFFFF_C020;
+const EXPECTED_PRESSES: usize = 2;
 const TOUCH_SECONDS: u64 = 10;
 const EXPECTED_TOUCHES: [Touch; 5] = [
     touch(0, Phase::Down, 90, 160),
@@ -220,7 +223,9 @@ fn check_screen(checks: &mut Checks) {
             screen.draw(column, row, TOP_COLORS[column * TOP_COLORS.len() / WIDTH]);
         }
     }
-    let shown = screen.show(Rectangle::WHOLE);
+    let dark = screen.turn(false) && !screen.show(Rectangle::WHOLE);
+    let shown = screen.turn(true) && screen.show(Rectangle::WHOLE);
+    checks.record("the display shows nothing while it is off", dark && shown);
     for row in 0..HEIGHT {
         for column in 0..WIDTH {
             screen.draw(column, row, BOTTOM_COLOR);
@@ -432,6 +437,27 @@ fn check_touch(checks: &mut Checks) {
         let _ = writeln!(checks.console, "  saw {seen:?}");
     }
     checks.record("two fingers on the screen reach the app", expected);
+    check_button(checks);
+}
+
+fn check_button(checks: &mut Checks) {
+    let button = ButtonService(BUTTON);
+    let was_quiet = button.take_presses() == 0;
+    let _ = writeln!(checks.console, "  waiting for the button");
+    let give_up = ticks() + TOUCH_SECONDS * ticks_per_second();
+    let mut all_arrived = true;
+    for _ in 0..EXPECTED_PRESSES {
+        let mut presses = 0;
+        while presses == 0 && receive_until(OWN_REQUESTS, give_up).status == Status::Notified {
+            presses = button.take_presses();
+        }
+        all_arrived &= presses == 1;
+        let _ = writeln!(checks.console, "  button pressed");
+    }
+    checks.record(
+        "each press of the button arrives once",
+        was_quiet && all_arrived && button.take_presses() == 0,
+    );
 }
 
 fn check_shared_memory_is_intact(checks: &mut Checks) {
