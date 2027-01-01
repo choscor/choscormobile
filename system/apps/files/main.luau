@@ -168,13 +168,14 @@ return function()
 	end
 
 	local function details(name: string): ui.View
-		return ui.Screen(name, { content(name) }):toolbar({
+		local screen = ui.Screen(name, { content(name) }):toolbar({
 			{
 				view = ui.Button(ui.Icon("delete"):font(22):padding(8), function()
 					deleting.value = true
 				end):describe({ label = say({ en = "Delete", vi = "Xóa" }) }),
 			},
 		})
+		return if opened.value.state == "picture" then look.onBlack(screen) else screen
 	end
 
 	local function remove()
