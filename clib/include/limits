@@ -4,7 +4,20 @@ namespace std
 {
 
 template<typename T>
-struct numeric_limits;
+struct numeric_limits
+{
+    static_assert(__is_integral(T), "only whole numbers have limits here");
+    static constexpr bool is_signed = T(-1) < T(0);
+
+    static constexpr T max()
+    {
+        return is_signed ? T((((T(1) << (sizeof(T) * 8 - 2)) - 1) << 1) + 1) : T(-1);
+    }
+    static constexpr T min()
+    {
+        return is_signed ? T(-max() - 1) : T(0);
+    }
+};
 
 template<>
 struct numeric_limits<double>

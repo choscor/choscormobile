@@ -1,10 +1,14 @@
 use crate::text::{bytes, is_space};
 use core::ffi::{c_char, c_double, c_int, c_ulong, c_ulonglong};
+use core::sync::atomic::{AtomicI32, Ordering};
 
 const MANTISSA_BITS: u32 = 52;
 const MIDDLE: i32 = 1022;
 const EXPONENT_MASK: u64 = 0x7FF;
 const LARGEST_EXPONENT: i32 = 5000;
+const OUT_OF_RANGE: i32 = 34;
+
+static LAST_ERROR: AtomicI32 = AtomicI32::new(0);
 
 pub fn split(value: f64) -> (f64, i32) {
     if value == 0.0 || !value.is_finite() {
@@ -192,11 +196,19 @@ pub fn read_whole(text: &[u8], base: c_int) -> (u64, usize) {
         return (0, 0);
     }
     let value = match total {
-        None => u64::MAX,
+        None => {
+            LAST_ERROR.store(OUT_OF_RANGE, Ordering::Relaxed);
+            u64::MAX
+        }
         Some(total) if is_negative => total.wrapping_neg(),
         Some(total) => total,
     };
     (value, length)
+}
+
+#[cfg_attr(target_os = "none", unsafe(no_mangle))]
+pub const extern "C" fn __errno_location() -> *mut c_int {
+    LAST_ERROR.as_ptr()
 }
 
 unsafe fn finish(text: *const c_char, end: *mut *mut c_char, length: usize) {

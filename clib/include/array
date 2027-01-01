@@ -1,0 +1,76 @@
+#pragma once
+
+#include <stddef.h>
+#include <stdlib.h>
+
+namespace std
+{
+
+template<typename T, size_t Count>
+struct array
+{
+    T items[Count];
+
+    constexpr T& operator[](size_t place)
+    {
+        if (place >= Count)
+            abort();
+        return items[place];
+    }
+    constexpr const T& operator[](size_t place) const
+    {
+        if (place >= Count)
+            abort();
+        return items[place];
+    }
+    constexpr size_t size() const noexcept
+    {
+        return Count;
+    }
+    constexpr T* data() noexcept
+    {
+        return items;
+    }
+    constexpr const T* data() const noexcept
+    {
+        return items;
+    }
+    constexpr T* begin() noexcept
+    {
+        return items;
+    }
+    constexpr T* end() noexcept
+    {
+        return items + Count;
+    }
+    constexpr const T* begin() const noexcept
+    {
+        return items;
+    }
+    constexpr const T* end() const noexcept
+    {
+        return items + Count;
+    }
+    constexpr void fill(const T& value)
+    {
+        for (T& item : items)
+            item = value;
+    }
+};
+
+template<typename T, size_t Count>
+constexpr bool operator==(const array<T, Count>& one, const array<T, Count>& other)
+{
+    for (size_t place = 0; place < Count; ++place)
+        if (!(one.items[place] == other.items[place]))
+            return false;
+    return true;
+}
+
+template<typename T, size_t Count>
+constexpr bool operator!=(const array<T, Count>& one, const array<T, Count>& other)
+{
+    return !(one == other);
+}
+
+}

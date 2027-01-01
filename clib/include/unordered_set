@@ -1,0 +1,26 @@
+#pragma once
+
+#include <hashed.h>
+
+namespace std
+{
+
+template<typename Key>
+const Key& own_key(const Key& item)
+{
+    return item;
+}
+
+template<typename Key, typename Hash = hash<Key>>
+class unordered_set : public hashed<Key, Key, Hash, own_key<Key>>
+{
+public:
+    using hashed<Key, Key, Hash, own_key<Key>>::hashed;
+
+    size_t count(const Key& key) const
+    {
+        return this->count_of(key);
+    }
+};
+
+}

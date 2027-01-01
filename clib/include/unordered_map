@@ -1,0 +1,32 @@
+#pragma once
+
+#include <hashed.h>
+#include <utility>
+
+namespace std
+{
+
+template<typename Key, typename Value>
+const Key& first_key(const pair<const Key, Value>& item)
+{
+    return item.first;
+}
+
+template<typename Key, typename Value, typename Hash = hash<Key>>
+class unordered_map : public hashed<Key, pair<const Key, Value>, Hash, first_key<Key, Value>>
+{
+public:
+    using hashed<Key, pair<const Key, Value>, Hash, first_key<Key, Value>>::hashed;
+
+    size_t count(const Key& key) const
+    {
+        return this->count_of(key);
+    }
+    Value& operator[](const Key& key)
+    {
+        auto known = this->find(key);
+        return known != this->end() ? known->second : this->insert({key, Value()}).first->second;
+    }
+};
+
+}

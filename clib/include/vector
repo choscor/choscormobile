@@ -1,0 +1,337 @@
+#pragma once
+
+#include <algorithm>
+#include <initializer_list>
+#include <iterator>
+#include <memory>
+#include <stddef.h>
+#include <stdlib.h>
+#include <utility>
+
+namespace std
+{
+
+template<typename T>
+class vector
+{
+public:
+    using value_type = T;
+    using iterator = T*;
+    using const_iterator = const T*;
+    using reference = T&;
+    using const_reference = const T&;
+    using size_type = size_t;
+
+    constexpr vector() noexcept = default;
+    explicit vector(size_t count)
+    {
+        resize(count);
+    }
+    vector(size_t count, const T& value)
+    {
+        resize(count, value);
+    }
+    vector(initializer_list<T> items)
+        : vector(items.begin(), items.end())
+    {
+    }
+    template<typename I, typename = decltype(*declval<I>())>
+    vector(I first, I last)
+    {
+        for (; first != last; ++first)
+            push_back(*first);
+    }
+    vector(const vector& other)
+    {
+        reserve(other.count);
+        uninitialized_copy(other.begin(), other.end(), start);
+        count = other.count;
+    }
+    vector(vector&& other) noexcept
+        : start(exchange(other.start, nullptr))
+        , count(exchange(other.count, 0))
+        , room(exchange(other.room, 0))
+    {
+    }
+    ~vector()
+    {
+        clear();
+        operator delete(start);
+    }
+    vector& operator=(const vector& other)
+    {
+        if (this != &other)
+        {
+            clear();
+            reserve(other.count);
+            uninitialized_copy(other.begin(), other.end(), start);
+            count = other.count;
+        }
+        return *this;
+    }
+    vector& operator=(vector&& other) noexcept
+    {
+        swap(other);
+        return *this;
+    }
+    void swap(vector& other) noexcept
+    {
+        std::swap(start, other.start);
+        std::swap(count, other.count);
+        std::swap(room, other.room);
+    }
+
+    size_t size() const noexcept
+    {
+        return count;
+    }
+    size_t capacity() const noexcept
+    {
+        return room;
+    }
+    bool empty() const noexcept
+    {
+        return count == 0;
+    }
+    T* data() noexcept
+    {
+        return start;
+    }
+    const T* data() const noexcept
+    {
+        return start;
+    }
+    T* begin() noexcept
+    {
+        return start;
+    }
+    T* end() noexcept
+    {
+        return start + count;
+    }
+    const T* begin() const noexcept
+    {
+        return start;
+    }
+    const T* end() const noexcept
+    {
+        return start + count;
+    }
+    reverse_iterator<T*> rbegin() noexcept
+    {
+        return make_reverse_iterator(end());
+    }
+    reverse_iterator<T*> rend() noexcept
+    {
+        return make_reverse_iterator(begin());
+    }
+    reverse_iterator<const T*> rbegin() const noexcept
+    {
+        return make_reverse_iterator(end());
+    }
+    reverse_iterator<const T*> rend() const noexcept
+    {
+        return make_reverse_iterator(begin());
+    }
+
+    T& operator[](size_t place)
+    {
+        check(place < count);
+        return start[place];
+    }
+    const T& operator[](size_t place) const
+    {
+        check(place < count);
+        return start[place];
+    }
+    T& at(size_t place)
+    {
+        return (*this)[place];
+    }
+    const T& at(size_t place) const
+    {
+        return (*this)[place];
+    }
+    T& front()
+    {
+        return (*this)[0];
+    }
+    const T& front() const
+    {
+        return (*this)[0];
+    }
+    T& back()
+    {
+        return (*this)[count - 1];
+    }
+    const T& back() const
+    {
+        return (*this)[count - 1];
+    }
+
+    void reserve(size_t wanted)
+    {
+        if (wanted <= room)
+            return;
+        T* moved = allocate(wanted);
+        move_into(moved);
+        room = wanted;
+    }
+    void shrink_to_fit() noexcept {}
+
+    void assign(size_t wanted, const T& value)
+    {
+        const T kept = value;
+        clear();
+        resize(wanted, kept);
+    }
+
+    template<typename... Args>
+    T& emplace_back(Args&&... args)
+    {
+        if (count < room)
+        {
+            new (static_cast<void*>(start + count)) T(std::forward<Args>(args)...);
+        }
+        else
+        {
+            const size_t wider = room < 4 ? 4 : room * 2;
+            T* moved = allocate(wider);
+            new (static_cast<void*>(moved + count)) T(std::forward<Args>(args)...);
+            move_into(moved);
+            room = wider;
+        }
+        return start[count++];
+    }
+    void push_back(const T& value)
+    {
+        emplace_back(value);
+    }
+    void push_back(T&& value)
+    {
+        emplace_back(std::move(value));
+    }
+    void pop_back()
+    {
+        check(count > 0);
+        start[--count].~T();
+    }
+    void clear() noexcept
+    {
+        while (count > 0)
+            start[--count].~T();
+    }
+    void resize(size_t wanted)
+    {
+        while (count > wanted)
+            pop_back();
+        reserve(wanted);
+        while (count < wanted)
+            emplace_back();
+    }
+    void resize(size_t wanted, const T& value)
+    {
+        const T kept = value;
+        while (count > wanted)
+            pop_back();
+        reserve(wanted);
+        while (count < wanted)
+            emplace_back(kept);
+    }
+
+    T* erase(const T* place)
+    {
+        check(place >= start && place < start + count);
+        return erase(place, place + 1);
+    }
+    T* erase(const T* first, const T* last)
+    {
+        check(start <= first && first <= last && last <= start + count);
+        T* to = start + (first - start);
+        T* from = start + (last - start);
+        T* result = to;
+        if (from == to)
+            return result;
+        for (; from != end(); ++from, ++to)
+            *to = std::move(*from);
+        while (end() != to)
+            pop_back();
+        return result;
+    }
+    T* insert(const T* place, T value)
+    {
+        check(start <= place && place <= start + count);
+        const size_t at = static_cast<size_t>(place - start);
+        emplace_back(std::move(value));
+        for (size_t next = count - 1; next > at; --next)
+            std::swap(start[next], start[next - 1]);
+        return start + at;
+    }
+    void insert(const T* place, size_t copies, const T& value)
+    {
+        const vector held(copies, value);
+        insert(place, held.begin(), held.end());
+    }
+    template<typename I, typename = decltype(*declval<I>())>
+    void insert(const T* place, I first, I last)
+    {
+        check(start <= place && place <= start + count);
+        size_t at = static_cast<size_t>(place - start);
+        const size_t tail = count - at;
+        vector held;
+        for (size_t next = at; next < count; ++next)
+            held.push_back(std::move(start[next]));
+        while (count > at)
+            pop_back();
+        for (; first != last; ++first)
+            push_back(*first);
+        for (size_t next = 0; next < tail; ++next)
+            push_back(std::move(held[next]));
+    }
+
+private:
+    static void check(bool is_right)
+    {
+        if (!is_right)
+            abort();
+    }
+    static T* allocate(size_t wanted)
+    {
+        static_assert(alignof(T) <= 16, "the heap aligns blocks to 16 bytes");
+        check(wanted <= static_cast<size_t>(-1) / 2 / sizeof(T));
+        return static_cast<T*>(operator new(wanted * sizeof(T)));
+    }
+    void move_into(T* moved)
+    {
+        for (size_t place = 0; place < count; ++place)
+        {
+            new (static_cast<void*>(moved + place)) T(std::move(start[place]));
+            start[place].~T();
+        }
+        operator delete(start);
+        start = moved;
+    }
+
+    T* start = nullptr;
+    size_t count = 0;
+    size_t room = 0;
+};
+
+template<typename T>
+bool operator==(const vector<T>& one, const vector<T>& other)
+{
+    if (one.size() != other.size())
+        return false;
+    for (size_t place = 0; place < one.size(); ++place)
+        if (!(one[place] == other[place]))
+            return false;
+    return true;
+}
+
+template<typename T>
+bool operator!=(const vector<T>& one, const vector<T>& other)
+{
+    return !(one == other);
+}
+
+}

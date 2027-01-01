@@ -17,7 +17,6 @@ use choscormobile_apphost::phone::{Installed, Look, Phone, list};
 use choscormobile_apphost::png;
 use choscormobile_apphost::ppm;
 use choscormobile_apphost::server::Server;
-use choscormobile_luau::compile;
 use choscormobile_ui::{Language, Point, Role, Screen, Size, Spoken, Theme, Touch};
 
 const SIZE: Size = Size {
@@ -195,15 +194,7 @@ fn pack_phone() -> Result<Vec<u8>, Box<dyn Error>> {
     let mut parts = Saved::new();
     let list = list(installed.iter()).into_bytes();
     parts.insert("list".to_owned(), list);
-    let kit: Vec<_> = KIT
-        .iter()
-        .map(|&(name, source)| Ok((name.to_owned(), compile(source)?)))
-        .collect::<Result<_, Box<dyn Error>>>()?;
-    let kit = Program {
-        modules: kit,
-        ..Program::default()
-    };
-    parts.insert("kit".to_owned(), kit.pack());
+    parts.insert("kit".to_owned(), Program::system(&KIT)?.pack());
     parts.insert("home".to_owned(), build(&home()?, &[HOME_KIT])?.pack());
     for (id, app) in installed.iter().enumerate() {
         parts.insert(id.to_string(), build(&app.bundle, &[])?.pack());

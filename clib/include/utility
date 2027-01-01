@@ -1,0 +1,151 @@
+#pragma once
+
+#include <type_traits>
+
+namespace std
+{
+
+template<typename T>
+constexpr remove_reference_t<T>&& move(T&& value) noexcept
+{
+    return static_cast<remove_reference_t<T>&&>(value);
+}
+
+template<typename T>
+constexpr T&& forward(remove_reference_t<T>& value) noexcept
+{
+    return static_cast<T&&>(value);
+}
+
+template<typename T>
+constexpr T&& forward(remove_reference_t<T>&& value) noexcept
+{
+    return static_cast<T&&>(value);
+}
+
+template<typename T, typename U = T>
+constexpr T exchange(T& place, U&& next)
+{
+    T before = std::move(place);
+    place = std::forward<U>(next);
+    return before;
+}
+
+template<typename T>
+constexpr void swap(T& one, T& other) noexcept
+{
+    T held = std::move(one);
+    one = std::move(other);
+    other = std::move(held);
+}
+
+template<typename A, typename B>
+struct pair
+{
+    A first;
+    B second;
+
+    constexpr pair()
+        : first()
+        , second()
+    {
+    }
+    constexpr pair(const A& first, const B& second)
+        : first(first)
+        , second(second)
+    {
+    }
+    template<typename U, typename V, typename = enable_if_t<is_constructible_v<A, U&&> && is_constructible_v<B, V&&>>>
+    constexpr pair(U&& first, V&& second)
+        : first(std::forward<U>(first))
+        , second(std::forward<V>(second))
+    {
+    }
+    template<typename U, typename V, typename = enable_if_t<is_constructible_v<A, const U&> && is_constructible_v<B, const V&>>>
+    constexpr pair(const pair<U, V>& other)
+        : first(other.first)
+        , second(other.second)
+    {
+    }
+    template<typename U, typename V, typename = enable_if_t<is_constructible_v<A, U&&> && is_constructible_v<B, V&&>>>
+    constexpr pair(pair<U, V>&& other)
+        : first(std::forward<U>(other.first))
+        , second(std::forward<V>(other.second))
+    {
+    }
+    constexpr pair(const pair&) = default;
+    constexpr pair(pair&&) = default;
+    pair& operator=(const pair&) = default;
+    pair& operator=(pair&&) = default;
+
+    template<typename U, typename V>
+    pair& operator=(pair<U, V>&& other)
+    {
+        first = std::forward<U>(other.first);
+        second = std::forward<V>(other.second);
+        return *this;
+    }
+};
+
+template<typename A, typename B>
+pair(A, B) -> pair<A, B>;
+
+template<typename A, typename B>
+constexpr bool operator==(const pair<A, B>& one, const pair<A, B>& other)
+{
+    return one.first == other.first && one.second == other.second;
+}
+
+template<typename A, typename B>
+constexpr bool operator!=(const pair<A, B>& one, const pair<A, B>& other)
+{
+    return !(one == other);
+}
+
+template<typename A, typename B>
+constexpr bool operator<(const pair<A, B>& one, const pair<A, B>& other)
+{
+    return one.first < other.first || (!(other.first < one.first) && one.second < other.second);
+}
+
+template<typename T>
+class reference_wrapper
+{
+public:
+    constexpr reference_wrapper(T& value) noexcept
+        : place(&value)
+    {
+    }
+    constexpr operator T&() const noexcept
+    {
+        return *place;
+    }
+
+private:
+    T* place;
+};
+
+template<typename T>
+constexpr reference_wrapper<T> ref(T& value) noexcept
+{
+    return reference_wrapper<T>(value);
+}
+
+template<typename T>
+struct unwrapped
+{
+    using type = T;
+};
+template<typename T>
+struct unwrapped<reference_wrapper<T>>
+{
+    using type = T&;
+};
+
+template<typename A, typename B>
+constexpr pair<typename unwrapped<decay_t<A>>::type, typename unwrapped<decay_t<B>>::type> make_pair(A&& first, B&& second)
+{
+    return {std::forward<A>(first), std::forward<B>(second)};
+}
+
+}

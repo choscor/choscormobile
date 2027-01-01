@@ -101,7 +101,6 @@ name = "choscormobile-apphost"
 version = "0.0.0"
 dependencies = [
  "choscormobile-app",
- "choscormobile-luau",
  "choscormobile-shell",
  "choscormobile-ui",
 ]

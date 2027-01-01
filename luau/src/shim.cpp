@@ -2,8 +2,11 @@
 #include "lualib.h"
 
 #include "text.h"
+#include "thread.h"
 
+#include <setjmp.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 using Print = void (*)(void* context, const char* text, size_t length);
@@ -22,6 +25,8 @@ struct Engine
 
 namespace
 {
+
+ONE_PER_THREAD jmp_buf* way_out = nullptr;
 
 constexpr const char* kModules = "choscormobile.modules";
 constexpr const char* kResults = "choscormobile.results";
@@ -269,6 +274,24 @@ bool run(Engine& engine, lua_CFunction function, void* request, uint64_t steps, 
     return succeeded;
 }
 
+}
+
+extern "C" bool choscormobile_attempt(void (*work)(void*), void* context)
+{
+    jmp_buf place;
+    way_out = &place;
+    const bool succeeded = setjmp(place) == 0;
+    if (succeeded)
+        work(context);
+    way_out = nullptr;
+    return succeeded;
+}
+
+extern "C" [[noreturn]] void choscormobile_give_up()
+{
+    if (!way_out)
+        abort();
+    longjmp(*way_out, 1);
 }
 
 extern "C" void choscormobile_engine_free(Engine* engine)
