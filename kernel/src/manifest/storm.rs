@@ -17,6 +17,8 @@ const WATCHER_RIGHTS: usize = 6 + WILD_PROCESSES;
 const RIGHTS_PER_WILD: usize = 9;
 const URGENCY_OF_WATCHER: Urgency = Urgency(1);
 
+pub const DELIVERY: Option<Region> = None;
+
 pub static SHARED_REGIONS: [Region; 9] = [
     DRAWING,
     SCREEN_PIXELS,

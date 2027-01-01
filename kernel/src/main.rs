@@ -2,7 +2,9 @@
 #![no_main]
 
 mod board;
+mod delivery;
 mod disk;
+mod firmware_settings;
 mod kernel;
 mod manifest;
 mod memory;

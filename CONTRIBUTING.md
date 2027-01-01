@@ -396,6 +396,10 @@ Drivers and services are ordinary processes, and so is the serial console.
   the urgency of its callers, so call only processes that are at least as urgent as the caller.
 - Any process can ask for the date and time. The kernel reads the board's clock once at boot, to
   the second, and counts on from there. Nothing can set that clock yet.
+- `DELIVER=file ./sim.sh` hands one file from your computer to the simulated phone at boot. The
+  kernel chooses where its bytes go and never looks at them, and refuses a file that is too large.
+  One process can read it. With apps, that is the keeper and the limit is 1 MiB. A real phone
+  has nothing like it yet.
 - Any process can ask for random numbers. The kernel derives them with ChaCha20 from a seed
   that the emulator or boot loader provides, and erases the seed. Without one, it refuses.
 - Processes can use floating point. Their registers are saved and cleared like all others.
@@ -449,7 +453,7 @@ tools:
 
 | Layer | Command | What it covers |
 |---|---|---|
-| Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, attacks, quotas, passing rights, shared memory, a picture on the screen, two fingers on the touch screen, a disk, stopping a busy process, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
+| Boot test | `./sim.sh test` | The real kernel in the emulator: messages, a file handed over at boot, one that is too large, refused requests, attacks, quotas, passing rights, shared memory, a picture on the screen, two fingers on the touch screen, a disk, stopping a busy process, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
 | Fixed permissions | `./check.sh`, and every build of the kernel | The list of processes compiled into each kernel, so the build fails when it breaks a rule. No two apps share memory, call each other or look the same to a service, except in the console's log, and no app holds a device or can stop a process or turn the phone off. Nobody receives another's messages, sees shared memory that wasn't cleared at boot, or can change where a device writes, and the quotas fit the memory. It covers the rights that processes start with, not those that a service gives out later |
 | Random attacks | `./sim.sh storm`, 40 boots every night and 1 for each change to what boots | Six programs make random kernel calls, with random rights, addresses and deadlines, while a watcher stops and restarts them, 5,000 rounds for each boot. The kernel is built with its own checks on, so after every call it tests all its messaging rules, and that stopped programs keep no memory or deadline. `STORM_SEED` repeats the same random choices, but the timing can differ slightly |
 | App test | `./sim.sh app`, and at the end of `./sim.sh test` | The home screen, the shell, the store and two apps as separate processes of the real kernel in the emulator: the first app keeps its state while the other is open and while the phone is locked. After a restart a wrong passcode opens nothing, and with the right one the app finds what it saved. After 5 wrong ones, a restart doesn't end the wait, so even the right passcode opens nothing. Below the clock the phone's screen has exactly the same pixels as the picture drawn on this computer |

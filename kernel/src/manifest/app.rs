@@ -2,8 +2,8 @@ use super::{
     CONSOLE_PROCESS, DISK_DATA, DISK_DESCRIPTORS, DISK_PROCESS, DISK_REQUESTS, DISK_RESULTS,
     DISPLAY_PROCESS, DRAWING, DRAWING_TO_WRITE, Entry, OWNER_PROCESS, Region, SCREEN_PAGES,
     SCREEN_PIXELS, SERVICES, TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED,
-    URGENCY_OF_APPS, View, ViewAccess, console, disk, display, endpoint_of, receive_at, send_to,
-    service, touch,
+    URGENCY_OF_APPS, View, ViewAccess, console, delivery_in, disk, display, endpoint_of,
+    receive_at, send_to, service, touch,
 };
 use crate::programs::{APPBOX, INTRUDER, KEEPER, Program, SHELL_SERVICE, STOREBOX};
 use choscormobile_kcore::capability::{Badge, Capability, ProcessId};
@@ -31,7 +31,9 @@ const PAGES_PER_WINDOW: u64 = 16;
 const WINDOW_OF_KEEPER: usize = SURFACES - 1;
 const MANAGER_OF_STORE: Badge = Badge(1 << 63 | (WINDOW_OF_KEEPER as u64) << 32);
 const WINDOWS: Region = Region::after(DISK_DATA, SURFACES as u64 * PAGES_PER_WINDOW);
-const FIXED_REGIONS: usize = 10;
+const FIXED_REGIONS: usize = 11;
+const DELIVERY_REGION: Region = Region::after(WINDOWS, 1 + MOST_DELIVERED_PAGES);
+const MOST_DELIVERED_PAGES: u64 = 256;
 const APP_PROGRAM: &Program = if cfg!(feature = "intruder") {
     &INTRUDER
 } else {
@@ -39,6 +41,8 @@ const APP_PROGRAM: &Program = if cfg!(feature = "intruder") {
 };
 const SURFACE_ADDRESS: u64 = 0x6700_0000;
 const SURFACES_TO_READ_ADDRESS: u64 = 0x6800_0000;
+
+pub const DELIVERY: Option<Region> = Some(DELIVERY_REGION);
 
 pub static SHARED_REGIONS: [Region; FIXED_REGIONS + SURFACES] = every_region();
 
@@ -61,7 +65,7 @@ static RIGHTS_OF_STORE: [Capability; 3] = [
     send_to(DISK_PROCESS),
     supervise(DISK_PROCESS),
 ];
-static VIEWS_OF_KEEPER: [View; 1] = [window_of(WINDOW_OF_KEEPER)];
+static VIEWS_OF_KEEPER: [View; 2] = [window_of(WINDOW_OF_KEEPER), delivery_in(DELIVERY_REGION)];
 static RIGHTS_OF_KEEPER: [Capability; 5] = [
     receive_at(KEEPER_PROCESS),
     Capability::Send {
@@ -85,7 +89,7 @@ static RIGHTS_OF_SHELL: [Capability; SHELL_RIGHTS] = every_right_of_the_shell();
 pub static MANIFEST: [Entry; PROCESSES] = every_entry();
 
 const fn region_of(surface: usize) -> Region {
-    let mut region = Region::after(WINDOWS, SCREEN_PAGES);
+    let mut region = Region::after(DELIVERY_REGION, SCREEN_PAGES);
     let mut before = 0;
     while before < surface {
         region = Region::after(region, SCREEN_PAGES);
@@ -113,6 +117,7 @@ const fn every_region() -> [Region; FIXED_REGIONS + SURFACES] {
     regions[7] = DISK_DESCRIPTORS;
     regions[8] = DISK_DATA;
     regions[9] = WINDOWS;
+    regions[10] = DELIVERY_REGION;
     let mut surface = 0;
     while surface < SURFACES {
         regions[FIXED_REGIONS + surface] = region_of(surface);

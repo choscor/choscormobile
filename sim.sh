@@ -16,7 +16,9 @@ PREPARED_BLOCK=3
 WRITTEN_BLOCK=9
 TEST_DATE=2031-02-03T04:05:06
 TEST_DATE_UNIX_SECONDS=1927857906
-DIRTY_RAM_MIB=160
+DIRTY_RAM_MIB=168
+DELIVERY=target/delivery
+MOST_DELIVERED_BYTES_IN_TEST=4096
 RAM_MIB=512
 INSTRUCTIONS_RUN=target/instructions-run.log
 SCREENSHOT=target/screen.ppm
@@ -233,12 +235,22 @@ disk_kept_what_was_written() {
     [ "$(dd if="$DISK" bs=8 skip=$((WRITTEN_BLOCK * BLOCK_BYTES / 8)) count=1 2>/dev/null)" = 'from app' ]
 }
 
+delivered() { tr -d '\r' <"$1" | sed -n 's/^  delivered //p'; }
+
+prepare_delivery() { head -c "$1" < <(seq 100000) >"$DELIVERY"; }
+
+expected_delivery() {
+    od -An -v -tu1 "$DELIVERY" | tr -s ' ' '\n' |
+        awk 'NF { digest = (digest * 31 + $1) % 65521; count++ } END { print count " bytes, digest " digest }'
+}
+
 emulate() {
     [ "$KEEPS_DISK" = 1 ] || create_disk
     exec qemu-system-aarch64 -global virtio-mmio.force-legacy=false \
         -machine virt,memory-backend=ram -cpu cortex-a76 -smp 1 -m "${RAM_MIB}M" \
         -object "memory-backend-file,id=ram,size=${RAM_MIB}M,mem-path=$DIRTY_RAM,share=off" \
         -drive "file=$DISK,if=none,id=disk,format=raw" -device virtio-blk-device,drive=disk \
+        ${DELIVER:+-fw_cfg "name=opt/choscormobile/delivery,file=$DELIVER"} \
         -nic none -device ramfb -display none -no-reboot \
         -kernel "$IMAGE_WITHOUT_ZERO_FILL" "$@"
 }
@@ -646,10 +658,13 @@ wakes_on_time() {
 }
 
 boot_test() {
-    boot_logged target/boot-test.log -rtc base="$TEST_DATE" -d in_asm -D "$INSTRUCTIONS_RUN"
+    prepare_delivery "$MOST_DELIVERED_BYTES_IN_TEST"
+    DELIVER=$DELIVERY boot_logged target/boot-test.log -rtc base="$TEST_DATE" -d in_asm -D "$INSTRUCTIONS_RUN"
     cat target/boot-test.log
     stale_translations_are_cleared "$INSTRUCTIONS_RUN" ||
         die 'the kernel never ran "tlbi aside1is", so a restarted process could reach old memory'
+    [ "$(delivered target/boot-test.log)" = "$(expected_delivery)" ] ||
+        die 'a file from this computer did not arrive whole'
     say 'Touching the screen and taking a picture of it'
     screen_test
     [ "$(random_sample target/boot-test.log)" != "$(random_sample target/screen-test.log)" ] ||
@@ -657,7 +672,10 @@ boot_test() {
     knows_the_date target/boot-test.log || die "the system does not know that it is $TEST_DATE"
     disk_kept_what_was_written || die 'the disk does not hold what the referee wrote'
     say 'Checking that deadlines are met, by counting instructions'
-    boot_logged target/deadline-test.log -icount "$ONE_NS_PER_INSTRUCTION"
+    prepare_delivery $((MOST_DELIVERED_BYTES_IN_TEST + 1))
+    DELIVER=$DELIVERY boot_logged target/deadline-test.log -icount "$ONE_NS_PER_INSTRUCTION"
+    [ "$(delivered target/deadline-test.log)" = '0 bytes, digest 0' ] ||
+        die 'the kernel accepted a file that is too large'
     wakes_on_time target/deadline-test.log || {
         grep -a 'METRIC late' target/deadline-test.log
         die 'a process woke long after its deadline'
