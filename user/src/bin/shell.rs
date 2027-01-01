@@ -43,6 +43,7 @@ struct Waiting {
     events: [Option<Event>; WAITING_EVENTS],
     first: usize,
     count: usize,
+    ignored_fingers: u32,
 }
 
 struct Place {
@@ -81,20 +82,13 @@ impl Waiting {
         events: [None; WAITING_EVENTS],
         first: 0,
         count: 0,
+        ignored_fingers: 0,
     };
 
     const fn push(&mut self, event: Event) -> bool {
-        let is_move = matches!(
-            event,
-            Event::Touch(TimedTouch {
-                touch: Touch {
-                    phase: Phase::Move,
-                    ..
-                },
-                ..
-            })
-        );
-        if is_move && self.count >= WAITING_EVENTS - ROOM_FOR_ENDINGS {
+        if let Event::Touch(timed) = event
+            && self.ignores(timed.touch)
+        {
             return true;
         }
         if self.count == WAITING_EVENTS {
@@ -103,6 +97,19 @@ impl Waiting {
         self.events[(self.first + self.count) % WAITING_EVENTS] = Some(event);
         self.count += 1;
         true
+    }
+
+    const fn ignores(&mut self, touch: Touch) -> bool {
+        let is_crowded = self.count >= WAITING_EVENTS - ROOM_FOR_ENDINGS;
+        let finger = 1_u32.unbounded_shl(touch.finger as u32);
+        if matches!(touch.phase, Phase::Down) {
+            self.ignored_fingers &= !finger;
+            if is_crowded {
+                self.ignored_fingers |= finger;
+            }
+        }
+        let is_ignored = self.ignored_fingers & finger != 0;
+        is_ignored || (is_crowded && matches!(touch.phase, Phase::Move))
     }
 
     const fn pop(&mut self) -> Option<Event> {
@@ -303,6 +310,8 @@ impl System {
                 let event = self.waiting[number(from)].pop();
                 if event.is_none() {
                     self.shell.answered(from);
+                } else {
+                    self.shell.took_event(from);
                 }
                 reply(Event::to_message(event));
                 return;

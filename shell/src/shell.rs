@@ -295,13 +295,14 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     }
 
     pub fn answered(&mut self, surface: Surface) {
-        match surface {
-            Surface::Home => self.home_unanswered = None,
-            Surface::App(slot) => {
-                if let Some(running) = self.slot_mut(slot) {
-                    running.unanswered = None;
-                }
-            }
+        if let Some(unanswered) = self.unanswered(surface) {
+            *unanswered = None;
+        }
+    }
+
+    pub fn took_event(&mut self, surface: Surface) {
+        if let Some(Some(left)) = self.unanswered(surface) {
+            *left = WAIT_FOR_ANSWER;
         }
     }
 
@@ -545,12 +546,15 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     }
 
     fn ask(&mut self, surface: Surface) {
-        let unanswered = match surface {
+        if let Some(unanswered) = self.unanswered(surface) {
+            unanswered.get_or_insert(WAIT_FOR_ANSWER);
+        }
+    }
+
+    fn unanswered(&mut self, surface: Surface) -> Option<&mut Option<u32>> {
+        match surface {
             Surface::Home => Some(&mut self.home_unanswered),
             Surface::App(slot) => self.slot_mut(slot).map(|running| &mut running.unanswered),
-        };
-        if let Some(unanswered) = unanswered {
-            unanswered.get_or_insert(WAIT_FOR_ANSWER);
         }
     }
 

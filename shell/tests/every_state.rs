@@ -24,6 +24,7 @@ enum Input {
     Request(Surface, Request),
     Stopped(Surface),
     Answered(Surface),
+    TookEvent(Surface),
     Drew(Surface),
     Wait(u32),
     Lock,
@@ -63,6 +64,7 @@ fn every_input() -> Vec<Input> {
         inputs.push(Input::Request(surface, Request::Dismiss));
         inputs.push(Input::Stopped(surface));
         inputs.push(Input::Answered(surface));
+        inputs.push(Input::TookEvent(surface));
         inputs.push(Input::Drew(surface));
     }
     inputs.extend([Input::Wait(WAIT_FOR_ANSWER), Input::Lock, Input::Unlock]);
@@ -87,6 +89,7 @@ fn apply(shell: &mut Small, input: Input) -> Vec<Effect> {
         }
         Input::Stopped(surface) => shell.stopped(surface, &mut effect),
         Input::Answered(surface) => shell.answered(surface),
+        Input::TookEvent(surface) => shell.took_event(surface),
         Input::Drew(surface) => shell.drew(surface, EDGES.window, &mut effect),
         Input::Wait(time) => shell.advance(time, &mut effect),
         Input::Lock => shell.lock(&mut effect),
@@ -323,6 +326,9 @@ fn a_frozen_app_is_stopped_in_time_and_an_idle_one_stays() {
     apply(&mut shell, Input::Wait(WAIT_FOR_ANSWER - 1));
     apply(&mut shell, touch(0, Phase::Move, WINDOW));
     assert_eq!(shell.in_front(), app);
+    apply(&mut shell, Input::TookEvent(app));
+    apply(&mut shell, Input::Wait(WAIT_FOR_ANSWER - 1));
+    assert_eq!(shell.in_front(), app, "a slow app that answers stays");
     let effects = apply(&mut shell, Input::Wait(1));
     assert!(effects.contains(&Effect::Stop(Slot(0))));
     assert_eq!(shell.view(), View::Home);

@@ -36,6 +36,7 @@ const CONSOLE: Slot = Slot(0);
 const SHELL: Slot = Slot(1);
 const WAKES: Slot = Slot(2);
 const KEEPER: Slot = Slot(3);
+const LONGEST_WITHOUT_DRAWING: u64 = 50;
 const HOME: u64 = 0;
 const SAVED: &[u8] = b"saved";
 const MOST_SAVED_BYTES: u64 = 4 << 20;
@@ -218,8 +219,13 @@ impl Running {
         if !self.is_paused {
             started = self.catch_up()?;
         }
-        while let Some(event) = self.shell.next_event() {
-            self.feel(event)?;
+        let draws_by = milliseconds() + LONGEST_WITHOUT_DRAWING;
+        let mut has_more = true;
+        while has_more && milliseconds() < draws_by {
+            match self.shell.next_event() {
+                Some(event) => self.feel(event)?,
+                None => has_more = false,
+            }
         }
         self.show();
         let log = self.app.take_log();
@@ -232,6 +238,7 @@ impl Running {
         }
         let saves_in = self.keep_saved();
         let waits = match self.app.next_change() {
+            _ if has_more => 0,
             _ if self.is_paused => LONGEST_SLEEP,
             _ if !self.unanswered.is_empty() => MILLISECONDS_PER_FRAME,
             Some(0) => MILLISECONDS_PER_FRAME,

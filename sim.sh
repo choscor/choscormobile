@@ -24,7 +24,12 @@ APP_PICTURE=target/app.ppm
 EXPECTED_APP_PICTURE=target/app-expected.ppm
 NEW_APP_PICTURE=target/app-new.ppm
 HOME_PICTURE=target/home.ppm
+LOCKED_PICTURE=target/locked.ppm
+WRONG_PICTURE=target/locked-wrong.ppm
+WAITING_PICTURE=target/locked-waiting.ppm
+GUESSES_PICTURE=target/app-guesses.ppm
 BYTES_ABOVE_APP=$((15 + 360 * 32 * 3))
+BYTES_ABOVE_KEYS=$((15 + 360 * 200 * 3))
 BYTES_ABOVE_ICONS=$((15 + 360 * 400 * 3))
 FIRST_APP=52,450
 SECOND_APP=137,450
@@ -36,7 +41,7 @@ WRONG_PASSCODE=('97,346' '97,346' '97,346' '97,346' '97,346' '97,346' '263,568')
 APP_PICTURE_AFTER_RESTART=target/app-after-restart.ppm
 INTRUDERS=('52,450' '137,450' '222,450' '308,450')
 APP_TAPS=3
-GUESSES=7
+MOST_GUESSES=20
 RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
 BOOT_TIMEOUT_SECONDS=30
@@ -361,6 +366,14 @@ draw_expected() {
     draw_here "$NEW_APP_PICTURE" "${taps[@]}"
     for _ in $(seq "$APP_TAPS"); do taps+=(--tap "$BUTTON"); done
     draw_here "$EXPECTED_APP_PICTURE" "${taps[@]}"
+    taps=("${taps[@]:0:2*2*${#PASSCODE[@]}}" --tap "$LOCK_BUTTON")
+    draw_here "$LOCKED_PICTURE" "${taps[@]}"
+    for key in "${WRONG_PASSCODE[@]}"; do taps+=(--tap "$key"); done
+    draw_here "$WRONG_PICTURE" "${taps[@]}"
+    for _ in $(seq 4); do
+        for key in "${WRONG_PASSCODE[@]}"; do taps+=(--tap "$key"); done
+    done
+    draw_here "$WAITING_PICTURE" "${taps[@]}"
 }
 
 take_picture() {
@@ -380,6 +393,10 @@ wait_for_home() {
     wait_for_picture "$1" "$HOME_PICTURE" "$BYTES_ABOVE_ICONS"
 }
 
+wait_for_lock() {
+    wait_for_picture "$1" "$2" "$BYTES_ABOVE_KEYS"
+}
+
 choose_passcode() {
     enter "${PASSCODE[@]}"
     enter "${PASSCODE[@]}"
@@ -388,8 +405,10 @@ choose_passcode() {
 use_phone_again() {
     local log=$1 touches=0
     wait_for_phone "$log"
+    wait_for_lock "$APP_PICTURE_AFTER_RESTART" "$LOCKED_PICTURE"
     tap "$FIRST_APP"
     enter "${WRONG_PASSCODE[@]}"
+    wait_for_lock "$APP_PICTURE_AFTER_RESTART" "$WRONG_PICTURE"
     tap "$FIRST_APP"
     enter "${PASSCODE[@]}"
     wait_for_home "$APP_PICTURE_AFTER_RESTART"
@@ -432,6 +451,7 @@ use_phone() {
     tap "$HOME_STRIP"
     wait_for_home "$APP_PICTURE"
     tap "$LOCK_BUTTON"
+    wait_for_lock "$APP_PICTURE" "$LOCKED_PICTURE"
     enter "${PASSCODE[@]}"
     wait_for_home "$APP_PICTURE"
     tap "$FIRST_APP"
@@ -442,13 +462,20 @@ use_phone() {
 guess_too_often() {
     local log=$1 touches=0 _
     wait_for_phone "$log"
-    for _ in $(seq "$GUESSES"); do enter "${WRONG_PASSCODE[@]}"; done
+    wait_for_lock "$GUESSES_PICTURE" "$LOCKED_PICTURE"
+    for _ in $(seq "$MOST_GUESSES"); do
+        ! cmp -s -i "$BYTES_ABOVE_KEYS" "$GUESSES_PICTURE" "$WAITING_PICTURE" || break
+        enter "${WRONG_PASSCODE[@]}"
+        take_picture "$GUESSES_PICTURE"
+        sleep 0.2
+    done
     echo '{"execute":"quit"}'
 }
 
 guess_after_restart() {
     local log=$1 touches=0
     wait_for_phone "$log"
+    wait_for_lock "$GUESSES_PICTURE" "$WAITING_PICTURE"
     enter "${PASSCODE[@]}"
     sleep "$SECONDS_TO_SETTLE"
     tap "$FIRST_APP"
@@ -488,7 +515,7 @@ intruder_test() {
 app_test() {
     local log=target/app-test.log second_log=target/app-after-restart.log
     local guess_log=target/app-guesses.log last_log=target/app-after-guesses.log
-    rm -f "$APP_PICTURE" "$APP_PICTURE_AFTER_RESTART" "$EXPECTED_APP_PICTURE"
+    rm -f "$APP_PICTURE" "$APP_PICTURE_AFTER_RESTART" "$EXPECTED_APP_PICTURE" "$GUESSES_PICTURE"
     draw_expected
     create_disk
     KEEPS_DISK=1
@@ -505,6 +532,8 @@ app_test() {
         die 'an app opened before the right passcode was typed'
     cmp -i "$BYTES_ABOVE_APP" "$APP_PICTURE_AFTER_RESTART" "$EXPECTED_APP_PICTURE" ||
         die "the app lost what it saved when the phone restarted, see $APP_PICTURE_AFTER_RESTART"
+    cmp -i "$BYTES_ABOVE_KEYS" "$GUESSES_PICTURE" "$WAITING_PICTURE" ||
+        die "a restart ended the wait after wrong passcodes, see $GUESSES_PICTURE"
     ! grep 'app 1 is open' "$guess_log" "$last_log" || die 'a restart ended the wait after wrong passcodes'
     say "App test passed: a restart did not end the wait after wrong passcodes, and the first app kept its $APP_TAPS taps while another was open, while the phone was locked and after a restart, and the screen below the clock matches the picture drawn on this computer"
 }
