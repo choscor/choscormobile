@@ -21,8 +21,18 @@ No proof covers this code. Kani, Verus and Miri can't run our assembly, so the e
 
 The simulator can't show these, so a `MISSED` there is expected and the line stays assumed:
 
-- **Missing cache cleaning and barriers.** The simulator has no caches and runs one processor.
+- **Missing cache cleaning and barriers.** The simulator has no caches, and on an Intel or AMD computer it hides mistakes in the order of memory writes between cores.
 - **Missing address-entry clearing (`tlbi`).** The simulator clears entries by itself when the address space changes. At most, `./sim.sh test` can show that the instruction ran. Its effect stays assumed.
 - **Other starting levels.** `sim.sh` starts at EL1 only. Some phones start at EL2.
+
+- **Wrong guesses of the processor.** The simulator doesn't guess like a real processor, so it can't show that a Spectre attack fails.
+
+Which processors the kernel protects itself on is decided in `kcore/src/guessing.rs`. It refuses every processor where apps could read kernel memory, or that isn't on the list, such as Cortex-A75, which the OnePlus 6 uses in Qualcomm's version. Never add a processor to the list from memory: take the number of rounds from Arm's table, and link it in the pull request. Three checks cover the list:
+
+- `cargo test --release -p choscormobile-kcore --test guessing --target host-tuple` refuses A57 and A75.
+- The Kani proof `no_processor_runs_without_a_reason_to_trust_it` covers every possible identity.
+- `./sim.sh boot` starts an A53, sees the protection run on an A76, and sees an A57 refused.
+
+A value that a process chose and that becomes a position in kernel memory must go through `processor::at_most` first.
 
 A missing register in save or restore code is different: a test can find it. Add one that gives every register its own value in two processes.
