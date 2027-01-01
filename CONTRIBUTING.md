@@ -219,7 +219,7 @@ text and more contrast by itself. `ui.effect` runs an action again whenever a st
 
 `ui.saved("name", value)` is a state that comes back when the app opens again. Run an app with
 `--keep FILE` to keep those values between runs. An app can save up to 1 MiB. `ui.now`,
-`ui.add` and `ui.formatDate` work with dates, `:focused` opens the keyboard from a state, and
+`ui.add` and `ui.formatDate` work with dates, `ui.clock()` counts seconds with their parts, `:focused` opens the keyboard from a state, and
 `apps/planner.luau` shows them with menus, choices and the date picker.
 
 Built-in controls describe themselves to a screen reader, and `:describe` changes the words.

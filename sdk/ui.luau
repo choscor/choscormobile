@@ -461,6 +461,7 @@ type Ui = {
 	buzz: (("light" | "medium" | "strong" | "success" | "warning" | "failure")?) -> (),
 	saved: <T>(name: string, initial: T) -> State<T>,
 	now: () -> Date,
+	clock: () -> number,
 	date: ({ year: number, month: number, day: number, hour: number?, minute: number?, second: number? }) -> Date,
 	add: (Date, { years: number?, months: number?, days: number?, hours: number?, minutes: number?, seconds: number? }) -> Date,
 	between: (from: Date, to: Date) -> number,

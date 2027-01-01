@@ -448,12 +448,12 @@ impl Setting<'_> {
             };
             let mut pen = 0.0_f32;
             for word in paragraph.split_inclusive(' ') {
-                let width: f32 = word
-                    .trim_end_matches(' ')
+                let letters = word.trim_end_matches(' ');
+                let width: f32 = letters
                     .char_indices()
                     .map(|(offset, letter)| self.letter(letter, at + offset).advance)
                     .sum();
-                if pen + width > limit && line.width > 0.0 {
+                if pen + width > limit && line.width > 0.0 && !letters.is_empty() {
                     self.lines.push(core::mem::take(&mut line));
                     line.start = at;
                     pen = 0.0;
