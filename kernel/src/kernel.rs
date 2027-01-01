@@ -1,5 +1,8 @@
 use crate::board::{self, FRAME_POOL_FRAMES, Interrupt, Serial};
-use crate::manifest::{MANIFEST, PROCESSES, Region, SCREEN_PIXELS, SHARED_REGIONS, TOUCH_ENDPOINT};
+use crate::disk;
+use crate::manifest::{
+    DISK_ENDPOINT, MANIFEST, PROCESSES, Region, SCREEN_PIXELS, SHARED_REGIONS, TOUCH_ENDPOINT,
+};
 use crate::memory::{PhysicalMemory, clear_page, fill_frame, frame_page, kernel_address};
 use crate::processor;
 use crate::screen;
@@ -207,6 +210,9 @@ impl Kernel {
                     .expect("the view is free and the quota covers its tables");
             }
         }
+        if entry.uses_disk {
+            disk::restart();
+        }
         self.vectors[process.index()] = VectorRegisters::EMPTY;
         let context = &mut self.contexts[process.index()];
         *context = Context::EMPTY;
@@ -334,9 +340,14 @@ impl Kernel {
     }
 
     fn handle_device(&mut self, slot: usize) -> Option<ProcessId> {
-        touch::take_interrupt(slot)
-            .then(|| self.notify(TOUCH_ENDPOINT))
-            .flatten()
+        let endpoint = if touch::take_interrupt(slot) {
+            TOUCH_ENDPOINT
+        } else if disk::take_interrupt(slot) {
+            DISK_ENDPOINT
+        } else {
+            return None;
+        };
+        self.notify(endpoint)
     }
 
     fn handle_timer(&mut self) -> bool {
@@ -456,7 +467,7 @@ impl Kernel {
     fn sleep_until_a_process_is_ready(&mut self) -> ProcessId {
         loop {
             let deadline = self.earliest_deadline();
-            if deadline == NEVER && !touch::is_running() {
+            if deadline == NEVER && !touch::is_running() && !disk::is_running() {
                 stall();
             }
             processor::interrupt_at(deadline);
@@ -575,6 +586,13 @@ impl Kernel {
                 Ok(_) => Status::Completed,
                 Err(refused) => refused,
             },
+            KernelCall::StartDisk => {
+                if MANIFEST[caller.index()].uses_disk && disk::look_at_requests() {
+                    Status::Completed
+                } else {
+                    Status::Denied
+                }
+            }
             KernelCall::Notify => self.notify_through(caller, first),
             KernelCall::Call
             | KernelCall::Receive
@@ -623,6 +641,9 @@ impl Kernel {
             entry.name, stopped.0
         );
         let empty_root = self.empty_user_root.expect("the kernel tables exist");
+        if entry.uses_disk {
+            disk::stop();
+        }
         processor::forget_user_tables(stopped, empty_root);
         self.user_roots[stopped.index()] = None;
         self.contexts[stopped.index()] = Context::EMPTY;

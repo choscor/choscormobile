@@ -10,3 +10,6 @@ pub const SCREEN_PIXELS: usize = 0x6200_0000;
 pub const TOUCH_EVENTS: usize = 0x6300_0000;
 pub const TOUCH_RECYCLED: usize = 0x6300_1000;
 pub const SPARE_VIEW: usize = 0x6020_0000;
+pub const DISK_REQUESTS: usize = 0x6400_0000;
+pub const DISK_RESULTS: usize = 0x6400_1000;
+pub const DISK_DATA: usize = 0x6410_0000;

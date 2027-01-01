@@ -4,11 +4,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SERVICES: [&str; 3] = ["console", "display", "touch-driver"];
+const SERVICES: [&str; 4] = ["console", "disk-driver", "display", "touch-driver"];
 const CHECKS: [&str; 3] = ["attacker", "echo", "referee"];
 const SHOWN_APP: &str = "apps/counter.luau";
 const APP: [&str; 1] = ["appbox"];
-const SOURCES: [&str; 3] = ["user", "kcore/src", "touch/src"];
+const SOURCES: [&str; 4] = ["user", "disk/src", "kcore/src", "touch/src"];
 const SOURCES_OF_APP: [&str; 10] = [
     "app",
     "appbox",

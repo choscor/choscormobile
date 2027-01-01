@@ -1,7 +1,8 @@
 use super::{
-    CONSOLE_PROCESS, DISPLAY_PROCESS, DRAWING, DRAWING_TO_WRITE, Entry, Region, SCREEN_PIXELS,
-    SERVICES, TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED, View, ViewAccess,
-    console, display, endpoint_of, receive_at, send_to, service, touch,
+    CONSOLE_PROCESS, DISK_DATA, DISK_DESCRIPTORS, DISK_PROCESS, DISK_REQUESTS, DISK_RESULTS,
+    DISPLAY_PROCESS, DRAWING, DRAWING_TO_WRITE, Entry, Region, SCREEN_PIXELS, SERVICES,
+    TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED, View, ViewAccess, console,
+    disk, display, endpoint_of, receive_at, send_to, service, touch,
 };
 use crate::programs::{ATTACKER, ECHO, REFEREE};
 use choscormobile_kcore::capability::{Capability, ProcessId};
@@ -13,29 +14,40 @@ const ECHO_PROCESS: usize = SERVICES;
 const SPARE_PROCESS: usize = SERVICES + 1;
 const FIRST_ATTACKER_PROCESS: usize = SERVICES + 2;
 const REFEREE_PROCESS: usize = PROCESSES - 1;
-const REFEREE_RIGHTS: usize = 8 + 2 * ATTACKERS;
+const REFEREE_RIGHTS: usize = 10 + 2 * ATTACKERS;
 const REFEREE_QUOTA: u16 = 128;
 
-const SHARED_REGION: Region = Region::after(TOUCH_DESCRIPTORS, 2);
+const SHARED_REGION: Region = Region::after(DISK_DATA, 2);
 const PRIVATE_REGION: Region = Region::after(SHARED_REGION, 1);
 const SPARE_REGION: Region = Region::after(PRIVATE_REGION, 1);
 const SHARED_VIEW_ADDRESS: u64 = 0x6000_0000;
 const PRIVATE_VIEW_ADDRESS: u64 = 0x6010_0000;
+const DISK_DATA_ADDRESS: u64 = 0x6410_0000;
 const SPARE_VIEW_ADDRESS: u64 = 0x6020_0000;
 
-pub static SHARED_REGIONS: [Region; 8] = [
+pub static SHARED_REGIONS: [Region; 12] = [
     DRAWING,
     SCREEN_PIXELS,
     TOUCH_EVENTS,
     TOUCH_RECYCLED,
     TOUCH_DESCRIPTORS,
+    DISK_REQUESTS,
+    DISK_RESULTS,
+    DISK_DESCRIPTORS,
+    DISK_DATA,
     SHARED_REGION,
     PRIVATE_REGION,
     SPARE_REGION,
 ];
 
-static VIEWS_OF_REFEREE: [View; 4] = [
+static VIEWS_OF_REFEREE: [View; 5] = [
     DRAWING_TO_WRITE,
+    View {
+        address: DISK_DATA_ADDRESS,
+        region: DISK_DATA,
+        access: ViewAccess::ReadWrite,
+        is_cleared_on_start: false,
+    },
     View {
         address: SHARED_VIEW_ADDRESS,
         region: SHARED_REGION,
@@ -90,6 +102,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[CONSOLE_PROCESS] = console();
     entries[DISPLAY_PROCESS] = display();
     entries[TOUCH_PROCESS] = touch();
+    entries[DISK_PROCESS] = disk();
     entries[ECHO_PROCESS] = Entry {
         views: &READ_ONLY_VIEW,
         ..service("echo", &ECHO, &RECEIVE_RIGHTS[ECHO_PROCESS])
@@ -127,12 +140,14 @@ const fn every_referee_right() -> [Capability; REFEREE_RIGHTS] {
     rights[4] = send_to(TOUCH_PROCESS);
     rights[5] = send_to(SPARE_PROCESS);
     rights[6] = supervise(SPARE_PROCESS);
+    rights[7] = send_to(DISK_PROCESS);
+    rights[8] = supervise(DISK_PROCESS);
     rights[REFEREE_RIGHTS - 1] = receive_at(REFEREE_PROCESS);
     let mut number = 0;
     while number < ATTACKERS {
         let attacker = FIRST_ATTACKER_PROCESS + number;
-        rights[7 + number] = send_to(attacker);
-        rights[7 + ATTACKERS + number] = supervise(attacker);
+        rights[9 + number] = send_to(attacker);
+        rights[9 + ATTACKERS + number] = supervise(attacker);
         number += 1;
     }
     rights

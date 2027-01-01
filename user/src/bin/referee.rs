@@ -4,13 +4,14 @@
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_user::attack::{Attack, CHECK_SCRATCH_IS_EMPTY};
 use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
+use choscormobile_user::disk::{BLOCK_BYTES, Disk, SLOTS};
 use choscormobile_user::echo::{
     ANSWER_LATE, OPEN_SESSION, READ_SHARED_WORD, REPORT_ARGUMENT, REPORT_BADGE, SPIN_FOREVER,
 };
 use choscormobile_user::kernel::{
     Slot, call, call_with_right, create_send_right, drop_right, enter_kernel, is_stopped,
     map_memory, map_pages, notify, power_off, random_words, receive, receive_until, reply, restart,
-    stop, wait_for_notice, wait_for_stop, yield_now,
+    start_disk, stop, wait_for_notice, wait_for_stop, yield_now,
 };
 use choscormobile_user::layout::{
     PAGE_SIZE, PRIVATE_VIEW, SCRATCH_PAGES, SECRET_PAGE, SHARED_VIEW, SHARED_VIEW_BYTES, SPARE_VIEW,
@@ -29,7 +30,13 @@ const DISPLAY: Slot = Slot(3);
 const TOUCH: Slot = Slot(4);
 const SPARE: Slot = Slot(5);
 const SPARE_SUPERVISION: Slot = Slot(6);
-const FIRST_ATTACKER: u64 = 7;
+const DISK: Slot = Slot(7);
+const DISK_SUPERVISION: Slot = Slot(8);
+const FIRST_ATTACKER: u64 = 9;
+const PREPARED_BLOCK: u64 = 3;
+const PREPARED_WORD: u64 = 0x6D69_7320_6D6F_7266;
+const WRITTEN_BLOCK: u64 = 9;
+const WRITTEN_WORD: u64 = 0x7070_6120_6D6F_7266;
 const FIRST_SUPERVISED: u64 = FIRST_ATTACKER + Attack::ALL.len() as u64;
 const OWN_REQUESTS: Slot = Slot(FIRST_SUPERVISED + Attack::ALL.len() as u64);
 const EMPTY_SLOT: Slot = Slot(47);
@@ -101,6 +108,7 @@ fn main(_: u64) {
     check_quota(&mut checks);
     check_notices(&mut checks);
     check_supervision(&mut checks);
+    check_disk(&mut checks);
     check_randomness(&mut checks);
     check_touch(&mut checks);
     let verdict = checks.all_passed;
@@ -302,6 +310,52 @@ fn check_supervision(checks: &mut Checks) {
         restart(SPARE_SUPERVISION, 42) == Status::Completed
             && argument_of_spare().message.0[0] == 42
             && unsafe { (SPARE_VIEW as *const u64).read_volatile() } == 0,
+    );
+}
+
+fn check_disk(checks: &mut Checks) {
+    let mut disk = Disk(DISK);
+    let blocks = disk.blocks();
+    checks.record("the disk reports its size", blocks > WRITTEN_BLOCK + 8);
+    checks.record(
+        "only the disk driver can start the disk",
+        start_disk() == Status::Denied,
+    );
+    let every_word =
+        || (0..SLOTS).flat_map(|page| (0..BLOCK_BYTES / 8).map(move |word| (page, word)));
+    let wrote = |page: u16, word: usize| WRITTEN_WORD ^ (usize::from(page) * 512 + word) as u64;
+    checks.record(
+        "the disk reads what was on it",
+        disk.read(PREPARED_BLOCK, 1)
+            && (0..BLOCK_BYTES / 8).all(|word| disk.load_word(0, word) == PREPARED_WORD),
+    );
+    for (page, word) in every_word() {
+        disk.store_word(page, word, wrote(page, word));
+    }
+    let written = disk.write(WRITTEN_BLOCK, SLOTS) && disk.flush();
+    for (page, word) in every_word() {
+        disk.store_word(page, word, 0);
+    }
+    checks.record(
+        "the disk keeps eight blocks written at once",
+        written
+            && disk.read(WRITTEN_BLOCK, SLOTS)
+            && every_word().all(|(page, word)| disk.load_word(page, word) == wrote(page, word)),
+    );
+    checks.record(
+        "the disk refuses blocks outside it",
+        !disk.write(blocks, 1)
+            && !disk.read(blocks - 1, 2)
+            && !disk.read(u64::MAX, 1)
+            && !disk.read(0, SLOTS + 1),
+    );
+    checks.record(
+        "a restarted disk driver starts afresh and reads the same data",
+        stop(DISK_SUPERVISION) == Status::Completed
+            && !disk.read(PREPARED_BLOCK, 1)
+            && restart(DISK_SUPERVISION, 0) == Status::Completed
+            && disk.read(WRITTEN_BLOCK + 1, 1)
+            && disk.load_word(0, 5) == wrote(1, 5),
     );
 }
 

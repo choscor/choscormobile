@@ -9,6 +9,11 @@ APP_TARGET=aarch64-unknown-none
 IMAGE=target/$TARGET/release/choscormobile-kernel
 IMAGE_WITHOUT_ZERO_FILL=target/kernel-without-zero-fill
 DIRTY_RAM=target/dirty-ram
+DISK=target/disk
+DISK_MIB=16
+BLOCK_BYTES=4096
+PREPARED_BLOCK=3
+WRITTEN_BLOCK=9
 DIRTY_RAM_MIB=96
 RAM_MIB=512
 INSTRUCTIONS_RUN=target/instructions-run.log
@@ -163,10 +168,23 @@ create_dirty_ram() {
     dd if=/dev/zero of="$DIRTY_RAM" bs=1048576 count=0 seek="$RAM_MIB" 2>/dev/null
 }
 
+create_disk() {
+    rm -f "$DISK"
+    dd if=/dev/zero of="$DISK" bs=1048576 count=0 seek="$DISK_MIB" 2>/dev/null
+    for _ in $(seq $((BLOCK_BYTES / 8))); do printf 'from sim'; done |
+        dd of="$DISK" bs="$BLOCK_BYTES" seek="$PREPARED_BLOCK" conv=notrunc 2>/dev/null
+}
+
+disk_kept_what_was_written() {
+    [ "$(dd if="$DISK" bs=8 skip=$((WRITTEN_BLOCK * BLOCK_BYTES / 8)) count=1 2>/dev/null)" = 'from app' ]
+}
+
 emulate() {
+    create_disk
     exec qemu-system-aarch64 -global virtio-mmio.force-legacy=false \
         -machine virt,memory-backend=ram -cpu cortex-a76 -smp 1 -m "${RAM_MIB}M" \
         -object "memory-backend-file,id=ram,size=${RAM_MIB}M,mem-path=$DIRTY_RAM,share=off" \
+        -drive "file=$DISK,if=none,id=disk,format=raw" -device virtio-blk-device,drive=disk \
         -nic none -device ramfb -display none -no-reboot \
         -kernel "$IMAGE_WITHOUT_ZERO_FILL" "$@"
 }
@@ -316,6 +334,7 @@ boot_test() {
     screen_test
     [ "$(random_sample target/boot-test.log)" != "$(random_sample target/screen-test.log)" ] ||
         die 'two boots gave the same random numbers'
+    disk_kept_what_was_written || die 'the disk does not hold what the referee wrote'
     say 'Checking that deadlines are met, by counting instructions'
     boot_logged target/deadline-test.log -icount "$ONE_NS_PER_INSTRUCTION"
     wakes_on_time target/deadline-test.log || {

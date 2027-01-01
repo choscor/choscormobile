@@ -1,7 +1,8 @@
 use super::{
-    CONSOLE_PROCESS, DISPLAY_PROCESS, DRAWING, DRAWING_TO_WRITE, Entry, Region, SCREEN_PIXELS,
-    SERVICES, TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED, View, console,
-    display, receive_at, send_to, service, touch,
+    CONSOLE_PROCESS, DISK_DATA, DISK_DESCRIPTORS, DISK_REQUESTS, DISK_RESULTS, DISPLAY_PROCESS,
+    DRAWING, DRAWING_TO_WRITE, Entry, Region, SCREEN_PIXELS, SERVICES, TOUCH_DESCRIPTORS,
+    TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED, View, console, disk, display, receive_at, send_to,
+    service, touch,
 };
 use crate::programs::APPBOX;
 use choscormobile_kcore::capability::Capability;
@@ -12,12 +13,16 @@ const APP_PROCESS: usize = SERVICES;
 const APP_QUOTA: u16 = 4096;
 const APP_STACK_PAGES: usize = 128;
 
-pub static SHARED_REGIONS: [Region; 5] = [
+pub static SHARED_REGIONS: [Region; 9] = [
     DRAWING,
     SCREEN_PIXELS,
     TOUCH_EVENTS,
     TOUCH_RECYCLED,
     TOUCH_DESCRIPTORS,
+    DISK_REQUESTS,
+    DISK_RESULTS,
+    DISK_DESCRIPTORS,
+    DISK_DATA,
 ];
 
 static VIEWS_OF_APP: [View; 1] = [DRAWING_TO_WRITE];
@@ -32,6 +37,7 @@ pub static MANIFEST: [Entry; PROCESSES] = [
     console(),
     display(),
     touch(),
+    disk(),
     Entry {
         quota: APP_QUOTA,
         stack_pages: APP_STACK_PAGES,

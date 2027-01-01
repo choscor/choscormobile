@@ -2,6 +2,7 @@
 #![no_main]
 
 mod board;
+mod disk;
 mod kernel;
 mod manifest;
 mod memory;
@@ -11,6 +12,7 @@ mod screen;
 mod seed;
 mod touch;
 mod vectors;
+mod virtio;
 
 use core::arch::global_asm;
 use core::fmt::Write as _;

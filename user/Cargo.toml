@@ -6,6 +6,7 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+choscormobile-disk = { path = "../disk" }
 choscormobile-kcore = { path = "../kcore" }
 choscormobile-touch = { path = "../touch" }
 
@@ -23,6 +24,12 @@ bench = false
 [[bin]]
 name = "choscormobile-console"
 path = "src/bin/console.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "choscormobile-disk-driver"
+path = "src/bin/disk.rs"
 test = false
 bench = false
 
