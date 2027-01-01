@@ -2,17 +2,18 @@
 
 extern crate alloc;
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt;
+use core::fmt::{self, Write as _};
+use core::ops::BitOr;
 use core::time::Duration;
 
 use choscormobile_luau::{Engine, Limits};
 use choscormobile_ui::{
-    Canvas, Clip, Event, Insets, Key, KeyPress, Picture, PictureError, PixelRect, Screen, Size,
-    Spoken, Theme, Touch, WireError,
+    Canvas, Clip, Comfort, Event, Insets, Key, KeyPress, Language, Picture, PictureError,
+    PixelRect, Screen, Size, Spoken, Theme, Touch, WireError,
 };
 
 const LIMITS: Limits = Limits {
@@ -24,7 +25,7 @@ const MOST_SAVED: usize = 1 << 20;
 const MOST_REQUESTS: usize = 64;
 const MOST_ROUNDS: usize = 8;
 const RUNTIME: &str = "@choscormobile/runtime";
-pub const KIT: [(&str, &str); 15] = [
+pub const KIT: [(&str, &str); 16] = [
     (
         "@choscormobile/motion",
         include_str!("../../sdk/motion.luau"),
@@ -38,6 +39,7 @@ pub const KIT: [(&str, &str); 15] = [
         include_str!("../../sdk/system.luau"),
     ),
     ("@choscormobile/env", include_str!("../../sdk/env.luau")),
+    ("@choscormobile/words", include_str!("../../sdk/words.luau")),
     ("@choscormobile/task", include_str!("../../sdk/task.luau")),
     (
         "@choscormobile/reactive",
@@ -76,12 +78,62 @@ pub struct Clock {
     pub zone_minutes: i32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Setting {
+    ReduceMotion,
+    ReduceTransparency,
+    BoldText,
+    MoreContrast,
+    WithoutColor,
+    ShowBorders,
+    ReduceFlashing,
+    InvertColors,
+    StillPictures,
+    ScreenReader,
+    SwitchControl,
+    LowPower,
+    Dimmed,
+    ScreenCaptured,
+    Telex,
+}
+
+impl Setting {
+    const ALL: [(Self, &str); 15] = [
+        (Self::ReduceMotion, "reduceMotion"),
+        (Self::ReduceTransparency, "reduceTransparency"),
+        (Self::BoldText, "boldText"),
+        (Self::MoreContrast, "moreContrast"),
+        (Self::WithoutColor, "differentiateWithoutColor"),
+        (Self::ShowBorders, "showBorders"),
+        (Self::ReduceFlashing, "reduceFlashing"),
+        (Self::InvertColors, "invertColors"),
+        (Self::StillPictures, "stillPictures"),
+        (Self::ScreenReader, "screenReader"),
+        (Self::SwitchControl, "switchControl"),
+        (Self::LowPower, "lowPower"),
+        (Self::Dimmed, "dimmed"),
+        (Self::ScreenCaptured, "screenCaptured"),
+        (Self::Telex, "telex"),
+    ];
+
+    const fn comfort(self) -> Comfort {
+        match self {
+            Self::ReduceMotion => Comfort::LESS_MOTION,
+            Self::ReduceTransparency => Comfort::SOLID,
+            Self::BoldText => Comfort::BOLD,
+            Self::MoreContrast => Comfort::CONTRAST,
+            _ => Comfort::NONE,
+        }
+    }
+}
+
 pub struct App {
     engine: Engine,
     screen: Screen,
     unseen: u32,
     sleeps: Option<u32>,
     is_active: bool,
+    settings: BTreeSet<Setting>,
     clock: Clock,
     saved: Saved,
     has_saved: bool,
@@ -147,6 +199,7 @@ impl App {
             unseen: 0,
             sleeps: None,
             is_active: true,
+            settings: BTreeSet::new(),
             clock: program.clock,
             saved: program.saved.clone(),
             has_saved: false,
@@ -190,6 +243,27 @@ impl App {
         self.surround()
     }
 
+    pub fn set_language(&mut self, language: Language) -> Result<(), AppError> {
+        self.screen.set_language(language);
+        self.surround()
+    }
+
+    pub fn set_setting(&mut self, setting: Setting, is_on: bool) -> Result<(), AppError> {
+        if is_on {
+            self.settings.insert(setting);
+        } else {
+            self.settings.remove(&setting);
+        }
+        let chosen = self.settings.iter().map(|setting| setting.comfort());
+        let comfort = chosen.fold(Comfort::NONE, BitOr::bitor);
+        if comfort != self.screen.comfort() {
+            self.screen.set_comfort(comfort);
+        }
+        self.screen
+            .set_telex(self.settings.contains(&Setting::Telex));
+        self.surround()
+    }
+
     fn surround(&mut self) -> Result<(), AppError> {
         let Size { width, height } = self.screen.size();
         let theme = match self.screen.theme() {
@@ -202,8 +276,8 @@ impl App {
             "background"
         };
         let insets = self.screen.insets();
-        let text = format!(
-            "safeTop={} safeBottom={} safeLeading={} safeTrailing={} theme={theme} width={width} height={height} scale={} textSize={} phase={phase} clock={} zone={}",
+        let mut text = format!(
+            "safeTop={} safeBottom={} safeLeading={} safeTrailing={} theme={theme} width={width} height={height} scale={} textSize={} phase={phase} clock={} zone={} locale={}",
             insets.top,
             insets.bottom,
             insets.leading,
@@ -212,7 +286,12 @@ impl App {
             self.screen.text_scale(),
             self.clock.milliseconds,
             self.clock.zone_minutes,
+            self.screen.language().code(),
         );
+        for (setting, name) in Setting::ALL {
+            let value = self.settings.contains(&setting);
+            let _ = write!(text, " {name}={value}");
+        }
         self.run("surround", text.as_bytes())?;
         self.settle()
     }

@@ -1,10 +1,14 @@
 use std::fs;
 use std::path::Path;
 
-use choscormobile_apphost::app::{self, App, Bundle, Clock, Saved, open, pack, unpack_all};
+use choscormobile_apphost::app::{
+    self, App, Bundle, Clock, Saved, Setting, open, pack, unpack_all,
+};
 use choscormobile_apphost::folder;
 use choscormobile_apphost::png;
-use choscormobile_ui::{Insets, KeyPress, Point, Role, Screen, Size, Spoken, Theme, Touch};
+use choscormobile_ui::{
+    Insets, KeyPress, Language, Point, Role, Screen, Size, Spoken, Theme, Touch,
+};
 
 const COUNTER: &str = include_str!("../../apps/counter.luau");
 const SIZE: Size = Size {
@@ -2232,4 +2236,94 @@ fn touches_can_reach_past_a_small_view_or_stay_in_a_circle() {
     assert_eq!(app.take_log(), "");
     tap(&mut app, at(180.0, 225.0));
     assert_eq!(app.take_log(), "round\n");
+}
+
+#[test]
+fn settings_reach_the_app_and_change_how_it_looks() {
+    let mut app = screen(
+        "return function()
+                local env = ui.env
+                print(env.boldText, env.screenReader, env.lowPower, env.widthClass, env.orientation)
+                return ui.Stack {
+                    ui.Column { ui.Rectangle():fill('danger'), ui.Rectangle():fill('accent') },
+                    ui.Column {
+                        ui.Text('Plain words'),
+                        ui.Text('Quiet words'):color('secondary'),
+                        ui.Divider(),
+                        ui.Text('Faint words'):color('tertiary'),
+                    }:gap(12):padding(20):background({ material = 'regular' }):frame({ width = 240 }),
+                }
+            end",
+    );
+    assert_eq!(app.take_log(), "false false false compact portrait\n");
+    app.set_setting(Setting::ScreenReader, true)
+        .expect("reader");
+    assert_eq!(app.take_log(), "false true false compact portrait\n");
+    for setting in [
+        Setting::BoldText,
+        Setting::ReduceTransparency,
+        Setting::MoreContrast,
+    ] {
+        app.set_setting(setting, true).expect("setting");
+    }
+    app.set_setting(Setting::ScreenReader, false)
+        .expect("reader");
+    assert!(
+        app.take_log()
+            .ends_with("true false false compact portrait\n")
+    );
+    looks_like(&app, "settings-clear", 0xFBE0_08FC_D3FD_3EE2);
+}
+
+#[test]
+fn less_motion_fades_in_place() {
+    let source = "local open = ui.state(false)
+            return function()
+                return ui.Column {
+                    ui.Button('Open', function() ui.animate('linear', function() open.value = not open.value end) end),
+                    ui.Rectangle():fill('accent'):frame({ width = 80, height = 80 }):offset(if open.value then 100 else 0, 0),
+                    if open.value then ui.Rectangle():fill('danger'):frame({ width = 80, height = 80 }):transition('slide') else false,
+                }:frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+            end";
+    let halfway = |calm: bool| {
+        let mut app = screen(source);
+        app.set_setting(Setting::ReduceMotion, calm)
+            .expect("setting");
+        app.touch(Touch::Down(at(180.0, 10.0))).expect("down");
+        app.touch(Touch::Up(at(180.0, 10.0))).expect("up");
+        app.advance(1).expect("start");
+        app.advance(100).expect("halfway");
+        app
+    };
+    looks_like(&halfway(false), "motion-usual", 0x0382_07DF_4673_25BF);
+    looks_like(&halfway(true), "motion-calm", 0x6755_BBA2_F03D_899C);
+}
+
+#[test]
+fn words_and_numbers_follow_the_language() {
+    let mut app = screen(
+        "return function()
+                local day = ui.date({ year = 2026, month = 9, day = 2, hour = 14, minute = 5 })
+                return ui.Column {
+                    ui.Text(ui.formatDate(day, 'dddd, d MMMM yyyy')),
+                    ui.Text(ui.formatDate(day, 'ddd d MMM h:mm a')),
+                    ui.Text(ui.formatNumber(1234567.5, { places = 1, after = ' đ' })),
+                }
+            end",
+    );
+    assert!(labels(&app).contains("Wednesday, 2 September 2026\n"));
+    app.set_language(Language::Vietnamese).expect("language");
+    let lines = labels(&app);
+    for line in [
+        "Thứ Tư, 2 tháng 9 2026",
+        "T4 2 thg 9 2:05 CH",
+        "1.234.567,5 đ",
+    ] {
+        assert!(lines.contains(line), "{lines}");
+    }
+}
+
+fn labels(app: &App) -> String {
+    let labels = app.spoken().into_iter().map(|item| item.label + "\n");
+    labels.collect()
 }

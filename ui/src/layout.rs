@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use crate::color::{Color, Rgba, Theme};
+use crate::comfort::Comfort;
 use crate::drawing::Stroke;
 use crate::effect::{Blending, Effects, Finish, blur_reach};
 use crate::geometry::{Insets, PixelRect, Point, Rect, Size};
@@ -54,6 +55,7 @@ struct Inherited {
     theme: Option<Theme>,
     tint: Option<Color>,
     text_scale: f32,
+    comfort: Comfort,
     writing: Writing,
 }
 
@@ -105,6 +107,7 @@ pub struct Layout<'a> {
     pub theme: Theme,
     pub scale: f32,
     pub text_scale: f32,
+    pub comfort: Comfort,
     pub seek: Option<u32>,
     pub moving: Option<Key>,
     pub scrolled: &'a BTreeMap<Key, f32>,
@@ -272,6 +275,7 @@ impl Inherited {
         theme: None,
         tint: None,
         text_scale: 1.0,
+        comfort: Comfort::NONE,
         writing: Writing::PLAIN,
     };
 
@@ -288,6 +292,7 @@ impl Inherited {
             theme: style.theme.or(self.theme),
             tint: style.tint.or(self.tint),
             text_scale: self.text_scale,
+            comfort: self.comfort,
             writing: style.writing.inside(self.writing),
         }
     }
@@ -296,11 +301,18 @@ impl Inherited {
         self.font.points() * self.text_scale
     }
 
+    const fn hand_weight(self) -> Weight {
+        self.comfort.weight(match self.weight {
+            Some(weight) => weight,
+            None => self.font.weight(),
+        })
+    }
+
     fn typography(self) -> Typography {
         Typography {
             points: self.points(),
             hand: Hand {
-                weight: self.weight.unwrap_or_else(|| self.font.weight()),
+                weight: self.hand_weight(),
                 is_slanted: self.writing.slanted.unwrap_or(false),
             },
             leading_share: self.text_align.across(),
@@ -316,10 +328,7 @@ impl Inherited {
         Typography {
             points: self.points(),
             hand: Hand {
-                weight: match self.weight {
-                    Some(weight) => weight,
-                    None => self.font.weight(),
-                },
+                weight: self.hand_weight(),
                 is_slanted: false,
             },
             leading_share: 0.0,
@@ -523,6 +532,7 @@ impl Layout<'_> {
     const fn base(&self) -> Inherited {
         Inherited {
             text_scale: self.text_scale,
+            comfort: self.comfort,
             ..Inherited::BASE
         }
     }
@@ -791,6 +801,7 @@ impl Layout<'_> {
 
     fn resolve(&self, color: Color, inherited: &Inherited) -> Rgba {
         let theme = inherited.theme.unwrap_or(self.theme);
+        let color = self.comfort.color(color);
         match (color, inherited.tint) {
             (Color::Accent, Some(tint)) => tint.resolve(theme),
             (Color::FadedAccent(alpha), Some(tint)) => tint.resolve(theme).faded(alpha),
@@ -1187,15 +1198,19 @@ impl Layout<'_> {
         if let Some(material) = style.material {
             let corner = self.pixels(shown.corner, body.map);
             let blur = round(FROST * body.map.zoom * self.scale);
-            self.mark(
-                Shape::Frost { corner, blur },
-                body,
-                Color::White,
-                None,
-                scene,
-            );
+            let is_solid = self.comfort.includes(Comfort::SOLID);
+            if !is_solid {
+                self.mark(
+                    Shape::Frost { corner, blur },
+                    body,
+                    Color::White,
+                    None,
+                    scene,
+                );
+            }
             let tint = self.resolve(Color::Background, &body.inherited);
             let tint = tint.faded(match material {
+                _ if is_solid => u8::MAX,
                 Material::Thin => 120,
                 Material::Regular => 170,
                 Material::Thick => 220,

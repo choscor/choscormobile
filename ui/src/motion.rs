@@ -4,6 +4,7 @@ use core::mem::Discriminant;
 use core::ops::Range;
 
 use crate::color::Rgba;
+use crate::comfort::Comfort;
 use crate::effect::{Blending, Effects, Finish, blur_reach};
 use crate::geometry::{PixelRect, Point, Rect, Size};
 use crate::num::{ceil, round, to_f32};
@@ -121,6 +122,7 @@ pub struct Motion {
     ghosts: Vec<Ghost>,
     swaps: BTreeMap<u64, Swap>,
     next_group: u32,
+    is_calm: bool,
 }
 
 pub const fn child_id(parent: u64, slot: u64) -> u64 {
@@ -197,6 +199,16 @@ impl Look {
         }
     }
 
+    const fn held_at(self, target: &Self) -> Self {
+        Self {
+            opacity: self.opacity,
+            background: self.background,
+            color: self.color,
+            border: self.border,
+            ..*target
+        }
+    }
+
     fn posed(self, pose: Pose) -> Self {
         self.toward_pose(&pose, 1.0)
     }
@@ -226,6 +238,13 @@ impl Pose {
         opacity: 0.0,
         ..Self::STILL
     };
+
+    fn calmed(self) -> Self {
+        if self == Self::STILL {
+            return self;
+        }
+        Self::FADED
+    }
 
     fn away(&self, size: Size, amount: f32) -> Point {
         Point {
@@ -380,6 +399,13 @@ fn partners(before: &Sight, after: &Sight) -> Vec<(u64, u64)> {
 }
 
 impl Motion {
+    pub fn new(comfort: Comfort) -> Self {
+        Self {
+            is_calm: comfort.includes(Comfort::LESS_MOTION),
+            ..Self::default()
+        }
+    }
+
     pub fn is_idle(&self) -> bool {
         self.groups.is_empty()
     }
@@ -450,9 +476,10 @@ impl Motion {
                 }
                 Some(old) => (old.shown, seen.animate),
                 None => match seen.transition {
-                    Some(transition) => {
-                        (seen.target.posed(transition.enter), Some(transition.timing))
-                    }
+                    Some(transition) => (
+                        seen.target.posed(self.pose(transition.enter)),
+                        Some(transition.timing),
+                    ),
                     None if before.contains_key(&seen.parent) => {
                         (seen.target.posed(Pose::FADED), seen.animate)
                     }
@@ -467,8 +494,10 @@ impl Motion {
         }
         self.tracks = tracks;
         self.hold_in_place(before, after);
+        self.calm(after);
         self.leave_ghosts(before, marks, after, (&partners, &mut started));
         self.swap_contents(before, marks, after, &mut started);
+        self.calm_poses();
         let used = |id: &u32| {
             self.tracks.values().any(|track| track.group == *id)
                 || self.swaps.values().any(|swap| swap.group == *id)
@@ -476,6 +505,32 @@ impl Motion {
         };
         let groups: Vec<u32> = self.groups.keys().copied().filter(used).collect();
         self.groups.retain(|id, _| groups.contains(id));
+    }
+
+    fn pose(&self, pose: Pose) -> Pose {
+        if self.is_calm { pose.calmed() } else { pose }
+    }
+
+    fn calm(&mut self, after: &Sight) {
+        if !self.is_calm {
+            return;
+        }
+        for (id, track) in &mut self.tracks {
+            if let Some(seen) = after.get(id) {
+                track.from = track.from.held_at(&seen.target);
+            }
+        }
+    }
+
+    fn calm_poses(&mut self) {
+        if !self.is_calm {
+            return;
+        }
+        let swaps = self.swaps.values_mut().map(|swap| &mut swap.pose);
+        let ghosts = self.ghosts.iter_mut().map(|ghost| &mut ghost.pose);
+        for pose in swaps.chain(ghosts) {
+            *pose = pose.calmed();
+        }
     }
 
     fn swap_contents(

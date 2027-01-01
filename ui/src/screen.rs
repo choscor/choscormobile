@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 
 use crate::canvas::Canvas;
 use crate::color::Theme;
+use crate::comfort::Comfort;
 use crate::geometry::{Insets, PixelRect, Point, Rect, Size};
 use crate::keyboard::{Board, Press as Stroke, Script};
 use crate::layout::{FURTHEST_PULL, Focus, Layout};
@@ -16,6 +17,7 @@ use crate::telex;
 use crate::text::Typesetter;
 use crate::view::{Axis, Field, Jump, JumpTo, Key, Kind, Snap, TouchUse, View};
 use crate::wire::FIRST_SYSTEM_KEY;
+use crate::words::Language;
 
 mod select;
 
@@ -180,6 +182,8 @@ pub struct Screen {
     wishes: BTreeMap<Key, bool>,
     glide: Option<Glide>,
     text_scale: f32,
+    comfort: Comfort,
+    language: Language,
     picked: Option<Focus>,
     focus_before_tap: Option<Focus>,
     has_menu: bool,
@@ -252,6 +256,8 @@ impl Screen {
             wishes: BTreeMap::new(),
             glide: None,
             text_scale: 1.0,
+            comfort: Comfort::NONE,
+            language: Language::default(),
             picked: None,
             focus_before_tap: None,
             has_menu: false,
@@ -577,6 +583,26 @@ impl Screen {
         self.refresh();
     }
 
+    pub fn set_comfort(&mut self, comfort: Comfort) {
+        self.comfort = comfort;
+        self.motion = Motion::new(comfort);
+        self.view.forget_sizes();
+        self.refresh();
+    }
+
+    pub fn set_language(&mut self, language: Language) {
+        self.language = language;
+        self.refresh();
+    }
+
+    pub const fn language(&self) -> Language {
+        self.language
+    }
+
+    pub const fn comfort(&self) -> Comfort {
+        self.comfort
+    }
+
     pub fn resize(&mut self, size: Size) {
         self.size = size;
         self.canvas = Canvas::new(
@@ -584,7 +610,7 @@ impl Screen {
             round(size.height * self.scale),
         );
         self.let_go(&mut Vec::new());
-        self.motion = Motion::default();
+        self.motion = Motion::new(self.comfort);
         self.scene = Scene::default();
         self.refresh();
         self.damage = self.canvas.bounds();
@@ -1201,6 +1227,7 @@ impl Screen {
             theme: self.theme,
             scale: self.scale,
             text_scale: self.text_scale,
+            comfort: self.comfort,
             seek: None,
             moving: self.moving(),
             scrolled: &self.scrolled,
@@ -1318,7 +1345,11 @@ impl Screen {
                     },
                 },
             };
-            layout.add(&board.view(), Rect { origin, size }, &mut scene);
+            layout.add(
+                &board.view(self.language),
+                Rect { origin, size },
+                &mut scene,
+            );
         }
         self.scene.writings = core::mem::take(&mut scene.writings);
         self.scene.chosen = scene.chosen;

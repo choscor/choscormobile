@@ -7,6 +7,7 @@ use crate::geometry::Insets;
 use crate::icon::Icon;
 use crate::view::{Capitals, Field, Key, Keyboard, Kind, Limits, Style, Submit, TouchUse, View};
 use crate::wire::FIRST_SYSTEM_KEY;
+use crate::words::Language;
 
 const KEY_HEIGHT: f32 = 44.0;
 const GAP: f32 = 6.0;
@@ -128,9 +129,9 @@ impl Board {
         }
     }
 
-    pub fn view(self) -> View {
+    pub fn view(self, language: Language) -> View {
         let rows = match self.kind {
-            Keyboard::Letters | Keyboard::Email | Keyboard::Address => self.letter_rows(),
+            Keyboard::Letters | Keyboard::Email | Keyboard::Address => self.letter_rows(language),
             Keyboard::Number => number_rows(letter_key('.', 1.0)),
             Keyboard::Digits => number_rows(View::styled(
                 Kind::Spacer,
@@ -158,7 +159,7 @@ impl Board {
         View::styled(Kind::Column, style, rows)
     }
 
-    fn letter_rows(self) -> Vec<View> {
+    fn letter_rows(self, language: Language) -> Vec<View> {
         let [first, second, third] = if self.symbols { SYMBOLS } else { LETTERS };
         let mut last = self.letters(third);
         if !self.symbols {
@@ -176,11 +177,11 @@ impl Board {
         };
         let submit = match self.submit {
             Submit::Return => icon("forward"),
-            Submit::Done => label("Done"),
-            Submit::Go => label("Go"),
-            Submit::Next => label("Next"),
+            Submit::Done => label(language.word("Done")),
+            Submit::Go => label(language.word("Go")),
+            Submit::Next => label(language.word("Next")),
             Submit::Search => icon("search"),
-            Submit::Send => label("Send"),
+            Submit::Send => label(language.word("Send")),
         };
         let fixed = self.script == Script::Fixed;
         let mut bottom = vec![
@@ -191,12 +192,12 @@ impl Board {
             command_key(Command::Return, submit, 2.0, false),
         ];
         if !fixed {
-            let language = label(if self.script == Script::Telex {
+            let script = label(if self.script == Script::Telex {
                 "VI"
             } else {
                 "EN"
             });
-            bottom.insert(1, command_key(Command::Language, language, 1.0, false));
+            bottom.insert(1, command_key(Command::Language, script, 1.0, false));
         }
         vec![
             row(self.letters(first)),
