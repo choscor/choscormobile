@@ -2878,7 +2878,7 @@ fn rich_text_has_marks_and_links() {
         let asked = app.take_requests().pop().expect("a request");
         assert_eq!(
             (asked.kind.as_str(), asked.text.as_str()),
-            ("openLink", address)
+            ("open", address)
         );
     }
     let links = app
