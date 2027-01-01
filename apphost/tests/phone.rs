@@ -462,7 +462,7 @@ return function()
 	return function()
 		return ui.Text(`taps {taps.value}`)
 			:frame({ maxWidth = math.huge, maxHeight = math.huge })
-			:onTap(function() taps.value += 1; print("tapped", taps.value) end)
+			:onTap(function() taps.value += 1; print("tapped", taps.value, #ui.files.list(), ui.files.save("kept", "x")) end)
 	end
 end"#;
 
@@ -500,7 +500,7 @@ fn a_delivered_app_is_installed_only_when_the_person_agrees() {
     press(&mut phone, "Music");
     assert!(is_open(&phone));
     tap(&mut phone, MIDDLE);
-    assert!(phone.take_log().contains("tapped 1"));
+    assert!(phone.take_log().contains("tapped 1 0 true"));
 }
 
 #[test]
@@ -527,7 +527,7 @@ fn a_removed_app_leaves_nothing_for_the_next_one() {
     press(&mut phone, "Music");
     phone.take_log();
     tap(&mut phone, MIDDLE);
-    assert!(phone.take_log().contains("tapped 1"));
+    assert!(phone.take_log().contains("tapped 1 0 true"));
     tap(&mut phone, STRIP);
     hold(&mut phone, "Honest");
     assert!(!says(&phone, "Remove"), "a built-in app stays");
@@ -617,6 +617,7 @@ return function()
 	end
 end"#;
 
+const LOW: Point = Point { x: 180.0, y: 600.0 };
 const PICK: Point = Point { x: 180.0, y: 100.0 };
 const CANCEL: Point = Point { x: 180.0, y: 400.0 };
 const BREAK: Point = Point { x: 180.0, y: 700.0 };
@@ -674,5 +675,289 @@ fn leaving_the_picker_gives_nothing() {
         let log = phone.take_log();
         assert!(log.contains("asked 1 got nil nil"), "{log}");
         assert_eq!(phone.shell().recent().count(), 1, "the picker is gone");
+    }
+}
+
+const FILER: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	local function work()
+		local before = ui.files.read("note") or "nothing"
+		print("before", before, #ui.files.list())
+		print("saves", ui.files.save("note", before .. "+"), ui.files.save("Ảnh", "\0\255"), ui.files.save("gone", ""))
+		print("empty", ui.files.read("gone") == "", ui.files.read("Ảnh") == "\0\255")
+		print("deletes", ui.files.delete("gone"), ui.files.delete("gone"), ui.files.read("gone"))
+		for _, file in ui.files.list() do
+			print("has", file.name, file.bytes)
+		end
+		print("picture", ui.files.picture("note"))
+		for _, name in { "", "a\nb", string.rep("a", 60) } do
+			print("refused", pcall(ui.files.save, name, "x"))
+		end
+		print("big", ui.files.save("big", string.rep("x", 4 * 1024 * 1024 + 1)))
+		ui.phone.finishPicking()
+		ui.phone.pickContact()
+	end
+	return function()
+		return ui.Text("files"):frame({ maxWidth = math.huge, maxHeight = math.huge }):onTap(work)
+	end
+end"#;
+
+#[test]
+fn each_app_has_files_of_its_own() {
+    let mut phone = phone(&[
+        ("One", FILER),
+        ("Two", FILER),
+        ("Three", HONEST),
+        ("People", FILER),
+    ]);
+    for (name, before) in [
+        ("One", "nothing 0"),
+        ("Two", "nothing 0"),
+        ("One", "nothing+ 2"),
+    ] {
+        press(&mut phone, name);
+        phone.take_log();
+        tap(&mut phone, MIDDLE);
+        let log = phone.take_log();
+        for line in [
+            &format!("before {before}"),
+            "saves true true true",
+            "empty true true",
+            "deletes true false nil",
+            "has note ",
+            "has Ảnh 2",
+            "picture nil",
+        ] {
+            assert!(log.contains(line), "{line}: {log}");
+        }
+        assert_eq!(log.matches("refused false").count(), 3, "{log}");
+        assert!(!log.contains("big true"), "{log}");
+        assert!(says(&phone, "People for"), "{log}");
+        tap(&mut phone, MIDDLE);
+        let log = phone.take_log();
+        assert!(
+            log.contains("saves false false false"),
+            "a picker only reads: {log}"
+        );
+        tap(&mut phone, STRIP);
+    }
+}
+
+const ALBUM: &str = r#"
+local ui = require("@choscormobile/ui")
+local DOT = "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90\x77\x53\xde\x00\x00\x00\x0c\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82"
+return function()
+	if not ui.phone.isPicking() then
+		return function()
+			return ui.Text("album"):task(function() print("kept", ui.files.save("dot.png", DOT)) end)
+		end
+	end
+	return function()
+		return ui.Column {
+			ui.Rectangle():onTap(function() ui.phone.finishPicking({ name = "Dot", file = "dot.png" }) end),
+			ui.Rectangle():onTap(function() ui.phone.finishPicking({ name = "Dot", file = "missing" }) end),
+		}
+	end
+end"#;
+
+const WANTS_PICTURES: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	return function()
+		return ui.Column {
+			ui.Rectangle():onTap(function()
+				local photos = ui.phone.pickPhotos(1)
+				print("photos", #photos, photos[1])
+			end),
+			ui.Rectangle():onTap(function()
+				local file = ui.phone.pickFile()
+				print("file", file and file.name, file and #file.data)
+			end),
+		}
+	end
+end"#;
+
+#[test]
+fn an_app_gets_only_the_photo_or_file_that_the_person_picks() {
+    let mut phone = phone(&[
+        ("Mail", WANTS_PICTURES),
+        ("b", HONEST),
+        ("c", HONEST),
+        ("d", HONEST),
+        ("e", HONEST),
+        ("f", HONEST),
+        ("Photos", ALBUM),
+        ("Files", ALBUM),
+    ]);
+    for name in ["Photos", "Files"] {
+        press(&mut phone, name);
+        tap(&mut phone, STRIP);
+    }
+    press(&mut phone, "Mail");
+    phone.take_log();
+    for (wanted, place, picker, got, nothing) in [
+        (
+            "photo",
+            PICK,
+            "Photos for Mail",
+            "photos 1 given picture 1",
+            "photos 0 nil",
+        ),
+        ("file", LOW, "Files for Mail", "file Dot 69", "file nil nil"),
+    ] {
+        for (choice, expected) in [(PICK, got), (LOW, nothing)] {
+            tap(&mut phone, place);
+            assert!(says(&phone, picker), "{wanted}");
+            tap(&mut phone, choice);
+            let log = phone.take_log();
+            assert!(log.contains(expected), "{expected}: {log}");
+        }
+    }
+}
+
+const SLEEPER: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	return function()
+		return ui.Column {
+			ui.Rectangle():onTap(function() ui.phone.setAlarm(60) end),
+			ui.Rectangle():onTap(function()
+				ui.wait(30)
+				ui.phone.setAlarm(1)
+			end),
+		}
+	end
+end"#;
+
+#[test]
+fn an_alarm_rings_while_the_app_is_closed_and_the_phone_is_locked() {
+    let mut phone = phone(&[("Sleeper", SLEEPER), ("Honest", HONEST)]);
+    press(&mut phone, "Sleeper");
+    tap(&mut phone, PICK);
+    tap(&mut phone, STRIP);
+    press(&mut phone, "Honest");
+    phone.advance(50_000).expect("time");
+    settle(&mut phone);
+    assert!(!says(&phone, "Sleeper: time is up"));
+    phone.advance(10_000).expect("time");
+    settle(&mut phone);
+    save(&mut phone, "alarm-app.png");
+    assert!(says(&phone, "Sleeper: time is up"), "the bar shows it");
+    tap(&mut phone, STRIP);
+    assert!(says(&phone, "Time is up"));
+    save(&mut phone, "alarm-home.png");
+    phone.use_passcode();
+    settle(&mut phone);
+    assert!(says(&phone, "Time is up"), "the lock screen shows it");
+    save(&mut phone, "alarm-lock.png");
+    press(&mut phone, "Stop, Sleeper");
+    assert!(!says(&phone, "Time is up"));
+    assert!(phone.shell().is_locked());
+}
+
+#[test]
+fn an_app_in_the_background_cannot_ring_again() {
+    let mut phone = phone(&[("Sleeper", SLEEPER), ("Honest", HONEST)]);
+    press(&mut phone, "Sleeper");
+    tap(&mut phone, PICK);
+    tap(&mut phone, LOW);
+    tap(&mut phone, STRIP);
+    for _ in 0..3 {
+        phone.advance(30_000).expect("time");
+        settle(&mut phone);
+    }
+    assert!(says(&phone, "Time is up"));
+    press(&mut phone, "Stop, Sleeper");
+    for _ in 0..3 {
+        phone.advance(30_000).expect("time");
+        settle(&mut phone);
+    }
+    assert!(!says(&phone, "Time is up"));
+}
+
+const KEEPER_OF_FILES: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	local offered = ui.phone.offeredFile()
+	return function()
+		if not ui.phone.isPicking() then
+			return ui.Text("files"):task(function()
+				for _, file in ui.files.list() do
+					print("holds", file.name, file.bytes)
+				end
+			end)
+		end
+		return ui.Column {
+			ui.Rectangle():onTap(function()
+				print("offered", offered)
+				ui.phone.finishSaving(true)
+			end),
+			ui.Rectangle():onTap(function() ui.phone.finishPicking({ name = "x", phone = "1" }) end),
+		}
+	end
+end"#;
+
+const SAVES: &str = r#"
+local ui = require("@choscormobile/ui")
+local DOT = "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90\x77\x53\xde\x00\x00\x00\x0c\x49\x44\x41\x54\x78\x9c\x63\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82"
+return function()
+	return function()
+		return ui.Column {
+			ui.Rectangle():onTap(function() print("saved", ui.phone.saveFile("dot.png", DOT)) end),
+			ui.Rectangle():onTap(function()
+				print("saved", ui.phone.saveFile("a.txt", "text"))
+				print("bad", ui.phone.saveFile("a\nb", "text"))
+			end),
+		}
+	end
+end"#;
+
+#[test]
+fn an_app_saves_into_photos_or_files_only_when_the_person_agrees() {
+    let mut phone = phone(&[
+        ("Mail", SAVES),
+        ("b", HONEST),
+        ("c", HONEST),
+        ("d", HONEST),
+        ("e", HONEST),
+        ("f", HONEST),
+        ("Photos", KEEPER_OF_FILES),
+        ("Files", KEEPER_OF_FILES),
+    ]);
+    press(&mut phone, "Mail");
+    for (place, answer, picker, expected) in [
+        (PICK, LOW, "Photos for Mail", "saved false"),
+        (PICK, STRIP, "Photos for Mail", "saved false"),
+        (PICK, PICK, "Photos for Mail", "saved true"),
+        (PICK, PICK, "Photos for Mail", "saved true"),
+        (LOW, PICK, "Files for Mail", "saved true"),
+    ] {
+        tap(&mut phone, place);
+        assert!(says(&phone, picker));
+        phone.take_log();
+        tap(&mut phone, answer);
+        let log = phone.take_log();
+        assert!(log.contains(expected), "{expected}: {log}");
+        if answer == STRIP {
+            press(&mut phone, "Mail");
+        }
+        if place == LOW {
+            assert!(
+                log.contains("offered a.txt") && log.contains("bad false"),
+                "{log}"
+            );
+        }
+    }
+    for (name, held) in [
+        ("Photos", &["holds dot.png ", "holds dot 2.png "][..]),
+        ("Files", &["holds a.txt 4"][..]),
+    ] {
+        tap(&mut phone, STRIP);
+        phone.take_log();
+        press(&mut phone, name);
+        let log = phone.take_log();
+        assert_eq!(log.matches("holds").count(), held.len(), "{log}");
+        assert!(held.iter().all(|line| log.contains(line)), "{log}");
     }
 }

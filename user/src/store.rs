@@ -44,6 +44,30 @@ impl StoreService {
         self.send(Operation::Finish, name)
     }
 
+    pub fn copy(
+        &mut self,
+        name: &[u8],
+        to: &mut Self,
+        new_name: &[u8],
+        part: &mut [u8],
+    ) -> Result<(), Answer> {
+        let mut offset = 0;
+        to.ask(Operation::Start, [0; 3])?;
+        loop {
+            let (length, copied) = self.read(name, offset, part)?;
+            offset += copied as u64;
+            if copied > 0 {
+                to.send(Operation::Append, &part[..copied])?;
+            }
+            if offset >= length {
+                return to.send(Operation::Finish, new_name);
+            }
+            if copied == 0 {
+                return Err(Answer::Damaged);
+            }
+        }
+    }
+
     pub fn remove(&mut self, name: &[u8]) -> Result<(), Answer> {
         self.send(Operation::Remove, name)
     }

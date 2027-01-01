@@ -19,15 +19,18 @@ return function()
 
 	local function stop()
 		ends.value, left.value = 0, 0
+		ui.phone.setAlarm()
 	end
 
 	local function start(seconds: number)
 		ends.value, left.value = ui.clock() + seconds, 0
+		ui.phone.setAlarm(seconds)
 	end
 
 	local function pause()
 		local rest = remaining()
 		ends.value, left.value = 0, rest
+		ui.phone.setAlarm()
 	end
 
 	local function watch()

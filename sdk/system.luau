@@ -8,6 +8,7 @@ local asked: { string } = {}
 local waiting: { [number]: thread } = {}
 local asks = 0
 local isPicker = false
+local offered: string? = nil
 
 local function ask(kind: string, text: any, data: string?)
 	if type(text) ~= "string" then
@@ -68,19 +69,43 @@ function phone.pickContact(): any
 	return found and { name = found[1], phone = found[2], email = found[3] }
 end
 
+function phone.setAlarm(seconds: number?)
+	if seconds == nil then
+		ask("alarm", "")
+	elseif type(seconds) == "number" and seconds >= 0 and seconds <= 30 * 86400 then
+		ask("alarm", string.format("%d", math.ceil(seconds * 1000)))
+	else
+		error("setAlarm needs seconds from 0 to 30 days, or nothing", 2)
+	end
+end
+
 function phone.isPicking(): boolean
 	return isPicker
 end
 
-function phone.finishPicking(picked: { name: string, phone: string }?)
+function phone.offeredFile(): string?
+	return offered
+end
+
+function phone.finishSaving(keep: boolean)
+	ask(if keep then "keep" else "picked", "")
+end
+
+function phone.finishPicking(picked: { name: string, phone: string?, file: string? }?)
 	if not picked then
 		ask("picked", "")
 		return
-	elseif type(picked) ~= "table" or type(picked.name) ~= "string" or type(picked.phone) ~= "string" then
-		error("finishPicking needs a name and a phone as text, or nothing", 2)
 	end
-	local name = string.gsub(picked.name, "%c", " ")
-	ask("picked", `{name}\n{picked.phone}`)
+	local name: any, given: any = picked.name, picked.file or picked.phone
+	if type(name) ~= "string" or type(given) ~= "string" then
+		error("finishPicking needs a name with a phone or a file, or nothing", 2)
+	end
+	local line = string.gsub(name, "%c", " ")
+	if picked.file then
+		ask("picked file", line, given)
+	else
+		ask("picked", `{line}\n{given}`)
+	end
 end
 
 function phone.getPicture(address: string): string?
@@ -101,6 +126,46 @@ function phone.forgetPicture(name: string)
 end
 system.phone = table.freeze(phone)
 
+local files = {}
+
+local function fileRequest(kind: string, name: any, data: string?): { string }?
+	if type(name) ~= "string" or name == "" or #name > 59 or string.find(name, "%c") then
+		error("a file name is text of 1 to 59 bytes without line breaks", 3)
+	end
+	return request(kind, name, data)
+end
+
+function files.save(name: string, data: string): boolean
+	if type(data) ~= "string" then
+		error("a file holds text or bytes in a string", 2)
+	end
+	return fileRequest("file save", name, data) ~= nil
+end
+
+function files.read(name: string): string?
+	local found = fileRequest("file read", name)
+	return found and found[1]
+end
+
+function files.picture(name: string): string?
+	local found = fileRequest("file picture", name)
+	return found and found[1]
+end
+
+function files.delete(name: string): boolean
+	return fileRequest("file delete", name) ~= nil
+end
+
+function files.list(): { { name: string, bytes: number } }
+	local found = request("file list", "") or {}
+	local listed = {}
+	for index = 1, #found, 2 do
+		table.insert(listed, { name = found[index], bytes = tonumber(found[index + 1]) or 0 })
+	end
+	return listed
+end
+system.files = table.freeze(files)
+
 for name, kind in { copy = "copy", openLink = "open", share = "share", announce = "say" } :: { [string]: string } do
 	(system :: any)[name] = function(text: string)
 		ask(kind, text)
@@ -119,8 +184,9 @@ end
 
 system.ask = ask
 
-function system.startPicking()
+function system.startPicking(name: string)
 	isPicker = true
+	offered = if name ~= "" then name else nil
 end
 
 function system.take(): string

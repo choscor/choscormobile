@@ -18,10 +18,13 @@ use choscormobile_ui::{
     PixelRect, Screen, Size, Spoken, Theme, Touch, WireError, read_frame,
 };
 
+mod files;
 mod hand;
 mod program;
 
+pub use choscormobile_catalog::{LONGEST_FILE_NAME, is_file_name};
 pub use choscormobile_package::{About, Control, Extent, Package, Saved, Widget, pack, unpack_all};
+pub use files::{Files, MOST_FILE_BYTES};
 pub use hand::{Contact, Hand};
 
 const LIMITS: Limits = Limits {
@@ -94,6 +97,7 @@ pub struct Program {
     pub clock: Clock,
     pub seed: u32,
     pub is_picking: bool,
+    pub offered: Option<String>,
 }
 
 const CODE: &str = "code:";
@@ -275,7 +279,10 @@ impl App {
         app.run("restore", &saved)?;
         app.run("seed", &program.seed.to_le_bytes())?;
         if program.is_picking {
-            app.run("pick", &[])?;
+            app.run(
+                "pick",
+                program.offered.as_deref().unwrap_or_default().as_bytes(),
+            )?;
         }
         app.surround()?;
         app.run("start", names.as_bytes())?;

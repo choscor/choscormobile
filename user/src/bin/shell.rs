@@ -3,8 +3,9 @@
 
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_shell::{
-    AppId, Area, Attempt, CONTACTS, Edges, Effect, Guard, Light, Outcome, Phase as Contact, Report,
-    Request, Shell, Slot as AppSlot, Surface, Touch as Contacted, is_passcode,
+    Alarms, AppId, Area, Attempt, CONTACTS, Edges, Effect, FILES, Guard, Light, Outcome, PHOTOS,
+    Phase as Contact, Report, Request, Shell, Slot as AppSlot, Surface, Touch as Contacted,
+    is_passcode,
 };
 use choscormobile_user::button::ButtonService;
 use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
@@ -14,10 +15,11 @@ use choscormobile_user::kernel::{
 use choscormobile_user::layout::SURFACES_TO_READ;
 use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
 use choscormobile_user::shell::{
-    APPS, BAR, CANT_OPEN, CLOSE, DECLINE, DISMISS, DREW, END_PICK, Event, GIVE, GO_HOME, Grant,
-    INSTALL, KEEPER, LAUNCH, LISTED, LOCK, LONGEST_PICKED, MAKE_ROOM, NEXT, NEXT_ORDER, Order,
-    PICK, PICKING, PLACE_BYTES_PER_MESSAGE, Passcode, READ_PICKED, READ_PLACE, READY, REMOVE,
-    REPORT, STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, Ticket, UNLOCK, outcome_from,
+    APPS, BAR, CANCEL_ALARM, CANT_OPEN, CLOSE, COPIED, DECLINE, DISMISS, DREW, END_PICK, Event,
+    GIVE, GIVES_FILE, GO_HOME, Grant, INSTALL, KEEPER, KEEPS_FILE, LAUNCH, LISTED, LOCK,
+    LONGEST_PICKED, MAKE_ROOM, NEXT, NEXT_ORDER, Order, PICK, PICKING, PLACE_BYTES_PER_MESSAGE,
+    Passcode, READ_OFFERED, READ_PICKED, READ_PLACE, READY, REMOVE, REPORT, SET_ALARM, SILENCE,
+    STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, Ticket, UNLOCK, outcome_from,
 };
 use choscormobile_user::touch::{Phase, TimedTouch, Touch, TouchService};
 use core::fmt::{self, Write as _};
@@ -39,7 +41,9 @@ const NANOSECONDS_PER_MILLISECOND: u64 = 1_000_000;
 const WAITING_EVENTS: usize = 64;
 const ROOM_FOR_ENDINGS: usize = 32;
 const MOST_EFFECTS: usize = 64;
-const LONGEST_PLACE: usize = 512;
+const LONGEST_PLACE: usize = 768;
+const ALARMS: usize = 16;
+const PICKERS: [AppId; 3] = [CONTACTS, PHOTOS, FILES];
 
 choscormobile_user::program!(main);
 
@@ -55,15 +59,30 @@ struct Place {
     length: usize,
 }
 
+#[derive(Clone, Copy)]
+enum Pass {
+    Gives(AppId),
+    Keeps(AppId),
+}
+
 struct Picked {
     bytes: [u8; LONGEST_PICKED],
     length: usize,
     reader: Option<AppSlot>,
+    passes: Option<Pass>,
 }
 
 struct Effects {
     all: [Option<Effect>; MOST_EFFECTS],
     count: usize,
+}
+
+#[derive(Default)]
+enum HandOver {
+    #[default]
+    Nothing,
+    Wanted(Order),
+    Started,
 }
 
 #[derive(Default)]
@@ -73,6 +92,7 @@ struct Orders {
     attempt: Option<(Attempt, Passcode)>,
     must_list: bool,
     change: Option<Order>,
+    copy: HandOver,
     grants: [Option<Grant>; APPS],
 }
 
@@ -85,6 +105,9 @@ struct System {
     waiting: [Waiting; SURFACES],
     place: Place,
     picked: Picked,
+    offered: Picked,
+    offered_by: Option<AppSlot>,
+    alarms: Alarms<ALARMS>,
     home_runs: bool,
     damage: Option<Area>,
     now: u64,
@@ -150,6 +173,10 @@ impl Orders {
         if take(&mut self.must_check) {
             return Some(Order::Check);
         }
+        if let HandOver::Wanted(order) = self.copy {
+            self.copy = HandOver::Started;
+            return Some(order);
+        }
         if let Some(change) = self.change.take() {
             return Some(change);
         }
@@ -166,7 +193,16 @@ impl Picked {
         bytes: [0; LONGEST_PICKED],
         length: 0,
         reader: None,
+        passes: None,
     };
+
+    fn seen_by(&self, surface: Surface) -> &[u8] {
+        if self.reader.map(Surface::App) == Some(surface) {
+            &self.bytes[..self.length]
+        } else {
+            &[]
+        }
+    }
 
     fn take(&mut self, place: u64, words: [u64; 2]) {
         let [first, second] = words.map(u64::to_le_bytes);
@@ -225,6 +261,9 @@ fn main(_: u64) {
             length: 0,
         },
         picked: Picked::EMPTY,
+        offered: Picked::EMPTY,
+        offered_by: None,
+        alarms: Alarms::NONE,
         home_runs: true,
         damage: Some(edges.screen),
         now: milliseconds(),
@@ -324,6 +363,7 @@ impl System {
             self.shell.next_change(),
             self.guard.next_change().filter(|_| is_on),
             self.light.next_change(),
+            self.alarms.next_change(),
         ];
         let longest = if is_on {
             LONGEST_SLEEP
@@ -357,11 +397,15 @@ impl System {
         if elapsed > 0 {
             self.now = now;
             self.change(|shell, effects| shell.advance(elapsed, |effect| effects.push(effect)));
-            if self.guard.advance(elapsed) {
+            let has_rung = self.alarms.advance(elapsed);
+            if self.guard.advance(elapsed) | has_rung {
                 self.apply(Effect::Report);
             }
             if self.light.advance(elapsed) {
                 self.darken();
+            }
+            if has_rung {
+                self.wake();
             }
         }
     }
@@ -461,28 +505,28 @@ impl System {
                 return;
             }
             READ_PICKED => {
-                let picked = if self.picked.reader.map(Surface::App) == Some(from) {
-                    &self.picked.bytes[..self.picked.length]
-                } else {
-                    &[]
-                };
-                reply(part_of(picked, first));
+                reply(part_of(self.picked.seen_by(from), first));
+                return;
+            }
+            READ_OFFERED => {
+                reply(part_of(self.offered.seen_by(from), first));
+                return;
+            }
+            SET_ALARM | CANCEL_ALARM | SILENCE => {
+                let is_done = self.change_alarms(kind, from, first);
+                reply(Message([u64::from(is_done), 0, 0, 0]));
                 return;
             }
             GIVE => {
                 reply(Message::default());
-                if self.is_picker(from) {
-                    self.picked.take(first, [second, third]);
-                }
+                self.take_part(from, first, [second, third]);
                 return;
             }
             END_PICK => {
-                if self.is_picker(from) {
-                    self.picked.end(first);
-                }
+                self.end_pick(from, first, second);
                 Some(Request::EndPick)
             }
-            PICK => Some(Request::Pick(CONTACTS)),
+            PICK => self.wanted_picker(from, first, second),
             MAKE_ROOM => Some(Request::MakeRoom),
             LAUNCH => app.map(Request::Open),
             CLOSE => app.map(Request::Close),
@@ -504,6 +548,10 @@ impl System {
             reply(Order::to_message(self.orders.next()));
             return;
         }
+        if kind == READ_OFFERED {
+            reply(part_of(&self.offered.bytes[..self.offered.length], first));
+            return;
+        }
         reply(Message::default());
         if kind == REPORT
             && let Some(outcome) = outcome_from(first)
@@ -513,6 +561,16 @@ impl System {
         }
         if kind == LISTED {
             self.send(Surface::Home, Event::List);
+            return;
+        }
+        if kind == COPIED {
+            self.orders.copy = HandOver::Nothing;
+            if first != 1 {
+                self.picked.length = 0;
+            }
+            if let Some(reader) = self.picked.reader {
+                self.send(Surface::App(reader), Event::Picked);
+            }
             return;
         }
         let Ok(slot) = u8::try_from(first) else {
@@ -534,6 +592,69 @@ impl System {
         }
     }
 
+    fn take_part(&mut self, from: Surface, place: u64, words: [u64; 2]) {
+        if self.is_picker(from) {
+            self.picked.take(place, words);
+        } else if let Surface::App(slot) = from
+            && self.shell.in_front() == from
+            && matches!(self.orders.copy, HandOver::Nothing)
+        {
+            if self.offered_by != Some(slot) {
+                self.offered = Picked::EMPTY;
+                self.offered_by = Some(slot);
+            }
+            self.offered.take(place, words);
+        }
+    }
+
+    fn wanted_picker(&mut self, from: Surface, picker: u64, offered: u64) -> Option<Request> {
+        let picker = *PICKERS.get(usize::try_from(picker).ok()?)?;
+        let is_busy = !matches!(self.orders.copy, HandOver::Nothing);
+        if is_busy || self.shell.in_front() != from || self.is_picker(from) {
+            return None;
+        }
+        self.offered.reader = None;
+        self.offered.end(offered);
+        let is_own = self.offered_by.map(Surface::App) == Some(from);
+        (offered == 0 || is_own && self.offered.length > 0).then_some(Request::Pick(picker))
+    }
+
+    fn end_pick(&mut self, from: Surface, length: u64, passes: u64) {
+        let Surface::App(slot) = from else { return };
+        if !self.is_picker(from) {
+            return;
+        }
+        let picker = self.shell.app_in(slot);
+        let passes = match (passes, self.offered.length > 0) {
+            (0, false) => None,
+            (GIVES_FILE, false) => picker.map(Pass::Gives),
+            (KEEPS_FILE, true) => picker.map(Pass::Keeps),
+            _ => {
+                self.picked.end(0);
+                return;
+            }
+        };
+        self.picked.end(length);
+        self.picked.passes = passes;
+    }
+
+    fn change_alarms(&mut self, kind: u64, from: Surface, value: u64) -> bool {
+        self.pass_time();
+        let value = u32::try_from(value).ok();
+        if kind != SILENCE {
+            let wait = value.filter(|_| kind == SET_ALARM);
+            return self.alarms.set(&self.shell, from, wait);
+        }
+        if from != Surface::Home {
+            return false;
+        }
+        if let Some(app) = value.map(AppId) {
+            self.alarms.silence(app);
+            self.apply(Effect::Report);
+        }
+        true
+    }
+
     fn change_apps(&mut self, kind: u64, app: Option<AppId>) -> bool {
         let may_change = !self.shell.is_locked()
             && self.shell.in_front() == Surface::Home
@@ -545,6 +666,7 @@ impl System {
             (INSTALL, _) => Some(Order::Install),
             (DECLINE, _) => Some(Order::Decline),
             (_, Some(app)) => {
+                self.alarms.forget(app);
                 self.change(|shell, effects| {
                     shell.request(Surface::Home, Request::Close(app), |effect| {
                         effects.push(effect);
@@ -684,10 +806,32 @@ impl System {
     fn apply(&mut self, effect: Effect) {
         match effect {
             Effect::Start(slot, app) => self.start_app(slot, app, 0),
-            Effect::StartPicker(slot, app) => self.start_app(slot, app, PICKING),
+            Effect::StartPicker(slot, app) => {
+                self.offered.reader = Some(slot);
+                self.start_app(slot, app, PICKING);
+            }
             Effect::PickEnded(asker) => {
                 self.picked.reader = Some(asker);
-                self.send(Surface::App(asker), Event::Picked);
+                let order = self.shell.app_in(asker).and_then(|AppId(asker)| {
+                    Some(match self.picked.passes.take()? {
+                        Pass::Gives(AppId(from)) => Order::Copy {
+                            from,
+                            to: asker,
+                            is_offer: false,
+                        },
+                        Pass::Keeps(AppId(to)) => Order::Copy {
+                            from: asker,
+                            to,
+                            is_offer: true,
+                        },
+                    })
+                });
+                if let Some(order) = order {
+                    self.orders.copy = HandOver::Wanted(order);
+                    notify(KEEPER_ENDPOINT);
+                } else {
+                    self.send(Surface::App(asker), Event::Picked);
+                }
             }
             Effect::Stop(slot) => {
                 stop(process(Surface::App(slot)));
@@ -732,8 +876,13 @@ impl System {
                 notify(KEEPER_ENDPOINT);
             }
             Effect::Report => {
+                self.alarms.silence_seen(&self.shell);
                 self.place.length = 0;
-                let _ = write!(self.place, "{}", Report(&self.shell, &self.guard));
+                let _ = write!(
+                    self.place,
+                    "{}",
+                    Report(&self.shell, &self.guard, &self.alarms)
+                );
                 self.send(Surface::Home, Event::Place);
             }
             Effect::Draw(area) => {

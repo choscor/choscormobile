@@ -9,6 +9,7 @@ publish = false
 unsafe_code = "forbid"
 
 [dependencies]
+choscormobile-catalog = { path = "../catalog" }
 choscormobile-luau = { path = "../luau" }
 choscormobile-package = { path = "../package" }
 choscormobile-ui = { path = "../ui" }

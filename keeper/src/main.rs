@@ -3,9 +3,10 @@
 
 extern crate alloc;
 
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use choscormobile_catalog::{App, Catalog, Offer, Refusal};
+use choscormobile_catalog::{App, Catalog, Offer, Refusal, free_file_name};
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_package::{About, split_sized};
 use choscormobile_shell::Outcome;
@@ -18,7 +19,9 @@ use choscormobile_user::layout::{
     PAGE_SIZE, STORE_WINDOW,
 };
 use choscormobile_user::shared::Shared;
-use choscormobile_user::shell::{APPS, Grant, KeeperService, Order, STORE_WINDOWS_IN_USE, Ticket};
+use choscormobile_user::shell::{
+    APPS, FILE, GIVEN, Grant, KeeperService, Order, STORE_WINDOWS_IN_USE, TAKEN, Ticket,
+};
 use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
 use core::fmt::Write as _;
@@ -183,6 +186,13 @@ impl Keeper {
                 self.delivered = None;
                 self.list();
             }
+            Order::Copy { from, to, is_offer } => {
+                let outcome = self.copy(from, to, is_offer);
+                if let Err(problem) = outcome {
+                    note("a file was not handed over", problem);
+                }
+                self.shell.copied(outcome.is_ok());
+            }
             Order::Remove(app) => {
                 if let Err(problem) = self.remove(app) {
                     note("an app was not removed", problem);
@@ -324,6 +334,39 @@ impl Keeper {
             })?;
         self.catalog = catalog;
         Ok(())
+    }
+
+    fn copy(&self, from: u32, to: u32, is_offer: bool) -> Result<(), Answer> {
+        let area = |app| area_of(app).ok_or(Answer::BadRequest);
+        let giver = self.store.grant(area(from)?, WINDOW)?;
+        let outcome = self.store.grant(area(to)?, WINDOW).and_then(|taker| {
+            let mut source = StoreService::new(giver, STORE_WINDOW);
+            let mut target = StoreService::new(taker, STORE_WINDOW);
+            let mut part = vec![0; WINDOW_BYTES];
+            let name = if is_offer {
+                self.free_name(&mut target)
+            } else {
+                Some(TAKEN.to_vec())
+            };
+            let outcome = name
+                .ok_or(Answer::BadRequest)
+                .and_then(|name| source.copy(GIVEN, &mut target, &name, &mut part));
+            drop_right(taker);
+            outcome.and_then(|()| source.remove(GIVEN))
+        });
+        drop_right(giver);
+        outcome
+    }
+
+    fn free_name(&self, target: &mut StoreService) -> Option<Vec<u8>> {
+        let stored = |name: &str| [FILE, name.as_bytes()].concat();
+        let mut wanted = Vec::new();
+        self.shell
+            .read_offered(|part| wanted.extend_from_slice(part));
+        let wanted = String::from_utf8(wanted).ok()?;
+        let is_taken =
+            |name: &str| target.read(&stored(name), 0, &mut [0]) != Err(Answer::NotFound);
+        free_file_name(&wanted, is_taken).map(|name| stored(&name))
     }
 
     fn remove(&mut self, app: u32) -> Result<(), Answer> {

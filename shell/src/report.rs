@@ -1,13 +1,18 @@
 use core::fmt::{self, Display, Formatter};
 
+use crate::alarms::Alarms;
 use crate::guard::{Guard, Key};
 use crate::shell::{Shell, Trouble, View};
 
-pub struct Report<'a, const SLOTS: usize>(pub &'a Shell<SLOTS>, pub &'a Guard);
+pub struct Report<'a, const SLOTS: usize, const ALARMS: usize>(
+    pub &'a Shell<SLOTS>,
+    pub &'a Guard,
+    pub &'a Alarms<ALARMS>,
+);
 
-impl<const SLOTS: usize> Display for Report<'_, SLOTS> {
+impl<const SLOTS: usize, const ALARMS: usize> Display for Report<'_, SLOTS, ALARMS> {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        let Self(shell, guard) = self;
+        let Self(shell, guard, alarms) = self;
         if shell.is_locked() {
             let lock = match guard.key() {
                 Key::Unknown | Key::Open | Key::Unused => "wait",
@@ -18,7 +23,8 @@ impl<const SLOTS: usize> Display for Report<'_, SLOTS> {
             };
             write!(formatter, "view=lock lock={lock}")?;
             let seconds = guard.rests().div_ceil(1000);
-            return write!(formatter, " wrong={} rest={seconds}", guard.wrong_tries());
+            write!(formatter, " wrong={} rest={seconds}", guard.wrong_tries())?;
+            return write_alarms(alarms, formatter);
         }
         match shell.view() {
             View::Home => formatter.write_str("view=home")?,
@@ -53,6 +59,16 @@ impl<const SLOTS: usize> Display for Report<'_, SLOTS> {
                 area.height()
             )?;
         }
-        Ok(())
+        write_alarms(alarms, formatter)
     }
+}
+
+fn write_alarms<const MOST: usize>(
+    alarms: &Alarms<MOST>,
+    formatter: &mut Formatter<'_>,
+) -> fmt::Result {
+    for app in alarms.ringing() {
+        write!(formatter, " ring={}", app.0)?;
+    }
+    Ok(())
 }

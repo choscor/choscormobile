@@ -40,6 +40,13 @@ BYTES_ABOVE_KEYS=$((15 + 360 * 200 * 3))
 BYTES_ABOVE_CARD=$((15 + 360 * 180 * 3))
 BYTES_ABOVE_ICONS=$((15 + 360 * 400 * 3))
 FIRST_APP=52,450
+CLOCK_APP=138,450
+SET_TIMER=("300,595" "67,339" "180,523")
+STOP_ALARM=288,189
+RINGING_PICTURE=target/alarm-rings.ppm
+ALARM_SECONDS=60
+SECONDS_BEFORE_ALARM=45
+BYTES_ABOVE_RINGING=$((15 + 360 * 150 * 3))
 SECOND_APP=137,450
 BUTTON=138,353
 HOME_STRIP=180,630
@@ -60,13 +67,17 @@ NUMBER_KEYS=('180,588' '298,538' '180,588' '62,438' '180,438' '298,438' '62,488'
 SAVE=322,58
 CHOOSE_CONTACT=150,179
 FIRST_CONTACT=150,168
+PICK_TAPS=("$CONTACTS_APP" "$PLUS" "$NAME_FIELD" "$LETTER_KEY" "$NUMBER_FIELD" "${NUMBER_KEYS[@]}" "$SAVE"
+    "$HOME_STRIP" "$MESSAGES_APP" "$PLUS" "$CHOOSE_CONTACT")
+NEW_LOCK_PICTURE=target/locked-new.ppm
+AGAIN_PICTURE=target/locked-again.ppm
 ASK_AGAIN=('29,58' "$PLUS" "$CHOOSE_CONTACT")
 LEFT_PICTURE=target/pick-left.ppm
 PICKER_PICTURE=target/pick.ppm
 PICKED_PICTURE=target/picked.ppm
 ANSWER_YES=290,359
 REMOVE_IN_MENU=200,460
-TALLY_BUTTON=180,370
+TALLY_BUTTON=180,338
 TALLY=target/tally.pack
 DAMAGED_TALLY=target/tally-damaged.pack
 DOLLY=target/dolly.pack
@@ -104,7 +115,7 @@ SECONDS_STILL_LIT=20
 BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
-PHONE_TESTS=(install_test dark_test app_test idle_test pick_test intruder_test hoarder_test)
+PHONE_TESTS=(install_test dark_test app_test idle_test pick_test alarm_test intruder_test hoarder_test)
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
 KEEPS_DISK=0
@@ -460,6 +471,11 @@ draw_here() {
 
 draw_expected() {
     local taps=() key _
+    { printf 'P6\n360 640\n255\n'; head -c $((360 * 640 * 3)) /dev/zero; } >"$BLACK_PICTURE"
+    draw_here "$NEW_LOCK_PICTURE"
+    for key in "${PASSCODE[@]}"; do taps+=(--tap "$key"); done
+    draw_here "$AGAIN_PICTURE" "${taps[@]}"
+    taps=()
     for key in "${PASSCODE[@]}" "${PASSCODE[@]}"; do taps+=(--tap "$key"); done
     draw_here "$HOME_PICTURE" "${taps[@]}"
     taps+=(--tap "$FIRST_APP")
@@ -498,8 +514,11 @@ wait_for_lock() {
 }
 
 choose_passcode() {
+    shows "$NEW_LOCK_PICTURE" "$BYTES_ABOVE_KEYS"
     enter "${PASSCODE[@]}"
+    shows "$AGAIN_PICTURE" "$BYTES_ABOVE_KEYS"
     enter "${PASSCODE[@]}"
+    shows "$HOME_PICTURE" "$BYTES_ABOVE_ICONS"
 }
 
 use_phone_again() {
@@ -626,27 +645,30 @@ install_and_use() {
     echo '{"execute":"quit"}'
 }
 
-pick_taps() {
-    local key
-    for key in "$CONTACTS_APP" "$PLUS" "$NAME_FIELD" "$LETTER_KEY" \
-        "$NUMBER_FIELD" "${NUMBER_KEYS[@]}" "$SAVE" "$HOME_STRIP" "$MESSAGES_APP" "$PLUS" "$CHOOSE_CONTACT"; do
-        echo "$key"
+draw_pick_steps() {
+    local taps=() key step=0
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}"; do taps+=(--tap "$key"); done
+    for key in "${PICK_TAPS[@]}"; do
+        step=$((step + 1))
+        taps+=(--tap "$key")
+        draw_here "target/pick-step-$step.ppm" "${taps[@]}"
     done
+    draw_here "$PICKER_PICTURE" "${taps[@]}"
+    draw_here "$PICKED_PICTURE" "${taps[@]}" --tap "$FIRST_CONTACT"
+    for key in "$FIRST_CONTACT" "${ASK_AGAIN[@]}" "$HOME_STRIP" "$MESSAGES_APP"; do taps+=(--tap "$key"); done
+    draw_here "$LEFT_PICTURE" "${taps[@]}"
 }
 
 pick_contact() {
-    local log=$1 touches=0 key
+    local log=$1 touches=0 key step=0 above
     wait_for_phone "$log"
     choose_passcode
-    wait_for_home "$INSTALL_PICTURE"
-    for key in $(pick_taps); do
+    for key in "${PICK_TAPS[@]}"; do
+        step=$((step + 1))
         tap "$key"
-        case $key in
-            "$CONTACTS_APP") wait_for_line 'app 4 is open\|PANIC' "$log"; sleep "$SECONDS_TO_SETTLE" ;;
-            "$MESSAGES_APP") wait_for_line 'app 6 is open\|PANIC' "$log"; sleep "$SECONDS_TO_SETTLE" ;;
-            "$PLUS" | "$SAVE" | "$HOME_STRIP" | "$NAME_FIELD" | "$NUMBER_FIELD" | "$LETTER_KEY")
-                sleep "$SECONDS_TO_SETTLE" ;;
-        esac
+        above=$BYTES_ABOVE_APP
+        [ "$key" != "$HOME_STRIP" ] || above=$BYTES_ABOVE_ICONS
+        shows "target/pick-step-$step.ppm" "$above"
     done
     shows "$PICKER_PICTURE"
     tap "$FIRST_CONTACT"
@@ -664,13 +686,9 @@ pick_contact() {
 }
 
 pick_test() {
-    local log=target/pick-test.log taps=() key
+    local log=target/pick-test.log
     say 'Picking a contact for another app'
-    for key in "${PASSCODE[@]}" "${PASSCODE[@]}" $(pick_taps); do taps+=(--tap "$key"); done
-    draw_here "$PICKER_PICTURE" "${taps[@]}"
-    draw_here "$PICKED_PICTURE" "${taps[@]}" --tap "$FIRST_CONTACT"
-    for key in "$FIRST_CONTACT" "${ASK_AGAIN[@]}" "$HOME_STRIP" "$MESSAGES_APP"; do taps+=(--tap "$key"); done
-    draw_here "$LEFT_PICTURE" "${taps[@]}"
+    draw_pick_steps
     run_phone "$log" pick_contact
     ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped' "$log" ||
         die "picking a contact went wrong, see $log and $INSTALL_PICTURE"
@@ -784,6 +802,39 @@ meet_intruders() {
 
 entries_into_kernel() { grep -ac '^Taking exception ' "$1" || true; }
 
+set_timer_and_lock() {
+    local log=$1 touches=0 key
+    wait_for_phone "$log"
+    choose_passcode
+    tap "$CLOCK_APP"
+    wait_for_line 'app 2 is open\|PANIC' "$log"
+    for key in "${SET_TIMER[@]}" "$HOME_STRIP" "$LOCK_BUTTON"; do
+        sleep "$SECONDS_TO_SETTLE"
+        tap "$key"
+    done
+    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_RINGING"
+    sleep "$SECONDS_BEFORE_ALARM"
+    shows "$BLACK_PICTURE" "$BYTES_OF_HEADER"
+    shows "$RINGING_PICTURE" "$BYTES_ABOVE_RINGING"
+    tap "$STOP_ALARM"
+    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_RINGING"
+    echo '{"execute":"quit"}'
+}
+
+alarm_test() {
+    local log=target/alarm-test.log taps=() key
+    say 'A timer that ends while the phone is locked'
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}" "$CLOCK_APP" "${SET_TIMER[@]}" "$HOME_STRIP" "$LOCK_BUTTON"; do
+        taps+=(--tap "$key")
+    done
+    draw_here "$RINGING_PICTURE" "${taps[@]}" --after $((ALARM_SECONDS * 1000 + 1000))
+    ! cmp -s -i "$BYTES_ABOVE_RINGING" "$RINGING_PICTURE" "$LOCKED_PICTURE" || die 'the timer did not ring on this computer'
+    run_phone "$log" set_timer_and_lock
+    ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped\|refused' "$log" ||
+        die "the timer went wrong, see $log and $INSTALL_PICTURE"
+    say 'Alarm test passed: a timer of one minute left the locked phone dark for its first 45 seconds, then lit the lock screen and rang there, and was stopped there'
+}
+
 idle_test() {
     local log=target/idle-test.log record=target/idle-exceptions.log pid before entries
     : >"$log"
@@ -843,7 +894,6 @@ has_only_lit_part_of() {
 dark_test() {
     local log=target/dark-test.log entries picture
     rm -f "$DARK_PICTURE" "$STILL_LIT_PICTURE" "$WAKING_PICTURES"-*.ppm "$DARK_ENTRIES"
-    { printf 'P6\n360 640\n255\n'; head -c $((360 * 640 * 3)) /dev/zero; } >"$BLACK_PICTURE"
     : >"$DARK_RECORD"
     draw_expected
     run_phone "$log" use_dark_phone -d int -D "$DARK_RECORD"

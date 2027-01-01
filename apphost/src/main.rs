@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::env;
 use std::error::Error;
 use std::fs;
@@ -20,6 +21,7 @@ use choscormobile_apphost::ppm;
 use choscormobile_apphost::server::Server;
 use choscormobile_ui::{Language, Point, Role, Screen, Size, Spoken, Theme, Touch};
 
+const MILLISECONDS_PER_FRAME: u32 = 16;
 const SIZE: Size = Size {
     width: 360.0,
     height: 800.0,
@@ -159,6 +161,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         app = shown;
     }
     let mut copied = String::new();
+    let mut files = BTreeMap::new();
     let given = options
         .given
         .iter()
@@ -167,7 +170,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let file = options.keep.clone();
     let mut alone = Alone {
         app,
-        after: move |app: &mut App| keep(app, &mut copied, file.as_deref(), &given),
+        after: move |app: &mut App| keep(app, &mut copied, &mut files, file.as_deref(), &given),
     };
     if options.speaks {
         prepare(&mut alone, &options)?;
@@ -236,7 +239,15 @@ fn prepare(device: &mut impl Device, options: &Options) -> Result<(), Box<dyn Er
         device.touch(Touch::Down(point))?;
         device.touch(Touch::Up(point))?;
     }
-    device.advance(options.after)?;
+    let mut left = options.after;
+    while left > 0 {
+        let step = device
+            .next_change()
+            .map_or(left, |change| change.max(MILLISECONDS_PER_FRAME));
+        let step = step.min(left);
+        device.advance(step)?;
+        left -= step;
+    }
     device.finish()?;
     Ok(())
 }
@@ -302,6 +313,7 @@ fn give(
 fn keep(
     app: &mut App,
     copied: &mut String,
+    files: &mut BTreeMap<String, Vec<u8>>,
     file: Option<&str>,
     given: &[(String, Vec<u8>)],
 ) -> io::Result<()> {
@@ -311,6 +323,9 @@ fn keep(
             copied.clone_from(&request.text);
         } else if request.kind == "paste" {
             app.paste(copied).map_err(io::Error::other)?;
+        } else if request.is_about_files() {
+            app.answer_about_files(&request, files, true)
+                .map_err(io::Error::other)?;
         } else if request.number != 0 {
             give(app, &request, copied, given).map_err(io::Error::other)?;
         }

@@ -83,6 +83,7 @@ dependencies = [
 name = "choscormobile-app"
 version = "0.0.0"
 dependencies = [
+ "choscormobile-catalog",
  "choscormobile-luau",
  "choscormobile-package",
  "choscormobile-ui",

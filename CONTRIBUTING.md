@@ -166,8 +166,23 @@ screen and who gets each touch:
   only the Contacts that was opened for it can answer. Contacts learns from
   `ui.phone.isPicking()` that it was opened to pick, answers with `ui.phone.finishPicking`, and
   what it saves meanwhile is dropped.
-- An app that asks for a file, a photo or what was copied gets nothing, because the phone can't
-  give those yet. `--give` works only for an app that runs alone.
+- `ui.phone.pickPhotos` and `pickFile` work the same way with Photos, built-in number 6, and Files,
+  number 7. Those two apps aren't built yet, so until then the answer is nothing. The app that was
+  opened to pick answers with `finishPicking({ name = "Cat", file = "cat.png" })`, the keeper copies
+  that one file, and the app that asked gets the copy. One photo can be picked at a time.
+- `ui.phone.setAlarm(seconds)` rings once, also when the app is closed by then or the phone is
+  locked, and `setAlarm()` cancels it. It lights a dark screen. The home and lock screens show the app's name and a button
+  that stops it. Over another app the bar shows a bell. Nothing sounds yet. Each app has one alarm,
+  up to 30 days ahead, and 16 apps can have one at a time. Only the app in front can set it, so an
+  app that was silenced can't ring again until the person opens it. The phone forgets alarms when it
+  restarts.
+- `ui.phone.saveFile(name, data)` offers a file to Photos when it is a PNG or JPEG picture, and to
+  Files otherwise. That app opens as it does for picking, `ui.phone.offeredFile()` gives it the
+  name, and it answers with `ui.phone.finishSaving(true)` or `false`. Only after a yes does the
+  keeper copy the file there, under a name that is still free. The app that saves learns only yes or
+  no.
+- An app that asks for what was copied gets nothing, because the phone
+  can't do that yet. `--give` works only for an app that runs alone.
 
 `shell/tests/every_state.rs` checks these rules in every state that 2 app slots, 3 apps and 2
 fingers can reach, locked or not, and with an app open to pick for another. That is a test at a small size, not a proof for all sizes. On this
@@ -242,6 +257,12 @@ An action or a task can also wait for an answer. `ui.phone.pickFile`, `saveFile`
 `pickContact`, `clipboard` and `getPicture` return what the person chose, or nothing when they
 chose nothing. `ui.RemotePicture` shows a picture from an address. The simulator never uses the
 network: it answers with the files named by `--give FILE`.
+
+An app keeps files of its own with `ui.files.save(name, data)`, `read(name)`, `picture(name)` for
+`ui.Picture`, `delete(name)` and `list()`. They wait for an answer too. A name has 1 to 59 bytes, a
+file at most 4 MiB, and an app at most 8 MiB in all. An app that was opened
+to pick can read its files but not change them. An app that runs alone on this computer forgets its
+files when it ends.
 
 `ui.Chart` draws bars, lines, areas, points, rules and rings, and reads its values to a screen
 reader. `ui.Table` sorts by the column that was tapped, `ui.Canvas` draws freely with a brush,
@@ -569,6 +590,8 @@ tools:
 | Random attacks | `./sim.sh storm`, 40 boots every night and 1 for each change to what boots | Six programs make random kernel calls, with random rights, addresses and deadlines, while a watcher stops and restarts them, 5,000 rounds for each boot. The kernel is built with its own checks on, so after every call it tests all its messaging rules, and that stopped programs keep no memory or deadline. `STORM_SEED` repeats the same random choices, but the timing can differ slightly |
 | App test | `./sim.sh app`, and at the end of `./sim.sh test` | The home screen, the shell, the store and two apps as separate processes of the real kernel in the emulator: the first app keeps its state while the other is open and while the phone is locked. After a restart a wrong passcode opens nothing, and with the right one the app finds what it saved. After 5 wrong ones, a restart doesn't end the wait, so even the right passcode opens nothing. Below the clock the phone's screen has exactly the same pixels as the picture drawn on this computer |
 | Installing apps | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a delivered app is installed after the person agrees, keeps its data after a restart, and is removed. Installed again, it gets a new number and no old data. A damaged file is refused, and a package that was cut off after its first entries stops only its own app and can be removed. It doesn't cover a power cut while an app is installed or removed, and doesn't look at the disk to see that the files of a removed app are gone |
+| Alarms | `cargo test --release -p choscormobile-shell --test alarms --target <your computer>`, and `./sim.sh app` | Who can set and silence an alarm, and that it rings on time and once. On the real kernel in the emulator, a timer of one minute in Clock lights the dark phone, rings on the lock screen and is stopped there. It doesn't cover a wait of more than a minute on the kernel |
+| Files and picking them | `cargo test --release -p choscormobile-apphost --test phone --target <your computer>` | On this computer: each app reaches only its own files, an app installed later finds none of a removed one, an app gets only the photo or file that the person picks, and a file is saved into Photos or Files only after a yes, without replacing another. On the kernel, `./sim.sh app` checks that the file of an installed app is there after a restart. Handing a picked or saved file over on the kernel has no test that runs by itself until Photos or Files is built |
 | Picking a contact | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a contact is typed in, Messages asks for one, and after a tap in Contacts both screens have exactly the pixels drawn on this computer. When the person asks again and leaves, Messages gets nothing. Cancelling and a Contacts that crashes are tested only on this computer |
 | Apps that attack | `./sim.sh app`, and as part of `./sim.sh test` | Six hostile programs in place of the apps: one asks the shell and the keeper for everything that only the home screen or the keeper may ask, and five reach for pictures, the screen and packages that aren't theirs. All are stopped and the home screen goes on |
 | Idle phone | `./sim.sh app`, and as part of `./sim.sh test` | The whole phone in the emulator with the home screen open and nobody touching it: programs enter the kernel at most 3 times in 15 seconds that don't include a change of the clock. It doesn't measure battery use, and it doesn't see a wake-up that the kernel handles alone |

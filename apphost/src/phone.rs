@@ -3,21 +3,25 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt::{Arguments, Write as _};
 use std::io;
 
-use choscormobile_catalog::{Catalog, Offer};
+use choscormobile_catalog::{Catalog, Offer, free_file_name};
 use choscormobile_shell::{
-    AppId, Area, Attempt, CONTACTS, Edges, Effect, Guard, Outcome, Phase, Report, Request, Shell,
-    Slot, Surface, Touch as FingerTouch, is_passcode,
+    Alarms, AppId, Area, Attempt, CONTACTS, Edges, Effect, FILES, Guard, Outcome, PHOTOS, Phase,
+    Report, Request, Shell, Slot, Surface, Touch as FingerTouch, is_passcode,
 };
 use choscormobile_ui::{
     Canvas, Insets, KeyPress, Language, PixelRect, Point, Screen, Size, Theme, Touch,
 };
 
-use crate::app::{App, AppError, Bundle, Clock, HOME_KIT, KIT, Package, Program, build};
+use crate::app::{
+    App, AppError, Bundle, Clock, HOME_KIT, KIT, Package, Program, Request as Asked, build,
+};
 use crate::device::Device;
 
 pub const SLOTS: usize = 6;
+const ALARMS: usize = 16;
 const BAR: f32 = 32.0;
 const STRIP: f32 = 24.0;
+const PICKERS: [AppId; 3] = [CONTACTS, PHOTOS, FILES];
 
 #[derive(Clone, Copy)]
 pub struct Look {
@@ -32,6 +36,7 @@ pub struct Phone {
     look: Look,
     catalog: Catalog,
     programs: BTreeMap<u32, Program>,
+    files: BTreeMap<u32, BTreeMap<String, Vec<u8>>>,
     delivered: Option<(Program, Offer)>,
     home_program: Program,
     home: Option<Host>,
@@ -39,8 +44,9 @@ pub struct Phone {
     fingers: [Option<Point>; 2],
     clock: Clock,
     clipboard: String,
-    picked: String,
+    picked: (String, Option<Vec<u8>>),
     guard: Guard,
+    alarms: Alarms<ALARMS>,
     passcode: Option<String>,
     canvas: Canvas,
     damage: Area,
@@ -52,7 +58,7 @@ struct Host {
     hand: Hand,
     idle: u32,
     unanswered: Vec<u32>,
-    picking: Option<u32>,
+    picking: Option<Asked>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -119,6 +125,7 @@ impl Phone {
             look,
             catalog,
             programs,
+            files: BTreeMap::new(),
             delivered: None,
             home_program: build(home, &kit)?,
             home: None,
@@ -126,8 +133,9 @@ impl Phone {
             fingers: [None; 2],
             clock,
             clipboard: String::new(),
-            picked: String::new(),
+            picked: Default::default(),
             guard: Guard::WITHOUT_LOCK,
+            alarms: Alarms::NONE,
             passcode: None,
             canvas,
             damage: edges.screen,
@@ -229,6 +237,8 @@ impl Phone {
                     .request(Surface::Home, close, |effect| effects.push(effect));
                 if self.catalog.remove(app.0) {
                     self.programs.remove(&app.0);
+                    self.files.remove(&app.0);
+                    self.alarms.forget(app);
                 }
             }
             _ => {}
@@ -237,7 +247,7 @@ impl Phone {
         effects
     }
 
-    fn open_app(&self, id: AppId, is_picking: bool) -> Result<Host, AppError> {
+    fn open_app(&self, id: AppId, asker: Option<Slot>) -> Result<Host, AppError> {
         let Look { size, scale, .. } = self.look;
         let size = Size {
             width: size.width,
@@ -245,7 +255,9 @@ impl Phone {
         };
         let mut program = self.programs.get(&id.0).cloned().unwrap_or_default();
         program.clock = self.clock;
-        program.is_picking = is_picking;
+        program.is_picking = asker.is_some();
+        let offer = asker.and_then(|asker| self.offer_of(asker));
+        program.offered = offer.map(|offer| offer.text.clone());
         let mut app = App::open(&program, Screen::new(size, scale, self.look.theme))?;
         app.set_language(self.look.language)?;
         Ok(Host::new(app))
@@ -314,8 +326,9 @@ impl Phone {
         }
         for request in requests {
             let more = match request.kind.as_str() {
-                "pickContact" => self.pick_contact(surface, request.number),
-                "picked" => self.finish_picking(surface, request.text),
+                _ if request.is_about_files() => self.use_files(surface, &request),
+                _ if request.picker().is_some() => self.pick(surface, request),
+                "picked" | "picked file" | "keep" => self.finish_picking(surface, &request),
                 kind => self.respond(surface, kind, &request.text),
             };
             effects.extend(more);
@@ -341,6 +354,15 @@ impl Phone {
             if !is_allowed {
                 self.note(format_args!("{surface:?} may not ask for {wanted:?}"));
             }
+        } else if kind == "alarm" {
+            if !self.alarms.set(&self.shell, surface, text.parse().ok()) {
+                self.note(format_args!("{surface:?} may not set an alarm now"));
+            }
+        } else if kind == "silence" && surface == Surface::Home {
+            if let Some(app) = app {
+                self.alarms.silence(app);
+            }
+            effects.push(Effect::Report);
         } else if matches!(kind, "install" | "decline" | "remove")
             && surface == Surface::Home
             && self.shell.in_front() == surface
@@ -374,26 +396,66 @@ impl Phone {
         effects
     }
 
-    fn pick_contact(&mut self, surface: Surface, number: u32) -> Vec<Effect> {
+    fn use_files(&mut self, surface: Surface, request: &Asked) -> Vec<Effect> {
+        let Surface::App(slot) = surface else {
+            return Vec::new();
+        };
+        let Some(app) = self.shell.app_in(slot) else {
+            return Vec::new();
+        };
+        let may_change = self.shell.picks_for(slot).is_none();
+        let Some(host) = self.slots[usize::from(slot.0)].as_mut() else {
+            return Vec::new();
+        };
+        host.unanswered.retain(|waiting| *waiting != request.number);
+        let files = self.files.entry(app.0).or_default();
+        let outcome = host.app.answer_about_files(request, files, may_change);
+        self.settle(surface, outcome)
+    }
+
+    fn pick(&mut self, surface: Surface, request: Asked) -> Vec<Effect> {
         let mut effects = Vec::new();
-        let wanted = Request::Pick(CONTACTS);
+        let picker = request
+            .picker()
+            .map_or(CONTACTS, |picker| PICKERS[usize::from(picker)]);
+        let wanted = Request::Pick(picker);
         let push = |effect| effects.push(effect);
-        if self.programs.contains_key(&CONTACTS.0)
+        if self.programs.contains_key(&picker.0)
             && self.shell.request(surface, wanted, push)
             && let Some(host) = self.host(surface)
         {
-            host.unanswered.retain(|waiting| *waiting != number);
-            host.picking = Some(number);
+            host.unanswered.retain(|waiting| *waiting != request.number);
+            host.picking = Some(request);
         }
         effects
     }
 
-    fn finish_picking(&mut self, surface: Surface, picked: String) -> Vec<Effect> {
+    fn offer_of(&self, asker: Slot) -> Option<&Asked> {
+        let host = self.slots[usize::from(asker.0)].as_ref()?;
+        host.picking.as_ref().filter(|request| request.is_saving())
+    }
+
+    fn finish_picking(&mut self, surface: Surface, request: &Asked) -> Vec<Effect> {
         let mut effects = Vec::new();
-        let is_picker =
-            matches!(surface, Surface::App(slot) if self.shell.picks_for(slot).is_some());
-        if is_picker {
-            self.picked = picked;
+        let Surface::App(slot) = surface else {
+            return effects;
+        };
+        if let (Some(asker), Some(picker)) = (self.shell.picks_for(slot), self.shell.app_in(slot)) {
+            let offered = self.offer_of(asker).cloned();
+            let name = str::from_utf8(&request.data).unwrap_or_default();
+            let files = self.files.get(&picker.0);
+            let file = files.and_then(|files| files.get(name)).cloned();
+            self.picked = match (request.kind.as_str(), offered, file) {
+                ("keep", Some(offered), _) => {
+                    let kept = self.files.entry(picker.0).or_default();
+                    let name = free_file_name(&offered.text, |name| kept.contains_key(name));
+                    let is_kept = name.map(|name| kept.insert(name, offered.data.clone()));
+                    (is_kept.map_or_else(String::new, |_| "kept".into()), None)
+                }
+                ("picked", None, _) => (request.text.clone(), None),
+                ("picked file", None, Some(file)) => (request.text.clone(), Some(file)),
+                _ => Default::default(),
+            };
             self.shell
                 .request(surface, Request::EndPick, |effect| effects.push(effect));
         } else {
@@ -403,19 +465,18 @@ impl Phone {
     }
 
     fn end_pick(&mut self, asker: Slot) -> Vec<Effect> {
-        let picked = take(&mut self.picked);
+        let (picked, file) = take(&mut self.picked);
         self.ask(Surface::App(asker), |host| {
-            let Some(number) = host.picking.take() else {
+            let Some(request) = host.picking.take() else {
                 return Ok(());
             };
-            let parts: Vec<&[u8]> = picked.split_terminator('\n').map(str::as_bytes).collect();
-            host.app.answer(number, &parts)
+            host.app.answer_picking(&request, &picked, file)
         })
     }
 
-    fn start_app(&mut self, slot: Slot, id: AppId, is_picking: bool) -> Vec<Effect> {
+    fn start_app(&mut self, slot: Slot, id: AppId) -> Vec<Effect> {
         let outcome = self
-            .open_app(id, is_picking)
+            .open_app(id, self.shell.picks_for(slot))
             .map(|host| self.slots[usize::from(slot.0)] = Some(host));
         self.settle(Surface::App(slot), outcome)
     }
@@ -446,10 +507,10 @@ impl Phone {
 
     fn apply(&mut self, effect: Effect) -> Vec<Effect> {
         match effect {
-            Effect::Start(slot, id) => self.start_app(slot, id, false),
+            Effect::Start(slot, id) => self.start_app(slot, id),
             Effect::StartPicker(slot, id) => {
-                self.picked.clear();
-                self.start_app(slot, id, true)
+                self.picked = Default::default();
+                self.start_app(slot, id)
             }
             Effect::PickEnded(asker) => self.end_pick(asker),
             Effect::Stop(slot) => {
@@ -484,7 +545,8 @@ impl Phone {
                 Err(error) => self.settle(Surface::Home, Err(error)),
             },
             Effect::Report => {
-                let report = Report(&self.shell, &self.guard).to_string();
+                self.alarms.silence_seen(&self.shell);
+                let report = Report(&self.shell, &self.guard, &self.alarms).to_string();
                 self.ask(Surface::Home, |host| host.app.tell("place", &report))
             }
             Effect::Draw(area) => {
@@ -611,7 +673,7 @@ impl Device for Phone {
         }
         self.shell
             .advance(milliseconds, |effect| effects.push(effect));
-        if self.guard.advance(milliseconds) {
+        if self.guard.advance(milliseconds) | self.alarms.advance(milliseconds) {
             effects.push(Effect::Report);
         }
         self.carry_out(effects);
@@ -632,6 +694,7 @@ impl Device for Phone {
             })
             .chain(self.shell.next_change())
             .chain(self.guard.next_change())
+            .chain(self.alarms.next_change())
             .min()
     }
 
