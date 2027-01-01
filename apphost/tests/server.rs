@@ -2,9 +2,9 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 use std::thread;
 
-use apphost::app::App;
-use apphost::server::Server;
-use ui::{Screen, Size, Theme};
+use choscormobile_apphost::app::App;
+use choscormobile_apphost::server::Server;
+use choscormobile_ui::{Screen, Size, Theme};
 
 fn ask(host: &str, path: &str, headers: &str, body: &str) -> Vec<u8> {
     let mut stream = TcpStream::connect(host).expect("connect");
@@ -46,6 +46,9 @@ fn only_its_own_page_can_use_it() {
     assert_eq!(status("GET /other", &own, ""), "404");
     assert_eq!(status("POST /touch", &own, "down 1 2"), "200");
     assert_eq!(status("POST /touch", &own, "down 1 NaN"), "400");
+    assert_eq!(status("POST /key", &own, "text a"), "200");
+    assert_eq!(status("POST /key", &own, "text \n"), "400");
+    assert_eq!(status("POST /frame", &own, ""), "200");
     assert_eq!(status("GET /", "", ""), "403");
     assert_eq!(status("GET /", "Host: evil.example\r\n", ""), "403");
     let foreign = format!("{own}Origin: http://evil.example\r\n");
@@ -62,5 +65,5 @@ fn only_its_own_page_can_use_it() {
         .position(|end| end == b"\r\n\r\n")
         .expect("body")
         + 4;
-    assert_eq!(screen.len() - body, 24 + 360 * 800 * 4);
+    assert_eq!(screen.len() - body, 28 + 360 * 800 * 4);
 }

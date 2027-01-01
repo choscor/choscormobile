@@ -1,22 +1,30 @@
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
 use crate::color::{Color, Rgba};
 use crate::geometry::Insets;
-use crate::view::{Action, Align, ButtonLook, Font, Kind, Style, View};
+use crate::icon::Icon;
+use crate::screen::{Event, Press};
+use crate::view::{
+    Align, Axis, Border, Field, Font, Key, Keyboard, Kind, Style, TouchUse, View, Weight,
+};
 
 const DEEPEST_VIEW: usize = 64;
 const MOST_VIEWS: usize = 20_000;
-const LARGEST_LENGTH: f32 = 100_000.0;
+const LARGEST_LENGTH: f32 = 10_000_000.0;
+const LARGEST_FONT: f32 = 300.0;
+pub const FIRST_SYSTEM_KEY: u32 = 1 << 31;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WireError {
     CutShort,
     LeftOver,
     TooDeep,
     TooManyViews,
     UnknownKind(u8),
+    UnknownIcon(String),
     UnknownProperty(u8),
     UnknownValue { property: u8, value: u8 },
     BadLength { property: u8 },
@@ -29,6 +37,7 @@ impl fmt::Display for WireError {
             Self::CutShort | Self::LeftOver | Self::UnknownKind(_) | Self::UnknownProperty(_) => {
                 formatter.write_str("the screen's description is damaged")
             }
+            Self::UnknownIcon(name) => write!(formatter, "there is no icon '{name}'"),
             Self::TooDeep => write!(formatter, "views are nested more than {DEEPEST_VIEW} deep"),
             Self::TooManyViews => write!(formatter, "a screen holds more than {MOST_VIEWS} views"),
             Self::UnknownValue { property, value } => {
@@ -60,6 +69,49 @@ pub fn decode(bytes: &[u8]) -> Result<View, WireError> {
     } else {
         Err(WireError::LeftOver)
     }
+}
+
+pub fn encode(event: &Event) -> Vec<u8> {
+    let (kind, key) = match event {
+        Event::Tap(key) => (1, key),
+        Event::Press(key, _) => (2, key),
+        Event::Drag { key, .. } => (3, key),
+        Event::Text(key, _) => (4, key),
+        Event::Submit(key) => (5, key),
+        Event::Focus(key, _) => (6, key),
+        Event::Rows { key, .. } => (7, key),
+    };
+    let mut bytes = vec![kind];
+    bytes.extend(key.0.to_le_bytes());
+    match event {
+        Event::Tap(_) | Event::Submit(_) => {}
+        Event::Press(_, on) | Event::Focus(_, on) => bytes.push(u8::from(*on)),
+        Event::Drag {
+            phase, at, size, ..
+        } => {
+            bytes.push(match phase {
+                Press::Began => 0,
+                Press::Moved => 1,
+                Press::Ended => 2,
+                Press::Cancelled => 3,
+            });
+            for length in [at.x, at.y, size.width, size.height] {
+                bytes.extend(length.to_le_bytes());
+            }
+        }
+        Event::Rows {
+            offset,
+            viewport,
+            sizes,
+            ..
+        } => {
+            for length in [offset, viewport].into_iter().chain(sizes) {
+                bytes.extend(length.to_le_bytes());
+            }
+        }
+        Event::Text(_, text) => bytes.extend(text.as_bytes()),
+    }
+    bytes
 }
 
 impl Reader<'_> {
@@ -111,8 +163,20 @@ impl Reader<'_> {
             2 => Kind::Row,
             3 => Kind::Stack,
             4 => Kind::Text(self.text()?),
-            5 => Kind::Button(self.text()?),
-            6 => Kind::Spacer,
+            5 => Kind::Spacer,
+            6 => Kind::Scroll(self.choice(0, &[Axis::Down, Axis::Across])?),
+            7 => Kind::Field(Field {
+                text: self.text()?,
+                placeholder: self.text()?,
+                secure: self.choice(0, &[false, true])?,
+                multiline: self.choice(0, &[false, true])?,
+                keyboard: self.choice(0, &[Keyboard::Letters, Keyboard::Number])?,
+            }),
+            8 => {
+                let name = self.text()?;
+                Kind::Icon(Icon::named(&name).ok_or(WireError::UnknownIcon(name))?)
+            }
+            9 => Kind::Offstage,
             kind => return Err(WireError::UnknownKind(kind)),
         };
         let mut style = Style::default();
@@ -122,11 +186,7 @@ impl Reader<'_> {
         let children = (0..self.whole()?)
             .map(|_| self.view(depth + 1))
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(View {
-            kind,
-            style,
-            children,
-        })
+        Ok(View::styled(kind, style, children))
     }
 
     fn property(&mut self, style: &mut Style) -> Result<(), WireError> {
@@ -146,12 +206,34 @@ impl Reader<'_> {
             5 => style.grow = Some(self.length(property)?),
             6 => style.background = Some(self.color(property)?),
             7 => style.corner = self.length(property)?,
-            8 => style.font = Some(self.choice(property, &FONTS)?),
+            8 => style.font = Some(self.font(property)?),
             9 => style.color = Some(self.color(property)?),
             10 => style.align = self.choice(property, &ALIGNS)?,
-            11 => style.action = Some(Action(self.whole()?)),
+            11 => style.key = Some(self.key(property)?),
             12 => style.disabled = self.choice(property, &[false, true])?,
-            13 => style.look = self.choice(property, &LOOKS)?,
+            13 => style.opacity = Some(self.length(property)?),
+            14 => {
+                let value = self.byte()?;
+                style.touch = TouchUse::from_bits(value)
+                    .ok_or(WireError::UnknownValue { property, value })?;
+            }
+            15 => {
+                style.weight = Some(self.choice(property, &[Weight::Regular, Weight::Semibold])?);
+            }
+            16 => style.line_limit = Some(self.whole()?),
+            17 => style.text_align = Some(self.choice(property, &ALIGNS)?),
+            18 => {
+                let color = self.color(property)?;
+                style.border = Some(Border {
+                    color,
+                    width: self.length(property)?,
+                });
+            }
+            19 => style.across.smallest = self.length(property)?,
+            20 => style.across.largest = Some(self.length(property)?),
+            21 => style.down.smallest = self.length(property)?,
+            23 => style.name = Some(self.whole()?),
+            22 => style.down.largest = Some(self.length(property)?),
             property => return Err(WireError::UnknownProperty(property)),
         }
         Ok(())
@@ -163,6 +245,25 @@ impl Reader<'_> {
             .get(usize::from(value))
             .copied()
             .ok_or(WireError::UnknownValue { property, value })
+    }
+
+    fn key(&mut self, property: u8) -> Result<Key, WireError> {
+        match self.whole()? {
+            key if key < FIRST_SYSTEM_KEY => Ok(Key(key)),
+            _ => Err(WireError::BadLength { property }),
+        }
+    }
+
+    fn font(&mut self, property: u8) -> Result<Font, WireError> {
+        if !self.choice(property, &[false, true])? {
+            return self.choice(property, &FONTS);
+        }
+        let points = self.length(property)?;
+        if (1.0..=LARGEST_FONT).contains(&points) {
+            Ok(Font::Points(points))
+        } else {
+            Err(WireError::BadLength { property })
+        }
     }
 
     fn color(&mut self, property: u8) -> Result<Color, WireError> {
@@ -183,8 +284,6 @@ const FONTS: [Font; 7] = [
     Font::Footnote,
     Font::Caption,
 ];
-
-const LOOKS: [ButtonLook; 3] = [ButtonLook::Plain, ButtonLook::Filled, ButtonLook::Danger];
 
 const ALIGNS: [Align; 9] = [
     Align::Center,

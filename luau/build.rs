@@ -37,7 +37,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let output = PathBuf::from(env::var("OUT_DIR")?);
     let units = units(&output)?;
     compile_all(&units)?;
-    let library = output.join("libluau_engine.a");
+    let library = output.join("libchoscormobile_luau_engine.a");
     if library.exists() {
         fs::remove_file(&library)?;
     }
@@ -47,7 +47,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .args(units.iter().map(|unit| &unit.object)))?;
 
     println!("cargo::rustc-link-search=native={}", output.display());
-    println!("cargo::rustc-link-lib=static=luau_engine");
+    println!("cargo::rustc-link-lib=static=choscormobile_luau_engine");
     let standard_library = if env::var("CARGO_CFG_TARGET_OS")? == "macos" {
         "c++"
     } else {

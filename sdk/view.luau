@@ -1,0 +1,186 @@
+--!strict
+
+local reactive = require("@choscormobile/reactive")
+
+export type Key<T> = { read name: string, read default: T }
+
+local view = {}
+
+local modifiers: { [string]: (any, ...any) -> any } = {}
+
+local viewRules = {
+	__index = function(_: any, name: string)
+		return modifiers[name] or error(`a view has no '{name}'`, 2)
+	end,
+}
+
+function view.new(kind: string, children: { any }?): any
+	return setmetatable({
+		kind = kind,
+		children = children or {},
+		look = {},
+		name = false,
+		takes = false,
+		provided = false,
+		overlays = false,
+	}, viewRules)
+end
+
+function view.key<T>(name: string, default: T): Key<T>
+	return table.freeze({ name = name, default = default })
+end
+
+function view.use<T>(key: Key<T>): T
+	local scope: any = reactive.reader() or view.starting
+	if not scope then
+		error("use only works while a component or a screen is being described", 2)
+	end
+	return scope:use(key)
+end
+
+view.starting = nil :: any
+view.disabledKey = view.key("disabled", false)
+
+function view.component(setup: (any) -> () -> any, takes: { [string]: true }?): (any) -> any
+	return function(props)
+		if type(props) ~= "table" then
+			error("a component takes one table of properties", 2)
+		end
+		local made = view.new("Component")
+		made.setup = setup
+		made.props = props
+		made.takes = takes or false
+		return made
+	end
+end
+
+local function setter(name: string, expected: string, default: any?)
+	modifiers[name] = function(self, value)
+		if value == nil then
+			value = default
+		end
+		if type(value) ~= expected then
+			error(`{name} needs a {expected}, not a {type(value)}`, 2)
+		end
+		self.look[name] = value
+		return self
+	end
+end
+
+for _, name in { "gap", "width", "height", "corner", "opacity", "lineLimit" } do
+	setter(name, "number")
+end
+setter("grow", "number", 1)
+setter("align", "string")
+setter("textAlign", "string")
+setter("bold", "boolean", true)
+for _, name in { "onTap", "onPress", "onDrag", "onSubmit", "onText", "onAppear", "onDisappear" } do
+	setter(name, "function")
+end
+setter("blocks", "boolean", true)
+
+local function checkColor(name: string, color: any)
+	if type(color) ~= "string" and not (type(color) == "table" and type(color.hex) == "string") then
+		error(`{name} needs a color name or \{ hex = "#RRGGBB" }`, 3)
+	end
+end
+
+for _, name in { "background", "color" } do
+	modifiers[name] = function(self, color)
+		checkColor(name, color)
+		self.look[name] = color
+		return self
+	end
+end
+
+function modifiers.border(self, color, width)
+	checkColor("border", color)
+	self.look.border = { color = color, width = width or 1 }
+	return self
+end
+
+function modifiers.font(self, font)
+	if type(font) ~= "string" and type(font) ~= "number" then
+		error("font needs a name or a size", 2)
+	end
+	self.look.font = font
+	return self
+end
+
+function modifiers.padding(self, amount)
+	if type(amount) == "number" then
+		amount = { top = amount, trailing = amount, bottom = amount, leading = amount }
+	elseif type(amount) ~= "table" then
+		error("padding needs a number or a table of edges", 2)
+	end
+	self.look.padding = amount
+	return self
+end
+
+function modifiers.frame(self, frame)
+	if type(frame) ~= "table" then
+		error("frame needs a table of sizes", 2)
+	end
+	self.look.frame = frame
+	if frame.width then
+		self.look.width = frame.width
+	end
+	if frame.height then
+		self.look.height = frame.height
+	end
+	if frame.align then
+		self.look.align = frame.align
+	end
+	return self
+end
+
+function modifiers.disabled(self, disabled)
+	local value = disabled ~= false
+	self.look.disabled = value
+	return if value then self:provide(view.disabledKey, true) else self
+end
+
+function modifiers.id(self, id)
+	if type(id) ~= "string" and type(id) ~= "number" then
+		error("id needs a string or a number", 2)
+	end
+	self.name = id
+	return self
+end
+
+function modifiers.provide(self, key, value)
+	local provided = self.provided or {}
+	provided[key] = value
+	self.provided = provided
+	return self
+end
+
+function modifiers.style(self, style)
+	if type(style) ~= "table" or not style.key then
+		error("style needs a style, such as one made with ui.ButtonStyle", 2)
+	end
+	return self:provide(style.key, style.draw)
+end
+
+function modifiers.apply(self, change)
+	return change(self)
+end
+
+function modifiers.onChange(self, value, action)
+	if type(action) ~= "function" then
+		error("onChange needs a value and an action", 2)
+	end
+	self.look.onChange = { value = value, action = action }
+	return self
+end
+
+function modifiers.overlay(self, overlay)
+	local overlays = self.overlays or {}
+	table.insert(overlays, overlay)
+	self.overlays = overlays
+	return self
+end
+
+view.modifiers = modifiers
+
+return view

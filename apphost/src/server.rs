@@ -1,14 +1,14 @@
 use std::io::{self, BufRead, BufReader, Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use ui::{PixelRect, Point, Touch};
+use choscormobile_ui::{KeyPress, PixelRect, Point, Touch};
 
 use crate::app::{App, AppError};
 
 const PAGE: &str = include_str!("page.html");
 const LONGEST_LINE: u64 = 8 * 1024;
-const LONGEST_BODY: u64 = 64;
+const LONGEST_BODY: u64 = 1024;
 const MOST_HEADERS: usize = 64;
 const PATIENCE: Duration = Duration::from_secs(2);
 
@@ -43,9 +43,12 @@ impl Server {
     }
 
     pub fn run(&self, app: &mut App) -> Result<(), AppError> {
+        let mut latest = Instant::now();
         for stream in self.listener.incoming() {
             let Ok(stream) = stream else { continue };
             let Ok(request) = read(&stream) else { continue };
+            let elapsed = latest.elapsed();
+            latest += Duration::from_millis(app.advance_by(elapsed)?.into());
             let response = self.answer(&request, app)?;
             print!("{}", app.take_log());
             drop(write(&stream, &response));
@@ -80,6 +83,18 @@ impl Server {
                 }
                 None => Response::refusal("400 Bad Request"),
             },
+            "POST /key HTTP/1.1" => match parse_key(&request.body) {
+                Some(key) => {
+                    app.type_key(&key)?;
+                    let damage = app.take_damage();
+                    Response::pixels(app, damage)
+                }
+                None => Response::refusal("400 Bad Request"),
+            },
+            "POST /frame HTTP/1.1" => {
+                let damage = app.take_damage();
+                Response::pixels(app, damage)
+            }
             _ => Response::refusal("404 Not Found"),
         })
     }
@@ -98,6 +113,7 @@ impl Response {
         let canvas = app.canvas();
         let whole = canvas.bounds();
         let mut body = Vec::new();
+        let moving = i32::from(app.is_moving());
         for edge in [
             area.left,
             area.top,
@@ -105,6 +121,7 @@ impl Response {
             area.height(),
             whole.right,
             whole.bottom,
+            moving,
         ] {
             body.extend(edge.to_le_bytes());
         }
@@ -127,6 +144,20 @@ impl Response {
             status: "200 OK",
             kind: "application/octet-stream",
             body,
+        }
+    }
+}
+
+fn parse_key(body: &str) -> Option<KeyPress> {
+    match body {
+        "Backspace" => Some(KeyPress::Delete),
+        "Enter" => Some(KeyPress::Return),
+        "ArrowLeft" => Some(KeyPress::Left),
+        "ArrowRight" => Some(KeyPress::Right),
+        _ => {
+            let text = body.strip_prefix("text ")?;
+            let plain = !text.is_empty() && !text.contains(char::is_control);
+            plain.then(|| KeyPress::Text(text.to_owned()))
         }
     }
 }

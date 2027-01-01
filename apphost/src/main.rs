@@ -3,10 +3,10 @@ use std::error::Error;
 use std::fs;
 use std::process::ExitCode;
 
-use apphost::app::App;
-use apphost::png;
-use apphost::server::Server;
-use ui::{Point, Screen, Size, Theme, Touch};
+use choscormobile_apphost::app::App;
+use choscormobile_apphost::png;
+use choscormobile_apphost::server::Server;
+use choscormobile_ui::{Point, Screen, Size, Theme, Touch};
 
 const SIZE: Size = Size {
     width: 360.0,

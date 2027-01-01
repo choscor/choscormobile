@@ -6,7 +6,7 @@ resolver = "3"
 [profile.dev]
 panic = "abort"
 
-[profile.dev.package.ui]
+[profile.dev.package.choscormobile-ui]
 opt-level = 2
 
 [profile.release]

@@ -87,6 +87,24 @@ impl Rect {
     }
 
     #[must_use]
+    pub fn intersect(self, other: Self) -> Self {
+        let left = self.origin.x.max(other.origin.x);
+        let top = self.origin.y.max(other.origin.y);
+        let right = (self.origin.x + self.size.width).min(other.origin.x + other.size.width);
+        let bottom = (self.origin.y + self.size.height).min(other.origin.y + other.size.height);
+        Self {
+            origin: Point { x: left, y: top },
+            size: Size {
+                width: (right - left).max(0.0),
+                height: (bottom - top).max(0.0),
+            },
+        }
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.size.width <= 0.0 || self.size.height <= 0.0
+    }
+
     pub fn contains(self, point: Point) -> bool {
         point.x >= self.origin.x
             && point.y >= self.origin.y
@@ -117,6 +135,15 @@ impl PixelRect {
     }
 
     #[must_use]
+    pub const fn shrink(self, by: i32) -> Self {
+        Self {
+            left: self.left.saturating_add(by),
+            top: self.top.saturating_add(by),
+            right: self.right.saturating_sub(by),
+            bottom: self.bottom.saturating_sub(by),
+        }
+    }
+
     pub fn is_empty(self) -> bool {
         self.width() == 0 || self.height() == 0
     }

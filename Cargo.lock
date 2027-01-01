@@ -3,11 +3,11 @@
 version = 4
 
 [[package]]
-name = "apphost"
+name = "choscormobile-apphost"
 version = "0.0.0"
 dependencies = [
- "luau",
- "ui",
+ "choscormobile-luau",
+ "choscormobile-ui",
 ]
 
 [[package]]
@@ -22,16 +22,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "choscormobile-luau"
+version = "0.0.0"
+
+[[package]]
+name = "choscormobile-ui"
+version = "0.0.0"
+
+[[package]]
 name = "choscormobile-user"
 version = "0.0.0"
 dependencies = [
  "choscormobile-kcore",
 ]
-
-[[package]]
-name = "luau"
-version = "0.0.0"
-
-[[package]]
-name = "ui"
-version = "0.0.0"

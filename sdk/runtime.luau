@@ -1,18 +1,29 @@
 --!strict
 
-local reactive = require("@choscor/reactive")
+local reactive = require("@choscormobile/reactive")
+local view = require("@choscormobile/view")
 
+type Environment = { key: any, value: any, parent: Environment? }
+type Entry = { id: number, visit: number, style: any, changing: any }
 type Scope = reactive.Reader & {
 	setup: any,
 	body: () -> any,
 	tree: any,
 	props: any,
 	children: { [string]: Scope },
+	entries: { [string]: Entry },
+	number: number,
+	environment: Environment?,
+	used: { [any]: any },
+	use: (Scope, any) -> any,
 	dirty: boolean,
 	visit: number,
 }
 
-local KINDS = { Column = 1, Row = 2, Stack = 3, Text = 4, Button = 5, Spacer = 6 }
+local KINDS = { Column = 1, Row = 2, Stack = 3, Text = 4, Spacer = 5, Scroll = 6, Field = 7, Icon = 8, Offstage = 9 }
+local MOST_PASSES = 16
+local MOST_NAMES = 20000
+local LARGEST = 10000000
 
 local function places(names: { string }): { [string]: number }
 	local found = {}
@@ -23,10 +34,10 @@ local function places(names: { string }): { [string]: number }
 end
 
 local FONTS = places({ "largeTitle", "title", "heading", "body", "callout", "footnote", "caption" })
-local LOOKS = places({ "plain", "filled", "danger" })
 local ALIGNS = places({
 	"center", "top", "bottom", "leading", "trailing", "topLeading", "topTrailing", "bottomLeading", "bottomTrailing",
 })
+local KEYBOARDS = places({ "default", "number" })
 local COLORS = places({
 	"text", "secondary", "tertiary", "accent", "danger", "warning", "success", "surface", "background",
 	"separator", "placeholder", "white", "black", "clear",
@@ -34,8 +45,19 @@ local COLORS = places({
 
 local bytes = buffer.create(4096)
 local length = 0
-local actions: { [number]: (() -> ())? } = {}
+local entries: { [number]: Entry } = {}
+local nextId = 1
 local root: Scope? = nil
+local environment: Environment? = nil
+local overlays: { any } = {}
+local scopes = 0
+local names: { [string]: number } = {}
+local nameCount = 0
+local slot: number? = nil
+local nextName = 0
+local emitted = 0
+local visited: { Scope } = {}
+local afterwards: { () -> () } = {}
 local visit = 0
 local stale = true
 
@@ -90,6 +112,7 @@ local function choice(property: number, choices: { [string]: number }, name: str
 	return function(value: string)
 		writeByte(property)
 		writeByte(choices[value] or error(`there is no {name} '{value}'`, 0))
+		return 1
 	end
 end
 
@@ -97,6 +120,7 @@ local function measure(property: number)
 	return function(value: number)
 		writeByte(property)
 		writeLength(value)
+		return 1
 	end
 end
 
@@ -104,16 +128,22 @@ local function paint(property: number)
 	return function(value: any)
 		writeByte(property)
 		writeColor(value)
+		return 1
 	end
 end
 
-local writers: { [string]: (any) -> () } = {
+local function size(value: number): number
+	return math.min(value, LARGEST)
+end
+
+local writers: { [string]: (any) -> number? } = {
 	padding = function(value)
 		writeByte(1)
 		writeLength(value.top or 0)
 		writeLength(value.trailing or 0)
 		writeLength(value.bottom or 0)
 		writeLength(value.leading or 0)
+		return 1
 	end,
 	gap = measure(2),
 	width = measure(3),
@@ -121,33 +151,169 @@ local writers: { [string]: (any) -> () } = {
 	grow = measure(5),
 	background = paint(6),
 	corner = measure(7),
-	font = choice(8, FONTS, "font"),
+	font = function(value)
+		writeByte(8)
+		if type(value) == "number" then
+			writeByte(1)
+			writeLength(value)
+		else
+			writeByte(0)
+			writeByte(FONTS[value] or error(`there is no font '{value}'`, 0))
+		end
+		return 1
+	end,
 	color = paint(9),
 	align = choice(10, ALIGNS, "alignment"),
-	onTap = function(action)
-		table.insert(actions, action)
-		writeByte(11)
-		writeWhole(#actions)
-	end,
 	disabled = function(value)
 		writeByte(12)
 		writeByte(if value then 1 else 0)
+		return 1
 	end,
-	style = choice(13, LOOKS, "button style"),
+	opacity = measure(13),
+	bold = function(value)
+		writeByte(15)
+		writeByte(if value then 1 else 0)
+		return 1
+	end,
+	lineLimit = function(value)
+		writeByte(16)
+		writeWhole(value)
+		return 1
+	end,
+	textAlign = choice(17, ALIGNS, "alignment"),
+	border = function(value)
+		writeByte(18)
+		writeColor(value.color)
+		writeLength(value.width)
+		return 1
+	end,
+	frame = function(value)
+		local count = 0
+		for index, name in { "minWidth", "maxWidth", "minHeight", "maxHeight" } do
+			if value[name] then
+				writeByte(18 + index)
+				writeLength(size(value[name]))
+				count += 1
+			end
+		end
+		return count
+	end,
 }
+
+local HANDLERS = { "onTap", "onPress", "onDrag", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange" }
+
+local function call(action: ((...any) -> ())?, ...: any)
+	if action ~= nil then
+		action(...)
+	end
+end
+
+local function handles(made: any): boolean
+	if made.kind == "Scroll" or made.kind == "Field" then
+		return true
+	end
+	for _, name in HANDLERS do
+		if made.look[name] then
+			return true
+		end
+	end
+	return false
+end
+
+local function hasLook(made: any): boolean
+	for name in made.look do
+		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" then
+			return true
+		end
+	end
+	return false
+end
+
+local function track(made: any, scope: Scope, path: string): Entry
+	local entry = scope.entries[path]
+	local style = made.look
+	if not entry then
+		entry = { id = nextId, visit = visit, style = style, changing = style.onChange }
+		nextId += 1
+		scope.entries[path] = entry
+		if style.onAppear then
+			table.insert(afterwards, style.onAppear)
+		end
+	elseif entry.visit == visit then
+		error(`two views have the id '{made.name}'`, 0)
+	end
+	local change, before = style.onChange, entry.changing
+	if change and before and change.value ~= before.value then
+		table.insert(afterwards, function()
+			change.action(change.value)
+		end)
+	end
+	entry.changing = change
+	entry.style = style
+	entry.visit = visit
+	entries[entry.id] = entry
+	return entry
+end
+
+local function leave(entry: Entry)
+	entries[entry.id] = nil :: any
+	if entry.style.onDisappear then
+		table.insert(afterwards, entry.style.onDisappear)
+	end
+end
+
+local function writeEntry(entry: Entry): number
+	writeByte(11)
+	writeWhole(entry.id)
+	local style = entry.style
+	local uses = (if style.onTap then 1 else 0)
+		+ (if style.onPress then 2 else 0)
+		+ (if style.onDrag then 4 else 0)
+		+ (if style.blocks then 8 else 0)
+		+ (if style.onRows then 16 else 0)
+	if uses == 0 then
+		return 1
+	end
+	writeByte(14)
+	writeByte(uses)
+	return 2
+end
 
 local function invalidate(scope: any)
 	scope.dirty = true
 	stale = true
 end
 
+local function lookup(key: any, from: Environment?): any
+	local place = from
+	while place do
+		if place.key == key then
+			return place.value
+		end
+		place = place.parent
+	end
+	return key.default
+end
+
+local function use(scope: Scope, key: any): any
+	local value = lookup(key, scope.environment)
+	scope.used[key] = value
+	return value
+end
+
 local function newScope(setup: any, props: any): Scope
+	scopes += 1
 	local scope: any = {
 		sources = {},
 		invalidate = invalidate,
 		setup = setup,
 		props = props,
 		children = {},
+		entries = {},
+		number = scopes,
+		environment = nil,
+		used = {},
+		use = use,
 		dirty = true,
 		tree = false,
 		visit = 0,
@@ -155,10 +321,39 @@ local function newScope(setup: any, props: any): Scope
 	return scope
 end
 
+local function begin(scope: Scope, setup: any, props: any): () -> any
+	local outer = view.starting
+	view.starting = scope
+	local body = setup(props)
+	view.starting = outer
+	if type(body) ~= "function" then
+		error("a component must return a function that returns a view", 0)
+	end
+	return body
+end
+
 local function dispose(scope: Scope)
 	reactive.forget(scope)
+	for _, entry in scope.entries do
+		leave(entry)
+	end
 	for _, child in scope.children do
 		dispose(child)
+	end
+end
+
+local function sweep(scope: Scope)
+	for path, entry in scope.entries do
+		if entry.visit ~= visit then
+			leave(entry)
+			scope.entries[path] = nil
+		end
+	end
+	for path, child in scope.children do
+		if child.visit ~= visit then
+			dispose(child)
+			scope.children[path] = nil
+		end
 	end
 end
 
@@ -205,84 +400,228 @@ local function updateProps(props: any, new: any)
 	end
 end
 
-local writeViews: (view: any, scope: Scope, path: string) -> number
+local writeViews: (made: any, scope: Scope, path: string) -> number
 
-local function writeScope(scope: Scope, path: string): number
+local function checkEnvironment(scope: Scope)
+	scope.environment = environment
 	if scope.dirty then
+		return
+	end
+	for key, value in scope.used do
+		if lookup(key, environment) ~= value then
+			scope.dirty = true
+			return
+		end
+	end
+end
+
+local function writeScope(scope: Scope): number
+	scope.visit = visit
+	table.insert(visited, scope)
+	if scope.dirty then
+		table.clear(scope.used)
 		scope.tree = reactive.watch(scope, scope.body)
 		scope.dirty = false
 	end
 	if type(scope.tree) ~= "table" or not scope.tree.kind then
 		error("a body must return a view", 0)
 	end
-	local count = writeViews(scope.tree, scope, path)
-	for key, child in scope.children do
-		if child.visit ~= visit then
-			dispose(child)
-			scope.children[key] = nil
-		end
-	end
-	return count
+	return writeViews(scope.tree, scope, "")
 end
 
-local function writeComponent(view: any, scope: Scope, path: string): number
+local function writeComponent(made: any, scope: Scope, path: string): number
 	local child = scope.children[path]
 	if child and child.visit == visit then
-		error(`two views have the id '{view.key}'`, 0)
+		error(`two views have the id '{made.name}'`, 0)
 	end
-	if child and child.setup ~= view.setup then
+	if child and child.setup ~= made.setup then
 		dispose(child)
 		child = nil :: any
 	end
 	if child then
-		updateProps(child.props, view.props)
+		updateProps(child.props, made.props)
+		checkEnvironment(child)
 	else
-		child = newScope(view.setup, newProps(view.props))
-		child.body = view.setup(child.props)
+		child = newScope(made.setup, newProps(made.props))
+		child.environment = environment
 		scope.children[path] = child
+		child.body = begin(child, made.setup, child.props)
 	end
-	child.visit = visit
-	return writeScope(child, "")
+	return writeScope(child)
 end
 
-local function writeChildren(view: any, scope: Scope, path: string): number
+local function nameFor(scope: Scope, place: string): number
+	local full = `{scope.number}{place}`
+	local name = names[full]
+	if not name then
+		if nameCount >= MOST_NAMES then
+			table.clear(names)
+			nameCount = 0
+		end
+		nextName += 1
+		nameCount += 1
+		name = nextName
+		names[full] = name
+	end
+	return name
+end
+
+local function writeChildren(made: any, scope: Scope, path: string): number
 	local count = 0
-	for index, child in view.children do
+	for index, child in made.children do
 		if child then
 			if type(child) ~= "table" or not child.kind then
-				error(`{view.kind} can only hold views, not a {type(child)}`, 0)
+				error(`{made.kind} can only hold views, not a {type(child)}`, 0)
 			end
-			local place = if child.key then `{path}/{type(child.key)}:{child.key}` else `{path}/{index}`
+			local place = if child.name then `{path}/{type(child.name)}:{child.name}` else `{path}/{index}`
+			if child.name or index ~= emitted + 1 then
+				slot = nameFor(scope, place)
+			end
 			count += writeViews(child, scope, place)
+			slot = nil
 		end
 	end
 	return count
 end
 
-function writeViews(view: any, scope: Scope, path: string): number
-	if view.kind == "Component" then
-		return writeComponent(view, scope, path)
-	elseif view.kind == "Group" then
-		return writeChildren(view, scope, path)
-	end
-	writeByte(KINDS[view.kind])
-	if view.text then
-		writeText(view.text)
-	end
+local function writeStyle(made: any, entry: Entry?)
 	local properties = reserve(1)
 	local count = 0
-	for name, value in view.style do
-		writers[name](value)
+	for name, value in made.look do
+		local write = writers[name]
+		if write then
+			count += write(value) or 0
+		end
+	end
+	if entry then
+		count += writeEntry(entry)
+	end
+	if slot then
+		writeByte(23)
+		writeWhole(slot)
+		slot = nil
 		count += 1
 	end
 	buffer.writeu8(bytes, properties, count)
+end
+
+local function takeProps(made: any)
+	local takes = made.takes
+	made.takes = false
+	local props = table.clone(made.props)
+	for name in takes do
+		props[name] = made.look[name]
+		made.look[name] = nil
+	end
+	made.props = props
+end
+
+local function writePlain(made: any, scope: Scope, path: string): number
+	local kind = made.kind
+	if made.takes then
+		takeProps(made)
+	end
+	local entry = if handles(made) then track(made, scope, path) else nil
+	if kind == "Group" then
+		if hasLook(made) then
+			error("a Group only holds views; use a Column, Row or Stack to change how they look", 0)
+		end
+		return writeChildren(made, scope, path)
+	elseif kind == "Component" and not hasLook(made) then
+		return writeComponent(made, scope, path)
+	end
+	writeByte(KINDS[if kind == "Component" then "Stack" else kind])
+	if kind == "Text" or kind == "Icon" then
+		writeText(made.text)
+	elseif kind == "Scroll" then
+		writeByte(if made.axis == "horizontal" then 1 else 0)
+	elseif kind == "Field" then
+		if type(made.text) ~= "string" then
+			error("a text field needs a state that holds text", 0)
+		end
+		writeText(made.text)
+		writeText(made.placeholder)
+		writeByte(if made.secure then 1 else 0)
+		writeByte(if made.multiline then 1 else 0)
+		writeByte(KEYBOARDS[made.board] or error(`there is no keyboard '{made.board}'`, 0))
+	end
+	writeStyle(made, entry)
 	local children = reserve(4)
-	local written = writeChildren(view, scope, path)
+	local outer = emitted
+	emitted = 0
+	local written = if kind == "Component"
+		then writeComponent(made, scope, path)
+		else writeChildren(made, scope, path)
+	emitted = outer + 1
 	buffer.writeu32(bytes, children, written)
 	return 1
 end
 
+function writeViews(made: any, scope: Scope, path: string): number
+	local outer = environment
+	if made.provided then
+		for key, value in made.provided do
+			environment = { key = key, value = value, parent = environment }
+		end
+	end
+	local count = writePlain(made, scope, path)
+	if made.overlays then
+		for index, overlay in made.overlays do
+			table.insert(overlays, {
+				view = overlay,
+				scope = scope,
+				path = `{path}/overlay:{index}`,
+				environment = environment,
+			})
+		end
+	end
+	environment = outer
+	return count
+end
+
+local function writeAll(scope: Scope)
+	visit += 1
+	length = 0
+	emitted = 0
+	slot = nil
+	environment = nil
+	table.clear(overlays)
+	table.clear(visited)
+	writeByte(KINDS.Stack)
+	writeByte(0)
+	local children = reserve(4)
+	local written = writeScope(scope)
+	for _, overlay in overlays do
+		environment = overlay.environment
+		written += writeViews(overlay.view, overlay.scope, overlay.path)
+	end
+	buffer.writeu32(bytes, children, written)
+	for _, seen in visited do
+		sweep(seen)
+	end
+end
+
 local runtime = {}
+
+local function frame(): string
+	local scope = root
+	if not stale or not scope then
+		return ""
+	end
+	for _ = 1, MOST_PASSES do
+		stale = false
+		writeAll(scope)
+		local work = afterwards
+		afterwards = {}
+		for _, run in work do
+			run()
+		end
+		if not stale then
+			return buffer.readstring(bytes, 0, length)
+		end
+	end
+	error("the screen keeps changing itself; look for an onAppear or onChange that never settles", 0)
+end
 
 function runtime.start(): string
 	local load: any = require
@@ -291,34 +630,60 @@ function runtime.start(): string
 		error("an app must return a function", 0)
 	end
 	local scope = newScope(setup, nil)
-	scope.body = setup()
+	scope.body = begin(scope, setup, nil)
 	root = scope
-	return runtime.frame()
+	return frame()
 end
 
-function runtime.frame(): string
-	local scope = root
-	if not stale or not scope then
-		return ""
+local PHASES = { "began", "moved", "ended", "cancelled" }
+
+local drags: { [number]: any } = {}
+
+local function readDrag(id: number, event: buffer): (any, boolean)
+	local phase = PHASES[buffer.readu8(event, 5) + 1]
+	local at = { x = buffer.readf32(event, 6), y = buffer.readf32(event, 10) }
+	if phase == "began" then
+		drags[id] = at
 	end
-	stale = false
-	visit += 1
-	length = 0
-	table.clear(actions)
-	writeByte(KINDS.Stack)
-	writeByte(0)
-	local children = reserve(4)
-	local written = writeScope(scope, "")
-	buffer.writeu32(bytes, children, written)
-	return buffer.readstring(bytes, 0, length)
+	local start = drags[id] or at
+	local ended = phase == "ended" or phase == "cancelled"
+	if ended then
+		drags[id] = nil
+	end
+	return {
+		start = start,
+		at = at,
+		moved = { x = at.x - start.x, y = at.y - start.y },
+		size = { width = buffer.readf32(event, 14), height = buffer.readf32(event, 18) },
+	}, ended
 end
 
-function runtime.tap(action: number): string
-	local run = actions[action]
-	if run then
-		run()
+function runtime.receive(message: string): string
+	local event = buffer.fromstring(message)
+	local kind = buffer.readu8(event, 0)
+	local id = buffer.readu32(event, 1)
+	local entry = entries[id]
+	local style = if entry then entry.style else {}
+	if kind == 1 then
+		call(style.onTap)
+	elseif kind == 2 then
+		call(style.onPress, buffer.readu8(event, 5) == 1)
+	elseif kind == 3 then
+		call(style.onDrag, readDrag(id, event))
+	elseif kind == 4 then
+		call(style.onText, string.sub(message, 6))
+	elseif kind == 5 then
+		call(style.onSubmit)
+	elseif kind == 6 then
+		call(style.onFocus, buffer.readu8(event, 5) == 1)
+	elseif kind == 7 then
+		local sizes = {}
+		for at = 13, buffer.len(event) - 4, 4 do
+			table.insert(sizes, buffer.readf32(event, at))
+		end
+		call(style.onRows, { offset = buffer.readf32(event, 5), viewport = buffer.readf32(event, 9), sizes = sizes })
 	end
-	return runtime.frame()
+	return frame()
 end
 
 return runtime
