@@ -305,9 +305,7 @@ impl Keeper {
         work: impl FnOnce(&mut StoreService) -> Result<T, Answer>,
     ) -> Result<T, Answer> {
         let right = self.store.grant(app | AREA_OF_PACKAGES, WINDOW)?;
-        let result = work(&mut StoreService::new(right, STORE_WINDOW));
-        drop_right(right);
-        result
+        work(&mut StoreService::new(right, STORE_WINDOW))
     }
 
     fn install(&mut self, package: &[u8], offer: &Offer) -> Result<(), Refusal> {

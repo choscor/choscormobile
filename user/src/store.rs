@@ -1,4 +1,4 @@
-use crate::kernel::{Received, Slot, call};
+use crate::kernel::{Received, Slot, call, drop_right};
 use crate::shared::Shared;
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_store_api::Operation;
@@ -140,6 +140,12 @@ impl StoreService {
             self.right,
             Message([operation as u64, first, second, third]),
         )
+    }
+}
+
+impl Drop for StoreService {
+    fn drop(&mut self) {
+        drop_right(self.right);
     }
 }
 
