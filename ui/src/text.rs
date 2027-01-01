@@ -6,16 +6,17 @@ use crate::geometry::{Point, Rect, Size};
 use crate::icon::Icon;
 use crate::num::{count_to_f32, index, round, to_f32};
 use crate::path::{Mask, Path};
-use crate::view::{Cut, Weight};
+use crate::view::{Cut, Hand, Weight};
 
 const REGULAR: &[u8] = include_bytes!("../fonts/BeVietnamPro-Regular.ttf");
 const SEMIBOLD: &[u8] = include_bytes!("../fonts/BeVietnamPro-SemiBold.ttf");
 const ELLIPSIS: char = '…';
+const SLANT: f32 = 0.2;
 const MOST_MASKS: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Outline {
-    Letter(Weight, GlyphId),
+    Letter(Hand, GlyphId),
     Icon(Icon),
 }
 
@@ -50,7 +51,7 @@ impl Glyph {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Typography {
     pub points: f32,
-    pub weight: Weight,
+    pub hand: Hand,
     pub leading_share: f32,
     pub line_limit: Option<u32>,
     pub line_gap: f32,
@@ -62,7 +63,7 @@ pub struct Typography {
 #[derive(Clone, Copy, Debug)]
 pub struct Words<'a> {
     pub text: &'a str,
-    pub weights: &'a [(usize, Weight)],
+    pub hands: &'a [(usize, Hand)],
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -97,7 +98,7 @@ struct Line {
 #[derive(Clone, Copy)]
 struct Letter {
     glyph: GlyphId,
-    weight: Weight,
+    hand: Hand,
     at: usize,
     x: f32,
     advance: f32,
@@ -119,14 +120,14 @@ struct Setting<'a> {
 
 impl<'a> From<&'a str> for Words<'a> {
     fn from(text: &'a str) -> Self {
-        Self { text, weights: &[] }
+        Self { text, hands: &[] }
     }
 }
 
 impl Words<'_> {
-    fn weight(&self, at: usize) -> Option<Weight> {
-        let mut runs = self.weights.iter();
-        runs.find(|(end, _)| at < *end).map(|(_, weight)| *weight)
+    fn hand(&self, at: usize) -> Option<Hand> {
+        let mut runs = self.hands.iter();
+        runs.find(|(end, _)| at < *end).map(|(_, hand)| *hand)
     }
 }
 
@@ -170,7 +171,17 @@ impl Typesetter {
 
     fn outline(&self, key: GlyphKey) -> Option<Path> {
         Some(match key.outline {
-            Outline::Letter(weight, glyph) => self.face(weight)?.outline(glyph),
+            Outline::Letter(hand, glyph) => {
+                let outline = self.face(hand.weight)?.outline(glyph);
+                if hand.is_slanted {
+                    outline.map(|point| Point {
+                        x: point.x - point.y * SLANT,
+                        ..point
+                    })
+                } else {
+                    outline
+                }
+            }
             Outline::Icon(icon) => icon.outline(),
         })
     }
@@ -208,7 +219,7 @@ impl Typesetter {
                 let from = start + letter.x;
                 glyphs.push(Glyph {
                     key: GlyphKey {
-                        outline: Outline::Letter(letter.weight, letter.glyph),
+                        outline: Outline::Letter(letter.hand, letter.glyph),
                         pixels_per_em,
                     },
                     origin: Point {
@@ -305,7 +316,7 @@ impl Typesetter {
     }
 
     pub fn line_height(&self, style: Typography) -> f32 {
-        self.face(style.weight).map_or(style.points, |face| {
+        self.face(style.hand.weight).map_or(style.points, |face| {
             (face.ascent + face.descent) * style.points
         })
     }
@@ -343,7 +354,7 @@ impl Typesetter {
         style: Typography,
         width: f32,
     ) -> Option<Setting<'a>> {
-        let face = self.face(style.weight)?;
+        let face = self.face(style.hand.weight)?;
         let digits = ('0'..='9').map(|digit| face.advance(face.glyph(digit)));
         let mut setting = Setting {
             faces: self,
@@ -407,8 +418,8 @@ impl Setting<'_> {
     }
 
     fn letter(&self, letter: char, at: usize) -> Letter {
-        let weight = self.words.weight(at).unwrap_or(self.style.weight);
-        let face = self.faces.face(weight).unwrap_or(self.face);
+        let hand = self.words.hand(at).unwrap_or(self.style.hand);
+        let face = self.faces.face(hand.weight).unwrap_or(self.face);
         let glyph = face.glyph(letter);
         let natural = face.advance(glyph) * self.style.points;
         let width = if self.style.even_digits && letter.is_ascii_digit() {
@@ -418,7 +429,7 @@ impl Setting<'_> {
         };
         Letter {
             glyph,
-            weight,
+            hand,
             at,
             x: 0.0,
             advance: (width + self.style.letter_gap).max(0.0),

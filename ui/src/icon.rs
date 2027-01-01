@@ -1,3 +1,4 @@
+use crate::drawing::Stroke;
 use crate::geometry::Point;
 use crate::path::Path;
 
@@ -178,9 +179,11 @@ impl Icon {
             }
         }
         let mut upright = Path::default();
-        upright.append(&lines.stroke(HALF_STROKE), |point| Point {
-            x: point.x / GRID,
-            y: point.y / GRID,
+        upright.append(&lines.stroke(&Stroke::round(HALF_STROKE * 2.0)), |point| {
+            Point {
+                x: point.x / GRID,
+                y: point.y / GRID,
+            }
         });
         upright
     }

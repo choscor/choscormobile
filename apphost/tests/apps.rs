@@ -440,7 +440,7 @@ fn example_apps_look_right() {
     looks_like(
         &open(include_str!("../../apps/controls.luau")),
         "controls",
-        0xC9B9_7553_0EAE_923A,
+        0xAF4F_E317_2CCA_F275,
     );
     looks_like(
         &open(include_str!("../../apps/styles.luau")),
@@ -453,7 +453,7 @@ fn example_apps_look_right() {
     }
     looks_like(&notes, "notes", 0x1518_CFD3_9CFD_2B52);
     tap(&mut notes, Point { x: 100.0, y: 120.0 });
-    looks_like(&notes, "notes-open", 0x627A_A474_FC18_46AB);
+    looks_like(&notes, "notes-open", 0x9A7F_1228_1FD6_0F16);
 }
 
 #[test]
@@ -614,33 +614,33 @@ fn slide(app: &mut App, from: Point, to: Point) {
 #[test]
 fn inbox_swipes_searches_and_zooms() {
     let mut app = start(include_str!("../../apps/inbox.luau"));
-    looks_like(&app, "inbox", 0x6F6F_8611_ABDD_2244);
+    looks_like(&app, "inbox", 0x9828_17DF_DA2B_AD44);
     let whole = fingerprint(&app);
     let row = Point { x: 300.0, y: 130.0 };
     slide(&mut app, row, Point { x: 240.0, y: 132.0 });
-    looks_like(&app, "inbox-swiped", 0xA80E_E47B_83E9_4314);
+    looks_like(&app, "inbox-swiped", 0xC065_E2F1_F141_11B0);
     tap(&mut app, Point { x: 100.0, y: 130.0 });
     assert_eq!(fingerprint(&app), whole);
     slide(&mut app, row, Point { x: 240.0, y: 132.0 });
     tap(&mut app, Point { x: 320.0, y: 130.0 });
-    looks_like(&app, "inbox-deleted", 0xAF0C_3AC3_8975_CBA8);
+    looks_like(&app, "inbox-deleted", 0x073C_E2D9_7067_2F8C);
     slide(&mut app, row, Point { x: 10.0, y: 132.0 });
-    looks_like(&app, "inbox-deleted-again", 0x1CE7_60FD_3860_CFF0);
+    looks_like(&app, "inbox-deleted-again", 0x2810_44D2_D945_E568);
 
     let left = Point { x: 60.0, y: 130.0 };
     slide(&mut app, left, Point { x: 350.0, y: 132.0 });
-    looks_like(&app, "inbox-badge", 0xC25B_0DF8_548B_7B10);
+    looks_like(&app, "inbox-badge", 0xE31C_86D2_52F3_D684);
     app.touch(Touch::Down(left)).expect("down");
     app.advance(600).expect("hold");
     app.touch(Touch::Up(left)).expect("up");
     app.advance(5000).expect("settle");
-    looks_like(&app, "inbox-held", 0xC317_80E7_0B7C_C041);
+    looks_like(&app, "inbox-held", 0x0185_063F_9584_2611);
     tap(&mut app, Point { x: 180.0, y: 430.0 });
     tap(&mut app, Point { x: 180.0, y: 68.0 });
     for letter in ["z", "z"] {
         app.type_key(&KeyPress::Text(letter.into())).expect("key");
     }
-    looks_like(&app, "inbox-searched", 0x69FE_4676_73D2_2285);
+    looks_like(&app, "inbox-searched", 0x94C1_9A1D_2A96_F929);
 }
 
 #[test]
@@ -654,7 +654,7 @@ fn pictures_zoom_with_two_taps_or_two_fingers() {
         app.touch(Touch::Up(middle)).expect("up");
     }
     app.advance(5000).expect("settle");
-    looks_like(&app, "picture-zoomed", 0xE50E_E615_C684_7453);
+    looks_like(&app, "picture-zoomed", 0x2C34_17C0_F2DD_AA4F);
     for _ in 0..2 {
         app.touch(Touch::Down(middle)).expect("down");
         app.touch(Touch::Up(middle)).expect("up");
@@ -666,7 +666,7 @@ fn pictures_zoom_with_two_taps_or_two_fingers() {
         app.touch(Touch::Second(Point { x, y: 400.0 }))
             .expect("second");
     }
-    looks_like(&app, "picture-zoomed", 0xE50E_E615_C684_7453);
+    looks_like(&app, "picture-zoomed", 0x2C34_17C0_F2DD_AA4F);
     app.touch(Touch::SecondUp).expect("second up");
     app.advance(5000).expect("settle");
     assert_eq!(fingerprint(&app), plain);
@@ -815,13 +815,13 @@ fn waiting_in_the_wrong_place_is_explained() {
 fn shapes_look_right() {
     let source = include_str!("../../apps/shapes.luau");
     let mut app = start(source);
-    looks_like(&app, "shapes", 0x7EC4_B3FF_9B8D_F7B5);
+    looks_like(&app, "shapes", 0x7413_4B68_4995_0E15);
     tap(&mut app, Point { x: 180.0, y: 660.0 });
-    looks_like(&app, "shapes-turned", 0x1DC9_BBB4_840D_C2DE);
+    looks_like(&app, "shapes-turned", 0x7335_2D45_2E23_5DBE);
     looks_like(
         &launch(source, Theme::Dark).expect("dark"),
         "shapes-dark",
-        0x442F_AA67_5485_E04B,
+        0x22D9_E2CE_F303_C2FC,
     );
 }
 
@@ -1169,22 +1169,22 @@ fn fields_take_focus_from_state() {
 #[test]
 fn planner_plans() {
     let mut app = reopen(PLANNER, Saved::new());
-    looks_like(&app, "planner-empty", 0x9436_D771_50C7_78A5);
+    looks_like(&app, "planner-empty", 0x1A61_2B17_7DD1_8AD1);
     tap(&mut app, Point { x: 335.0, y: 24.0 });
     app.advance(1000).expect("open");
     tap(&mut app, Point { x: 30.0, y: 427.0 });
     app.type_key(&KeyPress::Text("Market".into()))
         .expect("type");
-    looks_like(&app, "planner-adding", 0x4E23_2E23_6AE1_FBC9);
+    looks_like(&app, "planner-adding", 0xDD99_D5C6_6310_B221);
     app.type_key(&KeyPress::Return).expect("return");
     app.advance(1000).expect("close");
-    looks_like(&app, "planner-one", 0x6DBA_39A4_78C1_1F09);
+    looks_like(&app, "planner-one", 0xA75B_C6FE_5A34_82AC);
     tap(&mut app, Point { x: 300.0, y: 24.0 });
     app.advance(1000).expect("menu");
-    looks_like(&app, "planner-menu", 0x6A74_B1FC_EEBE_1B83);
+    looks_like(&app, "planner-menu", 0x7032_E35D_7B6F_AEF2);
     tap(&mut app, Point { x: 200.0, y: 108.0 });
     app.advance(1000).expect("choices");
-    looks_like(&app, "planner-choices", 0x22A7_AF43_EC2B_0085);
+    looks_like(&app, "planner-choices", 0x9A95_984F_29BC_1048);
     assert!(app.take_saved().is_some());
 }
 
@@ -1464,9 +1464,9 @@ fn keyboards_fit_what_is_typed() {
             end",
     );
     tap(&mut app, at(180.0, 20.0));
-    looks_like(&app, "keyboard-email", 0x0A24_9B87_957A_88F3);
+    looks_like(&app, "keyboard-email", 0xDBA2_167B_42AB_AE0A);
     tap(&mut app, at(180.0, 100.0));
-    looks_like(&app, "keyboard-phone", 0xADAE_989B_7C3D_BA55);
+    looks_like(&app, "keyboard-phone", 0xA6C7_AB15_52E9_DFD2);
     tap(&mut app, at(180.0, 60.0));
     for key in [
         at(20.0, 622.0),
@@ -1478,7 +1478,7 @@ fn keyboards_fit_what_is_typed() {
         tap(&mut app, key);
     }
     assert_eq!(find(&app, "Note").value, "Qw. Q");
-    looks_like(&app, "keyboard-sentences", 0x8C37_6E51_BD3A_2E0F);
+    looks_like(&app, "keyboard-sentences", 0x7B3F_AD32_EE12_08DE);
 }
 
 #[test]
@@ -1560,7 +1560,7 @@ fn lists_choose_one_or_many_rows() {
         tap(&mut app, at(100.0, y));
     }
     assert_eq!(app.take_log(), "Mai\nMai,Minh\n");
-    looks_like(&app, "list-chosen", 0xFCD2_7DBF_D219_96B2);
+    looks_like(&app, "list-chosen", 0x4292_AE1B_6B26_2778);
     tap(&mut app, at(100.0, 215.0));
     assert_eq!(app.take_log(), "Minh\n");
 }
@@ -1583,16 +1583,16 @@ fn small_extras_look_right() {
                 }):bar('bottom', ui.Text('Now playing'):padding(12))
             end",
     );
-    looks_like(&app, "extras", 0xD12B_7871_8A57_03E4);
+    looks_like(&app, "extras", 0x916B_0BF7_65EE_50B1);
     app.activate(find(&app, "Ask").key.expect("key"))
         .expect("open");
     app.advance(1000).expect("fade");
-    looks_like(&app, "extras-popover", 0xD57B_E272_B18D_B1C5);
+    looks_like(&app, "extras-popover", 0x62E1_C949_6CCF_2484);
     tap(&mut app, at(20.0, 700.0));
     app.advance(1000).expect("fade");
     app.activate(find(&app, "Search").key.expect("key"))
         .expect("search");
-    looks_like(&app, "extras-search", 0x6DA3_84EE_44D4_0DFE);
+    looks_like(&app, "extras-search", 0xD4B6_C1FF_F1FE_0DA3);
     app.activate(find(&app, "Minh").key.expect("key"))
         .expect("choose");
     assert_eq!(find(&app, "Search").value, "Minh");
@@ -1802,7 +1802,7 @@ fn words_in_a_field_can_be_cut_copied_and_replaced() {
     );
     let word = at(75.0, 130.0);
     hold(&mut app, word);
-    looks_like(&app, "field-word", 0x5717_FC8C_8E52_E428);
+    looks_like(&app, "field-word", 0xFCBA_9261_5730_C9B8);
     tap(&mut app, at(102.0, 88.0));
     assert_eq!(asked(&mut app), [pair("copy", "chào")]);
     hold(&mut app, word);
@@ -1850,7 +1850,7 @@ fn a_secret_can_be_replaced_but_not_copied() {
             end",
     );
     hold(&mut app, at(40.0, 130.0));
-    looks_like(&app, "secret", 0x6723_3638_D8F4_312B);
+    looks_like(&app, "secret", 0x6FC1_AE38_9517_F83F);
     app.paste("open").expect("paste");
     assert_eq!(app.take_log(), "open\n");
     assert_eq!(asked(&mut app), []);
@@ -2046,9 +2046,9 @@ fn content_changes_in_its_own_way() {
     let button = find(&app, "Next").key.expect("key");
     app.activate(button).expect("activate");
     app.advance(200).expect("half");
-    looks_like(&app, "content-half", 0xFE6F_9A05_D87D_6F84);
+    looks_like(&app, "content-half", 0x0F62_5663_C843_3869);
     app.advance(250).expect("done");
-    looks_like(&app, "content-done", 0x58B3_24F9_C18A_583F);
+    looks_like(&app, "content-done", 0xBB34_1F93_8871_1F55);
     assert!(!app.is_moving());
 }
 
@@ -2075,7 +2075,7 @@ fn vietnamese_is_written_with_telex() {
     assert_eq!(find(&app, "Note").value, "tieengs ");
     tap(&mut app, at(90.0, 772.0));
     write(&mut app, "Vieejt");
-    looks_like(&app, "keyboard-telex", 0xCED8_F72C_A208_FC26);
+    looks_like(&app, "keyboard-telex", 0x190F_9B7C_C54D_9C22);
     assert_eq!(find(&app, "Note").value, "tieengs Việt");
     app.type_key(&KeyPress::Delete).expect("delete");
     write(&mut app, "n");
@@ -2146,7 +2146,7 @@ fn screens_keep_clear_of_the_edges() {
     app.advance(3000).expect("rest");
     looks_like(&app, "edges-scrolled", 0x15EC_BE7B_DF60_E978);
     tap(&mut app, at(180.0, 750.0));
-    looks_like(&app, "edges-typing", 0xCF5D_2BF6_5B3C_8B74);
+    looks_like(&app, "edges-typing", 0x2101_EFC8_8291_2304);
 }
 
 #[test]
@@ -2167,4 +2167,69 @@ fn a_view_can_fill_the_edges_too() {
     })
     .expect("insets");
     looks_like(&app, "edges-filled", 0xCADD_3153_180E_1100);
+}
+
+#[test]
+fn lines_corners_and_letters_have_their_own_shapes() {
+    let app = screen(
+        "local zigzag = function(pen) pen:move(10, 50):line(60, 10):line(110, 50):line(160, 10) end
+            local room = { width = 170, height = 60 }
+            local function line(stroke) return ui.Path(room, zigzag):stroke('text', stroke):frame(room) end
+            return function()
+                return ui.Column {
+                    line({ width = 12, cap = 'butt', join = 'miter' }),
+                    line({ width = 12, cap = 'square', join = 'bevel' }),
+                    line({ width = 4, dash = { 12, 8 }, cap = 'butt' }),
+                    line({ width = 6, dash = { 0, 12 } }),
+                    ui.Rectangle():corner(16):stroke('accent', { width = 2, dash = { 8, 6 }, phase = 4 }):frame({ width = 200, height = 60 }),
+                    ui.Text('Top only'):padding(12):background('surface'):border('separator', 2):corner({ topLeading = 20, topTrailing = 20 }),
+                    ui.Stack { ui.Rectangle():fill('accent') }:frame({ width = 120, height = 60 }):corner({ topLeading = 30, bottomTrailing = 30 }):clip(),
+                    ui.Text { 'Upright, ', ui.Text('slanted'):italic(), ' and ', ui.Text('both'):italic():bold() },
+                    ui.Grid(3, {
+                        ui.Text('wide'):frame({ maxWidth = math.huge }):background('surface'):gridSpan(2),
+                        ui.Text('one'), ui.Text('two'), ui.Text('three'),
+                        ui.Text('all'):frame({ maxWidth = math.huge }):background('surface'):gridSpan(3),
+                    }):gap(8):frame({ width = 300 }),
+                }:gap(16)
+            end",
+    );
+    looks_like(&app, "shapes-lines", 0xD686_68DF_242E_9F92);
+}
+
+#[test]
+fn views_know_when_they_are_seen() {
+    let mut app = screen(
+        "return function()
+                local rows = {}
+                for index = 1, 12 do
+                    rows[index] = ui.Text(`Row {index}`):frame({ width = 300, height = 100 })
+                        :onVisible(function(seen) if index == 1 or index == 9 then print(index, seen) end end)
+                end
+                return ui.Scroll('vertical', rows)
+            end",
+    );
+    assert_eq!(app.take_log(), "1 true\n");
+    app.touch(Touch::Down(at(180.0, 400.0))).expect("down");
+    app.touch(Touch::Move(at(180.0, 360.0))).expect("move");
+    assert_eq!(app.take_log(), "");
+    app.touch(Touch::Move(at(180.0, 340.0))).expect("move");
+    assert_eq!(app.take_log(), "9 true\n1 false\n");
+}
+
+#[test]
+fn touches_can_reach_past_a_small_view_or_stay_in_a_circle() {
+    let mut app = screen(
+        "return function()
+                return ui.Column {
+                    ui.Icon('star'):frame({ width = 20, height = 20 }):onTap(function() print('small') end):hitShape('rectangle', 20),
+                    ui.Circle():fill('accent'):frame({ width = 200, height = 200 }):onTap(function() print('round') end):hitShape('circle'),
+                }:gap(100):padding({ top = 100 }):frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+            end",
+    );
+    tap(&mut app, at(195.0, 135.0));
+    assert_eq!(app.take_log(), "small\n");
+    tap(&mut app, at(85.0, 225.0));
+    assert_eq!(app.take_log(), "");
+    tap(&mut app, at(180.0, 225.0));
+    assert_eq!(app.take_log(), "round\n");
 }

@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use crate::color::{Color, Rgba, Theme};
+use crate::drawing::Stroke;
 use crate::effect::{Blending, Effects, Finish, blur_reach};
 use crate::geometry::{Insets, PixelRect, Point, Rect, Size};
 use crate::icon::Icon;
@@ -17,8 +18,8 @@ use crate::scene::{Clip, Edges, Mark, Passage, Scene, Shape, Target, Use};
 use crate::spoken::{Speech, finish};
 use crate::text::{TextBlock, Typesetter, Typography, Words};
 use crate::view::{
-    Align, Aspect, Axis, Columns, Cut, Field, Fit, Font, Key, Kind, Layer, Letters, Limits,
-    Material, Shadow, Shown, Spills, Stick, Style, TouchUse, View, Weight, Writing,
+    Align, Aspect, Axis, Columns, Cut, Field, Fit, Font, Hand, Hit, Key, Kind, Layer, Letters,
+    Limits, Material, Shadow, Shown, Spills, Stick, Style, TouchUse, View, Weight, Writing,
 };
 
 use crate::wire::FIRST_SYSTEM_KEY;
@@ -298,7 +299,10 @@ impl Inherited {
     fn typography(self) -> Typography {
         Typography {
             points: self.points(),
-            weight: self.weight.unwrap_or_else(|| self.font.weight()),
+            hand: Hand {
+                weight: self.weight.unwrap_or_else(|| self.font.weight()),
+                is_slanted: self.writing.slanted.unwrap_or(false),
+            },
             leading_share: self.text_align.across(),
             line_limit: self.line_limit,
             line_gap: self.writing.line_gap.unwrap_or(0.0),
@@ -311,9 +315,12 @@ impl Inherited {
     const fn field_typography(self, field: &Field) -> Typography {
         Typography {
             points: self.points(),
-            weight: match self.weight {
-                Some(weight) => weight,
-                None => self.font.weight(),
+            hand: Hand {
+                weight: match self.weight {
+                    Some(weight) => weight,
+                    None => self.font.weight(),
+                },
+                is_slanted: false,
             },
             leading_share: 0.0,
             line_limit: if field.multiline { None } else { Some(1) },
@@ -342,7 +349,7 @@ struct Run<'a> {
 struct Runs<'a> {
     text: String,
     parts: Vec<Run<'a>>,
-    weights: Vec<(usize, Weight)>,
+    hands: Vec<(usize, Hand)>,
 }
 
 impl<'a> Runs<'a> {
@@ -350,7 +357,7 @@ impl<'a> Runs<'a> {
         let mut runs = Self {
             text: String::new(),
             parts: Vec::new(),
-            weights: Vec::new(),
+            hands: Vec::new(),
         };
         runs.add(view, None, inherited);
         runs
@@ -366,7 +373,7 @@ impl<'a> Runs<'a> {
             Letters::Lower => self.text.push_str(&text.to_lowercase()),
         }
         let end = self.text.len();
-        self.weights.push((end, inherited.typography().weight));
+        self.hands.push((end, inherited.typography().hand));
         self.parts.push(Run {
             end,
             inherited,
@@ -380,7 +387,7 @@ impl<'a> Runs<'a> {
     fn words(&self) -> Words<'_> {
         Words {
             text: &self.text,
-            weights: &self.weights,
+            hands: &self.hands,
         }
     }
 }
@@ -955,7 +962,11 @@ impl Layout<'_> {
         );
     }
 
-    fn clipped(&self, place: Place, within: Rect, corner: f32) -> Place {
+    fn clipped(&self, style: &Style, place: Place, within: Rect, corner: f32) -> Place {
+        if !style.clip {
+            return place;
+        }
+        let corner = style.corners.as_ref().map_or(corner, |_| 0.0);
         let area = place.map.rect(within);
         let corner = self.pixels(corner, place.map);
         let clip = Clip {
@@ -993,17 +1004,33 @@ impl Layout<'_> {
             .collect();
         let mut top = 0.0;
         let mut cells = Vec::with_capacity(shown.len());
-        for row in shown.chunks(index(floor(count))) {
-            let offer = Size {
-                width,
-                height: ENDLESS,
-            };
-            let height = row
-                .iter()
-                .map(|(_, child)| self.measure(child, offer, inherited).height)
+        let most = index(floor(count));
+        let mut rest = shown.as_slice();
+        while !rest.is_empty() {
+            let mut used = 0;
+            let fitting = rest.iter().take_while(|(_, child)| {
+                used += span(child, most);
+                used <= most
+            });
+            let (row, next) = rest.split_at(fitting.count().max(1));
+            rest = next;
+            let offers = row.iter().map(|&(slot, child)| {
+                let share = count_to_f32(span(child, most));
+                let width = (width + gap) * share - gap;
+                (slot, child, width)
+            });
+            let height = offers
+                .clone()
+                .map(|(_, child, width)| {
+                    let offer = Size {
+                        width,
+                        height: ENDLESS,
+                    };
+                    self.measure(child, offer, inherited).height
+                })
                 .fold(0.0, f32::max);
             let mut left = 0.0;
-            for &(slot, _) in row {
+            for (slot, _, width) in offers {
                 let origin = Point { x: left, y: top };
                 let size = Size { width, height };
                 cells.push((slot, Rect { origin, size }));
@@ -1086,7 +1113,12 @@ impl Layout<'_> {
                 visible,
                 ..Mark::bare(Shape::Cut)
             });
-            self.place_layers(view, Layer::Mask, place, scene);
+            if let (true, Some(&corners)) = (view.style.clip, view.style.corners.as_deref()) {
+                let shape = Shape::Path(Path::uneven(place.area, corners));
+                self.mark(shape, place, Color::White, None, scene);
+            } else {
+                self.place_layers(view, Layer::Mask, place, scene);
+            }
         }
         let effects = Effects {
             blur: shown.effects.blur * place.map.zoom * self.scale,
@@ -1116,7 +1148,9 @@ impl Layout<'_> {
     fn add_target(view: &View, place: &Place, scene: &mut Scene) {
         if let Some(key) = view.style.key {
             let uses = if place.inherited.disabled {
-                view.style.touch.only(TouchUse::MEASURES)
+                view.style
+                    .touch
+                    .only(TouchUse::MEASURES.and(TouchUse::WATCHES))
             } else {
                 view.style.touch
             };
@@ -1126,13 +1160,15 @@ impl Layout<'_> {
                 _ => (uses != TouchUse::NONE).then_some(Use::Touch(uses)),
             };
             if let Some(wants) = wants {
-                let area = place.rest.rect(place.area);
+                let Hit { reach, is_round } = view.style.hit;
+                let area = place.rest.rect(place.area.expand(Insets::all(reach)));
                 let visible = area.intersect(place.reach);
                 scene.targets.push(Target {
                     key,
                     area,
                     visible,
                     wants,
+                    is_round,
                 });
             }
         }
@@ -1166,15 +1202,23 @@ impl Layout<'_> {
             });
             self.fill(body, Color::Exact(tint), shown.corner, scene);
         }
-        self.fill(body, Color::Exact(shown.background), shown.corner, scene);
+        let shape = self.backing_shape(style, body, shown);
+        let background = Color::Exact(shown.background);
+        self.mark(shape.clone(), body, background, None, scene);
         if let Some(gradient) = &style.gradient
             && !matches!(view.kind, Kind::Shape(_))
         {
-            let shape = Shape::Fill {
-                corner: self.pixels(shown.corner, body.map),
-            };
             self.mark(shape, body, Color::White, Some(gradient), scene);
         }
+    }
+
+    fn backing_shape(&self, style: &Style, body: Place, shown: &Look) -> Shape {
+        style.corners.as_deref().map_or_else(
+            || Shape::Fill {
+                corner: self.pixels(shown.corner, body.map),
+            },
+            |&corners| Shape::Path(Path::uneven(body.area, corners)),
+        )
     }
 
     fn place_content(&self, view: &View, inner: Place, scene: &mut Scene) {
@@ -1197,7 +1241,7 @@ impl Layout<'_> {
             }
             Kind::Icon(icon) => self.place_icon(*icon, inner, style.align, scene),
             Kind::Shape(drawing) => {
-                let path = drawing.path(inner.area, style.corner);
+                let path = drawing.path(inner.area, style.corner, style.corners.as_deref());
                 let gradient = style.gradient.as_ref();
                 self.mark(
                     Shape::Path(path),
@@ -1307,9 +1351,16 @@ impl Layout<'_> {
             return;
         }
         let width = view.style.border.map_or(1.0, |border| border.width) * place.map.zoom;
-        let shape = Shape::Border {
-            corner: self.pixels(shown.corner, place.map),
-            width: round(width * self.scale).max(1),
+        let shape = if let Some(corners) = view.style.corners.as_deref() {
+            let half = width * 0.5;
+            let middle = place.area.shrink(Insets::all(half));
+            let path = Path::uneven(middle, corners.map(|corner| corner - half));
+            Shape::Path(path.stroke(&Stroke::round(width)))
+        } else {
+            Shape::Border {
+                corner: self.pixels(shown.corner, place.map),
+                width: round(width * self.scale).max(1),
+            }
         };
         self.mark(shape, place, Color::Exact(shown.border), None, scene);
     }
@@ -1377,11 +1428,7 @@ impl Layout<'_> {
         }
         self.place_backing(view, body, &shown, scene);
         let outer = place;
-        let place = if style.clip {
-            self.clipped(place, body.area, shown.corner)
-        } else {
-            place
-        };
+        let place = self.clipped(style, place, body.area, shown.corner);
         let stretches = matches!(view.kind, Kind::Shape(_) | Kind::Picture(_));
         let inner = Place {
             area: if stretches { body.area } else { place.area }.shrink(self.hug(
@@ -1492,6 +1539,7 @@ impl Layout<'_> {
             };
             scene.targets.push(Target {
                 key,
+                is_round: false,
                 area: room.rest.rect(room.area),
                 visible: reach,
                 wants,
@@ -1597,7 +1645,7 @@ impl Layout<'_> {
                 Passage {
                     key,
                     text: text.clone(),
-                    weights: Vec::new(),
+                    hands: Vec::new(),
                     style,
                     width,
                     origin: room.map.rect(area).origin,
@@ -1726,6 +1774,7 @@ impl Layout<'_> {
         let area = place.map.rect(knob).shrink(Insets::all(-GRIP));
         scene.targets.push(Target {
             key,
+            is_round: false,
             area,
             visible: area,
             wants: Use::Touch(TouchUse::DRAGS),
@@ -1747,7 +1796,7 @@ impl Layout<'_> {
             Passage {
                 key,
                 text: runs.text.clone(),
-                weights: runs.weights.clone(),
+                hands: runs.hands.clone(),
                 style,
                 width,
                 origin: place.map.rect(place.area).origin,
@@ -1925,7 +1974,7 @@ impl Layout<'_> {
                 let half = length(width) * 0.5;
                 let middle =
                     Path::rounded(place.area.shrink(Insets::all(half)), length(corner) - half);
-                Shape::Path(middle.stroke(half).map(on_screen))
+                Shape::Path(middle.stroke(&Stroke::round(half * 2.0)).map(on_screen))
             }
             shape => shape,
         }
@@ -2002,9 +2051,16 @@ impl Layout<'_> {
     }
 }
 
+fn span(view: &View, most: usize) -> usize {
+    usize::try_from(view.style.span)
+        .unwrap_or(most)
+        .clamp(1, most)
+}
+
 fn has_mask(view: &View) -> bool {
     let mut layers = view.layers.iter();
-    layers.any(|child| child.style.layer == Layer::Mask)
+    let has_shape = view.style.clip && view.style.corners.is_some();
+    has_shape || layers.any(|child| child.style.layer == Layer::Mask)
 }
 
 fn own_slot(style: &Style, slot: usize) -> u64 {

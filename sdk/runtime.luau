@@ -235,6 +235,9 @@ local function writeGradient(gradient: any)
 	end
 end
 
+local CAPS: { [string]: number } = { round = 0, butt = 1, square = 2 }
+local JOINS: { [string]: number } = { round = 0, miter = 1, bevel = 2 }
+
 local function writeShape(made: any)
 	writeByte(made.outline)
 	if made.steps then
@@ -249,6 +252,17 @@ local function writeShape(made: any)
 		end
 	end
 	writeLength(made.line)
+	if made.line > 0 then
+		local stroke = made.stroke
+		writeByte(CAPS[stroke.cap or "round"] or error(`there is no line end '{stroke.cap}'`, 0))
+		writeByte(JOINS[stroke.join or "round"] or error(`there is no line corner '{stroke.join}'`, 0))
+		local dashes = stroke.dash or {}
+		writeByte(math.min(#dashes, 16))
+		for index = 1, math.min(#dashes, 16) do
+			writeLength(dashes[index])
+		end
+		writeLength(stroke.phase or 0)
+	end
 	writeLength(made.from)
 	writeLength(made.to)
 end
@@ -323,6 +337,26 @@ local writers: { [string]: (any) -> number? } = {
 		writeCurve(value.curve)
 		return 1
 	end,
+	span = function(value)
+		writeByte(65)
+		writeWhole(value)
+		return 1
+	end,
+	hit = function(value)
+		writeByte(66)
+		writeLength(value.reach)
+		writeByte(if value.round then 1 else 0)
+		return 1
+	end,
+	corners = function(value)
+		writeByte(64)
+		writeLength(value.topLeading or 0)
+		writeLength(value.topTrailing or 0)
+		writeLength(value.bottomTrailing or 0)
+		writeLength(value.bottomLeading or 0)
+		return 1
+	end,
+	italic = switch(63),
 	spills = function(value)
 		writeByte(61)
 		writeByte(value)
@@ -470,7 +504,7 @@ local writers: { [string]: (any) -> number? } = {
 	end,
 }
 
-local HANDLERS = { "onTap", "onPress", "onDrag", "onLongPress", "onPinch", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "onRefresh", "onResize", "onScroll", "onScrollPhase", "onAdjust", "task", "animate" }
+local HANDLERS = { "onTap", "onPress", "onDrag", "onLongPress", "onPinch", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "onRefresh", "onResize", "onVisible", "onScroll", "onScrollPhase", "onAdjust", "task", "animate" }
 
 local function call(action: ((...any) -> ())?, ...: any)
 	if action ~= nil then
@@ -495,7 +529,7 @@ local function hasLook(made: any): boolean
 		return true
 	end
 	for name in made.look do
-		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" or name == "onLongPress" or name == "onPinch" or name == "onResize" or name == "onAdjust" or name == "animate" or name == "touchable" then
+		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" or name == "onLongPress" or name == "onPinch" or name == "onResize" or name == "onVisible" or name == "onAdjust" or name == "animate" or name == "touchable" then
 			return true
 		end
 	end
@@ -600,6 +634,7 @@ local function writeEntry(entry: Entry): number
 		+ (if style.onPinch then 256 else 0)
 		+ (if style.onRefresh then 512 else 0)
 		+ (if style.onResize then 1024 else 0)
+		+ (if style.onVisible then 2097152 else 0)
 		+ (if style.onScroll or style.onScrollPhase then 2048 else 0)
 		+ (if style.onAdjust then 8192 else 0)
 		+ (if style.scroll then scrollUses(style.scroll) else 0)
@@ -1227,6 +1262,8 @@ function runtime.receive(message: string): string
 			call(style.onScrollPhase, place.phase, before)
 		end
 		call(style.onScroll, place)
+	elseif kind == 14 then
+		call(style.onVisible, buffer.readu8(event, 5) == 1)
 	elseif kind == 13 then
 		call(style.onAdjust, buffer.readu8(event, 5) == 1)
 	elseif kind == 10 then

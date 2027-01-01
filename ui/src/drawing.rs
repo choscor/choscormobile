@@ -21,20 +21,58 @@ pub enum Outline {
     Path { room: Size, steps: Vec<Step> },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cap {
+    Round,
+    Butt,
+    Square,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Join {
+    Round,
+    Miter,
+    Bevel,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stroke {
+    pub width: f32,
+    pub cap: Cap,
+    pub join: Join,
+    pub dashes: Vec<f32>,
+    pub phase: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drawing {
     pub outline: Outline,
-    pub stroke: Option<f32>,
+    pub stroke: Option<Stroke>,
     pub trim: (f32, f32),
 }
 
+impl Stroke {
+    pub const fn round(width: f32) -> Self {
+        Self {
+            width,
+            cap: Cap::Round,
+            join: Join::Round,
+            dashes: Vec::new(),
+            phase: 0.0,
+        }
+    }
+}
+
 impl Drawing {
-    pub fn path(&self, area: Rect, corner: f32) -> Path {
-        let line = self.stroke.unwrap_or(0.0);
+    pub fn path(&self, area: Rect, corner: f32, corners: Option<&[f32; 4]>) -> Path {
+        let line = self.stroke.as_ref().map_or(0.0, |stroke| stroke.width);
         let inner = area.shrink(Insets::all(line * 0.5));
         let short = inner.size.width.min(inner.size.height);
         let path = match &self.outline {
-            Outline::Rectangle => Path::rounded(inner, corner - line * 0.5),
+            Outline::Rectangle => match corners {
+                Some(corners) => Path::uneven(inner, corners.map(|corner| corner - line * 0.5)),
+                None => Path::rounded(inner, corner - line * 0.5),
+            },
             Outline::Capsule => Path::rounded(inner, short * 0.5),
             Outline::Circle => {
                 let origin = Point {
@@ -55,8 +93,11 @@ impl Drawing {
         } else {
             path.trim(self.trim.0, self.trim.1)
         };
-        match self.stroke {
-            Some(line) => path.stroke(line * 0.5),
+        match &self.stroke {
+            Some(stroke) if stroke.dashes.iter().any(|&dash| dash > 0.0) => {
+                path.dashed(&stroke.dashes, stroke.phase).stroke(stroke)
+            }
+            Some(stroke) => path.stroke(stroke),
             None => path,
         }
     }

@@ -28,7 +28,7 @@ mod wire;
 
 pub use canvas::Canvas;
 pub use color::{Color, Rgba, Theme};
-pub use drawing::{Drawing, Outline, Step};
+pub use drawing::{Cap, Drawing, Join, Outline, Step, Stroke};
 pub use effect::{Blending, Effects};
 pub use geometry::{Insets, PixelRect, Point, Rect, Size};
 pub use icon::Icon;

@@ -174,7 +174,9 @@ end
 
 function modifiers.stroke(self, paint, width)
 	needShape(self, "stroke")
-	self.line = width or 1
+	local stroke: any = if type(width) == "table" then width else { width = width }
+	self.line = stroke.width or 1
+	self.stroke = stroke
 	return self:fill(paint)
 end
 

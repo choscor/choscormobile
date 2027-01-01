@@ -21,6 +21,7 @@ mod select;
 
 const SLOP: f32 = 8.0;
 const HOLD_TIME: u32 = 500;
+const SEEN_SHARE: f32 = 0.5;
 const TAP_PAUSE: u32 = 300;
 const TAP_SPREAD: f32 = 30.0;
 const REFRESH_PULL: f32 = 60.0;
@@ -61,6 +62,7 @@ pub enum Event {
     Hold(Key),
     Refresh(Key),
     Measured(Key, Rect),
+    Visible(Key, bool),
     Scrolled {
         key: Key,
         offset: f32,
@@ -172,6 +174,7 @@ pub struct Screen {
     pulled: Option<Key>,
     pictures: BTreeMap<String, Picture>,
     measured: BTreeMap<Key, Rect>,
+    watched: BTreeSet<Key>,
     tracked: BTreeMap<Key, (f32, f32, Pace)>,
     jumps: BTreeMap<Key, u32>,
     wishes: BTreeMap<Key, bool>,
@@ -243,6 +246,7 @@ impl Screen {
             pulled: None,
             pictures: BTreeMap::new(),
             measured: BTreeMap::new(),
+            watched: BTreeSet::new(),
             tracked: BTreeMap::new(),
             jumps: BTreeMap::new(),
             wishes: BTreeMap::new(),
@@ -333,6 +337,7 @@ impl Screen {
         self.scrolled.retain(|key, _| keys.contains(key));
         self.reported.retain(|key, _| keys.contains(key));
         self.measured.retain(|key, _| keys.contains(key));
+        self.watched.retain(|key| keys.contains(key));
         self.tracked.retain(|key, _| keys.contains(key));
         self.jumps.retain(|key, _| keys.contains(key));
         self.restore(&anchors);
@@ -515,7 +520,24 @@ impl Screen {
         events
     }
 
+    fn report_visible(&mut self, events: &mut Vec<Event>) {
+        let is_seen = |target: &&Target| {
+            let Target { area, visible, .. } = target;
+            let whole = area.size.width * area.size.height;
+            let shown = visible.size.width * visible.size.height;
+            target.takes(TouchUse::WATCHES) && shown > 0.0 && shown >= whole * SEEN_SHARE
+        };
+        let seen = self.scene.targets.iter().filter(is_seen);
+        let seen: BTreeSet<Key> = seen.map(|target| target.key).collect();
+        let came = seen.difference(&self.watched);
+        events.extend(came.map(|&key| Event::Visible(key, true)));
+        let went = self.watched.difference(&seen);
+        events.extend(went.map(|&key| Event::Visible(key, false)));
+        self.watched = seen;
+    }
+
     fn report_places(&mut self, events: &mut Vec<Event>) {
+        self.report_visible(events);
         for target in &self.scene.targets {
             let key = target.key;
             match target.wants {

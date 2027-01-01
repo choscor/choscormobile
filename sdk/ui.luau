@@ -72,6 +72,7 @@ export type SwipeAction = { label: string, icon: string?, role: Role?, run: () -
 export type Tab<T> = { value: T, label: string, icon: string, badge: (string | number)?, view: () -> View }
 export type ToolbarItem = { place: ("leading" | "trailing")?, view: View }
 
+export type Stroke = { width: number?, cap: ("round" | "butt" | "square")?, join: ("round" | "miter" | "bevel")?, dash: { number }?, phase: number? }
 export type Keyframe = { at: number, value: number, curve: (Curve | "jump")? }
 export type CurveName = "default" | "linear" | "ease" | "easeIn" | "easeOut" | "easeInOut" | "spring" | "smooth" | "snappy" | "bouncy"
 export type Curve = CurveName | { curve: CurveName?, duration: number?, bounce: number?, delay: number?, repeats: number?, reverses: boolean? }
@@ -112,11 +113,11 @@ export type View = {
 	theme: (self: View, "light" | "dark") -> View,
 	tint: (self: View, Color) -> View,
 	fill: (self: View, Color | Gradient) -> View,
-	stroke: (self: View, Color | Gradient, width: number?) -> View,
+	stroke: (self: View, Color | Gradient, (number | Stroke)?) -> View,
 	trim: (self: View, from: number, to: number) -> View,
 	color: (self: View, Color) -> View,
 	border: (self: View, Color, number?) -> View,
-	corner: (self: View, number) -> View,
+	corner: (self: View, number | { topLeading: number?, topTrailing: number?, bottomLeading: number?, bottomTrailing: number? }) -> View,
 	opacity: (self: View, number) -> View,
 	blur: (self: View, number) -> View,
 	brightness: (self: View, number) -> View,
@@ -134,6 +135,7 @@ export type View = {
 	lineSpacing: (self: View, number) -> View,
 	letterSpacing: (self: View, number) -> View,
 	underline: (self: View, boolean?) -> View,
+	italic: (self: View, boolean?) -> View,
 	strikethrough: (self: View, boolean?) -> View,
 	evenDigits: (self: View, boolean?) -> View,
 	shrinkText: (self: View, least: number) -> View,
@@ -169,6 +171,9 @@ export type View = {
 	zIndex: (self: View, number) -> View,
 	hidden: (self: View, boolean?) -> View,
 	touchable: (self: View, boolean) -> View,
+	onVisible: (self: View, (boolean) -> ()) -> View,
+	hitShape: (self: View, "rectangle" | "circle", reach: number?) -> View,
+	gridSpan: (self: View, columns: number) -> View,
 	onResize: (self: View, (Rect) -> ()) -> View,
 	onAdjust: (self: View, (up: boolean) -> ()) -> View,
 	describe: (self: View, Words) -> View,

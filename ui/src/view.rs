@@ -26,6 +26,12 @@ pub enum Weight {
     Semibold,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Hand {
+    pub weight: Weight,
+    pub is_slanted: bool,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Font {
     LargeTitle,
@@ -153,6 +159,8 @@ pub struct Style {
     pub padding: Insets,
     pub margins: Insets,
     pub spills: Spills,
+    pub span: u32,
+    pub hit: Hit,
     pub gap: f32,
     pub width: Option<f32>,
     pub height: Option<f32>,
@@ -162,6 +170,7 @@ pub struct Style {
     pub background: Option<Color>,
     pub border: Option<Border>,
     pub corner: f32,
+    pub corners: Option<Box<[f32; 4]>>,
     pub opacity: Option<f32>,
     pub font: Option<Font>,
     pub weight: Option<Weight>,
@@ -278,6 +287,7 @@ pub struct Writing {
     pub even_digits: Option<bool>,
     pub redacted: Option<bool>,
     pub selectable: Option<bool>,
+    pub slanted: Option<bool>,
 }
 
 impl Writing {
@@ -292,6 +302,7 @@ impl Writing {
         even_digits: None,
         redacted: None,
         selectable: None,
+        slanted: None,
     };
 
     #[must_use]
@@ -307,6 +318,7 @@ impl Writing {
             even_digits: self.even_digits.or(outer.even_digits),
             redacted: self.redacted.or(outer.redacted),
             selectable: self.selectable.or(outer.selectable),
+            slanted: self.slanted.or(outer.slanted),
         }
     }
 }
@@ -358,6 +370,12 @@ pub enum Layer {
     Mask,
     TopBar,
     BottomBar,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    pub reach: f32,
+    pub is_round: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -446,6 +464,11 @@ impl Style {
         padding: Insets::all(0.0),
         margins: Insets::all(0.0),
         spills: Spills(0),
+        span: 1,
+        hit: Hit {
+            reach: 0.0,
+            is_round: false,
+        },
         gap: 0.0,
         width: None,
         height: None,
@@ -461,6 +484,7 @@ impl Style {
         background: None,
         border: None,
         corner: 0.0,
+        corners: None,
         opacity: None,
         font: None,
         weight: None,
@@ -528,6 +552,7 @@ impl TouchUse {
     pub const LIFTS: Self = Self(1 << 18);
     pub const FIRST: Self = Self(1 << 19);
     pub const ALONG: Self = Self(1 << 20);
+    pub const WATCHES: Self = Self(1 << 21);
 
     #[must_use]
     pub const fn only(self, wanted: Self) -> Self {
@@ -535,7 +560,7 @@ impl TouchUse {
     }
 
     pub fn from_bits(bits: u32) -> Option<Self> {
-        (bits < 1 << 21).then_some(Self(bits))
+        (bits < 1 << 22).then_some(Self(bits))
     }
 
     #[must_use]

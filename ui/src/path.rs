@@ -1,6 +1,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::drawing::{Cap, Join, Stroke};
 use crate::geometry::{PixelRect, Point, Rect, Size};
 use crate::num::{ceil, count_to_f32, coverage, floor, index, square_root, to_f32};
 
@@ -22,6 +23,24 @@ fn between(from: Point, to: Point, amount: f32) -> Point {
     Point {
         x: from.x + (to.x - from.x) * amount,
         y: from.y + (to.y - from.y) * amount,
+    }
+}
+
+const NEARLY_STRAIGHT: f32 = 0.94;
+const MITER_LIMIT: f32 = 10.0;
+const SHORTEST_DASH: f32 = 0.1;
+const MOST_PIECES: u32 = 10_000;
+
+fn distance(from: Point, to: Point) -> f32 {
+    let (x, y) = (to.x - from.x, to.y - from.y);
+    square_root(x * x + y * y)
+}
+
+fn side(from: Point, to: Point, half: f32) -> Point {
+    let length = distance(from, to).max(f32::MIN_POSITIVE);
+    Point {
+        x: (from.y - to.y) / length * half,
+        y: (to.x - from.x) / length * half,
     }
 }
 
@@ -73,44 +92,146 @@ impl Path {
         self.curve_to(at(handle, -radius), at(radius, -handle), at(radius, 0.0));
     }
 
-    pub fn stroke(&self, half_width: f32) -> Self {
+    pub fn stroke(&self, stroke: &Stroke) -> Self {
+        let half = stroke.width * 0.5;
         let mut outline = Self::default();
         for contour in &self.contours {
-            for (&from, &to) in contour.iter().zip(contour.iter().skip(1)) {
-                outline.capsule(from, to, half_width);
+            let mut points = contour.clone();
+            points.dedup();
+            let is_closed = points.len() > 2 && points.first() == points.last();
+            for (&from, &to) in points.iter().zip(points.iter().skip(1)) {
+                outline.bar(from, to, half);
+            }
+            for corner in points.windows(3) {
+                if let &[before, at, after] = corner {
+                    outline.join(before, at, after, stroke);
+                }
+            }
+            match *points.as_slice() {
+                [first, second, .., before, _] if is_closed => {
+                    outline.join(before, first, second, stroke);
+                }
+                [only] => outline.cap(only, only, stroke),
+                [first, second, ..] => {
+                    outline.cap(second, first, stroke);
+                    if let [.., before, last] = *points.as_slice() {
+                        outline.cap(before, last, stroke);
+                    }
+                }
+                [] => {}
             }
         }
         outline
     }
 
-    fn capsule(&mut self, from: Point, to: Point, half_width: f32) {
-        self.circle(from, half_width);
-        self.circle(to, half_width);
-        let (x, y) = (to.x - from.x, to.y - from.y);
-        let length = square_root(x * x + y * y);
-        if length <= 0.0 {
+    fn bar(&mut self, from: Point, to: Point, half: f32) {
+        let side = side(from, to, half);
+        self.polygon(&[
+            from.plus(side),
+            from.minus(side),
+            to.minus(side),
+            to.plus(side),
+        ]);
+    }
+
+    fn cap(&mut self, from: Point, end: Point, stroke: &Stroke) {
+        let half = stroke.width * 0.5;
+        match stroke.cap {
+            Cap::Round => self.circle(end, half),
+            Cap::Butt => {}
+            Cap::Square => {
+                let side = side(from, end, half);
+                let ahead = Point {
+                    x: side.y,
+                    y: -side.x,
+                };
+                self.bar(end, end.plus(ahead), half);
+            }
+        }
+    }
+
+    fn join(&mut self, before: Point, at: Point, after: Point, stroke: &Stroke) {
+        let half = stroke.width * 0.5;
+        let (first, second) = (side(before, at, half), side(at, after, half));
+        let square = half * half;
+        let along = (first.x * second.x + first.y * second.y) / square.max(f32::MIN_POSITIVE);
+        if stroke.join == Join::Round || along > NEARLY_STRAIGHT {
+            self.circle(at, half);
             return;
         }
-        let side = Point {
-            x: -y / length * half_width,
-            y: x / length * half_width,
+        let turn = first.x * second.y - first.y * second.x;
+        let (first, second) = if turn > 0.0 {
+            (at.minus(first), at.minus(second))
+        } else {
+            (at.plus(second), at.plus(first))
         };
-        self.move_to(Point {
-            x: from.x + side.x,
-            y: from.y + side.y,
-        });
-        self.line_to(Point {
-            x: from.x - side.x,
-            y: from.y - side.y,
-        });
-        self.line_to(Point {
-            x: to.x - side.x,
-            y: to.y - side.y,
-        });
-        self.line_to(Point {
-            x: to.x + side.x,
-            y: to.y + side.y,
-        });
+        let reach = 2.0 / (1.0 + along).max(f32::MIN_POSITIVE);
+        if stroke.join == Join::Miter && reach <= MITER_LIMIT * MITER_LIMIT {
+            let middle = between(first, second, 0.5).minus(at);
+            let tip = Point {
+                x: at.x + middle.x * reach,
+                y: at.y + middle.y * reach,
+            };
+            self.polygon(&[at, first, tip, second]);
+        } else {
+            self.polygon(&[at, first, second]);
+        }
+    }
+
+    fn polygon(&mut self, points: &[Point]) {
+        for (place, &point) in points.iter().enumerate() {
+            if place == 0 {
+                self.move_to(point);
+            } else {
+                self.line_to(point);
+            }
+        }
+    }
+
+    pub fn dashed(&self, dashes: &[f32], phase: f32) -> Self {
+        let whole: f32 = dashes.iter().sum();
+        let mut cut = Self::default();
+        let mut pieces = 0;
+        if whole < SHORTEST_DASH {
+            return cut;
+        }
+        for contour in &self.contours {
+            let turns = to_f32(floor(phase / whole));
+            let mut left = phase - turns * whole;
+            let mut dash = dashes.iter().copied().cycle();
+            let mut room = dash.next().unwrap_or(whole);
+            let mut is_drawn = true;
+            while left >= room {
+                left -= room;
+                room = dash.next().unwrap_or(whole);
+                is_drawn = !is_drawn;
+            }
+            room -= left;
+            let mut is_open = false;
+            for (&from, &to) in contour.iter().zip(contour.iter().skip(1)) {
+                let length = distance(from, to);
+                let mut at = 0.0;
+                while at < length && pieces < MOST_PIECES {
+                    pieces += 1;
+                    let end = (at + room).min(length);
+                    if is_drawn {
+                        if !is_open {
+                            cut.move_to(between(from, to, at / length));
+                            is_open = true;
+                        }
+                        cut.line_to(between(from, to, end / length));
+                    }
+                    room -= end - at;
+                    at = end;
+                    if room <= SHORTEST_DASH * 0.5 {
+                        room = dash.next().unwrap_or(whole).max(SHORTEST_DASH);
+                        is_drawn = !is_drawn;
+                        is_open = false;
+                    }
+                }
+            }
+        }
+        cut
     }
 
     pub fn close(&mut self) {
@@ -121,14 +242,20 @@ impl Path {
     }
 
     pub fn rounded(area: Rect, corner: f32) -> Self {
-        let size = area.size;
-        let corner = corner.clamp(0.0, size.width.min(size.height) * 0.5);
+        Self::uneven(area, [corner; 4])
+    }
+
+    pub fn uneven(area: Rect, corners: [f32; 4]) -> Self {
+        let most = area.size.width.min(area.size.height) * 0.5;
         Self::with_corners(
             area,
-            Size {
-                width: corner,
-                height: corner,
-            },
+            corners.map(|corner| {
+                let corner = corner.clamp(0.0, most.max(0.0));
+                Size {
+                    width: corner,
+                    height: corner,
+                }
+            }),
         )
     }
 
@@ -137,41 +264,43 @@ impl Path {
             width: area.size.width * 0.5,
             height: area.size.height * 0.5,
         };
-        Self::with_corners(area, size)
+        Self::with_corners(area, [size; 4])
     }
 
-    fn with_corners(area: Rect, corner: Size) -> Self {
-        let origin = area.origin;
+    fn with_corners(area: Rect, corners: [Size; 4]) -> Self {
         let (width, height) = (area.size.width, area.size.height);
-        let (across, down) = (corner.width, corner.height);
-        let (inner_across, inner_down) =
-            (across * (1.0 - CIRCLE_HANDLE), down * (1.0 - CIRCLE_HANDLE));
-        let at = |x: f32, y: f32| Point {
-            x: origin.x + x,
-            y: origin.y + y,
+        let place = |x: f32, y: f32| Point {
+            x: area.origin.x + x,
+            y: area.origin.y + y,
         };
+        let flips: [&dyn Fn(f32, f32) -> Point; 4] = [
+            &|x, y| place(x, y),
+            &|x, y| place(width - x, y),
+            &|x, y| place(width - x, height - y),
+            &|x, y| place(x, height - y),
+        ];
         let mut path = Self::default();
-        path.move_to(at(across, 0.0));
-        path.line_to(at(width - across, 0.0));
-        path.turn_to(
-            at(width - inner_across, 0.0),
-            at(width, inner_down),
-            at(width, down),
-        );
-        path.line_to(at(width, height - down));
-        path.turn_to(
-            at(width, height - inner_down),
-            at(width - inner_across, height),
-            at(width - across, height),
-        );
-        path.line_to(at(across, height));
-        path.turn_to(
-            at(inner_across, height),
-            at(0.0, height - inner_down),
-            at(0.0, height - down),
-        );
-        path.line_to(at(0.0, down));
-        path.turn_to(at(0.0, inner_down), at(inner_across, 0.0), at(across, 0.0));
+        path.move_to(place(corners[0].width, 0.0));
+        for (number, (corner, at)) in corners
+            .iter()
+            .zip(flips)
+            .enumerate()
+            .cycle()
+            .skip(1)
+            .take(4)
+        {
+            let (across, down) = (corner.width, corner.height);
+            let inner = 1.0 - CIRCLE_HANDLE;
+            let side = (at(0.0, down), at(0.0, down * inner));
+            let level = (at(across, 0.0), at(across * inner, 0.0));
+            let ((start, first), (end, second)) = if number % 2 == 0 {
+                (side, level)
+            } else {
+                (level, side)
+            };
+            path.line_to(start);
+            path.turn_to(first, second, end);
+        }
         path
     }
 
@@ -188,10 +317,7 @@ impl Path {
     }
 
     pub fn trim(&self, from: f32, to: f32) -> Self {
-        let length = |from: &Point, to: &Point| {
-            let (x, y) = (to.x - from.x, to.y - from.y);
-            square_root(x * x + y * y)
-        };
+        let length = |from: &Point, to: &Point| distance(*from, *to);
         let pairs = |contour: &[Point]| {
             let next = contour.iter().skip(1).copied();
             contour.iter().copied().zip(next).collect::<Vec<_>>()
