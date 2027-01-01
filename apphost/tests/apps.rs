@@ -2584,3 +2584,140 @@ fn a_picture_from_far_away_arrives_and_is_forgotten() {
         .expect("next");
     assert!(labels(&app).contains("Gone"));
 }
+
+fn press(app: &mut App, label: &str) {
+    app.activate(find(app, label).key.expect("key"))
+        .expect(label);
+    app.advance(5000).expect("settle");
+}
+
+#[test]
+fn a_section_folds_and_a_menu_can_stay_open() {
+    let mut app = screen(
+        "local open = ui.state(true)
+            return function()
+                return ui.Column {
+                    ui.Section({ title = 'More', open = open, divided = true, prominent = true, margins = 8 }, { ui.Text('first'), ui.Text('second') }),
+                    ui.Menu('Options', {
+                        { label = 'Bold', keepOpen = true, run = function() print('bold') end },
+                        { label = 'Done', run = function() print('done') end },
+                    }, { indicator = true }),
+                }
+            end",
+    );
+    assert!(labels(&app).contains("first\nsecond"), "{}", labels(&app));
+    press(&mut app, "More");
+    assert!(!labels(&app).contains("first"), "{}", labels(&app));
+    press(&mut app, "Options");
+    press(&mut app, "Bold");
+    press(&mut app, "Bold");
+    press(&mut app, "Done");
+    assert_eq!(app.take_log(), "bold\nbold\ndone\n");
+    assert!(!labels(&app).contains("Bold"));
+}
+
+#[test]
+fn a_table_is_sorted_by_the_column_that_was_tapped() {
+    let mut app = screen(
+        "local order = ui.state(nil)
+            local items = { { name = 'b', size = 1 }, { name = 'a', size = 3 }, { name = 'c', size = 2 } }
+            return function()
+                return ui.Table({
+                    { title = 'Name', value = function(item) return item.name end },
+                    { title = 'Size', width = 80, align = 'trailing', value = function(item) return item.size end },
+                }, items, function(item) return item.name end, { order = order })
+            end",
+    );
+    assert_eq!(labels(&app), "Name\nSize\nb\n1\na\n3\nc\n2\n");
+    press(&mut app, "Size");
+    assert_eq!(labels(&app), "Name\nSize\nb\n1\nc\n2\na\n3\n");
+    press(&mut app, "Size");
+    assert_eq!(labels(&app), "Name\nSize\na\n3\nc\n2\nb\n1\n");
+    press(&mut app, "Name");
+    assert_eq!(labels(&app), "Name\nSize\na\n3\nb\n1\nc\n2\n");
+}
+
+#[test]
+fn tabs_hide_and_keep_search_last_above_an_accessory() {
+    let app = screen(
+        "local function tab(value, role, hidden)
+                return { value = value, label = value, icon = 'search', role = role, hidden = hidden, view = function() return ui.Text('page ' .. value) end }
+            end
+            local chosen = ui.state('a')
+            return function()
+                return ui.Tabs(chosen, { tab('find', 'search'), tab('a'), tab('gone', nil, true), tab('b') }, ui.Text('now playing'))
+            end",
+    );
+    assert_eq!(labels(&app), "page a\nnow playing\na\nb\nfind\n");
+}
+
+#[test]
+fn several_days_are_picked_and_a_cover_knows_it_is_shown() {
+    let mut app = screen(
+        "local days, shown = ui.state({ ui.date({ year = 2026, month = 5, day = 4 }) }), ui.state(false)
+            local Inside = ui.component(function()
+                return function() return ui.Text(if ui.isPresented() then 'over' else 'plain') end
+            end)
+            return function()
+                local all = {}
+                for _, date in days.value do table.insert(all, date.day) end
+                table.sort(all)
+                return ui.Column {
+                    ui.DatesPicker(days),
+                    ui.Text('picked ' .. table.concat(all, ' ')),
+                    Inside {},
+                    ui.Button('Open', function() shown.value = true end),
+                }:cover(shown, function() return Inside {} end)
+            end",
+    );
+    press(&mut app, "20");
+    press(&mut app, "7");
+    press(&mut app, "4");
+    assert!(
+        labels(&app).contains("picked 7 20\nplain"),
+        "{}",
+        labels(&app)
+    );
+    press(&mut app, "Open");
+    assert!(labels(&app).contains("over"), "{}", labels(&app));
+}
+
+#[test]
+fn a_list_tells_which_rows_are_in_sight() {
+    let mut app = screen(
+        "local items = {}
+            for index = 1, 100 do items[index] = index end
+            return function()
+                return ui.List(items, function(item) return item end, function(item)
+                    return ui.Text(item):height(100)
+                end):onVisibleItems(function(names) print(names[1], names[#names]) end)
+            end",
+    );
+    app.advance(100).expect("settle");
+    let first = app.take_log();
+    assert!(first.ends_with("1 6\n"), "{first}");
+    flick(&mut app, at(180.0, 600.0), at(180.0, 200.0));
+    let second = app.take_log();
+    let mut ends = second.lines().last().expect("a line").split(' ');
+    let mut row = || ends.next().and_then(|row| row.parse::<u32>().ok());
+    let (first, last) = (row().expect("first"), row().expect("last"));
+    assert!(first > 3 && (5..=6).contains(&(last - first)), "{second}");
+}
+
+#[test]
+fn icons_and_buttons_take_the_shape_their_screen_gives_them() {
+    let app = screen(
+        "return function()
+                return ui.Column {
+                    ui.Icon('add'),
+                    ui.Column { ui.Icon('add'), ui.Icon('check') }:iconStyle({ size = 'large', variant = 'circle' }),
+                    ui.Icon('message'):iconStyle({ variant = 'slash' }),
+                    ui.Button('Round', print):borderShape('capsule'),
+                    ui.Button('Small corner', print):borderShape(6),
+                    ui.Grid(2, { ui.Text('wide words here'), ui.Text('x'):gridAlign('trailing') }),
+                    ui.Row { ui.Text('E = mc'), ui.Text('2'):font('caption'):baseline(6) },
+                }:gap(16)
+            end",
+    );
+    looks_like(&app, "icon-shapes", 0x3FB3_0D26_56BE_A578);
+}

@@ -86,11 +86,11 @@ export type Frame = {
 	align: Align?,
 }
 export type Role = "normal" | "danger" | "cancel"
-export type Action = { label: string, icon: string?, role: Role?, disabled: boolean?, run: (() -> ())? }
+export type Action = { label: string, icon: string?, role: Role?, disabled: boolean?, keepOpen: boolean?, run: (() -> ())? }
 export type Drag = { start: Point, at: Point, moved: Point, size: Size, speed: Point }
 export type Pinch = { scale: number, rotation: number, center: Point }
 export type SwipeAction = { label: string, icon: string?, role: Role?, run: () -> () }
-export type Tab<T> = { value: T, label: string, icon: string, badge: (string | number)?, view: () -> View }
+export type Tab<T> = { value: T, label: string, icon: string, badge: (string | number)?, role: ("normal" | "search")?, hidden: boolean?, view: () -> View }
 export type ToolbarItem = { place: ("leading" | "trailing")?, view: View }
 
 export type Stroke = { width: number?, cap: ("round" | "butt" | "square")?, join: ("round" | "miter" | "bevel")?, dash: { number }?, phase: number? }
@@ -196,6 +196,11 @@ export type View = {
 	pinned: (self: View, boolean?) -> View,
 	onSubmit: (self: View, () -> ()) -> View,
 	disabled: (self: View, boolean?) -> View,
+	iconStyle: (self: View, { size: ("small" | "medium" | "large")?, variant: ("none" | "circle" | "square" | "slash")? }) -> View,
+	borderShape: (self: View, "capsule" | "rectangle" | number) -> View,
+	gridAlign: (self: View, Align) -> View,
+	baseline: (self: View, number) -> View,
+	onVisibleItems: (self: View, ({ string | number }) -> ()) -> View,
 	style: (self: View, Style) -> View,
 	apply: (self: View, (View) -> View) -> View,
 	id: (self: View, string | number) -> View,
@@ -266,7 +271,7 @@ export type View = {
 	alert: (self: View, State<boolean>, { title: string, message: string?, actions: { Action }? }) -> View,
 }
 
-export type ButtonParts = { label: View, pressed: boolean, disabled: boolean, role: Role, size: ControlSize }
+export type ButtonParts = { label: View, pressed: boolean, disabled: boolean, role: Role, size: ControlSize, corner: number | false }
 export type ToggleParts = { label: View, on: boolean, disabled: boolean }
 export type SliderParts = { value: number, fraction: number, dragging: boolean, disabled: boolean }
 export type StepperParts = { label: View, value: number, less: View, more: View }
@@ -284,7 +289,19 @@ export type ListParts = {
 	insets: Insets?,
 	background: Color?,
 }
-export type SectionParts = { title: View?, footer: View?, children: { Child } }
+export type SectionOptions = {
+	title: string?,
+	footer: string?,
+	open: State<boolean>?,
+	prominent: boolean?,
+	spacing: number?,
+	margins: (number | Insets)?,
+	divided: boolean?,
+}
+export type Column<T> = { title: string, value: (T) -> string | number, draw: ((T) -> View)?, width: number?, align: Align? }
+export type Order = { column: number, descending: boolean? }
+export type TableParts = { header: View, rows: View }
+export type SectionParts = { open: boolean, toggle: (() -> ())?, prominent: boolean, spacing: number, title: View?, footer: View?, children: { Child } }
 export type ScreenParts = { title: View, back: (() -> ())?, leading: { View }, trailing: { View }, search: View?, content: View }
 export type SearchOptions = {
 	prompt: string?,
@@ -310,7 +327,7 @@ export type ScrollOptions = {
 }
 export type SwipeActionParts = { label: View, icon: View | false, role: Role }
 export type TabParts = { label: View, icon: View, badge: (string | number | false), chosen: boolean, choose: () -> () }
-export type TabsParts = { tabs: { TabParts }, content: View }
+export type TabsParts = { tabs: { TabParts }, content: View, accessory: View | false }
 export type SheetOptions = { sizes: { "small" | "medium" | "large" | number }?, locked: boolean? }
 export type SheetParts = {
 	content: View,
@@ -322,7 +339,7 @@ export type SheetParts = {
 export type PagesParts = { content: View, count: number, current: number }
 export type AlertParts = { title: View, message: View?, actions: { View } }
 
-export type MenuParts = { items: { View }, anchor: Rect, close: () -> () }
+export type MenuParts = { items: { View }, anchor: Rect, close: () -> (), nearestFirst: boolean }
 export type ChoicesParts = { title: View?, message: View?, items: { View }, close: () -> () }
 export type Day = { day: number, chosen: boolean, today: boolean, disabled: boolean, choose: () -> () }
 export type DatePickerParts = {
@@ -404,10 +421,10 @@ type Ui = {
 	linearGradient: ({ read Color | { read at: number, read color: Color } }, from: Place?, to: Place?) -> Gradient,
 	radialGradient: ({ read Color | { read at: number, read color: Color } }, radius: number, center: Place?) -> Gradient,
 	angularGradient: ({ read Color | { read at: number, read color: Color } }, start: number?, center: Place?) -> Gradient,
-	Tabs: <T>(State<T>, { Tab<T> }) -> View,
+	Tabs: <T>(State<T>, { Tab<T> }, accessory: View?) -> View,
 	Pages: (State<number>, { View }) -> View,
 	List: <T>({ read T }, key: (T) -> string | number, row: (T) -> View) -> View,
-	Section: ({ title: string?, footer: string? }, { Child }) -> View,
+	Section: (SectionOptions, { Child }) -> View,
 	Form: ({ Child }) -> View,
 	Screen: (title: string, { Child }) -> View,
 	Navigation: <R>(List<R>, root: () -> View, screen: (R) -> View) -> View,
@@ -423,7 +440,10 @@ type Ui = {
 	Slider: (State<number>, SliderLimits?) -> View,
 	Stepper: (string | View, State<number>, Limits?) -> View,
 	Picker: <T>(string | View, State<T>, { { label: string, value: T } }) -> View,
-	Menu: (string | View, { Action }) -> View,
+	Menu: (string | View, { Action }, { indicator: boolean?, nearestFirst: boolean? }?) -> View,
+	DatesPicker: (State<{ Date }>) -> View,
+	Table: <T>({ Column<T> }, { read T }, key: (T) -> string | number, { order: State<Order?>?, selection: State<any>? }?) -> View,
+	isPresented: () -> boolean,
 	DatePicker: (State<Date>, { time: boolean?, minuteStep: number?, from: Date?, to: Date? }?) -> View,
 	Canvas: ((Brush, Size) -> ()) -> View,
 	RemotePicture: (address: string, RemoteOptions?) -> View,
@@ -471,6 +491,7 @@ type Ui = {
 	NoticeStyle: ((NoticeParts) -> View) -> Style,
 	ColorPickerStyle: ((ColorPickerParts) -> View) -> Style,
 	SplitStyle: ((SplitParts) -> View) -> Style,
+	TableStyle: ((TableParts) -> View) -> Style,
 	GaugeStyle: ((GaugeParts) -> View) -> Style,
 }
 

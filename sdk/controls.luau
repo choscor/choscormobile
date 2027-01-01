@@ -178,7 +178,6 @@ controls.animate = motion.animate
 controls.wait = task.wait
 controls.withoutAnimation = motion.withoutAnimation
 controls.task = task.start
-controls.Icon = icon
 controls.Spacer = spacer
 controls.Row = row
 controls.Column = column
@@ -227,9 +226,60 @@ function controls.Label(title: string, name: string): any
 	return Label({ title = title, icon = name })
 end
 
+local ICON_SIZES: { [string]: number } = { small = 0.75, medium = 1, large = 1.3 }
+local ICON_FRAMES: { [string]: boolean } = { none = true, circle = true, square = true, slash = true }
+local iconStyleKey = view.key("icon style", { size = "medium", variant = "none" } :: any)
+
+local StyledIcon = component(function(props)
+	return function()
+		local style = view.use(iconStyleKey)
+		local made = icon(props.name)
+		made.look.swap = props.swap
+		if style.size ~= "medium" then
+			made:scale(ICON_SIZES[style.size])
+		end
+		if style.variant == "none" then
+			return made
+		elseif style.variant == "slash" then
+			return made:overlay(stack({}):width(1.5):frame({ maxHeight = math.huge }):background("text"):rotation(45))
+		end
+		return stack({ made }):padding(6):border("text"):corner(if style.variant == "circle" then 1000 else 4)
+	end
+end, { swap = true })
+
+function controls.Icon(name: string): any
+	return StyledIcon({ name = name })
+end
+
+function modifiers.iconStyle(self, options)
+	local style = { size = options.size or "medium", variant = options.variant or "none" }
+	if not ICON_SIZES[style.size] or not ICON_FRAMES[style.variant] then
+		error("an icon is 'small', 'medium' or 'large', with a 'circle', a 'square', a 'slash' or 'none'", 2)
+	end
+	return self:provide(iconStyleKey, style)
+end
+
+local borderShapeKey = view.key("border shape", false :: any)
+
+function modifiers.borderShape(self, shape)
+	if type(shape) ~= "number" and shape ~= "capsule" and shape ~= "rectangle" then
+		error("a button's border is a 'capsule', a 'rectangle' or a corner size", 2)
+	end
+	return self:provide(borderShapeKey, if shape == "capsule" then 1000 elseif shape == "rectangle" then 0 else shape)
+end
+
+function modifiers.gridAlign(self, align)
+	return stack({ self }):frame(WHOLE):align(align)
+end
+
+function modifiers.baseline(self, up: number)
+	return stack({ self }):offset(0, -up)
+end
+
 local buttonKey, ButtonStyle = styled("button", function(parts)
 	local label = parts.label:opacity(if parts.disabled or parts.pressed then FADED else 1)
-	return if parts.size == "usual" then label else stack({ label }):font(SIZES[parts.size])
+	local sized = if parts.size == "usual" then label else stack({ label }):font(SIZES[parts.size])
+	return if parts.corner then stack({ sized }):padding({ leading = 16, trailing = 16, top = 8, bottom = 8 }):border("text"):corner(parts.corner) else sized
 end)
 controls.ButtonStyle = ButtonStyle
 
@@ -242,6 +292,7 @@ local Button = component(function(props)
 			pressed = pressed.value,
 			disabled = view.use(view.disabledKey),
 			role = props.role or "normal",
+			corner = view.use(borderShapeKey),
 		}
 		return stack({ view.use(buttonKey)(parts) })
 			:onTap(function()
@@ -690,9 +741,32 @@ local function removing(swipe: any): any
 	return nil
 end
 
+local watchKey = view.key("visible rows", false :: any)
+
+function modifiers.onVisibleItems(self, action)
+	if type(action) ~= "function" then
+		error("onVisibleItems needs a function", 2)
+	end
+	return self:provide(watchKey, action)
+end
+
 local List = component(function(props)
 	local lifted = reactive.state(false :: any)
 	local window = newWindow()
+	local inSight: { [any]: true } = {}
+	local function see(action: any, name: any, isVisible: boolean)
+		if (inSight[name] or false) == isVisible then
+			return
+		end
+		inSight[name] = if isVisible then true else nil
+		local all = {}
+		for _, other in window.names do
+			if inSight[other] then
+				table.insert(all, other)
+			end
+		end
+		action(all)
+	end
 	local refreshing = reactive.state(false)
 	local function refresh()
 		if refreshing.value then
@@ -709,6 +783,7 @@ local List = component(function(props)
 		local editing = view.use(editingKey)
 		editing = editing and editing.value
 		local draw = view.use(listKey)
+		local watch = view.use(watchKey)
 		local choice = props.choice
 		local items = props.items
 		local names: { any } = {}
@@ -768,6 +843,16 @@ local List = component(function(props)
 				drawn = movable(window, lifted, index, drawn, props.move)
 			end
 			rows[#rows + 1] = stack({ drawn }):frame(FILL):zIndex(if lifted.value and lifted.value.from == index then 1 else 0):id(names[index])
+			if watch then
+				local name = names[index]
+				rows[#rows]
+					:onVisible(function(isVisible)
+						see(watch, name, isVisible)
+					end)
+					:onDisappear(function()
+						see(watch, name, false)
+					end)
+			end
 		end
 		rows[#rows + 1] = stack({}):height(after):id("after")
 		local scroll = controls.Scroll("vertical", rows)
@@ -913,9 +998,16 @@ function controls.List(items: { any }, key: (any) -> any, draw: (any) -> any): a
 end
 
 local sectionKey, SectionStyle = styled("section", function(parts)
+	local title = parts.title and parts.title:font(if parts.prominent then "heading" else "footnote")
+	if title and parts.toggle then
+		title = row({ title, spacer(), icon("forward"):rotation(if parts.open then 90 else 0) })
+			:frame(FILL)
+			:onTap(parts.toggle)
+			:describe({ role = "button", value = if parts.open then "open" else "closed" })
+	end
 	return column({
-		parts.title and parts.title:font("footnote"),
-		column(parts.children):frame(FILL):align("leading"):gap(12),
+		title,
+		if parts.open then column(parts.children):frame(FILL):align("leading"):gap(parts.spacing) else false,
 		parts.footer and parts.footer:font("footnote"),
 	})
 		:align("leading")
@@ -925,16 +1017,34 @@ controls.SectionStyle = SectionStyle
 
 local Section = component(function(props)
 	return function()
-		return view.use(sectionKey)({
-			title = props.title and text(props.title),
-			footer = props.footer and text(props.footer),
-			children = props.children,
+		local options = props.options
+		local open = options.open
+		local children = {}
+		for index, child in props.children do
+			if options.divided and index > 1 and child then
+				children[#children + 1] = divider()
+			end
+			children[#children + 1] = child
+		end
+		local made = view.use(sectionKey)({
+			open = not open or open.value,
+			toggle = open and function()
+				motion.animate("snappy", function()
+					open.value = not open.value
+				end)
+			end,
+			prominent = options.prominent or false,
+			spacing = options.spacing or 12,
+			title = options.title and text(options.title),
+			footer = options.footer and text(options.footer),
+			children = children,
 		})
+		return if options.margins then stack({ made }):padding(options.margins) else made
 	end
 end)
 
 function controls.Section(options: any, children: { any }): any
-	return Section({ title = options.title, footer = options.footer, children = children })
+	return Section({ options = options, children = children })
 end
 
 function controls.Form(children: { any }): any
@@ -1082,6 +1192,7 @@ local tabsKey, TabsStyle = styled("tabs", function(parts)
 	end
 	return column({
 		parts.content,
+		parts.accessory,
 		divider(),
 		row(buttons):frame(FILL):padding({ top = 8, bottom = 8 }),
 	}):frame(WHOLE)
@@ -1094,13 +1205,15 @@ local Tabs = component(function(props)
 		local chosen = props.chosen
 		visited[chosen.value] = true
 		local pages, tabs = {}, {}
+		local last: any = nil
 		for index, tab in props.tabs do
 			local isChosen = tab.value == chosen.value
 			pages[index] = if visited[tab.value] then stack({ tab.view() }):frame(WHOLE):id(tab.value) else false
 			if pages[index] and not isChosen then
 				pages[index].kind = "Offstage"
 			end
-			tabs[index] = {
+			local made = {
+				role = tab.role or "normal",
 				label = text(tab.label),
 				icon = icon(tab.icon),
 				badge = tab.badge or false,
@@ -1109,13 +1222,23 @@ local Tabs = component(function(props)
 					chosen.value = tab.value
 				end,
 			}
+			if tab.hidden then
+				continue
+			elseif tab.role == "search" then
+				last = made
+			else
+				table.insert(tabs, made)
+			end
 		end
-		return view.use(tabsKey)({ tabs = tabs, content = stack(pages):frame(WHOLE):grow() })
+		if last then
+			table.insert(tabs, last)
+		end
+		return view.use(tabsKey)({ tabs = tabs, accessory = props.accessory, content = stack(pages):frame(WHOLE):grow() })
 	end
 end)
 
-function controls.Tabs(chosen: any, tabs: { any }): any
-	return Tabs({ chosen = chosen, tabs = tabs })
+function controls.Tabs(chosen: any, tabs: { any }, accessory: any?): any
+	return Tabs({ chosen = chosen, tabs = tabs, accessory = accessory or false })
 end
 
 local pagesKey, PagesStyle = styled("pages", function(parts)
@@ -1219,6 +1342,12 @@ end
 
 local DIM = { hex = "#00000066" }
 
+local presentedKey = view.key("presented", false)
+
+function controls.isPresented(): boolean
+	return view.use(presentedKey)
+end
+
 local Overlay = component(function(props)
 	local function forget()
 		local index = table.find(presented, props.shown)
@@ -1242,6 +1371,7 @@ local Overlay = component(function(props)
 				table.insert(presented, shown)
 			end)
 			:onDisappear(forget)
+			:provide(presentedKey, true)
 	end
 end)
 

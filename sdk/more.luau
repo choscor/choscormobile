@@ -400,6 +400,70 @@ function more.RemotePicture(address: string, options: any): any
 end
 more.phone = system.phone
 
+local tableKey, TableStyle = styled("table", function(given)
+	return column({ given.header, controls.Divider(), given.rows }):frame(WHOLE)
+end)
+more.TableStyle = TableStyle
+
+local Table = component(function(props)
+	return function()
+		local columns, options = props.columns, props.options
+		local order = options.order
+		local sorted = props.items
+		local by = order and order.value
+		local function line(draw: (any, number) -> any): any
+			local cells = {}
+			for index, given in columns do
+				local cell = stack({ draw(given, index) }):frame(FILL):align(given.align or "leading")
+				cells[index] = if given.width then cell:width(given.width) else cell:grow()
+			end
+			return row(cells):gap(12):padding({ leading = 16, trailing = 16, top = 8, bottom = 8 })
+		end
+		if by then
+			local read = columns[by.column].value
+			sorted = table.clone(sorted)
+			table.sort(sorted, function(left, right)
+				local one, two = read(left), read(right)
+				if one == two then
+					return false
+				end
+				return (one < two) ~= (by.descending == true)
+			end)
+		end
+		local header = line(function(given, index)
+			local title = text(given.title):font("footnote"):bold():lineLimit(1)
+			if not order then
+				return title
+			end
+			local isSorted = by and by.column == index
+			return controls
+				.Button(row({ title, if isSorted then controls.Icon(if by.descending then "down" else "up"):font("caption") else false }):gap(4), function()
+					order.value = { column = index, descending = isSorted and not by.descending or false }
+				end)
+				:describe({ value = if not isSorted then "" elseif by.descending then "falling" else "rising" })
+		end)
+		local list = controls.List(sorted, props.key, function(item)
+			return line(function(given)
+				local draw: (any) -> any = given.draw or function(shown)
+					return text(given.value(shown))
+				end
+				return draw(item)
+			end)
+		end)
+		if options.selection then
+			list:selection(options.selection)
+		end
+		return view.use(tableKey)({ header = header, rows = list })
+	end
+end)
+
+function more.Table(columns: { any }, items: { any }, key: (any) -> any, options: any): any
+	if #columns == 0 then
+		error("a table needs columns", 2)
+	end
+	return Table({ columns = columns, items = items, key = key, options = options or {} })
+end
+
 function more.EditButton(editing: any): any
 	return controls.Button(if editing.value then words("Done") else words("Edit"), function()
 		editing.value = not editing.value

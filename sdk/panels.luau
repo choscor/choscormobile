@@ -328,6 +328,53 @@ local DatePicker = component(function(props)
 	end
 end)
 
+local DatesPicker = component(function(props)
+	local month = reactive.state(startOf(props.values.value[1] or dates.now()))
+	return function()
+		local values, shown, now = props.values, month.value, dates.now()
+		local chosen: { [number]: number } = {}
+		for index, date in values.value do
+			if date.year == shown.year and date.month == shown.month then
+				chosen[date.day] = index
+			end
+		end
+		local days = {}
+		for day = 1, dates.daysIn(shown.year, shown.month) do
+			days[day] = {
+				day = day,
+				chosen = chosen[day] ~= nil,
+				today = now.year == shown.year and now.month == shown.month and now.day == day,
+				disabled = false,
+				choose = function()
+					local after = table.clone(values.value)
+					if chosen[day] then
+						table.remove(after, chosen[day])
+					else
+						table.insert(after, dates.date({ year = shown.year, month = shown.month, day = day }))
+					end
+					values.value = after
+				end,
+			}
+		end
+		return view.use(dateKey)({
+			month = shown,
+			skipped = dates.weekday(shown) - 1,
+			days = days,
+			before = function()
+				month.value = dates.add(shown, { months = -1 })
+			end,
+			after = function()
+				month.value = dates.add(shown, { months = 1 })
+			end,
+			time = false,
+		})
+	end
+end)
+
+function panels.DatesPicker(values: any): any
+	return DatesPicker({ values = values })
+end
+
 function panels.DatePicker(value: any, options: any): any
 	return DatePicker({ value = value, options = options or {} })
 end
