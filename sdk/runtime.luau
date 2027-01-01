@@ -382,6 +382,12 @@ local writers: { [string]: (any) -> number? } = {
 		writeWhole(flights[value])
 		return 1
 	end,
+	textSizes = function(value)
+		writeByte(68)
+		writeLength(value.min)
+		writeLength(value.max)
+		return 1
+	end,
 	spot = function(value)
 		writeByte(67)
 		writePoint(value)

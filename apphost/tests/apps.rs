@@ -3076,3 +3076,22 @@ fn views_know_what_is_around_them_and_where_they_are() {
         "{after:?}"
     );
 }
+
+#[test]
+fn text_sizes_stay_within_the_limits_of_a_view() {
+    let mut app = screen(
+        "return function()
+                return ui.Column {
+                    ui.Text('free'),
+                    ui.Column { ui.Text('held') }:textSize({ max = 1.2 }),
+                    ui.Text('fixed'):textSize(1),
+                }
+            end",
+    );
+    let height = |app: &App, label: &str| find(app, label).area.size.height;
+    let usual = height(&app, "free");
+    app.set_text_scale(2.0).expect("text size");
+    assert!(2.0f32.mul_add(-usual, height(&app, "free")).abs() < 1.0);
+    assert!(1.2f32.mul_add(-usual, height(&app, "held")).abs() < 1.0);
+    assert!((height(&app, "fixed") - usual).abs() < 1.0);
+}

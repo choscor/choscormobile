@@ -357,6 +357,10 @@ impl Reader<'_> {
                     self.length(property)?,
                 ]));
             }
+            68 => {
+                let sizes = (self.length(property)?, self.length(property)?);
+                style.text_sizes = Some((sizes.0.clamp(0.5, 4.0), sizes.1.clamp(0.5, 4.0)));
+            }
             67 => style.spot = Some(self.point(property)?),
             65 => style.span = self.whole()?.max(1),
             66 => {

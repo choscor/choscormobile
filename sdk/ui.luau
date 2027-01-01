@@ -266,6 +266,7 @@ export type View = {
 	iconEffect: (self: View, "bounce" | "pulse" | "wiggle" | "spin", when: any?) -> View,
 	repeats: (self: View, boolean?) -> View,
 	effect: (self: View, (View, Rect) -> View) -> View,
+	textSize: (self: View, number | { min: number?, max: number? }) -> View,
 	findBar: (self: View, Finder) -> View,
 	container: (self: View) -> View,
 	relativeFrame: (self: View, "horizontal" | "vertical" | "both", (number | (length: number) -> number)?) -> View,
