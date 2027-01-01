@@ -1261,12 +1261,18 @@ impl Layout<'_> {
         self.place_backing(view, body, &shown, scene);
         let outer = place;
         let place = if style.clip {
-            self.clipped(place, shown.corner)
+            let clipped = self.clipped(body, shown.corner);
+            Place {
+                area: place.area,
+                reach: place.reach.intersect(place.rest.rect(place.area)),
+                ..clipped
+            }
         } else {
             place
         };
+        let stretches = matches!(view.kind, Kind::Shape(_) | Kind::Picture(_));
         let inner = Place {
-            area: place.area.shrink(style.padding),
+            area: if stretches { body.area } else { place.area }.shrink(style.padding),
             ..place
         };
         if style.name.is_some() && style.name == self.seek {

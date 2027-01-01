@@ -28,6 +28,9 @@ local USUAL_DURATION = 0.35
 motion.pending = nil :: Sound?
 
 function motion.read(curve: any): Sound
+	if type(curve) == "table" and curve.milliseconds then
+		return curve
+	end
 	local given: any = if type(curve) == "table" then curve else { curve = curve or "default" }
 	local name = given.curve or "default"
 	local points, spring = (BEZIERS :: any)[name], (SPRINGS :: any)[name]
@@ -57,6 +60,44 @@ function motion.read(curve: any): Sound
 	}
 end
 
+function motion.lasts(sound: Sound): number
+	return (sound.delay + sound.milliseconds) / 1000
+end
+
+local function bezier(first: number, second: number, at: number): number
+	local left = 1 - at
+	return 3 * left * left * at * first + 3 * left * at * at * second + at * at * at
+end
+
+function motion.easing(sound: Sound, seconds: number): (number) -> number
+	local points = sound.points
+	if points then
+		return function(time: number): number
+			if time <= 0 then
+				return 0
+			end
+			local low, high = 0, 1
+			for _ = 1, 16 do
+				local middle = (low + high) / 2
+				if bezier(points[1], points[3], middle) < time then
+					low = middle
+				else
+					high = middle
+				end
+			end
+			return bezier(points[2], points[4], high)
+		end
+	end
+	local speed = math.sqrt(sound.stiffness)
+	local fade = sound.damping / 2
+	local swing = math.sqrt(math.max(sound.stiffness - fade * fade, 0))
+	return function(time: number): number
+		local at = time * seconds
+		local turned = if swing < 0.001 then 1 + speed * at else math.cos(swing * at) + fade / swing * math.sin(swing * at)
+		return 1 - math.exp(-fade * at) * turned
+	end
+end
+
 function motion.animate(curve: any, change: any, done: any)
 	if type(curve) == "function" then
 		curve, change, done = nil, curve, change
@@ -66,7 +107,7 @@ function motion.animate(curve: any, change: any, done: any)
 	change()
 	if done then
 		task.start(function()
-			task.wait(sound.milliseconds / 1000)
+			task.wait(motion.lasts(sound))
 			done()
 		end)
 	end

@@ -1020,7 +1020,8 @@ local function answer(drawing: string): string
 	local changes = saved.take()
 	local asked = system.take()
 	local head = buffer.create(8)
-	buffer.writeu32(head, 0, math.min(task.nextWake() or NEVER, NEVER))
+	local soonest = math.min(task.nextWake() or NEVER, NEVER)
+	buffer.writeu32(head, 0, if stale then math.min(soonest, 1) else soonest)
 	buffer.writeu32(head, 4, #changes)
 	return buffer.tostring(head) .. changes .. string.pack("<s4", asked) .. drawing
 end
@@ -1028,6 +1029,7 @@ end
 local function frame(): string
 	local scope = root
 	if not stale or not scope then
+		motion.take()
 		return answer("")
 	end
 	frames += 1
@@ -1040,9 +1042,11 @@ local function frame(): string
 		for _, run in work do
 			task.run(run)
 		end
-		curve = motion.take() or curve
-		if not stale then
+		if not stale or motion.pending then
 			motion.quiet = false
+			if not stale then
+				motion.take()
+			end
 			return answer(buffer.readstring(bytes, 0, length))
 		end
 	end

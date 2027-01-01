@@ -1855,3 +1855,89 @@ fn a_secret_can_be_replaced_but_not_copied() {
     assert_eq!(app.take_log(), "open\n");
     assert_eq!(asked(&mut app), []);
 }
+
+#[test]
+fn phases_follow_each_other() {
+    let mut app = screen(
+        "local tries = ui.state(0)
+            return function()
+                return ui.Column {
+                    ui.Phases({ 'small', 'large' }, function(phase)
+                        print('always', phase)
+                        return ui.Rectangle():fill('text'):frame({ width = if phase == 'small' then 40 else 200, height = 40 })
+                    end, { curve = function() return { curve = 'linear', duration = 0.4 } end }),
+                    ui.Phases({ 0, -20, 20 }, function(shift)
+                        print('asked', shift)
+                        return ui.Text('Wrong PIN'):offset(shift, 0)
+                    end, { when = tries.value, curve = function() return { curve = 'easeOut', duration = 0.1 } end }),
+                    ui.Button('Try', function() tries.value += 1 end),
+                }:gap(20)
+            end",
+    );
+    assert_eq!(app.take_log(), "always small\nasked 0\n");
+    app.advance(201).expect("half");
+    looks_like(&app, "phases-half", 0x005F_244C_69E6_1DAF);
+    app.advance(200).expect("arrived");
+    assert_eq!(app.take_log(), "always large\nalways small\n");
+    let button = find(&app, "Try").key.expect("key");
+    app.activate(button).expect("activate");
+    for _ in 0..3 {
+        app.advance(110).expect("phase");
+    }
+    let log = app.take_log();
+    let asked: Vec<&str> = log
+        .lines()
+        .filter(|line| line.starts_with("asked"))
+        .collect();
+    assert_eq!(asked, ["asked 0", "asked -20", "asked 20", "asked 0"]);
+}
+
+#[test]
+fn keyframes_move_each_value_on_its_own_track() {
+    let mut app = screen(
+        "local function show(values)
+                return ui.Rectangle():fill('text'):frame({ width = 60, height = 60 })
+                    :offset(0, values.height):scale(values.size)
+            end
+            local tracks = {
+                height = {
+                    { at = 0, value = 0 },
+                    { at = 0.2, value = -120, curve = 'easeOut' },
+                    { at = 0.4, value = 0, curve = 'easeIn' },
+                },
+                size = { { at = 0.1, value = 1 }, { at = 0.2, value = 1.5 }, { at = 0.4, value = 1 } },
+            }
+            for _, seconds in { 0, 0.1, 0.15, 0.2, 0.3, 0.4, 9 } do
+                local values = ui.valuesAt(tracks, seconds)
+                print(string.format('%.2f %.3f', values.height, values.size))
+            end
+            local steady = { { at = 0, value = 0 }, { at = 1, value = 10 }, { at = 2, value = 20 }, { at = 3, value = 30 } }
+            local other = { { at = 0, value = 0 }, { at = 1, value = 10, curve = 'jump' }, { at = 2, value = 20, curve = 'bouncy' } }
+            for _, seconds in { 0.9, 1, 1.5, 1.2 } do
+                local values = ui.valuesAt({ steady = steady, other = other }, seconds)
+                print(string.format('%.3f %.3f', values.steady, values.other))
+            end
+            local jumps = ui.state(0)
+            return function()
+                return ui.Column {
+                    ui.Keyframes(tracks, show, { when = jumps.value }),
+                    ui.Button('Jump', function() jumps.value += 1 end),
+                }:gap(20)
+            end",
+    );
+    assert_eq!(
+        app.take_log(),
+        "0.00 1.000\n-82.16 1.000\n-108.78 1.250\n-120.00 1.500\n-82.15 1.250\n0.00 1.000\n0.00 1.000\n\
+         8.910 0.000\n10.000 10.000\n15.000 20.145\n12.000 18.737\n"
+    );
+    looks_like(&app, "keyframes-rest", 0xF7F3_B0AB_2063_4F5A);
+    let button = find(&app, "Jump").key.expect("key");
+    app.activate(button).expect("activate");
+    for _ in 0..10 {
+        app.advance(16).expect("step");
+    }
+    looks_like(&app, "keyframes-up", 0x7AEE_6A76_CF58_F692);
+    app.advance(400).expect("down");
+    app.advance(16).expect("still");
+    looks_like(&app, "keyframes-rest", 0xF7F3_B0AB_2063_4F5A);
+}

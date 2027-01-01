@@ -6,6 +6,7 @@ local menus = require("@choscormobile/menus")
 local panels = require("@choscormobile/panels")
 local reactive = require("@choscormobile/reactive")
 local saved = require("@choscormobile/saved")
+local steps = require("@choscormobile/steps")
 local system = require("@choscormobile/system") :: any
 local view = require("@choscormobile/view")
 
@@ -67,6 +68,7 @@ export type SwipeAction = { label: string, icon: string?, role: Role?, run: () -
 export type Tab<T> = { value: T, label: string, icon: string, badge: (string | number)?, view: () -> View }
 export type ToolbarItem = { place: ("leading" | "trailing")?, view: View }
 
+export type Keyframe = { at: number, value: number, curve: (Curve | "jump")? }
 export type CurveName = "default" | "linear" | "ease" | "easeIn" | "easeOut" | "easeInOut" | "spring" | "smooth" | "snappy" | "bouncy"
 export type Curve = CurveName | { curve: CurveName?, duration: number?, bounce: number?, delay: number?, repeats: number?, reverses: boolean? }
 export type Place = Align | Point
@@ -346,6 +348,9 @@ type Ui = {
 	Notice: (title: string, { icon: string?, message: string?, actions: { View }? }?) -> View,
 	Gauge: (string | View, number, { min: number?, max: number?, shown: string? }?) -> View,
 	Timeline: (every: number, (Date) -> View) -> View,
+	Phases: <P>({ P }, (P) -> View, { when: any?, curve: ((P) -> Curve?)? }?) -> View,
+	Keyframes: ({ [string]: { Keyframe } }, (values: { [string]: number }) -> View, { when: any?, repeats: boolean? }?) -> View,
+	valuesAt: ({ [string]: { Keyframe } }, seconds: number) -> { [string]: number },
 	TextArea: (placeholder: string, State<string>) -> View,
 	TextField: (placeholder: string, State<string>, { secure: boolean?, multiline: boolean? }?) -> View,
 
@@ -397,7 +402,7 @@ local ui: { [string]: any } = {
 	end,
 }
 
-for _, group in { controls, dates, menus, panels } :: { any } do
+for _, group in { controls, dates, menus, panels, steps } :: { any } do
 	for name, control in group do
 		ui[name] = control
 	end
