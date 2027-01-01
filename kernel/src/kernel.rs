@@ -107,9 +107,11 @@ impl fmt::Display for StopReason {
     }
 }
 
+pub type Frames = FramePool<FRAME_POOL_FRAMES, PROCESSES>;
+
 pub struct Kernel {
     system: System<PROCESSES, ENDPOINTS, SLOTS>,
-    frames: FramePool<FRAME_POOL_FRAMES, PROCESSES>,
+    frames: &'static mut Frames,
     contexts: [Context; PROCESSES],
     vectors: [VectorRegisters; PROCESSES],
     user_roots: [Option<PhysicalPage>; PROCESSES],
@@ -124,10 +126,10 @@ pub struct Kernel {
 }
 
 impl Kernel {
-    pub const fn new() -> Self {
+    pub const fn new(frames: &'static mut Frames) -> Self {
         Self {
             system: System::new(),
-            frames: FramePool::new(),
+            frames,
             contexts: [Context::EMPTY; PROCESSES],
             vectors: [VectorRegisters::EMPTY; PROCESSES],
             user_roots: [None; PROCESSES],

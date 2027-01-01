@@ -20,3 +20,5 @@ mod proofs;
 pub mod messaging;
 #[cfg(verus_keep_ghost)]
 pub mod model;
+#[cfg(verus_keep_ghost)]
+pub mod ownership;
