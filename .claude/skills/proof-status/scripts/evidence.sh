@@ -64,6 +64,40 @@ design_proofs() {
     done < <(sources 'proofs/*.rs')
 }
 
+probe_code() {
+    awk 'FNR == 1 { probed = 0; name = "" }
+         /^    #\[cfg_attr\(verus_keep_ghost, verus_spec\(/ { probed = 1 }
+         /^    };$/ { probed = 0 }
+         { print }
+         probed && /^    (pub )?(const )?fn / { name = $0; sub(/.*fn /, "", name); sub(/[(<].*/, "", name) }
+         name != "" && /\{$/ { print "#[cfg(verus_keep_ghost)] proof! { assert(false); } // " name; name = ""; probed = 0 }' "$1"
+}
+
+messaging_code() {
+    local file name number verus probe=$LOGS/probe log=$LOGS/verus-code.log
+    local flags=(--triggers-mode silent --edition 2024 --crate-type lib --crate-name choscormobile_kcore)
+    verus=$PWD/target/proof-tools/verus-$(pinned VERUS_VERSION)/verus-x86-linux/verus
+    [ -x "$verus" ] || return 0
+    if ! "$verus" --no-cheating "${flags[@]}" "$CORE/src/lib.rs" >"$log" 2>&1 ||
+        ! grep -qE 'results:: [1-9][0-9]* verified, 0 errors' "$log"; then
+        bad FAILED "$CORE/src/system.rs, see $log"
+        return
+    fi
+    rm -rf "$probe"
+    mkdir -p "$probe"
+    cp -R "$CORE" proofs "$probe"
+    while read -r file; do probe_code "$file" >"$probe/$file"; done < <(grep -l 'verus_spec(' "$CORE"/src/*.rs)
+    (cd "$probe" && "$verus" "${flags[@]}" --multiple-errors 1 "$CORE/src/lib.rs") >"$log" 2>&1 || true
+    grep -A1 '^error: assertion failed' "$log" >"$LOGS/refuted-code.txt" || true
+    while IFS=: read -r file number name; do
+        if grep -qE -- "--> $file:$number:" "$LOGS/refuted-code.txt"; then
+            line PROVED "$file: ${name##*// }"
+        else
+            bad VACUOUS "$file: ${name##*// } (its conditions can never hold, or the probe did not reach it)"
+        fi
+    done < <(cd "$probe" && grep -nE 'assert\(false\); } // ' "$CORE"/src/*.rs)
+}
+
 code_proofs() {
     local version log=$LOGS/kani.log filters=() name status=0
     if [ -z "$(sources "$CORE/src/*.rs" | xargs grep -l 'kani::proof' 2>/dev/null)" ]; then
@@ -137,7 +171,7 @@ trusted() {
     done < <(sources "kernel/*.s" "$CORE/*.s")
     [ ! -d third_party/luau ] || line ASSUMED 'the C++ Luau engine: its flaws stay inside one app only if process isolation holds'
     line ASSUMED 'processor, firmware, Rust compiler, Verus, Kani and their solvers'
-    line NONE 'no check that the DESIGN proofs describe the code that runs'
+    line ASSUMED 'the kernel runs messaging steps only for a running process, as their PROVED conditions require'
     line NONE 'no result from a real phone'
 }
 
@@ -147,9 +181,9 @@ case $mode in fast | all | design | proofs) shift ;; *) usage ;; esac
 mkdir -p "$LOGS"
 line COMMIT "$(git rev-parse --short=12 HEAD)$([ -z "$(git status --porcelain)" ] || printf '+changes')"
 case $mode in
-    design) design_proofs ;;
-    proofs) [ "$#" != 0 ] || design_proofs; code_proofs "$@" ;;
+    design) design_proofs; messaging_code ;;
+    proofs) [ "$#" != 0 ] || { design_proofs; messaging_code; }; code_proofs "$@" ;;
     fast) tests; simulator; trusted; line 'NOT RUN' 'proofs' ;;
-    all) tests; simulator; trusted; design_proofs; code_proofs ;;
+    all) tests; simulator; trusted; design_proofs; messaging_code; code_proofs ;;
 esac
 exit "$failed"

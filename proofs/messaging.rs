@@ -19,6 +19,7 @@ pub enum Activity {
     Stopped,
 }
 
+#[verifier::ext_equal]
 pub struct Process {
     pub activity: Activity,
     pub rights: Seq<Option<Right>>,
@@ -27,6 +28,7 @@ pub struct Process {
     pub owes_reply_to: Option<nat>,
 }
 
+#[verifier::ext_equal]
 pub struct System {
     pub processes: IMap<nat, Process>,
     pub senders: IMap<nat, Seq<nat>>,
@@ -53,19 +55,22 @@ impl Process {
         Process { activity: Activity::Ready, outgoing_right: None, outgoing_badge: 0, ..self }
     }
 
-    pub open spec fn first_free(self, slot: int) -> bool {
-        &&& 0 <= slot < self.rights.len()
-        &&& self.rights[slot] is None
-        &&& forall|earlier: int| 0 <= earlier < slot ==> self.rights[earlier] is Some
-    }
-
     pub open spec fn given(self, right: Option<Right>) -> Process {
-        if right is Some && exists|slot: int| self.first_free(slot) {
-            let slot = choose|slot: int| self.first_free(slot);
-            Process { rights: self.rights.update(slot, right), ..self }
-        } else {
-            self
-        }
+        Process { rights: with_right(self.rights, right), ..self }
+    }
+}
+
+pub open spec fn first_free(rights: Seq<Option<Right>>, slot: int) -> bool {
+    &&& 0 <= slot < rights.len()
+    &&& rights[slot] is None
+    &&& forall|earlier: int| 0 <= earlier < slot ==> rights[earlier] is Some
+}
+
+pub open spec fn with_right(rights: Seq<Option<Right>>, right: Option<Right>) -> Seq<Option<Right>> {
+    if right is Some && exists|slot: int| first_free(rights, slot) {
+        rights.update(choose|slot: int| first_free(rights, slot), right)
+    } else {
+        rights
     }
 }
 
@@ -143,6 +148,14 @@ impl System {
 
     pub open spec fn may_act(self, p: nat) -> bool {
         self.processes[p].activity is Ready
+    }
+
+    pub open spec fn right_in(self, p: nat, slot: nat) -> Option<Right> {
+        if slot < self.processes[p].rights.len() {
+            self.processes[p].rights[slot as int]
+        } else {
+            None
+        }
     }
 
     pub open spec fn with(self, p: nat, process: Process) -> System {
@@ -362,7 +375,7 @@ pub open spec fn receiving(endpoint: nat) -> Activity {
     Activity::Receiving { endpoint }
 }
 
-spec fn empty_system(slots: nat) -> System {
+pub open spec fn empty_system(slots: nat) -> System {
     System {
         processes: IMap::new(
             |p: nat| true,
@@ -380,13 +393,13 @@ spec fn empty_system(slots: nat) -> System {
     }
 }
 
-proof fn the_empty_system_is_valid(slots: nat)
+pub proof fn the_empty_system_is_valid(slots: nat)
     ensures
         empty_system(slots).is_valid(),
 {
 }
 
-proof fn given_only_adds(process: Process, right: Option<Right>)
+pub proof fn given_only_adds(process: Process, right: Option<Right>)
     ensures
         process.given(right).rights.len() == process.rights.len(),
         forall|held: Right| #[trigger]
@@ -397,8 +410,8 @@ proof fn given_only_adds(process: Process, right: Option<Right>)
                 ==> process.given(right).rights.contains(Some(held)),
 {
     let given = process.given(right);
-    if right is Some && exists|slot: int| process.first_free(slot) {
-        let slot = choose|slot: int| process.first_free(slot);
+    if right is Some && exists|slot: int| first_free(process.rights, slot) {
+        let slot = choose|slot: int| first_free(process.rights, slot);
         assert forall|held: Right| #[trigger] process.rights.contains(Some(held)) implies given.rights.contains(Some(held)) by {
             let old = process.rights.index_of(Some(held));
             assert(given.rights[old] == Some(held));
@@ -406,18 +419,18 @@ proof fn given_only_adds(process: Process, right: Option<Right>)
     }
 }
 
-spec fn nobody_loses(before: System, after: System) -> bool {
+pub open spec fn nobody_loses(before: System, after: System) -> bool {
     forall|p: nat, right: Right|
         #![trigger after.processes[p], before.processes[p].rights.contains(Some(right))]
         before.processes[p].is_live() && before.processes[p].holds(right)
             ==> after.processes[p].holds(right)
 }
 
-spec fn nobody_dies(before: System, after: System) -> bool {
+pub open spec fn nobody_dies(before: System, after: System) -> bool {
     forall|p: nat| (#[trigger] before.processes[p]).is_live() ==> after.processes[p].is_live()
 }
 
-proof fn receivers_stay(before: System, after: System)
+pub proof fn receivers_stay(before: System, after: System)
     requires
         nobody_loses(before, after),
         nobody_dies(before, after),
@@ -432,14 +445,14 @@ proof fn receivers_stay(before: System, after: System)
     }
 }
 
-spec fn waits_as_before(before: System, after: System, p: nat) -> bool {
+pub open spec fn waits_as_before(before: System, after: System, p: nat) -> bool {
     let (old, new) = (before.processes[p], after.processes[p]);
     ||| new.activity is Ready
     ||| new.activity is AwaitingReply
     ||| new.activity == old.activity && new.outgoing_badge == old.outgoing_badge
 }
 
-proof fn waiting_rights_stay(before: System, after: System, changed: nat)
+pub proof fn waiting_rights_stay(before: System, after: System, changed: nat)
     requires
         before.waiting_needs_the_right(),
         nobody_loses(before, after),
@@ -471,7 +484,7 @@ proof fn waiting_rights_stay(before: System, after: System, changed: nat)
     }
 }
 
-proof fn reply_keeps_the_system_valid(system: System, server: nat, right: Option<Right>)
+pub proof fn reply_keeps_the_system_valid(system: System, server: nat, right: Option<Right>)
     requires
         system.is_valid(),
         system.may_act(server),
@@ -495,7 +508,7 @@ proof fn reply_keeps_the_system_valid(system: System, server: nat, right: Option
     }
 }
 
-proof fn hand_over_keeps_the_system_valid(system: System, caller: nat, server: nat, endpoint: nat)
+pub proof fn hand_over_keeps_the_system_valid(system: System, caller: nat, server: nat, endpoint: nat)
     requires
         system.covers_all(),
         system.dead_processes_have_nothing(),
@@ -532,7 +545,7 @@ proof fn hand_over_keeps_the_system_valid(system: System, caller: nat, server: n
     assert(after.nobody_waits_in_vain());
 }
 
-proof fn call_keeps_the_system_valid(system: System, caller: nat, endpoint: nat, badge: nat, right: Option<Right>)
+pub proof fn call_keeps_the_system_valid(system: System, caller: nat, endpoint: nat, badge: nat, right: Option<Right>)
     requires
         system.is_valid(),
         system.may_act(caller),
@@ -584,7 +597,7 @@ proof fn call_keeps_the_system_valid(system: System, caller: nat, endpoint: nat,
     }
 }
 
-proof fn receive_keeps_the_system_valid(system: System, server: nat, endpoint: nat)
+pub proof fn receive_keeps_the_system_valid(system: System, server: nat, endpoint: nat)
     requires
         system.is_valid(),
         system.may_act(server),
@@ -629,7 +642,7 @@ proof fn receive_keeps_the_system_valid(system: System, server: nat, endpoint: n
     }
 }
 
-proof fn releasing_orphans_makes_the_system_valid(system: System)
+pub proof fn releasing_orphans_makes_the_system_valid(system: System)
     requires
         system.covers_all(),
         system.dead_processes_have_nothing(),
@@ -652,7 +665,7 @@ proof fn releasing_orphans_makes_the_system_valid(system: System)
     assert(after.nobody_waits_in_vain());
 }
 
-proof fn waiting_rights_stay_everywhere(before: System, after: System)
+pub proof fn waiting_rights_stay_everywhere(before: System, after: System)
     requires
         before.waiting_needs_the_right(),
         nobody_loses(before, after),
@@ -681,7 +694,7 @@ proof fn waiting_rights_stay_everywhere(before: System, after: System)
     }
 }
 
-proof fn drop_right_keeps_the_system_valid(system: System, owner: nat, slot: int)
+pub proof fn drop_right_keeps_the_system_valid(system: System, owner: nat, slot: int)
     requires
         system.is_valid(),
         system.may_act(owner),
@@ -700,7 +713,7 @@ proof fn drop_right_keeps_the_system_valid(system: System, owner: nat, slot: int
     releasing_orphans_makes_the_system_valid(dropped);
 }
 
-proof fn create_send_right_keeps_the_system_valid(system: System, owner: nat, endpoint: nat, badge: nat)
+pub proof fn create_send_right_keeps_the_system_valid(system: System, owner: nat, endpoint: nat, badge: nat)
     requires
         system.is_valid(),
         system.may_act(owner),
@@ -715,7 +728,7 @@ proof fn create_send_right_keeps_the_system_valid(system: System, owner: nat, en
     waiting_rights_stay(system, after, owner);
 }
 
-proof fn wait_for_stop_keeps_the_system_valid(system: System, supervisor: nat, process: nat)
+pub proof fn wait_for_stop_keeps_the_system_valid(system: System, supervisor: nat, process: nat)
     requires
         system.is_valid(),
         system.may_act(supervisor),
@@ -732,16 +745,12 @@ proof fn wait_for_stop_keeps_the_system_valid(system: System, supervisor: nat, p
     }
 }
 
-proof fn stop_keeps_the_system_valid(system: System, stopped: nat)
+pub proof fn without_keeps_queues_matching(system: System, stopped: nat)
     requires
         system.is_valid(),
         system.processes[stopped].is_live(),
     ensures
-        system.stop(stopped).is_valid(),
-        system.stop(stopped).processes[stopped].activity is Stopped,
-        system.stop(stopped).processes[stopped].has_nothing(),
-        forall|p: nat| (#[trigger] system.stop(stopped).processes[p]).activity
-            != (Activity::AwaitingReply { server: stopped }),
+        system.without(stopped).queues_match(),
 {
     let removed = system.without(stopped);
     assert forall|e: nat, p: nat|
@@ -761,6 +770,21 @@ proof fn stop_keeps_the_system_valid(system: System, stopped: nat)
             }
         }
     }
+}
+
+pub proof fn stop_keeps_the_system_valid(system: System, stopped: nat)
+    requires
+        system.is_valid(),
+        system.processes[stopped].is_live(),
+    ensures
+        system.stop(stopped).is_valid(),
+        system.stop(stopped).processes[stopped].activity is Stopped,
+        system.stop(stopped).processes[stopped].has_nothing(),
+        forall|p: nat| (#[trigger] system.stop(stopped).processes[p]).activity
+            != (Activity::AwaitingReply { server: stopped }),
+{
+    let removed = system.without(stopped);
+    without_keeps_queues_matching(system, stopped);
     assert forall|p: nat| #[trigger] removed.may_wait(p) by {
         assert(system.may_wait(p));
     }
@@ -769,7 +793,7 @@ proof fn stop_keeps_the_system_valid(system: System, stopped: nat)
     releasing_orphans_makes_the_system_valid(removed);
 }
 
-proof fn stop_receiving_keeps_the_system_valid(system: System, server: nat)
+pub proof fn stop_receiving_keeps_the_system_valid(system: System, server: nat)
     requires
         system.is_valid(),
     ensures
@@ -787,7 +811,7 @@ proof fn stop_receiving_keeps_the_system_valid(system: System, server: nat)
     }
 }
 
-proof fn start_keeps_the_system_valid(system: System, p: nat, granted: Seq<Option<Right>>)
+pub proof fn start_keeps_the_system_valid(system: System, p: nat, granted: Seq<Option<Right>>)
     requires
         system.is_valid(),
         !system.processes[p].is_live(),
@@ -804,11 +828,11 @@ proof fn start_keeps_the_system_valid(system: System, p: nat, granted: Seq<Optio
     assert(after.queues_match());
 }
 
-spec fn gained(before: System, after: System, p: nat, right: Right) -> bool {
+pub open spec fn gained(before: System, after: System, p: nat, right: Right) -> bool {
     after.processes[p].holds(right) && !before.processes[p].holds(right)
 }
 
-proof fn call_gives_only_the_attached_right_to_the_receiver(
+pub proof fn call_gives_only_the_attached_right_to_the_receiver(
     system: System,
     caller: nat,
     endpoint: nat,
@@ -829,7 +853,7 @@ proof fn call_gives_only_the_attached_right_to_the_receiver(
     }
 }
 
-proof fn reply_gives_only_the_attached_right_to_the_client(system: System, server: nat, right: Option<Right>)
+pub proof fn reply_gives_only_the_attached_right_to_the_client(system: System, server: nat, right: Option<Right>)
     requires
         system.is_valid(),
         system.may_act(server),
@@ -844,7 +868,7 @@ proof fn reply_gives_only_the_attached_right_to_the_client(system: System, serve
     }
 }
 
-proof fn receive_gives_only_the_right_of_a_waiting_sender(system: System, server: nat, endpoint: nat)
+pub proof fn receive_gives_only_the_right_of_a_waiting_sender(system: System, server: nat, endpoint: nat)
     requires
         system.is_valid(),
         system.may_act(server),
@@ -874,7 +898,7 @@ proof fn receive_gives_only_the_right_of_a_waiting_sender(system: System, server
     }
 }
 
-proof fn stop_gives_nobody_a_right(system: System, stopped: nat)
+pub proof fn stop_gives_nobody_a_right(system: System, stopped: nat)
     ensures
         forall|p: nat, new: Right| !(#[trigger] gained(system, system.stop(stopped), p, new)),
 {

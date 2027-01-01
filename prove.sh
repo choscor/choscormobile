@@ -35,7 +35,8 @@ every_cover_is_reached() {
 }
 
 [ -x "$VERUS" ] || install_verus
-"$VERUS" --no-cheating --triggers-mode silent proofs/messaging.rs
+"$VERUS" --no-cheating --triggers-mode silent --edition 2024 --crate-type lib \
+    --crate-name choscormobile_kcore kcore/src/lib.rs
 
 [[ "$(cargo +stable kani --version 2>/dev/null)" =~ (^|[[:space:]])"$KANI_VERSION"([[:space:]]|$) ]] || install_kani
 cargo +stable kani -p choscormobile-kcore -p choscormobile-touch --output-format terse -j "$(getconf _NPROCESSORS_ONLN)" | tee "$LOG"

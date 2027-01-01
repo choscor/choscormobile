@@ -33,7 +33,7 @@ const fn status_of(system: &mut TestSystem, process: ProcessId) -> Status {
 fn a_call_reaches_the_server_with_the_badge_of_the_capability() {
     let (mut system, server, client, _) = server_and_two_clients();
     system.receive(server, 0);
-    system.call(client, 0, MESSAGE);
+    system.call(client, 0, MESSAGE.into());
     assert_eq!(
         system.take_delivery(server),
         Some(Delivery {
@@ -43,7 +43,10 @@ fn a_call_reaches_the_server_with_the_badge_of_the_capability() {
             right: ReceivedRight::Nothing,
         })
     );
-    assert_eq!(system.reply(server, Message([9; 4])), Status::Completed);
+    assert_eq!(
+        system.reply(server, Message([9; 4]).into()),
+        Status::Completed
+    );
     assert_eq!(
         system.take_delivery(client).unwrap().message,
         Message([9; 4])
@@ -53,11 +56,11 @@ fn a_call_reaches_the_server_with_the_badge_of_the_capability() {
 #[test]
 fn waiting_callers_are_served_in_order() {
     let (mut system, server, first, second) = server_and_two_clients();
-    system.call(second, 0, MESSAGE);
-    system.call(first, 0, MESSAGE);
+    system.call(second, 0, MESSAGE.into());
+    system.call(first, 0, MESSAGE.into());
     system.receive(server, 0);
     assert_eq!(system.take_delivery(server).unwrap().badge, Badge(20));
-    system.reply_and_receive(server, 0, MESSAGE);
+    system.reply_and_receive(server, 0, MESSAGE.into());
     assert_eq!(system.take_delivery(server).unwrap().badge, Badge(10));
 }
 
@@ -65,53 +68,59 @@ fn waiting_callers_are_served_in_order() {
 fn using_a_missing_or_wrong_capability_is_denied() {
     let (mut system, server, client, _) = server_and_two_clients();
     for slot in [1, 2, u64::MAX] {
-        system.call(client, slot, MESSAGE);
+        system.call(client, slot, MESSAGE.into());
         assert_eq!(status_of(&mut system, client), Status::Denied);
     }
     system.receive(client, 0);
     assert_eq!(status_of(&mut system, client), Status::Denied);
-    system.call(server, 0, MESSAGE);
+    system.call(server, 0, MESSAGE.into());
     assert_eq!(status_of(&mut system, server), Status::Denied);
 }
 
 #[test]
 fn a_reply_works_once() {
     let (mut system, server, client, _) = server_and_two_clients();
-    system.call(client, 0, MESSAGE);
+    system.call(client, 0, MESSAGE.into());
     system.receive(server, 0);
-    assert_eq!(system.reply(server, MESSAGE), Status::Completed);
-    assert_eq!(system.reply(server, MESSAGE), Status::NothingToReplyTo);
+    assert_eq!(system.reply(server, MESSAGE.into()), Status::Completed);
+    assert_eq!(
+        system.reply(server, MESSAGE.into()),
+        Status::NothingToReplyTo
+    );
 }
 
 #[test]
 fn stopping_the_server_releases_every_caller() {
     let (mut system, server, first, second) = server_and_two_clients();
-    system.call(first, 0, MESSAGE);
-    system.call(second, 0, MESSAGE);
+    system.call(first, 0, MESSAGE.into());
+    system.call(second, 0, MESSAGE.into());
     system.receive(server, 0);
     system.stop(server);
     assert_eq!(status_of(&mut system, first), Status::PeerStopped);
     assert_eq!(status_of(&mut system, second), Status::PeerStopped);
-    system.call(first, 0, MESSAGE);
+    system.call(first, 0, MESSAGE.into());
     assert_eq!(status_of(&mut system, first), Status::PeerStopped);
 }
 
 #[test]
 fn stopping_a_waiting_client_leaves_the_server_working() {
     let (mut system, server, first, second) = server_and_two_clients();
-    system.call(first, 0, MESSAGE);
+    system.call(first, 0, MESSAGE.into());
     system.receive(server, 0);
     system.stop(first);
-    assert_eq!(system.reply(server, MESSAGE), Status::NothingToReplyTo);
+    assert_eq!(
+        system.reply(server, MESSAGE.into()),
+        Status::NothingToReplyTo
+    );
     system.receive(server, 0);
-    system.call(second, 0, MESSAGE);
+    system.call(second, 0, MESSAGE.into());
     assert_eq!(status_of(&mut system, server), Status::Completed);
 }
 
 #[test]
 fn a_server_that_receives_again_without_replying_releases_its_client() {
     let (mut system, server, client, _) = server_and_two_clients();
-    system.call(client, 0, MESSAGE);
+    system.call(client, 0, MESSAGE.into());
     system.receive(server, 0);
     system.receive(server, 0);
     assert_eq!(status_of(&mut system, client), Status::Abandoned);
@@ -138,14 +147,14 @@ fn a_server_can_call_another_service_before_replying() {
     let app = system.create_process(&[send(5)]).unwrap();
     system.receive(driver, 0);
     system.receive(service, 0);
-    system.call(app, 0, MESSAGE);
+    system.call(app, 0, MESSAGE.into());
     assert_eq!(status_of(&mut system, service), Status::Completed);
-    system.call(service, 1, MESSAGE);
+    system.call(service, 1, MESSAGE.into());
     assert_eq!(status_of(&mut system, driver), Status::Completed);
     assert_eq!(system.violation(), None);
-    system.reply(driver, MESSAGE);
+    system.reply(driver, MESSAGE.into());
     assert_eq!(status_of(&mut system, service), Status::Completed);
-    assert_eq!(system.reply(service, MESSAGE), Status::Completed);
+    assert_eq!(system.reply(service, MESSAGE.into()), Status::Completed);
     assert_eq!(status_of(&mut system, app), Status::Completed);
 }
 
@@ -154,7 +163,7 @@ fn a_right_travels_with_a_message_and_works_for_its_receiver() {
     let (mut system, server, first, second) = server_and_two_clients();
     let created = system.create_send_right(server, 0, Badge(77));
     assert_eq!(created, Ok(ReceivedRight::InSlot(1)));
-    system.call(first, 0, MESSAGE);
+    system.call(first, 0, MESSAGE.into());
     system.receive(server, 0);
     let parcel = system.pack(server, MESSAGE, 2).unwrap();
     system.reply(server, parcel);
@@ -170,7 +179,7 @@ fn a_right_that_does_not_fit_is_reported() {
     let (mut system, server, first, _) = server_and_two_clients();
     system.create_send_right(server, 0, Badge(77)).unwrap();
     for expected in [ReceivedRight::InSlot(1), ReceivedRight::NoFreeSlot] {
-        system.call(first, 0, MESSAGE);
+        system.call(first, 0, MESSAGE.into());
         system.receive(server, 0);
         let parcel = system.pack(server, MESSAGE, 2).unwrap();
         system.reply(server, parcel);
@@ -185,7 +194,7 @@ fn a_right_that_does_not_fit_is_reported() {
 #[test]
 fn dropping_the_last_receive_right_releases_callers() {
     let (mut system, server, first, _) = server_and_two_clients();
-    system.call(first, 0, MESSAGE);
+    system.call(first, 0, MESSAGE.into());
     assert_eq!(system.drop_right(server, 0), Status::Completed);
     assert_eq!(status_of(&mut system, first), Status::PeerStopped);
     assert_eq!(system.drop_right(server, 0), Status::Denied);
@@ -205,7 +214,7 @@ fn a_supervisor_notices_a_stop_and_restarts_the_service() {
     assert_eq!(status_of(&mut system, supervisor), Status::Completed);
     assert_eq!(system.may_restart(supervisor, 0), Ok(server));
     system.restart(server, &[RECEIVE]);
-    system.call(client, 0, MESSAGE);
+    system.call(client, 0, MESSAGE.into());
     system.receive(server, 0);
     assert_eq!(status_of(&mut system, server), Status::Completed);
 }
