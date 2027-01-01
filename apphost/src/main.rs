@@ -12,6 +12,7 @@ const SIZE: Size = Size {
     width: 360.0,
     height: 800.0,
 };
+const SETTLED: u32 = 5000;
 const SCALE: f32 = 2.0;
 const HELP: &str = "Usage: ./app.sh APP.luau [options]
 
@@ -20,6 +21,7 @@ Runs an app in a browser tab on this computer.
   --dark               use the dark colors
   --port NUMBER        use this port instead of a free one
   --tap X,Y            tap here first; can be repeated
+  --after MILLISECONDS wait this long after the last tap, to see an animation
   --picture FILE.png   save a picture and stop, without a browser";
 
 struct Options {
@@ -27,6 +29,7 @@ struct Options {
     theme: Theme,
     port: u16,
     taps: Vec<Point>,
+    after: u32,
     picture: Option<String>,
 }
 
@@ -48,10 +51,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     let source =
         fs::read_to_string(&options.app).map_err(|error| format!("{}: {error}", options.app))?;
     let mut app = App::start(&source, Screen::new(SIZE, SCALE, options.theme))?;
-    for point in options.taps {
+    for &point in &options.taps {
+        app.advance(SETTLED)?;
         app.touch(Touch::Down(point))?;
         app.touch(Touch::Up(point))?;
     }
+    app.advance(options.after)?;
     print!("{}", app.take_log());
     if let Some(picture) = options.picture {
         fs::write(&picture, png::encode(app.canvas()))?;
@@ -73,6 +78,7 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
         theme: Theme::Light,
         port: 0,
         taps: Vec::new(),
+        after: SETTLED,
         picture: None,
     };
     while let Some(word) = words.next() {
@@ -82,6 +88,7 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
             "--dark" => options.theme = Theme::Dark,
             "--port" => options.port = value()?.parse()?,
             "--tap" => options.taps.push(point(&value()?)?),
+            "--after" => options.after = value()?.parse()?,
             "--picture" => options.picture = Some(value()?),
             _ if word.starts_with('-') => return Err(format!("unknown option {word}").into()),
             _ if options.app.is_empty() => options.app = word,

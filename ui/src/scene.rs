@@ -2,6 +2,7 @@ use alloc::vec::Vec;
 
 use crate::color::Rgba;
 use crate::geometry::{PixelRect, Point, Rect};
+use crate::motion::Sight;
 use crate::text::Glyph;
 use crate::view::{Axis, Key, TouchUse};
 
@@ -27,7 +28,7 @@ pub enum Use {
     Scroll {
         axis: Axis,
         furthest: f32,
-        reports: bool,
+        uses: TouchUse,
     },
 }
 
@@ -39,10 +40,11 @@ pub struct Target {
     pub wants: Use,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default)]
 pub struct Scene {
     pub marks: Vec<Mark>,
     pub targets: Vec<Target>,
+    pub sight: Option<Sight>,
 }
 
 impl Scene {
@@ -63,20 +65,45 @@ impl Scene {
     }
 
     pub fn touched(&self, point: Point) -> Option<&Target> {
-        self.targets.iter().rev().find(|target| {
-            !matches!(target.wants, Use::Scroll { .. }) && target.visible.contains(point)
+        self.under(point).find(|target| match target.wants {
+            Use::Touch(uses) => uses.includes(TouchUse::DIRECT),
+            Use::Field => true,
+            Use::Scroll { .. } => false,
         })
     }
 
-    pub fn scrolls_at(&self, point: Point) -> impl Iterator<Item = (Key, Axis, f32)> {
+    pub fn wanting(&self, point: Point, wanted: TouchUse) -> Option<&Target> {
+        self.under(point)
+            .find(|target| matches!(target.wants, Use::Touch(uses) if uses.includes(wanted)))
+    }
+
+    pub fn mover(&self, point: Point, axis: Axis) -> Option<&Target> {
+        let slides = match axis {
+            Axis::Across => TouchUse::SLIDES_ACROSS,
+            Axis::Down => TouchUse::SLIDES_DOWN,
+        };
+        self.under(point).find(|target| match target.wants {
+            Use::Touch(uses) => uses.includes(slides),
+            Use::Field => false,
+            Use::Scroll {
+                axis: along,
+                furthest,
+                uses,
+            } => along == axis && (furthest > 0.0 || uses.includes(TouchUse::REFRESHES)),
+        })
+    }
+
+    fn under(&self, point: Point) -> impl Iterator<Item = &Target> {
+        let mut covered = false;
         self.targets
             .iter()
             .rev()
             .filter(move |target| target.visible.contains(point))
-            .take_while(|target| !matches!(target.wants, Use::Touch(uses) if uses.includes(TouchUse::BLOCKS)))
-            .filter_map(|target| match target.wants {
-                Use::Scroll { axis, furthest, .. } => Some((target.key, axis, furthest)),
-                Use::Touch(_) | Use::Field => None,
+            .take_while(move |target| {
+                let reachable = !covered;
+                covered |=
+                    matches!(target.wants, Use::Touch(uses) if uses.includes(TouchUse::BLOCKS));
+                reachable
             })
     }
 

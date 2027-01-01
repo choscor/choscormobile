@@ -113,7 +113,9 @@ impl Response {
         let canvas = app.canvas();
         let whole = canvas.bounds();
         let mut body = Vec::new();
-        let moving = i32::from(app.is_moving());
+        let next = app
+            .next_change()
+            .map_or(-1, |wait| i32::try_from(wait).unwrap_or(i32::MAX));
         for edge in [
             area.left,
             area.top,
@@ -121,7 +123,7 @@ impl Response {
             area.height(),
             whole.right,
             whole.bottom,
-            moving,
+            next,
         ] {
             body.extend(edge.to_le_bytes());
         }
@@ -168,6 +170,9 @@ fn parse_touch(body: &str) -> Option<Touch> {
     if phase == "cancel" {
         return Some(Touch::Cancel);
     }
+    if phase == "second-up" {
+        return Some(Touch::SecondUp);
+    }
     let mut number = || {
         words
             .next()?
@@ -182,6 +187,7 @@ fn parse_touch(body: &str) -> Option<Touch> {
     match phase {
         "down" => Some(Touch::Down(point)),
         "move" => Some(Touch::Move(point)),
+        "second" => Some(Touch::Second(point)),
         "up" => Some(Touch::Up(point)),
         _ => None,
     }

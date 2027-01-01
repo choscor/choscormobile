@@ -109,9 +109,32 @@ ui.Column { ui.Button("Save", save), ui.Button("Send", send) }:style(Filled)
 ```
 
 Toggles, sliders, steppers, pickers, text fields, progress bars, labels, lists, sections,
-screens, sheets and alerts work the same way. To reuse a set of changes on any view, write a
+screens, tabs, search fields, swipe actions, sheets and alerts work the same way. To reuse a set of changes on any view, write a
 function and pass it to `:apply`. To hand your own values down to the views inside, use
 `ui.key`, `:provide` and `ui.use`.
+
+### Move and touch
+
+Change a state inside `ui.animate`, and everything that follows from it moves to its new place,
+size, color or opacity:
+
+```luau
+ui.Button("Show more", function()
+	ui.animate("snappy", function() open.value = true end)
+end)
+```
+
+`:animate(curve, value)` does the same for one view whenever `value` changes, and
+`:transition("bottom")` says how a view arrives and leaves. A new change during a movement
+continues from where things are.
+
+Views take `:onTap` (also for two taps), `:onLongPress`, `:onDrag`, `:onPinch`, and
+`:swipeActions` inside a list. In the browser, hold Alt while dragging to pinch with a
+mirrored second finger. `apps/inbox.luau` shows them together.
+
+Any action can pause with `ui.wait(seconds)` without stopping the screen. `:task` runs an
+action for as long as its view is there, and `:refreshable` runs one when a list is pulled
+down.
 
 An app can use up to 64 MiB of memory and a limited number of steps for each touch. It is
 stopped when it goes over either limit. Both limits are tested, not proved.

@@ -8,9 +8,15 @@ const LIMITS: Limits = Limits {
     memory: 64 << 20,
     steps: 20_000_000,
 };
+const LONGEST_GAP: u32 = 10_000;
 const MOST_ROUNDS: usize = 8;
 const RUNTIME: &str = "@choscormobile/runtime";
-const KIT: [(&str, &str); 5] = [
+const KIT: [(&str, &str); 7] = [
+    (
+        "@choscormobile/motion",
+        include_str!("../../sdk/motion.luau"),
+    ),
+    ("@choscormobile/task", include_str!("../../sdk/task.luau")),
     (
         "@choscormobile/reactive",
         include_str!("../../sdk/reactive.luau"),
@@ -27,6 +33,8 @@ const KIT: [(&str, &str); 5] = [
 pub struct App {
     engine: Engine,
     screen: Screen,
+    unseen: u32,
+    sleeps: Option<u32>,
 }
 
 #[derive(Debug)]
@@ -65,7 +73,12 @@ impl App {
             engine.add(name, source)?;
         }
         engine.add("app", source)?;
-        let mut app = Self { engine, screen };
+        let mut app = Self {
+            engine,
+            screen,
+            unseen: 0,
+            sleeps: None,
+        };
         app.run("start", &[])?;
         app.settle()?;
         Ok(app)
@@ -82,19 +95,55 @@ impl App {
     }
 
     pub fn advance(&mut self, milliseconds: u32) -> Result<(), AppError> {
+        let mut left = milliseconds;
+        while let Some(sleeps) = self.sleeps.filter(|&sleeps| sleeps <= left) {
+            self.pass(sleeps)?;
+            left -= sleeps;
+            self.catch_up()?;
+            self.settle()?;
+        }
+        self.pass(left)
+    }
+
+    fn pass(&mut self, milliseconds: u32) -> Result<(), AppError> {
         self.screen.advance(milliseconds);
+        self.unseen = self.unseen.saturating_add(milliseconds);
+        self.sleeps = self
+            .sleeps
+            .map(|sleeps| sleeps.saturating_sub(milliseconds));
         self.settle()
+    }
+
+    fn catch_up(&mut self) -> Result<(), AppError> {
+        let elapsed = core::mem::take(&mut self.unseen);
+        self.run("wake", &elapsed.to_le_bytes())
+    }
+
+    fn receive(&mut self, event: &Event) -> Result<(), AppError> {
+        if self.unseen > 0 {
+            self.catch_up()?;
+        }
+        self.run("receive", &choscormobile_ui::encode(event))
     }
 
     pub fn advance_by(&mut self, elapsed: Duration) -> Result<u32, AppError> {
         let milliseconds = u32::try_from(elapsed.as_millis()).unwrap_or(u32::MAX);
-        self.advance(milliseconds)?;
+        self.advance(milliseconds.min(LONGEST_GAP))?;
         Ok(milliseconds)
     }
 
     #[must_use]
-    pub const fn is_moving(&self) -> bool {
+    pub fn is_moving(&self) -> bool {
         self.screen.is_moving()
+    }
+
+    #[must_use]
+    pub fn next_change(&self) -> Option<u32> {
+        if self.is_moving() {
+            Some(0)
+        } else {
+            self.sleeps
+        }
     }
 
     pub fn take_damage(&mut self) -> PixelRect {
@@ -117,7 +166,7 @@ impl App {
 
     fn deliver(&mut self, events: &[Event]) -> Result<(), AppError> {
         for event in events {
-            self.run("receive", &choscormobile_ui::encode(event))?;
+            self.receive(event)?;
         }
         self.settle()
     }
@@ -129,16 +178,20 @@ impl App {
                 break;
             }
             for report in &reports {
-                self.run("receive", &choscormobile_ui::encode(report))?;
+                self.receive(report)?;
             }
         }
         Ok(())
     }
 
     fn run(&mut self, entry: &str, argument: &[u8]) -> Result<(), AppError> {
-        let frame = self.engine.call(RUNTIME, entry, argument)?;
+        let answer = self.engine.call(RUNTIME, entry, argument)?;
+        let (sleeps, frame) = answer
+            .split_first_chunk()
+            .ok_or(AppError::Screen(WireError::CutShort))?;
+        self.sleeps = Some(u32::from_le_bytes(*sleeps)).filter(|&sleeps| sleeps != u32::MAX);
         if !frame.is_empty() {
-            self.screen.show(choscormobile_ui::decode(&frame)?);
+            self.screen.show(choscormobile_ui::decode(frame)?);
         }
         Ok(())
     }
