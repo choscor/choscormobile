@@ -19,7 +19,7 @@ const SHELL: Slot = Slot(1);
 const OWN_REQUESTS: Slot = Slot(2);
 const KEEPER: Slot = Slot(3);
 const GUESSES: u64 = 64;
-const SLOTS: u64 = 48;
+const SLOTS: u64 = 64;
 const RED: u32 = 0xFFFF_0000;
 
 const FREEZE: u64 = 1;

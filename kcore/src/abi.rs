@@ -18,7 +18,7 @@ pub enum KernelCall {
     WaitForNotice = 14,
     Stop = 15,
     IsStopped = 16,
-    StartDisk = 17,
+    StartDevice = 17,
     UnixTime = 18,
 }
 
@@ -41,7 +41,7 @@ impl KernelCall {
         Self::WaitForNotice,
         Self::Stop,
         Self::IsStopped,
-        Self::StartDisk,
+        Self::StartDevice,
         Self::UnixTime,
     ];
 

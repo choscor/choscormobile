@@ -147,8 +147,8 @@ pub fn wait_for_notice(endpoint: Slot, deadline: u64) -> Status {
     enter(number, endpoint.0, Message::default(), 0, deadline).status
 }
 
-pub fn start_disk() -> Status {
-    enter_kernel(KernelCall::StartDisk as u64, 0, Message::default()).status
+pub fn start_device() -> Status {
+    enter_kernel(KernelCall::StartDevice as u64, 0, Message::default()).status
 }
 
 pub fn enter_kernel(number: u64, first: u64, message: Message) -> Received {

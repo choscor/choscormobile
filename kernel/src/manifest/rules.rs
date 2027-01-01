@@ -1,6 +1,6 @@
 use super::{
     Capability, DISK_DESCRIPTORS, Entry, MANIFEST, PAGE_SIZE, PROCESSES, Region, SHARED_REGIONS,
-    TOUCH_DESCRIPTORS, View, board,
+    SOUND_DESCRIPTORS, TOUCH_DESCRIPTORS, View, board,
 };
 
 const _: () = {
@@ -57,7 +57,9 @@ const fn views_are_sound(entry: &Entry) {
             "a view shows memory that is not cleared at boot"
         );
         assert!(
-            !overlap(view.region, TOUCH_DESCRIPTORS) && !overlap(view.region, DISK_DESCRIPTORS),
+            !overlap(view.region, TOUCH_DESCRIPTORS)
+                && !overlap(view.region, DISK_DESCRIPTORS)
+                && !overlap(view.region, SOUND_DESCRIPTORS),
             "a process could choose where a device writes"
         );
         let mut second = first + 1;
@@ -150,7 +152,7 @@ mod apps {
     const fn has_only_rights_of_an_app(app: usize) {
         let entry = &MANIFEST[app];
         assert!(
-            entry.device.is_none() && !entry.uses_disk,
+            entry.device.is_none() && entry.drives.is_none(),
             "an app has a device"
         );
         let mut slot = 0;

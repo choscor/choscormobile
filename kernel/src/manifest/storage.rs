@@ -1,8 +1,7 @@
 use super::{
-    CONSOLE_PROCESS, DISK_DATA, DISK_DESCRIPTORS, DISK_PROCESS, DISK_REQUESTS, DISK_RESULTS,
-    DRAWING, Entry, Region, SCREEN_PIXELS, SERVICES, TOUCH_DESCRIPTORS, TOUCH_EVENTS,
-    TOUCH_RECYCLED, View, ViewAccess, button, console, disk, display, endpoint_of, receive_at,
-    send_to, service, touch,
+    CONSOLE_PROCESS, DISK_DATA, DISK_PROCESS, Entry, Region, SERVICES, SHARED_BY_SERVICES,
+    SOUND_SAMPLES, View, ViewAccess, button, console, disk, display, endpoint_of, receive_at,
+    send_to, service, speaker, touch, with_regions_of_services,
 };
 use crate::programs::{STORE_CHECKS, STOREBOX};
 use choscormobile_kcore::capability::{Badge, Capability, ProcessId};
@@ -19,23 +18,13 @@ const WINDOWS: u64 = 2;
 const PAGES_PER_WINDOW: u64 = 16;
 const WINDOWS_ADDRESS_IN_STORE: u64 = 0x6600_0000;
 const WINDOWS_ADDRESS_IN_CHECKS: u64 = 0x6500_0000;
-const WINDOWS_REGION: Region = Region::after(DISK_DATA, WINDOWS * PAGES_PER_WINDOW);
+const WINDOWS_REGION: Region = Region::after(SOUND_SAMPLES, WINDOWS * PAGES_PER_WINDOW);
 const MANAGER_OF_STORE: Badge = Badge(1 << 63 | 1);
 
 pub const DELIVERY: Option<Region> = None;
 
-pub static SHARED_REGIONS: [Region; 10] = [
-    DRAWING,
-    SCREEN_PIXELS,
-    TOUCH_EVENTS,
-    TOUCH_RECYCLED,
-    TOUCH_DESCRIPTORS,
-    DISK_REQUESTS,
-    DISK_RESULTS,
-    DISK_DESCRIPTORS,
-    DISK_DATA,
-    WINDOWS_REGION,
-];
+pub static SHARED_REGIONS: [Region; SHARED_BY_SERVICES + 1] =
+    with_regions_of_services([WINDOWS_REGION]);
 
 static VIEWS_OF_STORE: [View; 2] = [
     View {
@@ -81,6 +70,7 @@ pub static MANIFEST: [Entry; PROCESSES] = [
     touch(),
     disk(),
     button(),
+    speaker(),
     Entry {
         argument: WINDOWS,
         guaranteed: STORE_QUOTA,

@@ -30,7 +30,6 @@ const ACKNOWLEDGED: u32 = 1;
 const DRIVER_PRESENT: u32 = 1 << 1;
 const DRIVER_READY: u32 = 1 << 2;
 const FEATURES_AGREED: u32 = 1 << 3;
-const ONLY_QUEUE: u32 = 0;
 const NO_DEVICE: usize = usize::MAX;
 
 const DESCRIPTOR_BYTES: u64 = 16;
@@ -41,6 +40,7 @@ const DEVICE_WRITES: u64 = 2;
 pub enum Kind {
     Disk = 2,
     Input = 18,
+    Sound = 25,
 }
 
 #[derive(Clone, Copy)]
@@ -91,7 +91,7 @@ impl Device {
         Some(self.0.load(Ordering::Relaxed)).filter(|slot| *slot != NO_DEVICE)
     }
 
-    pub fn start(&self, kind: Kind, features: u32, queue: &Queue) -> bool {
+    pub fn start(&self, kind: Kind, features: u32, queues: &[(u32, &Queue)]) -> bool {
         let Some(slot) = (0..DEVICE_SLOTS).find(|slot| is_present(*slot, kind)) else {
             return false;
         };
@@ -105,21 +105,13 @@ impl Device {
         write(slot, DRIVER_FEATURES, MODERN_INTERFACE);
         let agreed = ACKNOWLEDGED | DRIVER_PRESENT | FEATURES_AGREED;
         write(slot, STATUS, agreed);
-        write(slot, QUEUE, ONLY_QUEUE);
-        let entries = u32::from(queue.entries);
-        if !offers_every_feature
-            || read(slot, STATUS) != agreed
-            || read(slot, QUEUE_MOST_ENTRIES) < entries
-        {
+        let is_ready = offers_every_feature
+            && read(slot, STATUS) == agreed
+            && queues.iter().all(|queue| offer(slot, queue));
+        if !is_ready {
             reset(slot);
             return false;
         }
-        write(slot, QUEUE_ENTRIES, entries);
-        write_address(slot, DESCRIPTORS_ADDRESS, queue.descriptors);
-        write_address(slot, AVAILABLE_ADDRESS, queue.available);
-        write_address(slot, USED_ADDRESS, queue.used);
-        wait_for_memory();
-        write(slot, QUEUE_READY, 1);
         write(slot, STATUS, agreed | DRIVER_READY);
         self.0.store(slot, Ordering::Relaxed);
         board::enable_device_interrupt(slot);
@@ -133,12 +125,12 @@ impl Device {
         }
     }
 
-    pub fn look_at_queue(&self) -> bool {
+    pub fn look_at_queue(&self, number: u32) -> bool {
         let Some(slot) = self.slot() else {
             return false;
         };
         wait_for_memory();
-        write(slot, QUEUE_NOTIFY, ONLY_QUEUE);
+        write(slot, QUEUE_NOTIFY, number);
         true
     }
 
@@ -155,6 +147,21 @@ impl Device {
             u64::from(read(slot, SETTINGS)) | u64::from(read(slot, SETTINGS + 4)) << 32
         })
     }
+}
+
+fn offer(slot: usize, (number, queue): &(u32, &Queue)) -> bool {
+    write(slot, QUEUE, *number);
+    let entries = u32::from(queue.entries);
+    if read(slot, QUEUE_MOST_ENTRIES) < entries {
+        return false;
+    }
+    write(slot, QUEUE_ENTRIES, entries);
+    write_address(slot, DESCRIPTORS_ADDRESS, queue.descriptors);
+    write_address(slot, AVAILABLE_ADDRESS, queue.available);
+    write_address(slot, USED_ADDRESS, queue.used);
+    wait_for_memory();
+    write(slot, QUEUE_READY, 1);
+    true
 }
 
 fn register(slot: usize, offset: u64) -> *mut u32 {

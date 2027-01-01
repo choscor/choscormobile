@@ -13,6 +13,7 @@ members = [
     "package",
     "shell",
     "sms",
+    "sound",
     "store",
     "store-api",
     "storebox",

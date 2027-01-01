@@ -1,9 +1,8 @@
 use super::{
-    BUTTON_PROCESS, CONSOLE_PROCESS, DISK_DATA, DISK_DESCRIPTORS, DISK_PROCESS, DISK_REQUESTS,
-    DISK_RESULTS, DISPLAY_PROCESS, DRAWING, DRAWING_TO_WRITE, Entry, Region, SCREEN_PIXELS,
-    SERVICES, TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED, URGENCY_OF_APPS,
-    View, ViewAccess, button, console, delivery_in, disk, display, endpoint_of, receive_at,
-    send_to, service, touch,
+    BUTTON_PROCESS, CONSOLE_PROCESS, DISK_DATA, DISK_PROCESS, DISPLAY_PROCESS, DRAWING_TO_WRITE,
+    Entry, Region, SERVICES, SHARED_BY_SERVICES, SOUND_SAMPLES, SPEAKER_PROCESS, TOUCH_PROCESS,
+    URGENCY_OF_APPS, View, ViewAccess, button, console, delivery_in, disk, display, endpoint_of,
+    receive_at, send_to, service, speaker, touch, with_regions_of_services,
 };
 use crate::programs::{ATTACKER, ECHO, REFEREE};
 use choscormobile_kcore::capability::{Capability, ProcessId};
@@ -16,11 +15,11 @@ const ECHO_PROCESS: usize = SERVICES;
 const SPARE_PROCESS: usize = SERVICES + 1;
 const FIRST_ATTACKER_PROCESS: usize = SERVICES + 2;
 const REFEREE_PROCESS: usize = PROCESSES - 1;
-const REFEREE_RIGHTS: usize = 11 + 2 * ATTACKERS;
+const REFEREE_RIGHTS: usize = 12 + 2 * ATTACKERS;
 const REFEREE_QUOTA: u16 = 128;
 const URGENCY_OF_REFEREE: Urgency = Urgency(1);
 
-const SHARED_REGION: Region = Region::after(DISK_DATA, 2);
+const SHARED_REGION: Region = Region::after(SOUND_SAMPLES, 2);
 const PRIVATE_REGION: Region = Region::after(SHARED_REGION, 1);
 const SPARE_REGION: Region = Region::after(PRIVATE_REGION, 1);
 const DELIVERY_REGION: Region = Region::after(SPARE_REGION, 2);
@@ -31,21 +30,8 @@ const SPARE_VIEW_ADDRESS: u64 = 0x6020_0000;
 
 pub const DELIVERY: Option<Region> = Some(DELIVERY_REGION);
 
-pub static SHARED_REGIONS: [Region; 13] = [
-    DRAWING,
-    SCREEN_PIXELS,
-    TOUCH_EVENTS,
-    TOUCH_RECYCLED,
-    TOUCH_DESCRIPTORS,
-    DISK_REQUESTS,
-    DISK_RESULTS,
-    DISK_DESCRIPTORS,
-    DISK_DATA,
-    SHARED_REGION,
-    PRIVATE_REGION,
-    SPARE_REGION,
-    DELIVERY_REGION,
-];
+pub static SHARED_REGIONS: [Region; SHARED_BY_SERVICES + 4] =
+    with_regions_of_services([SHARED_REGION, PRIVATE_REGION, SPARE_REGION, DELIVERY_REGION]);
 
 static VIEWS_OF_REFEREE: [View; 6] = [
     delivery_in(DELIVERY_REGION),
@@ -113,6 +99,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[TOUCH_PROCESS] = touch();
     entries[BUTTON_PROCESS] = button();
     entries[DISK_PROCESS] = disk();
+    entries[SPEAKER_PROCESS] = speaker();
     entries[ECHO_PROCESS] = Entry {
         urgency: URGENCY_OF_APPS,
         views: &READ_ONLY_VIEW,
@@ -156,8 +143,9 @@ const fn every_referee_right() -> [Capability; REFEREE_RIGHTS] {
     rights[6] = supervise(SPARE_PROCESS);
     rights[7] = send_to(DISK_PROCESS);
     rights[8] = supervise(DISK_PROCESS);
-    rights[REFEREE_RIGHTS - 2] = receive_at(REFEREE_PROCESS);
-    rights[REFEREE_RIGHTS - 1] = send_to(BUTTON_PROCESS);
+    rights[REFEREE_RIGHTS - 3] = receive_at(REFEREE_PROCESS);
+    rights[REFEREE_RIGHTS - 2] = send_to(BUTTON_PROCESS);
+    rights[REFEREE_RIGHTS - 1] = send_to(SPEAKER_PROCESS);
     let mut number = 0;
     while number < ATTACKERS {
         let attacker = FIRST_ATTACKER_PROCESS + number;

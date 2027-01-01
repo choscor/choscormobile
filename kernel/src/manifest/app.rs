@@ -1,9 +1,9 @@
 use super::{
-    BUTTON_PROCESS, CONSOLE_PROCESS, DISK_DATA, DISK_DESCRIPTORS, DISK_PROCESS, DISK_REQUESTS,
-    DISK_RESULTS, DISPLAY_PROCESS, DRAWING, DRAWING_TO_WRITE, Entry, OWNER_PROCESS, Region,
-    SCREEN_PAGES, SCREEN_PIXELS, SERVICES, TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_PROCESS,
-    TOUCH_RECYCLED, URGENCY_OF_APPS, View, ViewAccess, button, console, delivery_in, disk, display,
-    endpoint_of, receive_at, send_to, service, touch,
+    BUTTON_PROCESS, CONSOLE_PROCESS, DISK_DATA, DISK_PROCESS, DISPLAY_PROCESS, DRAWING_TO_WRITE,
+    Entry, OWNER_PROCESS, Region, SCREEN_PAGES, SERVICES, SHARED_BY_SERVICES, SOUND_SAMPLES,
+    SPEAKER_PROCESS, TOUCH_PROCESS, URGENCY_OF_APPS, View, ViewAccess, button, console,
+    delivery_in, disk, display, endpoint_of, receive_at, send_to, service, speaker, touch,
+    with_regions_of_services,
 };
 use crate::programs::{APPBOX, HOARDER, INTRUDER, KEEPER, Program, SHELL_SERVICE, STOREBOX};
 use choscormobile_kcore::capability::{Badge, Capability, ProcessId};
@@ -35,13 +35,13 @@ const WINDOWS_ADDRESS_IN_STORE: u64 = 0x6600_0000;
 const PAGES_PER_WINDOW: u64 = 16;
 const WINDOW_OF_KEEPER: usize = SURFACES - 1;
 const MANAGER_OF_STORE: Badge = Badge(1 << 63 | (WINDOW_OF_KEEPER as u64) << 32);
-const WINDOWS: Region = Region::after(DISK_DATA, SURFACES as u64 * PAGES_PER_WINDOW);
+const WINDOWS: Region = Region::after(SOUND_SAMPLES, SURFACES as u64 * PAGES_PER_WINDOW);
 const LIST_PAGES: u64 = 5;
 const PACKAGE_PAGES: u64 = 1 + (1 << 20) / PAGE_SIZE;
 const PACKAGES: Region = Region::after(DELIVERY_REGION, LIST_PAGES + APPS * PACKAGE_PAGES);
 const PACKAGE_ADDRESS: u64 = 0x6900_0000;
 const PACKAGES_ADDRESS: u64 = 0x6A00_0000;
-const FIXED_REGIONS: usize = 12;
+const OWN_REGIONS: usize = 3 + SURFACES;
 const DELIVERY_REGION: Region = Region::after(WINDOWS, 1 + MOST_DELIVERED_PAGES);
 const MOST_DELIVERED_PAGES: u64 = 256;
 const APP_PROGRAM: &Program = if cfg!(feature = "intruder") {
@@ -56,7 +56,8 @@ const SURFACES_TO_READ_ADDRESS: u64 = 0x6800_0000;
 
 pub const DELIVERY: Option<Region> = Some(DELIVERY_REGION);
 
-pub static SHARED_REGIONS: [Region; FIXED_REGIONS + SURFACES] = every_region();
+pub static SHARED_REGIONS: [Region; SHARED_BY_SERVICES + OWN_REGIONS] =
+    with_regions_of_services(own_regions());
 
 static VIEWS_OF_STORE: [View; 2] = [
     View {
@@ -127,22 +128,13 @@ pub const fn is_app(process: usize) -> bool {
     process_of(0) <= process && process < process_of(SURFACES)
 }
 
-const fn every_region() -> [Region; FIXED_REGIONS + SURFACES] {
-    let mut regions = [DRAWING; FIXED_REGIONS + SURFACES];
-    regions[1] = SCREEN_PIXELS;
-    regions[2] = TOUCH_EVENTS;
-    regions[3] = TOUCH_RECYCLED;
-    regions[4] = TOUCH_DESCRIPTORS;
-    regions[5] = DISK_REQUESTS;
-    regions[6] = DISK_RESULTS;
-    regions[7] = DISK_DESCRIPTORS;
-    regions[8] = DISK_DATA;
-    regions[9] = WINDOWS;
-    regions[10] = DELIVERY_REGION;
-    regions[11] = PACKAGES;
+const fn own_regions() -> [Region; OWN_REGIONS] {
+    let mut regions = [WINDOWS; OWN_REGIONS];
+    regions[1] = DELIVERY_REGION;
+    regions[2] = PACKAGES;
     let mut surface = 0;
     while surface < SURFACES {
-        regions[FIXED_REGIONS + surface] = region_of(surface);
+        regions[3 + surface] = region_of(surface);
         surface += 1;
     }
     regions
@@ -264,6 +256,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[TOUCH_PROCESS] = touch();
     entries[BUTTON_PROCESS] = button();
     entries[DISK_PROCESS] = disk();
+    entries[SPEAKER_PROCESS] = speaker();
     let mut surface = 0;
     while surface < SURFACES {
         let is_home = surface == 0;

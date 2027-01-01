@@ -1,10 +1,13 @@
 use crate::board;
-use crate::programs::{BUTTON_DRIVER, CONSOLE, DISK_DRIVER, DISPLAY, Program, TOUCH_DRIVER};
+use crate::programs::{
+    BUTTON_DRIVER, CONSOLE, DISK_DRIVER, DISPLAY, Program, SPEAKER, TOUCH_DRIVER,
+};
 use crate::screen;
 use choscormobile_disk::layout as disk_layout;
 use choscormobile_kcore::capability::{Badge, Capability, EndpointId};
 use choscormobile_kcore::paging::{PAGE_SIZE, PhysicalPage, UserAccess};
 use choscormobile_kcore::system::Urgency;
+use choscormobile_sound::layout as sound_layout;
 
 #[cfg(feature = "app")]
 mod app;
@@ -30,7 +33,8 @@ const DISPLAY_PROCESS: usize = 1;
 const TOUCH_PROCESS: usize = 2;
 const DISK_PROCESS: usize = 3;
 const BUTTON_PROCESS: usize = 4;
-const SERVICES: usize = 5;
+const SPEAKER_PROCESS: usize = 5;
+const SERVICES: usize = 6;
 const OWNER_PROCESS: usize = PROCESSES - 1;
 
 const URGENCY_OF_APPS: Urgency = Urgency(0);
@@ -141,6 +145,46 @@ pub const DISK_REQUESTS: Region = Region::after(TOUCH_DESCRIPTORS, 1);
 pub const DISK_RESULTS: Region = Region::after(DISK_REQUESTS, 1);
 pub const DISK_DESCRIPTORS: Region = Region::after(DISK_RESULTS, 1);
 pub const DISK_DATA: Region = Region::after(DISK_DESCRIPTORS, disk_layout::SLOTS as u64);
+pub const SOUND_REQUESTS: Region = Region::after(DISK_DATA, 1);
+pub const SOUND_RESULTS: Region = Region::after(SOUND_REQUESTS, 1);
+pub const SOUND_DESCRIPTORS: Region = Region::after(SOUND_RESULTS, 1);
+pub const SOUND_SAMPLES: Region =
+    Region::after(SOUND_DESCRIPTORS, sound_layout::SAMPLE_PAGES as u64);
+const REGIONS_OF_SERVICES: [Region; 13] = [
+    DRAWING,
+    SCREEN_PIXELS,
+    TOUCH_EVENTS,
+    TOUCH_RECYCLED,
+    TOUCH_DESCRIPTORS,
+    DISK_REQUESTS,
+    DISK_RESULTS,
+    DISK_DESCRIPTORS,
+    DISK_DATA,
+    SOUND_REQUESTS,
+    SOUND_RESULTS,
+    SOUND_DESCRIPTORS,
+    SOUND_SAMPLES,
+];
+const SHARED_BY_SERVICES: usize = REGIONS_OF_SERVICES.len();
+
+const fn with_regions_of_services<const OWN: usize, const ALL: usize>(
+    own: [Region; OWN],
+) -> [Region; ALL] {
+    assert!(ALL == SHARED_BY_SERVICES + OWN);
+    let mut regions = [DRAWING; ALL];
+    let mut number = 0;
+    while number < ALL {
+        regions[number] = if number < SHARED_BY_SERVICES {
+            REGIONS_OF_SERVICES[number]
+        } else {
+            own[number - SHARED_BY_SERVICES]
+        };
+        number += 1;
+    }
+    regions
+}
+
+pub const SPEAKER_ENDPOINT: EndpointId = endpoint_of(SPEAKER_PROCESS);
 pub const DISK_ENDPOINT: EndpointId = endpoint_of(DISK_PROCESS);
 pub const BUTTON_ENDPOINT: EndpointId = endpoint_of(BUTTON_PROCESS);
 pub const TOUCH_ENDPOINT: EndpointId = endpoint_of(TOUCH_PROCESS);
@@ -149,6 +193,9 @@ const TOUCH_RECYCLED_ADDRESS: u64 = 0x6300_1000;
 const SCREEN_PAGES: u64 = screen::BYTES.div_ceil(PAGE_SIZE);
 const DISK_REQUESTS_ADDRESS: u64 = 0x6400_0000;
 const DISK_RESULTS_ADDRESS: u64 = 0x6400_1000;
+const SOUND_REQUESTS_ADDRESS: u64 = 0x6480_0000;
+const SOUND_RESULTS_ADDRESS: u64 = 0x6480_1000;
+const SOUND_SAMPLES_ADDRESS: u64 = 0x6490_0000;
 #[cfg(any(feature = "app", not(any(feature = "storage", feature = "storm"))))]
 const DELIVERY_ADDRESS: u64 = 0x6030_0000;
 const DRAWING_ADDRESS: u64 = 0x6100_0000;
@@ -198,6 +245,26 @@ static VIEWS_OF_DISK: [View; 2] = [
         is_cleared_on_start: false,
     },
 ];
+static VIEWS_OF_SPEAKER: [View; 3] = [
+    View {
+        address: SOUND_REQUESTS_ADDRESS,
+        region: SOUND_REQUESTS,
+        access: ViewAccess::ReadWrite,
+        is_cleared_on_start: false,
+    },
+    View {
+        address: SOUND_RESULTS_ADDRESS,
+        region: SOUND_RESULTS,
+        access: ViewAccess::ReadOnly,
+        is_cleared_on_start: false,
+    },
+    View {
+        address: SOUND_SAMPLES_ADDRESS,
+        region: SOUND_SAMPLES,
+        access: ViewAccess::ReadWrite,
+        is_cleared_on_start: false,
+    },
+];
 static VIEWS_OF_TOUCH: [View; 2] = [
     View {
         address: TOUCH_EVENTS_ADDRESS,
@@ -216,7 +283,14 @@ static RIGHTS_OF_TOUCH: [Capability; 2] = [receive_at(TOUCH_PROCESS), send_to(OW
 static RIGHTS_OF_BUTTON: [Capability; 2] = [receive_at(BUTTON_PROCESS), send_to(OWNER_PROCESS)];
 static RIGHTS_OF_CONSOLE: [Capability; 1] = [receive_at(CONSOLE_PROCESS)];
 static RIGHTS_OF_DISK: [Capability; 1] = [receive_at(DISK_PROCESS)];
+static RIGHTS_OF_SPEAKER: [Capability; 1] = [receive_at(SPEAKER_PROCESS)];
 static RIGHTS_OF_DISPLAY: [Capability; 1] = [receive_at(DISPLAY_PROCESS)];
+
+#[derive(Clone, Copy)]
+pub enum Driven {
+    Disk,
+    Speaker,
+}
 
 pub struct Entry {
     pub name: &'static str,
@@ -229,7 +303,7 @@ pub struct Entry {
     pub device: Option<DeviceWindow>,
     pub views: &'static [View],
     pub granted: &'static [Capability],
-    pub uses_disk: bool,
+    pub drives: Option<Driven>,
     pub starts_stopped: bool,
     pub reports_to: Option<EndpointId>,
 }
@@ -264,8 +338,16 @@ const fn display() -> Entry {
 const fn disk() -> Entry {
     Entry {
         views: &VIEWS_OF_DISK,
-        uses_disk: true,
+        drives: Some(Driven::Disk),
         ..service("disk", &DISK_DRIVER, &RIGHTS_OF_DISK)
+    }
+}
+
+const fn speaker() -> Entry {
+    Entry {
+        views: &VIEWS_OF_SPEAKER,
+        drives: Some(Driven::Speaker),
+        ..service("speaker", &SPEAKER, &RIGHTS_OF_SPEAKER)
     }
 }
 
@@ -292,7 +374,7 @@ const fn service(
         device: None,
         views: &[],
         granted,
-        uses_disk: false,
+        drives: None,
         starts_stopped: false,
         reports_to: None,
     }

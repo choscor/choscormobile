@@ -12,7 +12,7 @@ use choscormobile_user::echo::{
 use choscormobile_user::kernel::{
     Slot, call, call_with_right, create_send_right, drop_right, enter_kernel, is_stopped,
     map_memory, map_pages, notify, power_off, random_words, receive, receive_until, reply, restart,
-    start_disk, stop, unix_time_ns, wait_for_notice, wait_for_stop, yield_now,
+    start_device, stop, unix_time_ns, wait_for_notice, wait_for_stop, yield_now,
 };
 use choscormobile_user::layout::{
     DELIVERED, DELIVERED_LENGTH, PAGE_SIZE, PRIVATE_VIEW, SCRATCH_PAGES, SECRET_PAGE, SHARED_VIEW,
@@ -20,6 +20,7 @@ use choscormobile_user::layout::{
 };
 use choscormobile_user::registers::registers_survive_interruption;
 use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
+use choscormobile_user::sound::{SpeakerService, Tone};
 use choscormobile_user::text::Console;
 use choscormobile_user::thread::{set_thread_pointer, thread_pointer};
 use choscormobile_user::touch::{Phase, Touch, TouchService};
@@ -42,10 +43,14 @@ const WRITTEN_WORD: u64 = 0x7070_6120_6D6F_7266;
 const FIRST_SUPERVISED: u64 = FIRST_ATTACKER + Attack::ALL.len() as u64;
 const OWN_REQUESTS: Slot = Slot(FIRST_SUPERVISED + Attack::ALL.len() as u64);
 const BUTTON: Slot = Slot(OWN_REQUESTS.0 + 1);
-const EMPTY_SLOT: Slot = Slot(47);
+const SPEAKER: Slot = Slot(BUTTON.0 + 1);
+const EMPTY_SLOT: Slot = Slot(63);
 const TOP_COLORS: [u32; 3] = [0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF];
 const BOTTOM_COLOR: u32 = 0xFFFF_C020;
 const EXPECTED_PRESSES: usize = 2;
+const MILLISECONDS_OF_ALARM: u64 = 700;
+const MILLISECONDS_BETWEEN_LOOKS: u64 = 20;
+const SECONDS_OF_MESSAGE: u64 = 3;
 const TOUCH_SECONDS: u64 = 10;
 const EXPECTED_TOUCHES: [Touch; 5] = [
     touch(0, Phase::Down, 90, 160),
@@ -117,6 +122,7 @@ fn main(_: u64) {
     check_randomness(&mut checks);
     report_delivery(&mut checks);
     stop(Slot(FIRST_SUPERVISED + Attack::NeverYield as u64));
+    check_sound(&mut checks);
     check_touch(&mut checks);
     let verdict = checks.all_passed;
     power_off(POWER, verdict);
@@ -332,7 +338,7 @@ fn check_disk(checks: &mut Checks) {
     checks.record("the disk reports its size", blocks > WRITTEN_BLOCK + 8);
     checks.record(
         "only the disk driver can start the disk",
-        start_disk() == Status::Denied,
+        start_device() == Status::Denied,
     );
     let every_word =
         || (0..SLOTS).flat_map(|page| (0..BLOCK_BYTES / 8).map(move |word| (page, word)));
@@ -439,6 +445,32 @@ fn check_touch(checks: &mut Checks) {
     }
     checks.record("two fingers on the screen reach the app", expected);
     check_button(checks);
+}
+
+fn check_sound(checks: &mut Checks) {
+    let speaker = SpeakerService(SPEAKER);
+    let wait = |milliseconds: u64| {
+        let end = ticks() + milliseconds * ticks_per_second() / 1000;
+        receive_until(OWN_REQUESTS, end);
+    };
+    let was_silent = !speaker.is_playing();
+    let has_started = speaker.play(Tone::Alarm);
+    wait(MILLISECONDS_OF_ALARM);
+    let goes_on = speaker.is_playing();
+    speaker.silence();
+    checks.record(
+        "an alarm sounds until it is silenced",
+        was_silent && has_started && goes_on && !speaker.is_playing(),
+    );
+    let has_started = speaker.play(Tone::Message);
+    let give_up = ticks() + SECONDS_OF_MESSAGE * ticks_per_second();
+    while speaker.is_playing() && ticks() < give_up {
+        wait(MILLISECONDS_BETWEEN_LOOKS);
+    }
+    checks.record(
+        "a short sound plays and ends by itself",
+        has_started && !speaker.is_playing(),
+    );
 }
 
 fn check_button(checks: &mut Checks) {

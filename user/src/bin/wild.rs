@@ -8,7 +8,7 @@ use choscormobile_user::dice::Dice;
 use choscormobile_user::kernel::enter;
 
 const SLOTS_IN_USE: u64 = 12;
-const SLOTS_AND_BEYOND: u64 = 64;
+const SLOTS_AND_BEYOND: u64 = 80;
 const ADDRESSES: [u64; 12] = [
     0,
     1,

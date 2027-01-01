@@ -1,7 +1,7 @@
 use crate::board::{self, FRAME_POOL_FRAMES, Interrupt, Serial};
 use crate::manifest::{
-    BUTTON_ENDPOINT, DISK_ENDPOINT, MANIFEST, PROCESSES, Region, SCREEN_PIXELS, SHARED_REGIONS,
-    TOUCH_ENDPOINT, URGENCIES,
+    BUTTON_ENDPOINT, DISK_ENDPOINT, Driven, MANIFEST, PROCESSES, Region, SCREEN_PIXELS,
+    SHARED_REGIONS, SPEAKER_ENDPOINT, TOUCH_ENDPOINT, URGENCIES,
 };
 use crate::memory::{PhysicalMemory, clear_page, constant_page, fill_frame, frame_page};
 use crate::processor;
@@ -9,7 +9,7 @@ use crate::programs::{PROGRAMS, Segment};
 use crate::screen;
 use crate::touch;
 use crate::vectors::VectorRegisters;
-use crate::{delivery, disk};
+use crate::{delivery, disk, sound};
 use choscormobile_kcore::abi::KernelCall;
 use choscormobile_kcore::capability::{Badge, Capability, EndpointId, ProcessId};
 use choscormobile_kcore::frames::{FrameError, FramePool};
@@ -23,7 +23,7 @@ use core::fmt::{self, Write as _};
 use core::mem::size_of;
 
 const ENDPOINTS: usize = PROCESSES;
-const SLOTS: usize = 48;
+const SLOTS: usize = 64;
 const NANOSECONDS_PER_SECOND: u64 = 1_000_000_000;
 const MOST_PAGES_PER_CALL: u64 = 64;
 const USER_STACK_TOP: u64 = 0x7000_0000;
@@ -227,8 +227,10 @@ impl Kernel {
                     .expect("the view is free and the guarantee covers its tables");
             }
         }
-        if entry.uses_disk {
-            disk::restart();
+        match entry.drives {
+            Some(Driven::Disk) => disk::restart(),
+            Some(Driven::Speaker) => sound::restart(),
+            None => {}
         }
         self.vectors[process.index()] = VectorRegisters::EMPTY;
         let context = &mut self.contexts[process.index()];
@@ -364,6 +366,7 @@ impl Kernel {
             Interrupt::Button => BUTTON_ENDPOINT,
             Interrupt::Device { slot } if touch::take_interrupt(slot) => TOUCH_ENDPOINT,
             Interrupt::Device { slot } if disk::take_interrupt(slot) => DISK_ENDPOINT,
+            Interrupt::Device { slot } if sound::take_interrupt(slot) => SPEAKER_ENDPOINT,
             Interrupt::Device { .. } | Interrupt::Timer | Interrupt::Unexpected => return None,
         };
         self.notify(endpoint)
@@ -588,8 +591,13 @@ impl Kernel {
                 Ok(_) => Status::Completed,
                 Err(refused) => refused,
             },
-            KernelCall::StartDisk => {
-                if MANIFEST[caller.index()].uses_disk && disk::look_at_requests() {
+            KernelCall::StartDevice => {
+                let has_started = match MANIFEST[caller.index()].drives {
+                    Some(Driven::Disk) => disk::look_at_requests(),
+                    Some(Driven::Speaker) => sound::look_at_requests(),
+                    None => false,
+                };
+                if has_started {
                     Status::Completed
                 } else {
                     Status::Denied
@@ -644,8 +652,10 @@ impl Kernel {
             entry.name, stopped.0
         );
         let empty_root = self.empty_user_root.expect("the kernel tables exist");
-        if entry.uses_disk {
-            disk::stop();
+        match entry.drives {
+            Some(Driven::Disk) => disk::stop(),
+            Some(Driven::Speaker) => sound::stop(),
+            None => {}
         }
         processor::forget_user_tables(stopped, empty_root);
         self.user_roots[stopped.index()] = None;

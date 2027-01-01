@@ -13,6 +13,7 @@ pub mod registers;
 pub mod screen;
 pub mod shared;
 pub mod shell;
+pub mod sound;
 pub mod store;
 pub mod text;
 pub mod thread;
