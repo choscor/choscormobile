@@ -99,7 +99,7 @@ const fn phase_byte(phase: Press) -> u8 {
 
 pub fn encode(event: &Event) -> Vec<u8> {
     let (kind, key) = match event {
-        Event::Tap(key, _) => (1, key),
+        Event::Tap(key, ..) => (1, key),
         Event::Press(key, _) => (2, key),
         Event::Drag { key, .. } => (3, key),
         Event::Text(key, _) => (4, key),
@@ -118,7 +118,10 @@ pub fn encode(event: &Event) -> Vec<u8> {
     bytes.extend(key.0.to_le_bytes());
     match event {
         Event::Submit(_) | Event::Hold(_) | Event::Refresh(_) => {}
-        Event::Tap(_, count) => bytes.push(*count),
+        Event::Tap(_, count, Point { x, y }) => {
+            bytes.push(*count);
+            bytes.extend([x, y].into_iter().flat_map(|part| part.to_le_bytes()));
+        }
         Event::Press(_, on)
         | Event::Focus(_, on)
         | Event::Adjust(_, on)

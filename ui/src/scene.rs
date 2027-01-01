@@ -255,15 +255,14 @@ impl Scene {
             .or_else(|| fitting().next())
     }
 
-    pub fn along(&self, point: Point, tapped: Key) -> impl Iterator<Item = Key> {
+    pub fn along(&self, point: Point, tapped: Key) -> impl Iterator<Item = &Target> {
         let wants = |target: &&Target| {
             matches!(target.wants, Use::Touch(uses)
                 if uses.includes(TouchUse::ALONG) && uses.includes(TouchUse::TAPS))
         };
         self.under(point)
             .filter(wants)
-            .map(|target| target.key)
-            .filter(move |&key| key != tapped)
+            .filter(move |target| target.key != tapped)
     }
 
     fn under(&self, point: Point) -> impl Iterator<Item = &Target> {

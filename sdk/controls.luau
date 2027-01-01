@@ -153,7 +153,11 @@ local Measured = component(function(props)
 	local size: any = reactive.state(false)
 	return function()
 		local known = size.value
-		return stack({ if known then props.draw(known) else false }):frame(WHOLE):onResize(function(area)
+		local made = stack({}):frame(WHOLE)
+		if known then
+			made:overlay(props.draw(known))
+		end
+		return made:onResize(function(area)
 			local before = size.value
 			if not before or before.width ~= area.width or before.height ~= area.height then
 				size.value = table.freeze({ width = area.width, height = area.height })

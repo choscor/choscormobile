@@ -31,7 +31,7 @@ const MOST_REQUESTS: usize = 64;
 const MOST_GIVEN: usize = 64;
 const MOST_ROUNDS: usize = 8;
 const RUNTIME: &str = "@choscormobile/runtime";
-pub const KIT: [(&str, &str); 17] = [
+pub const KIT: [(&str, &str); 18] = [
     (
         "@choscormobile/motion",
         include_str!("../../sdk/motion.luau"),
@@ -54,6 +54,10 @@ pub const KIT: [(&str, &str); 17] = [
     ("@choscormobile/saved", include_str!("../../sdk/saved.luau")),
     ("@choscormobile/dates", include_str!("../../sdk/dates.luau")),
     ("@choscormobile/view", include_str!("../../sdk/view.luau")),
+    (
+        "@choscormobile/charts",
+        include_str!("../../sdk/charts.luau"),
+    ),
     (
         "@choscormobile/controls",
         include_str!("../../sdk/controls.luau"),

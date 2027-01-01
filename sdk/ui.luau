@@ -1,6 +1,7 @@
 --!strict
 
 local controls = require("@choscormobile/controls")
+local charts = require("@choscormobile/charts")
 local dates = require("@choscormobile/dates")
 local menus = require("@choscormobile/menus")
 local more = require("@choscormobile/more")
@@ -247,7 +248,7 @@ export type View = {
 	redacted: (self: View, boolean?) -> View,
 	selectable: (self: View, boolean?) -> View,
 	popover: (self: View, State<boolean>, () -> View) -> View,
-	onTap: (self: View, () -> (), count: number?) -> View,
+	onTap: (self: View, (at: Point) -> (), count: number?) -> View,
 	ignoreSafeArea: (self: View, ("top" | "bottom" | "leading" | "trailing")?) -> View,
 	safeAreaInset: (self: View, "top" | "bottom", View) -> View,
 	contentMargins: (self: View, number | Insets) -> View,
@@ -298,6 +299,48 @@ export type SectionOptions = {
 	margins: (number | Insets)?,
 	divided: boolean?,
 }
+export type ChartPoint = { x: string | number | Date, y: number, low: number?, series: string?, size: number? }
+export type Mark = {
+	draw: "bars" | "line" | "area" | "points" | "rule" | "sectors",
+	points: { ChartPoint }?,
+	x: (string | number | Date)?,
+	y: number?,
+	name: string?,
+	color: Color?,
+	width: number?,
+	dash: { number }?,
+	bend: ("straight" | "smooth" | "steps")?,
+	symbol: ("circle" | "square")?,
+	size: number?,
+	grouped: boolean?,
+	stacked: boolean?,
+	hole: number?,
+	gap: number?,
+}
+export type Axis = {
+	label: string?,
+	min: (number | Date)?,
+	max: (number | Date)?,
+	step: number?,
+	ticks: number?,
+	order: { string }?,
+	format: ((any) -> string)?,
+	hidden: boolean?,
+	lines: boolean?,
+}
+export type ChartOptions = {
+	title: string?,
+	x: Axis?,
+	y: Axis?,
+	legend: boolean?,
+	colors: { [string | number]: Color }?,
+	selection: State<any>?,
+	visible: number?,
+	scroller: any?,
+	center: View?,
+	over: ((place: (x: any, y: number) -> Point, Size) -> View)?,
+}
+export type ChartParts = { plot: View, legend: { { name: string, color: Color, opacity: number } } }
 export type Column<T> = { title: string, value: (T) -> string | number, draw: ((T) -> View)?, width: number?, align: Align? }
 export type Order = { column: number, descending: boolean? }
 export type TableParts = { header: View, rows: View }
@@ -442,6 +485,7 @@ type Ui = {
 	Picker: <T>(string | View, State<T>, { { label: string, value: T } }) -> View,
 	Menu: (string | View, { Action }, { indicator: boolean?, nearestFirst: boolean? }?) -> View,
 	DatesPicker: (State<{ Date }>) -> View,
+	Chart: ({ Mark }, ChartOptions?) -> View,
 	Table: <T>({ Column<T> }, { read T }, key: (T) -> string | number, { order: State<Order?>?, selection: State<any>? }?) -> View,
 	isPresented: () -> boolean,
 	DatePicker: (State<Date>, { time: boolean?, minuteStep: number?, from: Date?, to: Date? }?) -> View,
@@ -491,6 +535,7 @@ type Ui = {
 	NoticeStyle: ((NoticeParts) -> View) -> Style,
 	ColorPickerStyle: ((ColorPickerParts) -> View) -> Style,
 	SplitStyle: ((SplitParts) -> View) -> Style,
+	ChartStyle: ((ChartParts) -> View) -> Style,
 	TableStyle: ((TableParts) -> View) -> Style,
 	GaugeStyle: ((GaugeParts) -> View) -> Style,
 }
@@ -515,7 +560,7 @@ local ui: { [string]: any } = {
 	end,
 }
 
-for _, group in { controls, dates, menus, more, panels, steps } :: { any } do
+for _, group in { charts, controls, dates, menus, more, panels, steps } :: { any } do
 	for name, control in group do
 		ui[name] = control
 	end

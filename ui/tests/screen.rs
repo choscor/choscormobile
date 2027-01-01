@@ -114,7 +114,10 @@ fn disabled_views_ignore_touches() {
     let middle = Point { x: 50.0, y: 50.0 };
     let mut screen = draw(view.clone());
     assert_eq!(screen.touch(Touch::Down(middle)), []);
-    assert_eq!(screen.touch(Touch::Up(middle)), [Event::Tap(Key(7), 1)]);
+    assert_eq!(
+        screen.touch(Touch::Up(middle)),
+        [Event::Tap(Key(7), 1, Point { x: 25.0, y: 25.0 })]
+    );
     view.style.disabled = true;
     screen.show(View::new(Kind::Stack, vec![view]));
     screen.touch(Touch::Down(middle));
@@ -429,11 +432,11 @@ fn shifted_and_scaled_views_are_touched_where_they_are_drawn() {
     assert_eq!(area_of(&screen, Color::Accent), rect(50, 30, 90, 70));
     let inside = Point { x: 85.0, y: 35.0 };
     screen.touch(Touch::Down(inside));
-    assert!(
-        screen
-            .touch(Touch::Up(inside))
-            .contains(&Event::Tap(Key(7), 1))
-    );
+    assert!(screen.touch(Touch::Up(inside)).contains(&Event::Tap(
+        Key(7),
+        1,
+        Point { x: 35.0, y: 5.0 }
+    )));
     let outside = Point { x: 45.0, y: 50.0 };
     screen.touch(Touch::Down(outside));
     assert_eq!(screen.touch(Touch::Up(outside)), Vec::new());
@@ -503,7 +506,10 @@ fn quick_taps_are_counted() {
         screen.touch(Touch::Up(MIDDLE))
     };
     for (pause, count) in [(0, 1), (200, 2), (200, 3), (400, 1)] {
-        assert_eq!(tap(pause), [Event::Tap(Key(1), count)]);
+        assert_eq!(
+            tap(pause),
+            [Event::Tap(Key(1), count, Point { x: 30.0, y: 30.0 })]
+        );
     }
 }
 
@@ -515,7 +521,10 @@ fn a_sideways_slide_leaves_taps_and_scrolling_alone() {
     scroll.style.key = Some(Key(3));
     let mut screen = draw(scroll);
     screen.touch(Touch::Down(MIDDLE));
-    assert_eq!(screen.touch(Touch::Up(MIDDLE)), [Event::Tap(Key(1), 1)]);
+    assert_eq!(
+        screen.touch(Touch::Up(MIDDLE)),
+        [Event::Tap(Key(1), 1, MIDDLE)]
+    );
     screen.touch(Touch::Down(MIDDLE));
     screen.advance(10);
     let events = screen.touch(Touch::Move(Point { x: 30.0, y: 52.0 }));

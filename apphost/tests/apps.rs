@@ -2721,3 +2721,70 @@ fn icons_and_buttons_take_the_shape_their_screen_gives_them() {
     );
     looks_like(&app, "icon-shapes", 0x3FB3_0D26_56BE_A578);
 }
+
+#[test]
+fn charts_draw_their_marks_and_tell_their_values() {
+    let mut app = screen(
+        "local function day(number) return ui.date({ year = 2026, month = 3, day = number }) end
+            local picked, slice = ui.state(nil), ui.state(nil)
+            return function()
+                local sales, line, cloud = {}, {}, {}
+                for index, name in { 'Mon', 'Tue', 'Wed', 'Thu' } do
+                    table.insert(sales, { x = name, y = index * 3, series = 'Tea' })
+                    table.insert(sales, { x = name, y = 10 - index * 2, series = 'Coffee' })
+                end
+                for index = 1, 12 do
+                    table.insert(line, { x = day(index), y = 50 + 30 * math.sin(index) })
+                    table.insert(cloud, { x = day(index), y = 20 + index % 4 * 5 })
+                end
+                return ui.Column {
+                    ui.Chart({ { draw = 'bars', points = sales }, { draw = 'rule', y = 12, name = 'goal', dash = { 4, 4 } } }, { title = 'Sales', selection = picked }),
+                    ui.Chart({
+                        { draw = 'area', points = line, bend = 'smooth', color = 'accent' },
+                        { draw = 'line', points = line, bend = 'smooth', color = 'accent' },
+                        { draw = 'points', points = cloud, color = 'danger' },
+                    }, { title = 'Heat', y = { label = 'degrees' } }),
+                    ui.Chart({ { draw = 'sectors', hole = 0.5, points = { { x = 'Rent', y = 5 }, { x = 'Food', y = 3 }, { x = 'Fun', y = 2 } } } }, { title = 'Money', selection = slice }),
+                    ui.Text(tostring(picked.value) .. ' ' .. tostring(slice.value)),
+                }:gap(16):padding(16)
+            end",
+    );
+    app.advance(100).expect("settle");
+    looks_like(&app, "charts", 0x1504_BE31_A742_72C6);
+    let sales = find(&app, "Sales");
+    assert!(
+        sales
+            .value
+            .starts_with("Mon: Tea 3, Mon: Coffee 8, Tue: Tea 6")
+    );
+    tap(&mut app, at(170.0, 100.0));
+    assert_eq!(find(&app, "Sales").value, "Tue: Tea 6, Tue: Coffee 6");
+    let key = find(&app, "Sales").key.expect("key");
+    app.adjust(key, true).expect("adjust");
+    assert_eq!(find(&app, "Sales").value, "Wed: Tea 9, Wed: Coffee 4");
+    tap(&mut app, at(230.0, 590.0));
+    assert!(labels(&app).contains("Wed Rent"), "{}", labels(&app));
+    looks_like(&app, "charts-picked", 0x4DEC_AC07_06BA_DCB9);
+}
+
+#[test]
+fn a_wrong_chart_is_refused() {
+    for (chart, message) in [
+        ("{ { draw = 'pie' } }", "a chart draws"),
+        ("{ { draw = 'rule' } }", "needs an x or a y"),
+        ("{ { draw = 'line' } }", "needs a list of points"),
+        (
+            "{ { draw = 'line', points = { { x = 'a', y = 0 / 0 } } } }",
+            "all numbers",
+        ),
+        (
+            "{ { draw = 'line', points = { { x = 'a' } } } }",
+            "needs a number as its y",
+        ),
+    ] {
+        let error = problem(&format!(
+            "return function() return function() return ui.Chart({chart}) end end"
+        ));
+        assert!(error.contains(message), "{chart}: {error}");
+    }
+}

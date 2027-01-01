@@ -4,6 +4,7 @@ local env = require("@choscormobile/env")
 
 local VIETNAMESE: { [string]: string } = {
 	Brightness = "Độ sáng",
+	Chart = "Biểu đồ",
 	Color = "Màu",
 	Divider = "Thanh chia",
 	Done = "Xong",
