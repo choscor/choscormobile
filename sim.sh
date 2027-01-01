@@ -87,7 +87,7 @@ setup() {
     have rustup || die 'rustup was installed but is not on your PATH.'
 
     RUST_VERSION=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
-    if ! rustup target list --toolchain "$RUST_VERSION" --installed 2>/dev/null | grep -qx "$TARGET"; then
+    if ! rustup target list --toolchain "$RUST_VERSION" --installed 2>/dev/null | grep -x "$TARGET" >/dev/null; then
         say "Installing Rust $RUST_VERSION for ARM64"
         rustup toolchain install "$RUST_VERSION" --profile minimal \
             --component clippy --component rustfmt --target "$TARGET"
@@ -121,7 +121,7 @@ boot_logged() {
     done
     wait "$pid" || status=$?
     trap - EXIT
-    if [ "$status" != 0 ] || ! tr -d '\r' <"$log" | grep -qx 'BOOT OK'; then
+    if [ "$status" != 0 ] || ! tr -d '\r' <"$log" | grep -x 'BOOT OK' >/dev/null; then
         cat "$log"
         die "boot FAILED: no \"BOOT OK\" line, or a bad emulator exit status ($status)"
     fi

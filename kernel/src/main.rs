@@ -4,7 +4,7 @@
 mod board;
 
 use core::arch::{asm, global_asm};
-use core::fmt::Write;
+use core::fmt::Write as _;
 use core::panic::PanicInfo;
 use core::ptr::{addr_of, addr_of_mut};
 
@@ -80,7 +80,8 @@ fn timer_ticks() -> u64 {
 fn ticks_to_ns(ticks: u64) -> u64 {
     let ticks_per_second: u64;
     unsafe { asm!("mrs {}, cntfrq_el0", out(reg) ticks_per_second, options(nomem, nostack)) };
-    (u128::from(ticks) * 1_000_000_000 / u128::from(ticks_per_second)) as u64
+    let nanoseconds = u128::from(ticks) * 1_000_000_000 / u128::from(ticks_per_second);
+    u64::try_from(nanoseconds).unwrap_or(u64::MAX)
 }
 
 #[panic_handler]
