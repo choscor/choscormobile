@@ -231,18 +231,32 @@ fn received_rights_survive_the_trip_through_a_register() {
     }
 }
 
+const NOBODY: [bool; 4] = [false; 4];
+
 #[test]
 fn ready_processes_take_turns() {
     let (mut system, server, first, second) = server_and_two_clients();
     let equal = [Urgency(3); 4];
-    assert_eq!(system.next_to_run_after(server, &equal), Some(first));
-    assert_eq!(system.next_to_run_after(first, &equal), Some(second));
-    assert_eq!(system.next_to_run_after(second, &equal), Some(server));
+    assert_eq!(
+        system.next_to_run_after(server, &equal, &NOBODY),
+        Some(first)
+    );
+    assert_eq!(
+        system.next_to_run_after(first, &equal, &NOBODY),
+        Some(second)
+    );
+    assert_eq!(
+        system.next_to_run_after(second, &equal, &NOBODY),
+        Some(server)
+    );
     system.receive(server, 0);
-    assert_eq!(system.next_to_run_after(second, &equal), Some(first));
+    assert_eq!(
+        system.next_to_run_after(second, &equal, &NOBODY),
+        Some(first)
+    );
     system.stop(first);
     system.stop(second);
-    assert_eq!(system.next_to_run_after(second, &equal), None);
+    assert_eq!(system.next_to_run_after(second, &equal, &NOBODY), None);
 }
 
 #[test]
@@ -250,15 +264,26 @@ fn the_most_urgent_ready_process_runs() {
     let (mut system, server, first, second) = server_and_two_clients();
     let urgencies = [Urgency(2), Urgency(1), Urgency(1), Urgency(9)];
     for previous in [server, first, second] {
-        assert_eq!(system.next_to_run_after(previous, &urgencies), Some(server));
+        assert_eq!(
+            system.next_to_run_after(previous, &urgencies, &NOBODY),
+            Some(server)
+        );
     }
-    assert!(system.may_run(server, &urgencies));
-    assert!(!system.may_run(first, &urgencies));
+    assert!(system.may_run(server, &urgencies, &NOBODY));
+    assert!(!system.may_run(first, &urgencies, &NOBODY));
     system.receive(server, 0);
-    assert!(!system.may_run(server, &urgencies));
-    assert!(system.may_run(first, &urgencies) && system.may_run(second, &urgencies));
-    assert_eq!(system.next_to_run_after(first, &urgencies), Some(second));
-    assert_eq!(system.next_to_run_after(second, &urgencies), Some(first));
+    assert!(!system.may_run(server, &urgencies, &NOBODY));
+    assert!(
+        system.may_run(first, &urgencies, &NOBODY) && system.may_run(second, &urgencies, &NOBODY)
+    );
+    assert_eq!(
+        system.next_to_run_after(first, &urgencies, &NOBODY),
+        Some(second)
+    );
+    assert_eq!(
+        system.next_to_run_after(second, &urgencies, &NOBODY),
+        Some(first)
+    );
 }
 
 #[test]

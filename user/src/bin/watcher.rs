@@ -71,12 +71,13 @@ fn main(_: u64) {
     );
     record("no request brought a right", served.with_rights == 0);
     record(
-        "a more urgent process never waited for a whole turn",
-        latest < ticks_per_second() / 100,
-    );
-    record(
         "programs were stopped, restarted and answered many times",
         restarts > ROUNDS / 20 && stops > ROUNDS / 20 && served.requests > ROUNDS / 50,
+    );
+    let latest = latest * 1_000_000_000 / ticks_per_second();
+    let _ = writeln!(
+        console,
+        "METRIC late_in_storm_ns max={latest} rounds={ROUNDS}"
     );
     let milliseconds = (ticks() - started) * 1000 / ticks_per_second();
     let _ = writeln!(

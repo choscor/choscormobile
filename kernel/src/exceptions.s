@@ -94,7 +94,6 @@ restore_user_context:
 
 .global enter_first_process
 enter_first_process:
-    ldr     x1, =__stack_top
     sub     x1, x1, #CONTEXT_SIZE
     mov     sp, x1
     mov     x2, #CONTEXT_SIZE

@@ -1,5 +1,6 @@
 use crate::budgets::{Budgets, LEAST_URGENT, Limits};
 use crate::capability::ProcessId;
+use crate::cores::Cores;
 use crate::frames::{FrameIndex, FramePool};
 use crate::paging::{
     BLOCK_SIZE, Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelBlock, KernelPage,
@@ -455,4 +456,21 @@ fn no_process_keeps_its_urgency_after_it_used_up_its_time() {
     }
     kani::cover!(now < before.period_ends && after.urgencies != before.urgencies);
     kani::cover!(now >= before.period_ends);
+}
+
+#[kani::proof]
+#[kani::unwind(5)]
+fn some_core_always_wakes_up_by_the_earliest_deadline() {
+    let mut cores = Cores::<3, 1>::none_started();
+    cores.started = kani::any();
+    cores.alarms = kani::any();
+    let core: usize = kani::any();
+    kani::assume(core < 3 && cores.started[core]);
+    let own: u64 = kani::any();
+    let deadline: u64 = kani::any();
+    let alarm = cores.plan_alarm(core, own, deadline);
+    assert!(cores.wakes_by(deadline));
+    assert!(alarm <= own);
+    kani::cover!(alarm > deadline);
+    kani::cover!(alarm == deadline && alarm < own);
 }

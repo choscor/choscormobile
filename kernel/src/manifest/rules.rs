@@ -128,7 +128,6 @@ const fn addresses_overlap(one: &View, other: &View) -> bool {
 #[cfg(feature = "app")]
 mod apps {
     use super::{Capability, MANIFEST, PROCESSES, overlap};
-    use crate::manifest::CONSOLE_PROCESS;
     use crate::manifest::app::{is_app, reads_messages_from_strangers};
 
     const _: () = {
@@ -211,7 +210,6 @@ mod apps {
                         badge: claimed,
                     } = theirs[their]
                     && endpoint.index() == same.index()
-                    && endpoint.index() != CONSOLE_PROCESS
                 {
                     assert!(badge.0 != claimed.0, "a service cannot tell two apps apart");
                 }

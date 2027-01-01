@@ -585,16 +585,17 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
             previous.0 < PROCESSES,
         ensures
             next matches Some(process) ==> {
-                &&& self.is_most_urgent(process.0 as int, urgencies@)
-                &&& comes_first(self.processes@, urgencies@, process.0 as int, previous.0 as int)
+                &&& self.is_most_urgent(process.0 as int, urgencies@, taken@)
+                &&& comes_first(self.processes@, urgencies@, taken@, process.0 as int, previous.0 as int)
             },
-            next is None ==> forall|p: nat|
-                !((#[trigger] self@.processes[p]).activity is Ready),
+            next is None ==> forall|p: int| 0 <= p < PROCESSES
+                ==> !((#[trigger] self.processes@[p]).activity is Ready) || taken@[p],
     ))]
     pub const fn next_to_run_after(
         &self,
         previous: ProcessId,
         urgencies: &[Urgency; PROCESSES],
+        taken: &[bool; PROCESSES],
     ) -> Option<ProcessId> {
         let mut candidate = previous.0 as usize;
         let mut passed = 0;
@@ -612,11 +613,12 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
                 best matches Some(process) ==> {
                     &&& process.0 < PROCESSES
                     &&& self.processes@[process.0 as int].activity is Ready
+                    &&& !taken@[process.0 as int]
                     &&& is_between(process.0 as int, previous.0 as int, passed as int, PROCESSES as int)
-                    &&& comes_first(self.processes@, urgencies@, process.0 as int, previous.0 as int)
+                    &&& comes_first(self.processes@, urgencies@, taken@, process.0 as int, previous.0 as int)
                 },
                 forall|p: int| is_between(p, previous.0 as int, passed as int, PROCESSES as int)
-                    && (#[trigger] self.processes@[p]).activity is Ready
+                    && (#[trigger] self.processes@[p]).activity is Ready && !taken@[p]
                     ==> best is Some && urgencies@[p].0 <= urgencies@[best.unwrap().0 as int].0,
             decreases PROCESSES - passed,
         ))]
@@ -625,7 +627,8 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
             if candidate == PROCESSES {
                 candidate = 0;
             }
-            let is_ready = matches!(self.processes[candidate].activity, Activity::Ready);
+            let is_ready =
+                !taken[candidate] && matches!(self.processes[candidate].activity, Activity::Ready);
             let is_more_urgent = match best {
                 Some(best) => urgencies[candidate].0 > urgencies[best.0 as usize].0,
                 None => true,
@@ -635,16 +638,6 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
             }
             passed += 1;
         }
-        #[cfg(verus_keep_ghost)]
-        proof! {
-            if best is None {
-                assert forall|p: nat| !((#[trigger] self@.processes[p]).activity is Ready) by {
-                    if p < PROCESSES {
-                        assert(!(self.processes@[p as int].activity is Ready));
-                    }
-                }
-            }
-        }
         best
     }
 
@@ -653,10 +646,17 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
             self.is_well_formed(),
             process.0 < PROCESSES,
         ensures
-            may_run <==> self.is_most_urgent(process.0 as int, urgencies@),
+            may_run <==> self.is_most_urgent(process.0 as int, urgencies@, taken@),
     ))]
-    pub const fn may_run(&self, process: ProcessId, urgencies: &[Urgency; PROCESSES]) -> bool {
-        if !matches!(self.processes[process.0 as usize].activity, Activity::Ready) {
+    pub const fn may_run(
+        &self,
+        process: ProcessId,
+        urgencies: &[Urgency; PROCESSES],
+        taken: &[bool; PROCESSES],
+    ) -> bool {
+        if taken[process.0 as usize]
+            || !matches!(self.processes[process.0 as usize].activity, Activity::Ready)
+        {
             return false;
         }
         let urgency = urgencies[process.0 as usize].0;
@@ -665,12 +665,13 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
             invariant
                 other <= PROCESSES,
                 urgency == urgencies@[process.0 as int].0,
-                forall|p: int| 0 <= p < other && (#[trigger] self.processes@[p]).activity is Ready
+                forall|p: int| 0 <= p < other && (#[trigger] self.processes@[p]).activity is Ready && !taken@[p]
                     ==> urgencies@[p].0 <= urgency,
             decreases PROCESSES - other,
         ))]
         while other < PROCESSES {
             if urgencies[other].0 > urgency
+                && !taken[other]
                 && matches!(self.processes[other].activity, Activity::Ready)
             {
                 return false;

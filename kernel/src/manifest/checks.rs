@@ -2,7 +2,8 @@ use super::{
     BUTTON_PROCESS, CONSOLE_PROCESS, DISK_DATA, DISK_PROCESS, DISPLAY_PROCESS, DRAWING_TO_WRITE,
     Entry, Region, SERVICES, SHARED_BY_SERVICES, SOUND_SAMPLES, SPEAKER_PROCESS, TOUCH_PROCESS,
     URGENCY_OF_APPS, URGENCY_OF_SERVICES, View, ViewAccess, button, console, delivery_in, disk,
-    display, endpoint_of, receive_at, send_to, service, speaker, touch, with_regions_of_services,
+    display, endpoint_of, print_as, receive_at, send_to, service, speaker, touch,
+    with_regions_of_services,
 };
 use crate::programs::{ATTACKER, ECHO, REFEREE};
 use choscormobile_kcore::capability::{Capability, ProcessId};
@@ -139,7 +140,7 @@ const fn every_receive_right() -> [[Capability; 1]; PROCESSES] {
 
 const fn every_referee_right() -> [Capability; REFEREE_RIGHTS] {
     let mut rights = [Capability::Empty; REFEREE_RIGHTS];
-    rights[0] = send_to(CONSOLE_PROCESS);
+    rights[0] = print_as(REFEREE_PROCESS);
     rights[1] = Capability::PowerOff;
     rights[2] = send_to(ECHO_PROCESS);
     rights[3] = send_to(DISPLAY_PROCESS);
