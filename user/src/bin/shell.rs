@@ -261,7 +261,8 @@ impl System {
     }
 
     fn deadline(&self) -> u64 {
-        let wanted = match self.shell.next_change() {
+        let changes = [self.shell.next_change(), self.guard.next_change()];
+        let wanted = match changes.into_iter().flatten().min() {
             Some(0) => MILLISECONDS_PER_FRAME,
             Some(change) => change.min(LONGEST_SLEEP),
             None => LONGEST_SLEEP,
