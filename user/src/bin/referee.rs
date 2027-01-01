@@ -7,7 +7,7 @@ use choscormobile_user::clock::{ticks, ticks_to_ns};
 use choscormobile_user::echo::{OPEN_SESSION, REPORT_BADGE};
 use choscormobile_user::kernel::{
     Slot, call, call_with_right, create_send_right, drop_right, enter_kernel, map_memory,
-    power_off, receive, reply, restart, wait_for_stop, yield_now,
+    map_pages, power_off, receive, reply, restart, wait_for_stop, yield_now,
 };
 use choscormobile_user::layout::{PAGE_SIZE, SCRATCH_PAGES, SECRET_PAGE};
 use choscormobile_user::registers::registers_survive_interruption;
@@ -52,6 +52,7 @@ fn main(_: u64) {
     check_attacks(&mut checks);
     check_reused_memory_is_empty(&mut checks);
     check_restart(&mut checks);
+    check_mapping_many_pages(&mut checks);
     check_quota(&mut checks);
     let verdict = checks.all_passed;
     power_off(POWER, verdict);
@@ -231,6 +232,21 @@ fn check_reused_memory_is_empty(checks: &mut Checks) {
                 .all(|word| unsafe { (address as *const u64).add(word).read_volatile() } == 0)
     });
     checks.record("memory from a stopped process arrives empty", empty);
+}
+
+fn check_mapping_many_pages(checks: &mut Checks) {
+    let start = SCRATCH_PAGES + 32 * PAGE_SIZE;
+    let usable = map_pages(start, 16) == (Status::Completed, 16)
+        && (0..16).all(|page| {
+            let word = (start + page * PAGE_SIZE) as *mut u64;
+            unsafe { word.write_volatile(SECRET) };
+            unsafe { word.read_volatile() == SECRET }
+        });
+    checks.record("a process can map many pages at once", usable);
+    checks.record(
+        "a request for too many pages is refused",
+        map_pages(SCRATCH_PAGES + 256 * PAGE_SIZE, u64::MAX) == (Status::TooManyPages, 0),
+    );
 }
 
 fn check_quota(checks: &mut Checks) {

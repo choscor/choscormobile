@@ -11,7 +11,7 @@ pub const DEVICE_PAGES: [PhysicalPage; 3] = [
     device_page(INTERRUPT_CPU_INTERFACE),
 ];
 pub const FRAME_POOL_START: u64 = 0x4100_0000;
-pub const FRAME_POOL_FRAMES: usize = 4096;
+pub const FRAME_POOL_FRAMES: usize = 16384;
 pub const FRAME_POOL_END: u64 = FRAME_POOL_START + FRAME_POOL_FRAMES as u64 * PAGE_SIZE;
 
 const SERIAL_DATA: u64 = 0x0900_0000;

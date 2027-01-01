@@ -22,6 +22,7 @@ pub enum Status {
     OutOfMemory = 10,
     NotStopped = 11,
     NoFreeSlot = 12,
+    TooManyPages = 13,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -83,7 +84,7 @@ pub struct Delivery {
 }
 
 impl Status {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Completed,
         Self::Denied,
         Self::PeerStopped,
@@ -97,6 +98,7 @@ impl Status {
         Self::OutOfMemory,
         Self::NotStopped,
         Self::NoFreeSlot,
+        Self::TooManyPages,
     ];
 
     pub fn from_number(number: u64) -> Option<Self> {

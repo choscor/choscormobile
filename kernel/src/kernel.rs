@@ -2,11 +2,12 @@ use crate::board::{self, FRAME_POOL_FRAMES, Interrupt, Serial};
 use crate::manifest::{MANIFEST, PROCESSES};
 use crate::memory::{PhysicalMemory, clear_frame, fill_frame, frame_page, kernel_address};
 use crate::processor;
+use crate::vectors::VectorRegisters;
 use choscormobile_kcore::abi::KernelCall;
 use choscormobile_kcore::capability::{Badge, Capability, ProcessId};
 use choscormobile_kcore::frames::{FrameError, FramePool};
 use choscormobile_kcore::paging::{
-    MapError, PAGE_BYTES, PhysicalPage, UserAccess, UserPage, map_user,
+    MapError, PAGE_BYTES, PAGE_SIZE, PhysicalPage, UserAccess, UserPage, map_user,
 };
 use choscormobile_kcore::system::{Activity, Delivery, Message, Status, System};
 use core::fmt::{self, Write as _};
@@ -14,6 +15,7 @@ use core::mem::size_of;
 
 const ENDPOINTS: usize = PROCESSES;
 const SLOTS: usize = 40;
+const MOST_PAGES_PER_CALL: u64 = 64;
 const USER_STACK_TOP: u64 = 0x7000_0000;
 const USER_STACK_BYTES: usize = 4 * PAGE_BYTES;
 const EXCEPTION_CLASS_SHIFT: u32 = 26;
@@ -95,6 +97,7 @@ pub struct Kernel {
     system: System<PROCESSES, ENDPOINTS, SLOTS>,
     frames: FramePool<FRAME_POOL_FRAMES, PROCESSES>,
     contexts: [Context; PROCESSES],
+    vectors: [VectorRegisters; PROCESSES],
     user_roots: [Option<PhysicalPage>; PROCESSES],
     empty_user_root: Option<PhysicalPage>,
     current: ProcessId,
@@ -106,6 +109,7 @@ impl Kernel {
             system: System::new(),
             frames: FramePool::new(),
             contexts: [Context::EMPTY; PROCESSES],
+            vectors: [VectorRegisters::EMPTY; PROCESSES],
             user_roots: [None; PROCESSES],
             empty_user_root: None,
             current: ProcessId(0),
@@ -161,6 +165,7 @@ impl Kernel {
             self.map(process, page, window.device, UserAccess::Device)
                 .expect("the window is free");
         }
+        self.vectors[process.index()] = VectorRegisters::EMPTY;
         let context = &mut self.contexts[process.index()];
         *context = Context::EMPTY;
         context.registers[0] = entry.argument;
@@ -212,7 +217,23 @@ impl Kernel {
         Ok(())
     }
 
-    fn map_new_memory(&mut self, process: ProcessId, address: u64) -> Status {
+    fn map_new_pages(&mut self, process: ProcessId, start: u64, pages: u64) -> (Status, u64) {
+        if pages > MOST_PAGES_PER_CALL {
+            return (Status::TooManyPages, 0);
+        }
+        for mapped in 0..pages {
+            let status = match start.checked_add(mapped * PAGE_SIZE) {
+                Some(address) => self.map_new_page(process, address),
+                None => Status::BadAddress,
+            };
+            if status != Status::Completed {
+                return (status, mapped);
+            }
+        }
+        (Status::Completed, pages)
+    }
+
+    fn map_new_page(&mut self, process: ProcessId, address: u64) -> Status {
         let Some(page) = UserPage::new(address) else {
             return Status::BadAddress;
         };
@@ -304,8 +325,11 @@ impl Kernel {
             }
             Some(KernelCall::Exit) => self.stop_current(StopReason::Finished),
             Some(KernelCall::MapMemory) => {
-                let status = self.map_new_memory(caller, first);
-                context.deliver(Delivery::status_only(status));
+                let (status, mapped) = self.map_new_pages(caller, first, message.0[0]);
+                context.deliver(Delivery {
+                    message: Message([mapped, 0, 0, 0]),
+                    ..Delivery::status_only(status)
+                });
                 None
             }
             Some(KernelCall::PowerOff) => {
@@ -397,6 +421,8 @@ impl Kernel {
     }
 
     fn switch_to(&mut self, next: ProcessId, context: &mut Context) {
+        let vectors = self.vectors[next.index()];
+        VectorRegisters::save_and_load(&mut self.vectors[self.current.index()], vectors);
         *context = self.contexts[next.index()];
         if let Some(delivery) = self.system.take_delivery(next) {
             context.deliver(delivery);

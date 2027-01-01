@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const PROGRAMS: [&str; 4] = ["attacker", "console", "echo", "referee"];
+const USER_TARGET: &str = "aarch64-unknown-none";
 const LOADABLE: u32 = 1;
 const EXECUTABLE: u32 = 1;
 const WRITABLE: u32 = 2;
@@ -44,7 +45,6 @@ fn variable(name: &str) -> String {
 }
 
 fn build_programs(workspace: &Path, output: &Path) -> PathBuf {
-    let target = variable("TARGET");
     let folder = output.join("user");
     let status = Command::new(variable("CARGO"))
         .current_dir(workspace)
@@ -56,7 +56,7 @@ fn build_programs(workspace: &Path, output: &Path) -> PathBuf {
             "choscormobile-user",
             "--bins",
         ])
-        .args(["--target", &target])
+        .args(["--target", USER_TARGET])
         .arg("--target-dir")
         .arg(&folder)
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
@@ -64,7 +64,7 @@ fn build_programs(workspace: &Path, output: &Path) -> PathBuf {
         .status()
         .expect("cargo can start");
     assert!(status.success(), "the user programs did not build");
-    folder.join(target).join("release")
+    folder.join(USER_TARGET).join("release")
 }
 
 fn describe_program(name: &str, file: &[u8], output: &Path, source: &mut String) {

@@ -27,7 +27,7 @@ pub enum Attack {
     OverflowStack,
     SwitchPageTables,
     DisableInterrupts,
-    UseFloatingPoint,
+    CallFirmware,
     DirtyMemoryThenCrash,
     NeverYield,
 }
@@ -46,7 +46,7 @@ impl Attack {
         Self::OverflowStack,
         Self::SwitchPageTables,
         Self::DisableInterrupts,
-        Self::UseFloatingPoint,
+        Self::CallFirmware,
         Self::DirtyMemoryThenCrash,
         Self::NeverYield,
     ];
@@ -75,8 +75,8 @@ impl Attack {
             Self::DisableInterrupts => unsafe {
                 asm!("msr daifset, #2", options(nostack));
             },
-            Self::UseFloatingPoint => unsafe {
-                asm!(".inst 0x1e604000", options(nostack));
+            Self::CallFirmware => unsafe {
+                asm!("hvc #0", options(nostack));
             },
             Self::DirtyMemoryThenCrash => dirty_memory_then_crash(),
             Self::NeverYield => fill_registers_and_never_yield(),

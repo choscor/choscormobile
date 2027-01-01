@@ -43,12 +43,13 @@ pub fn yield_now() {
 }
 
 pub fn map_memory(address: usize) -> Status {
-    enter_kernel(
-        KernelCall::MapMemory as u64,
-        address as u64,
-        Message::default(),
-    )
-    .status
+    map_pages(address, 1).0
+}
+
+pub fn map_pages(address: usize, pages: u64) -> (Status, u64) {
+    let message = Message([pages, 0, 0, 0]);
+    let answer = enter_kernel(KernelCall::MapMemory as u64, address as u64, message);
+    (answer.status, answer.message.0[0])
 }
 
 pub fn power_off(authority: Slot, every_check_passed: bool) -> Status {

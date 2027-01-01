@@ -5,6 +5,7 @@ use core::arch::asm;
 const SCTLR_WRITABLE_MEANS_NEVER_EXECUTE: u64 = 1 << 19;
 const SCTLR_KEEP_USER_ACCESS_ON_ENTRY: u64 = 1 << 23;
 const USER_MAY_READ_CLOCK: u64 = 1 << 1;
+const FLOATING_POINT_ALLOWED: u64 = 0b11 << 20;
 const DEBUG_CHANNEL_TRAPPED: u64 = 1 << 12;
 const TIMER_ENABLED: u64 = 1;
 const TIME_SLICES_PER_SECOND: u64 = 100;
@@ -54,8 +55,10 @@ pub fn allow_users_to_read_the_clock() {
     }
 }
 
-pub fn forbid_floating_point() {
-    unsafe { asm!("msr cpacr_el1, xzr", "isb", options(nostack)) };
+pub fn allow_floating_point() {
+    unsafe {
+        asm!("msr cpacr_el1, {}", "isb", in(reg) FLOATING_POINT_ALLOWED, options(nostack));
+    }
 }
 
 pub fn close_side_doors() {

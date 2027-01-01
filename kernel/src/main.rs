@@ -7,6 +7,7 @@ mod manifest;
 mod memory;
 mod processor;
 mod programs;
+mod vectors;
 
 use core::arch::global_asm;
 use core::fmt::Write as _;
@@ -36,7 +37,7 @@ extern "C" fn kernel_main(start_ticks: u64, starting_level: u64) -> ! {
     let tables = memory::build_kernel_tables();
     processor::use_kernel_tables(tables.kernel_root, tables.empty_user_root);
     processor::harden();
-    processor::forbid_floating_point();
+    processor::allow_floating_point();
     processor::close_side_doors();
     processor::allow_users_to_read_the_clock();
 
