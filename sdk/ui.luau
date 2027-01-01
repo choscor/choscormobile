@@ -8,6 +8,7 @@ local menus = require("@choscormobile/menus")
 local more = require("@choscormobile/more")
 local panels = require("@choscormobile/panels")
 local reactive = require("@choscormobile/reactive")
+local rich = require("@choscormobile/rich")
 local saved = require("@choscormobile/saved")
 local steps = require("@choscormobile/steps")
 local system = require("@choscormobile/system") :: any
@@ -260,6 +261,10 @@ export type View = {
 	onDrag: (self: View, (Drag, ended: boolean) -> (), ("horizontal" | "vertical" | "held")?) -> View,
 	report: <T>(self: View, Key<T>, T) -> View,
 	onReport: <T>(self: View, Key<T>, ({ T }) -> ()) -> View,
+	findBar: (self: View, Finder) -> View,
+	container: (self: View) -> View,
+	relativeFrame: (self: View, "horizontal" | "vertical" | "both", (number | (length: number) -> number)?) -> View,
+	alignGuide: (self: View, "leading" | "trailing" | "center" | "top" | "bottom", (Size) -> number) -> View,
 	draggable: (self: View, any, { preview: (() -> View)?, all: (() -> { any })?, onEnd: ((dropped: boolean) -> ())? }?) -> View,
 	dropTarget: (self: View, DropOptions) -> View,
 	onMove: (self: View, (from: number, to: number) -> ()) -> View,
@@ -344,6 +349,15 @@ export type ChartOptions = {
 	over: ((place: (x: any, y: number) -> Point, Size) -> View)?,
 }
 export type ChartParts = { plot: View, legend: { { name: string, color: Color, opacity: number } } }
+export type Finder = {
+	read shown: State<boolean>,
+	read query: State<string>,
+	read current: State<number>,
+	read count: () -> number,
+	read next: (self: Finder) -> (),
+	read previous: (self: Finder) -> (),
+}
+export type FindParts = { field: View, place: string, previous: () -> (), next: () -> (), close: () -> () }
 export type DropOptions = {
 	onDrop: (items: { any }, at: Point) -> boolean?,
 	accepts: ((any) -> boolean)?,
@@ -495,6 +509,8 @@ type Ui = {
 	Picker: <T>(string | View, State<T>, { { label: string, value: T } }) -> View,
 	Menu: (string | View, { Action }, { indicator: boolean?, nearestFirst: boolean? }?) -> View,
 	DatesPicker: (State<{ Date }>) -> View,
+	finder: () -> Finder,
+	RichText: (string, { marks: boolean?, links: (false | { "link" | "email" | "phone" })?, show: (() -> ())? }?) -> View,
 	Chart: ({ Mark }, ChartOptions?) -> View,
 	Table: <T>({ Column<T> }, { read T }, key: (T) -> string | number, { order: State<Order?>?, selection: State<any>? }?) -> View,
 	isPresented: () -> boolean,
@@ -545,6 +561,7 @@ type Ui = {
 	NoticeStyle: ((NoticeParts) -> View) -> Style,
 	ColorPickerStyle: ((ColorPickerParts) -> View) -> Style,
 	SplitStyle: ((SplitParts) -> View) -> Style,
+	FindStyle: ((FindParts) -> View) -> Style,
 	ChartStyle: ((ChartParts) -> View) -> Style,
 	TableStyle: ((TableParts) -> View) -> Style,
 	GaugeStyle: ((GaugeParts) -> View) -> Style,
@@ -570,7 +587,7 @@ local ui: { [string]: any } = {
 	end,
 }
 
-for _, group in { charts, controls, dates, drops, menus, more, panels, steps } :: { any } do
+for _, group in { charts, controls, dates, drops, menus, more, panels, rich, steps } :: { any } do
 	for name, control in group do
 		ui[name] = control
 	end

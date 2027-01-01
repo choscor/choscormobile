@@ -2855,3 +2855,87 @@ fn a_screen_reader_picks_up_and_drops() {
     assert_eq!(app.take_log(), "card 0 0\nend true\n");
     assert_eq!(find(&app, "cards").hint, "");
 }
+
+#[test]
+fn rich_text_has_marks_and_links() {
+    let mut app = screen(
+        "return function()
+                return ui.Column {
+                    ui.RichText('This is **bold, *both* and** _slanted_, ~~gone~~ and `code()`. 2 * 3 * 4, snake_case_name.'),
+                    ui.RichText('See [our page](https://example.com/a) or www.example.org/x, write to an.b@example.com, call 090 123 4567. In 2026.'),
+                    ui.RichText('**as it is** www.example.org', { marks = false, links = false }),
+                }:gap(16):padding(16):align('leading')
+            end",
+    );
+    looks_like(&app, "rich-text", 0x6DEE_818E_AB65_6DEC);
+    for (label, address) in [
+        ("our page", "https://example.com/a"),
+        ("www.example.org/x", "https://www.example.org/x"),
+        ("an.b@example.com", "mailto:an.b@example.com"),
+        ("090 123 4567", "tel:0901234567"),
+    ] {
+        press(&mut app, label);
+        let asked = app.take_requests().pop().expect("a request");
+        assert_eq!(
+            (asked.kind.as_str(), asked.text.as_str()),
+            ("openLink", address)
+        );
+    }
+    let links = app
+        .spoken()
+        .into_iter()
+        .filter(|item| item.role == Role::Link);
+    assert_eq!(links.count(), 4);
+}
+
+#[test]
+fn words_are_found_one_after_another() {
+    let mut app = screen(
+        "local finder = ui.finder()
+            finder.shown.value = true
+            return function()
+                return ui.Column {
+                    ui.RichText('The **th**ird thing'):frame({ maxWidth = math.huge }),
+                    ui.RichText('Other', { show = function() print('show other') end }),
+                    ui.Button('Ask', function() print(finder.count(), finder.current.value) end),
+                }:gap(16):grow():findBar(finder)
+            end",
+    );
+    app.advance(1000).expect("settle");
+    app.type_key(&KeyPress::Text("th".into())).expect("type");
+    app.advance(1000).expect("settle");
+    assert!(labels(&app).contains("1/4"), "{}", labels(&app));
+    looks_like(&app, "found", 0xB76C_4211_CE3D_6865);
+    press(&mut app, "Previous");
+    press(&mut app, "Ask");
+    assert_eq!(app.take_log(), "show other\n4 4\n");
+    press(&mut app, "Next");
+    assert!(labels(&app).contains("1/4"));
+    press(&mut app, "Done");
+    press(&mut app, "Ask");
+    assert_eq!(app.take_log(), "0 1\n");
+}
+
+#[test]
+fn sizes_follow_the_container_and_guides_move_views() {
+    let app = screen(
+        "local function bar(name) return ui.Text(name):frame({ maxWidth = math.huge, maxHeight = math.huge }):background('surface') end
+            return function()
+                return ui.Column {
+                    bar('half'):relativeFrame('horizontal', 0.5):height(40),
+                    ui.Column { bar('third'):relativeFrame('both', function(length) return length / 4 end) }:container():width(200):height(200),
+                    ui.Text('moved'):width(60):height(20):alignGuide('leading', function(size) return size.width / 2 end),
+                }:align('leading')
+            end",
+    );
+    let area = |label: &str| find(&app, label).area;
+    assert_eq!(area("half").size.width, 180.0);
+    assert_eq!(
+        area("third").size,
+        Size {
+            width: 50.0,
+            height: 50.0
+        }
+    );
+    assert_eq!(area("moved").origin.x, area("half").origin.x - 30.0);
+}

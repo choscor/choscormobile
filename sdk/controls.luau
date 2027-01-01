@@ -106,7 +106,7 @@ local linkKey = view.key("open link", function(_: string): boolean?
 end)
 local pageKey = view.key("page transition", "trailing" :: any)
 local backKey = view.key("back", false :: any)
-controls.pageKey, controls.backKey = pageKey, backKey
+controls.pageKey, controls.backKey, controls.linkKey = pageKey, backKey, linkKey
 
 local function asView(label: any): any
 	return if type(label) == "table" then label else text(label)
