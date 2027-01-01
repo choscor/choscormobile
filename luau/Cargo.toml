@@ -2,6 +2,7 @@
 name = "choscormobile-luau"
 version = "0.0.0"
 edition = "2024"
+license = "Apache-2.0"
 publish = false
 build = "build.rs"
 links = "choscormobile_luau_engine"

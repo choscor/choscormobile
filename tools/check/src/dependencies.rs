@@ -8,6 +8,7 @@ pub enum Purpose {
 }
 
 const APPROVED: [(&str, Purpose); 0] = [];
+const OUR_LICENCE: &str = "license = \"Apache-2.0\"";
 const KERNEL_CRATES: [&str; 2] = ["choscormobile-kernel", "choscormobile-kcore"];
 
 #[derive(Debug, Default)]
@@ -31,6 +32,21 @@ pub fn check(repository: &Repository) -> Result<(), String> {
     }
     if !kernel_seen {
         problems.push("no Cargo.lock contains the kernel crate, so its dependencies cannot be checked. Update KERNEL_CRATES in tools/check/src/dependencies.rs".to_owned());
+    }
+    crate::fail_with(&problems)
+}
+
+pub fn own_licence(repository: &Repository) -> Result<(), String> {
+    let mut problems = Vec::new();
+    for directory in repository.directories_with("Cargo.toml") {
+        let file = format!("{directory}Cargo.toml");
+        let manifest = repository.read(&file)?;
+        if !manifest.lines().any(|line| line == "[package]") {
+            continue;
+        }
+        if !manifest.lines().any(|line| line == OUR_LICENCE) {
+            problems.push(format!("{file}: must contain the line {OUR_LICENCE}"));
+        }
     }
     crate::fail_with(&problems)
 }

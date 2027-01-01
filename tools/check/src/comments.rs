@@ -1,5 +1,5 @@
 use crate::files::Language;
-use crate::{rust, shell, yaml};
+use crate::{rust, shell, svg, yaml};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Found {
@@ -27,6 +27,7 @@ pub fn find(language: Language, text: &str) -> Vec<Found> {
         Language::HashLines => hash_lines(text),
         Language::Markdown => markdown(text),
         Language::Html => html(text),
+        Language::Svg => svg::problems(text),
         Language::Licence | Language::Font => Vec::new(),
     }
 }
