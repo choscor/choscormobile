@@ -28,8 +28,8 @@ struct Engine
 namespace
 {
 
-constexpr const char* kModules = "choscor.modules";
-constexpr const char* kResults = "choscor.results";
+constexpr const char* kModules = "choscormobile.modules";
+constexpr const char* kResults = "choscormobile.results";
 
 struct AddRequest
 {
@@ -201,14 +201,14 @@ bool run(Engine& engine, lua_CFunction function, void* request, uint64_t steps, 
 
 }
 
-extern "C" void choscor_engine_free(Engine* engine)
+extern "C" void choscormobile_engine_free(Engine* engine)
 {
     if (engine->state)
         lua_close(engine->state);
     free(engine);
 }
 
-extern "C" Engine* choscor_engine_new(size_t memory_limit, Print print_line, void* context)
+extern "C" Engine* choscormobile_engine_new(size_t memory_limit, Print print_line, void* context)
 {
     Engine* engine = static_cast<Engine*>(malloc(sizeof(Engine)));
     if (!engine)
@@ -224,11 +224,11 @@ extern "C" Engine* choscor_engine_new(size_t memory_limit, Print print_line, voi
             return engine;
         }
     }
-    choscor_engine_free(engine);
+    choscormobile_engine_free(engine);
     return nullptr;
 }
 
-extern "C" bool choscor_engine_add(Engine* engine, Text name, Text source, Text* output)
+extern "C" bool choscormobile_engine_add(Engine* engine, Text name, Text source, Text* output)
 {
     lua_CompileOptions options = {};
     options.optimizationLevel = 1;
@@ -246,13 +246,13 @@ extern "C" bool choscor_engine_add(Engine* engine, Text name, Text source, Text*
     return succeeded;
 }
 
-extern "C" bool choscor_engine_call(Engine* engine, Text module, Text entry, Text argument, uint64_t steps, Text* output)
+extern "C" bool choscormobile_engine_call(Engine* engine, Text module, Text entry, Text argument, uint64_t steps, Text* output)
 {
     CallRequest request = {module, entry, argument};
     return run(*engine, call, &request, steps, output);
 }
 
-extern "C" size_t choscor_engine_memory(const Engine* engine)
+extern "C" size_t choscormobile_engine_memory(const Engine* engine)
 {
     return engine->memory_used;
 }

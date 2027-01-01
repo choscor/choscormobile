@@ -24,7 +24,11 @@ pub struct Mark {
 pub enum Use {
     Touch(TouchUse),
     Field,
-    Scroll { axis: Axis, furthest: f32 },
+    Scroll {
+        axis: Axis,
+        furthest: f32,
+        reports: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,7 +75,7 @@ impl Scene {
             .filter(move |target| target.visible.contains(point))
             .take_while(|target| !matches!(target.wants, Use::Touch(uses) if uses.includes(TouchUse::BLOCKS)))
             .filter_map(|target| match target.wants {
-                Use::Scroll { axis, furthest } => Some((target.key, axis, furthest)),
+                Use::Scroll { axis, furthest, .. } => Some((target.key, axis, furthest)),
                 Use::Touch(_) | Use::Field => None,
             })
     }

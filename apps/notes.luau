@@ -1,5 +1,5 @@
 --!strict
-local ui = require("@choscor/ui")
+local ui = require("@choscormobile/ui")
 
 type Note = { id: string, title: string, body: ui.State<string> }
 type Route = { page: "note", note: Note } | { page: "about" }

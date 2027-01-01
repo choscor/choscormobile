@@ -112,6 +112,7 @@ pub struct Style {
     pub text_align: Option<Align>,
     pub line_limit: Option<u32>,
     pub key: Option<Key>,
+    pub name: Option<u32>,
     pub touch: TouchUse,
     pub disabled: bool,
 }
@@ -196,6 +197,7 @@ impl Style {
         text_align: None,
         line_limit: None,
         key: None,
+        name: None,
         touch: TouchUse::NONE,
         disabled: false,
     };
@@ -207,9 +209,10 @@ impl TouchUse {
     pub const PRESSES: Self = Self(2);
     pub const DRAGS: Self = Self(4);
     pub const BLOCKS: Self = Self(8);
+    pub const REPORTS: Self = Self(16);
 
     pub const fn from_bits(bits: u8) -> Option<Self> {
-        if bits < 16 { Some(Self(bits)) } else { None }
+        if bits < 32 { Some(Self(bits)) } else { None }
     }
 
     #[must_use]

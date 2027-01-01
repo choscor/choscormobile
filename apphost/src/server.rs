@@ -2,7 +2,7 @@ use std::io::{self, BufRead, BufReader, Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
-use ui::{KeyPress, PixelRect, Point, Touch};
+use choscormobile_ui::{KeyPress, PixelRect, Point, Touch};
 
 use crate::app::{App, AppError};
 
@@ -48,7 +48,7 @@ impl Server {
             let Ok(stream) = stream else { continue };
             let Ok(request) = read(&stream) else { continue };
             let elapsed = latest.elapsed();
-            latest += Duration::from_millis(app.advance_by(elapsed).into());
+            latest += Duration::from_millis(app.advance_by(elapsed)?.into());
             let response = self.answer(&request, app)?;
             print!("{}", app.take_log());
             drop(write(&stream, &response));

@@ -2,9 +2,9 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 use std::thread;
 
-use apphost::app::App;
-use apphost::server::Server;
-use ui::{Screen, Size, Theme};
+use choscormobile_apphost::app::App;
+use choscormobile_apphost::server::Server;
+use choscormobile_ui::{Screen, Size, Theme};
 
 fn ask(host: &str, path: &str, headers: &str, body: &str) -> Vec<u8> {
     let mut stream = TcpStream::connect(host).expect("connect");

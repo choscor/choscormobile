@@ -17,15 +17,19 @@ pub struct Text {
 pub type Print = unsafe extern "C" fn(*mut c_void, *const c_char, usize);
 
 unsafe extern "C" {
-    pub fn choscor_engine_new(memory: usize, print: Print, context: *mut c_void) -> *mut Engine;
-    pub fn choscor_engine_free(engine: *mut Engine);
-    pub fn choscor_engine_add(
+    pub fn choscormobile_engine_new(
+        memory: usize,
+        print: Print,
+        context: *mut c_void,
+    ) -> *mut Engine;
+    pub fn choscormobile_engine_free(engine: *mut Engine);
+    pub fn choscormobile_engine_add(
         engine: *mut Engine,
         name: Text,
         source: Text,
         output: *mut Text,
     ) -> bool;
-    pub fn choscor_engine_call(
+    pub fn choscormobile_engine_call(
         engine: *mut Engine,
         module: Text,
         entry: Text,
@@ -33,7 +37,7 @@ unsafe extern "C" {
         steps: u64,
         output: *mut Text,
     ) -> bool;
-    pub fn choscor_engine_memory(engine: *const Engine) -> usize;
+    pub fn choscormobile_engine_memory(engine: *const Engine) -> usize;
 }
 
 impl Text {

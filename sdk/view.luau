@@ -1,6 +1,6 @@
 --!strict
 
-local reactive = require("@choscor/reactive")
+local reactive = require("@choscormobile/reactive")
 
 export type Key<T> = { read name: string, read default: T }
 

@@ -1,7 +1,7 @@
 --!strict
 
-local reactive = require("@choscor/reactive")
-local view = require("@choscor/view")
+local reactive = require("@choscormobile/reactive")
+local view = require("@choscormobile/view")
 
 type Drag = { at: { x: number, y: number }, size: { width: number, height: number } }
 
@@ -321,30 +321,93 @@ function controls.Each(items: { any }, key: (any) -> any, draw: (any) -> any): a
 end
 
 local listKey, ListStyle = styled("list", function(parts)
-	local lines = {}
-	for index, item in parts.rows do
-		lines[index] = new("Group", {
-			if index > 1 then divider() else false,
-			stack({ item.view }):frame(FILL):align("leading"):padding({ top = 12, bottom = 12, leading = 16, trailing = 16 }),
-		}):id(item.key)
-	end
-	return controls.Scroll("vertical", lines)
+	return column({
+		if parts.first then false else divider(),
+		stack({ parts.content })
+			:frame(FILL)
+			:align("leading")
+			:padding({ top = 12, bottom = 12, leading = 16, trailing = 16 }),
+	})
 end)
 controls.ListStyle = ListStyle
 
+local FIRST_ROWS = 30
+local USUAL_HEIGHT = 48
+
+local function newWindow(): any
+	return { heights = {}, total = 0, count = 0, names = {}, first = 1, last = FIRST_ROWS, moved = reactive.state(0) }
+end
+
+local function heightOf(window: any, name: any): number
+	return window.heights[name] or (if window.count > 0 then window.total / window.count else USUAL_HEIGHT)
+end
+
+local function measureRows(window: any, rows: any)
+	local heights = window.heights
+	for index = window.first, window.last do
+		local name, height = window.names[index], rows.sizes[index - window.first + 2]
+		if name ~= nil and height then
+			local before = heights[name]
+			if before then
+				window.total -= before
+			else
+				window.count += 1
+			end
+			heights[name] = height
+			window.total += height
+		end
+	end
+	local start, finish = rows.offset - rows.viewport, rows.offset + rows.viewport * 2
+	local first, last = nil, 0
+	local top = 0
+	for index, name in window.names do
+		local bottom = top + heightOf(window, name)
+		if bottom >= start and top <= finish then
+			first = first or index
+			last = index
+		end
+		top = bottom
+	end
+	if first and (first ~= window.first or last ~= window.last) then
+		window.first, window.last = first, last
+		window.moved.value += 1
+	end
+end
+
 local List = component(function(props)
+	local window = newWindow()
 	return function()
-		local rows = {}
-		local seen = {}
-		for index, item in props.items do
+		local _ = window.moved.value
+		local draw = view.use(listKey)
+		local items = props.items
+		local names: { any } = {}
+		local seen: { [any]: true } = {}
+		local before, after = 0, 0
+		for index, item in items do
 			local name = props.key(item)
 			if seen[name] then
 				error(`two items have the key '{name}'`, 0)
 			end
 			seen[name] = true
-			rows[index] = { key = name, view = props.row(item) }
+			names[index] = name
+			if index < window.first then
+				before += heightOf(window, name)
+			elseif index > window.last then
+				after += heightOf(window, name)
+			end
 		end
-		return view.use(listKey)({ rows = rows })
+		window.names = names
+		local rows: { any } = { stack({}):height(before):id("before") }
+		for index = window.first, math.min(window.last, #items) do
+			local parts = { content = props.row(items[index]), first = index == 1, last = index == #items }
+			rows[#rows + 1] = stack({ draw(parts) }):frame(FILL):id(names[index])
+		end
+		rows[#rows + 1] = stack({}):height(after):id("after")
+		local scroll = controls.Scroll("vertical", rows)
+		scroll.look.onRows = function(report)
+			measureRows(window, report)
+		end
+		return scroll
 	end
 end)
 

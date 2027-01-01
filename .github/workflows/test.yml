@@ -84,7 +84,7 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
-      - run: cargo test --locked --target host-tuple --package apphost --package luau --package ui
+      - run: cargo test --locked --target host-tuple --package choscormobile-apphost --package choscormobile-luau --package choscormobile-ui
 
   gate:
     needs: [checks, boot, boot-macos, apps]

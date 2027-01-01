@@ -1,4 +1,4 @@
-use ui::{
+use choscormobile_ui::{
     Align, Color, Event, Insets, Key, Kind, PixelRect, Point, Screen, Size, Theme, Touch, TouchUse,
     View, decode,
 };
@@ -124,7 +124,7 @@ fn disabled_views_ignore_touches() {
 fn scroller() -> View {
     let mut rows = vec![block(100.0, 40.0, Color::Accent)];
     rows.extend((0..9).map(|_| block(100.0, 40.0, Color::Danger)));
-    let mut scroll = View::new(Kind::Scroll(ui::Axis::Down), rows);
+    let mut scroll = View::new(Kind::Scroll(choscormobile_ui::Axis::Down), rows);
     scroll.style.key = Some(Key(1));
     scroll
 }
@@ -252,4 +252,14 @@ fn hostile_messages_are_refused() {
     assert!(decode(&[4, 255, 255, 255, 255]).is_err());
     assert!(decode(&[5, 0, 0, 0, 0, 0, 1]).is_err());
     assert!(decode(&[5, 1, 11, 0, 0, 0, 128, 0, 0, 0, 0]).is_err());
+}
+
+#[test]
+fn a_crowded_row_squeezes_its_longest_view_first() {
+    let long = text("these words need more than one line");
+    let mut mark = block(30.0, 10.0, Color::Danger);
+    mark.style.background = Some(Color::Accent);
+    let screen = draw(View::new(Kind::Row, vec![long, mark]));
+    let area = area_of(&screen, Color::Danger);
+    assert_eq!((area.width(), area.height()), (30, 10));
 }

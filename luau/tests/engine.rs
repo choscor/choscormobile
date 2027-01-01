@@ -1,4 +1,4 @@
-use luau::{Engine, Limits};
+use choscormobile_luau::{Engine, Limits};
 
 const LIMITS: Limits = Limits {
     memory: 8 << 20,

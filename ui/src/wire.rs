@@ -13,7 +13,7 @@ use crate::view::{
 
 const DEEPEST_VIEW: usize = 64;
 const MOST_VIEWS: usize = 20_000;
-const LARGEST_LENGTH: f32 = 100_000.0;
+const LARGEST_LENGTH: f32 = 10_000_000.0;
 const LARGEST_FONT: f32 = 300.0;
 pub const FIRST_SYSTEM_KEY: u32 = 1 << 31;
 
@@ -79,6 +79,7 @@ pub fn encode(event: &Event) -> Vec<u8> {
         Event::Text(key, _) => (4, key),
         Event::Submit(key) => (5, key),
         Event::Focus(key, _) => (6, key),
+        Event::Rows { key, .. } => (7, key),
     };
     let mut bytes = vec![kind];
     bytes.extend(key.0.to_le_bytes());
@@ -95,6 +96,16 @@ pub fn encode(event: &Event) -> Vec<u8> {
                 Press::Cancelled => 3,
             });
             for length in [at.x, at.y, size.width, size.height] {
+                bytes.extend(length.to_le_bytes());
+            }
+        }
+        Event::Rows {
+            offset,
+            viewport,
+            sizes,
+            ..
+        } => {
+            for length in [offset, viewport].into_iter().chain(sizes) {
                 bytes.extend(length.to_le_bytes());
             }
         }
@@ -221,6 +232,7 @@ impl Reader<'_> {
             19 => style.across.smallest = self.length(property)?,
             20 => style.across.largest = Some(self.length(property)?),
             21 => style.down.smallest = self.length(property)?,
+            23 => style.name = Some(self.whole()?),
             22 => style.down.largest = Some(self.length(property)?),
             property => return Err(WireError::UnknownProperty(property)),
         }

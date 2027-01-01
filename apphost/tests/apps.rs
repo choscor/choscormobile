@@ -1,9 +1,9 @@
 use std::fs;
 use std::path::Path;
 
-use apphost::app::App;
-use apphost::png;
-use ui::{KeyPress, Point, Screen, Size, Theme, Touch};
+use choscormobile_apphost::app::App;
+use choscormobile_apphost::png;
+use choscormobile_ui::{KeyPress, Point, Screen, Size, Theme, Touch};
 
 const COUNTER: &str = include_str!("../../apps/counter.luau");
 const BUTTON: Point = Point { x: 180.0, y: 417.0 };
@@ -26,7 +26,7 @@ fn tap(app: &mut App, point: Point) {
 }
 
 fn app(body: &str) -> String {
-    format!("local ui = require('@choscor/ui')\n{body}")
+    format!("local ui = require('@choscormobile/ui')\n{body}")
 }
 
 fn problem(body: &str) -> String {
@@ -452,4 +452,47 @@ fn example_apps_look_right() {
     looks_like(&notes, "notes", 0x1518_CFD3_9CFD_2B52);
     tap(&mut notes, Point { x: 100.0, y: 120.0 });
     looks_like(&notes, "notes-open", 0x627A_A474_FC18_46AB);
+}
+
+#[test]
+fn long_lists_only_build_what_is_near() {
+    let mut app = screen(
+        "
+        local items = {}
+        for index = 1, 5000 do items[index] = index end
+        local count = ui.state(0)
+        local Row = ui.component(function(props)
+            return function()
+                print(props.index)
+                return ui.Text(`Row {props.index}`)
+                    :height(if props.index % 3 == 0 then 60 else 20)
+                    :onTap(function() count.value += 1 end)
+            end
+        end)
+        return function()
+            return ui.List(items, tostring, function(index) return Row { index = index } end)
+        end",
+    );
+    assert!(app.take_log().lines().count() < 80);
+    let (low, high) = (Point { x: 50.0, y: 700.0 }, Point { x: 50.0, y: 100.0 });
+    let mut farthest = 0;
+    for _ in 0..40 {
+        app.touch(Touch::Down(low)).expect("down");
+        app.touch(Touch::Move(high)).expect("move");
+        app.touch(Touch::Cancel).expect("cancel");
+        let log = app.take_log();
+        assert!(log.lines().count() < 120);
+        farthest = log
+            .lines()
+            .filter_map(|line| line.parse().ok())
+            .fold(farthest, i32::max);
+    }
+    assert!((350..550).contains(&farthest), "{farthest}");
+    let before = fingerprint(&app);
+    for (from, to) in [(low, high), (high, low)] {
+        app.touch(Touch::Down(from)).expect("down");
+        app.touch(Touch::Move(to)).expect("move");
+        app.touch(Touch::Cancel).expect("cancel");
+    }
+    assert_eq!(fingerprint(&app), before);
 }

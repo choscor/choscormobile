@@ -1,7 +1,7 @@
 --!strict
 
-local reactive = require("@choscor/reactive")
-local view = require("@choscor/view")
+local reactive = require("@choscormobile/reactive")
+local view = require("@choscormobile/view")
 
 type Environment = { key: any, value: any, parent: Environment? }
 type Entry = { id: number, visit: number, style: any, changing: any }
@@ -12,6 +12,7 @@ type Scope = reactive.Reader & {
 	props: any,
 	children: { [string]: Scope },
 	entries: { [string]: Entry },
+	number: number,
 	environment: Environment?,
 	used: { [any]: any },
 	use: (Scope, any) -> any,
@@ -21,7 +22,8 @@ type Scope = reactive.Reader & {
 
 local KINDS = { Column = 1, Row = 2, Stack = 3, Text = 4, Spacer = 5, Scroll = 6, Field = 7, Icon = 8, Offstage = 9 }
 local MOST_PASSES = 16
-local LARGEST = 100000
+local MOST_NAMES = 20000
+local LARGEST = 10000000
 
 local function places(names: { string }): { [string]: number }
 	local found = {}
@@ -48,6 +50,12 @@ local nextId = 1
 local root: Scope? = nil
 local environment: Environment? = nil
 local overlays: { any } = {}
+local scopes = 0
+local names: { [string]: number } = {}
+local nameCount = 0
+local slot: number? = nil
+local nextName = 0
+local emitted = 0
 local visited: { Scope } = {}
 local afterwards: { () -> () } = {}
 local visit = 0
@@ -192,7 +200,7 @@ local writers: { [string]: (any) -> number? } = {
 	end,
 }
 
-local HANDLERS = { "onTap", "onPress", "onDrag", "onText", "onSubmit", "onFocus", "onAppear", "onDisappear", "onChange" }
+local HANDLERS = { "onTap", "onPress", "onDrag", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange" }
 
 local function call(action: ((...any) -> ())?, ...: any)
 	if action ~= nil then
@@ -262,6 +270,7 @@ local function writeEntry(entry: Entry): number
 		+ (if style.onPress then 2 else 0)
 		+ (if style.onDrag then 4 else 0)
 		+ (if style.blocks then 8 else 0)
+		+ (if style.onRows then 16 else 0)
 	if uses == 0 then
 		return 1
 	end
@@ -293,6 +302,7 @@ local function use(scope: Scope, key: any): any
 end
 
 local function newScope(setup: any, props: any): Scope
+	scopes += 1
 	local scope: any = {
 		sources = {},
 		invalidate = invalidate,
@@ -300,6 +310,7 @@ local function newScope(setup: any, props: any): Scope
 		props = props,
 		children = {},
 		entries = {},
+		number = scopes,
 		environment = nil,
 		used = {},
 		use = use,
@@ -439,6 +450,22 @@ local function writeComponent(made: any, scope: Scope, path: string): number
 	return writeScope(child)
 end
 
+local function nameFor(scope: Scope, place: string): number
+	local full = `{scope.number}{place}`
+	local name = names[full]
+	if not name then
+		if nameCount >= MOST_NAMES then
+			table.clear(names)
+			nameCount = 0
+		end
+		nextName += 1
+		nameCount += 1
+		name = nextName
+		names[full] = name
+	end
+	return name
+end
+
 local function writeChildren(made: any, scope: Scope, path: string): number
 	local count = 0
 	for index, child in made.children do
@@ -447,7 +474,11 @@ local function writeChildren(made: any, scope: Scope, path: string): number
 				error(`{made.kind} can only hold views, not a {type(child)}`, 0)
 			end
 			local place = if child.name then `{path}/{type(child.name)}:{child.name}` else `{path}/{index}`
+			if child.name or index ~= emitted + 1 then
+				slot = nameFor(scope, place)
+			end
 			count += writeViews(child, scope, place)
+			slot = nil
 		end
 	end
 	return count
@@ -464,6 +495,12 @@ local function writeStyle(made: any, entry: Entry?)
 	end
 	if entry then
 		count += writeEntry(entry)
+	end
+	if slot then
+		writeByte(23)
+		writeWhole(slot)
+		slot = nil
+		count += 1
 	end
 	buffer.writeu8(bytes, properties, count)
 end
@@ -510,9 +547,12 @@ local function writePlain(made: any, scope: Scope, path: string): number
 	end
 	writeStyle(made, entry)
 	local children = reserve(4)
+	local outer = emitted
+	emitted = 0
 	local written = if kind == "Component"
 		then writeComponent(made, scope, path)
 		else writeChildren(made, scope, path)
+	emitted = outer + 1
 	buffer.writeu32(bytes, children, written)
 	return 1
 end
@@ -542,6 +582,8 @@ end
 local function writeAll(scope: Scope)
 	visit += 1
 	length = 0
+	emitted = 0
+	slot = nil
 	environment = nil
 	table.clear(overlays)
 	table.clear(visited)
@@ -634,6 +676,12 @@ function runtime.receive(message: string): string
 		call(style.onSubmit)
 	elseif kind == 6 then
 		call(style.onFocus, buffer.readu8(event, 5) == 1)
+	elseif kind == 7 then
+		local sizes = {}
+		for at = 13, buffer.len(event) - 4, 4 do
+			table.insert(sizes, buffer.readf32(event, at))
+		end
+		call(style.onRows, { offset = buffer.readf32(event, 5), viewport = buffer.readf32(event, 9), sizes = sizes })
 	end
 	return frame()
 end

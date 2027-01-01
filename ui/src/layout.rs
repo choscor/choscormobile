@@ -11,7 +11,7 @@ use crate::scene::{Mark, Scene, Shape, Target, Use};
 use crate::text::{TextBlock, Typesetter, Typography};
 use crate::view::{Align, Axis, Field, Font, Key, Kind, Limits, Style, TouchUse, View, Weight};
 
-const ENDLESS: f32 = 1_000_000.0;
+const ENDLESS: f32 = 1_000_000_000.0;
 const ICON_SHARE: f32 = 1.25;
 const CARET_WIDTH: f32 = 2.0;
 const BULLET: &str = "•";
@@ -269,6 +269,18 @@ impl Layout<'_> {
         Some(shown)
     }
 
+    pub fn rows(&self, view: &View, key: Key, room: Size) -> Vec<(Option<u32>, f32)> {
+        let Some((scroll, axis, inherited)) = find_scroll(view, key, Inherited::BASE) else {
+            return Vec::new();
+        };
+        let room = axis.size(ENDLESS, axis.cross(room));
+        let (_, sizes) = self.measure_line(scroll, room, axis, inherited);
+        let names = scroll.children.iter().map(|child| child.style.name);
+        names
+            .zip(sizes.into_iter().map(|size| axis.main(size)))
+            .collect()
+    }
+
     fn measure(&self, view: &View, offer: Size, inherited: Inherited) -> Size {
         if let Some(size) = view.known_size(offer) {
             return size;
@@ -393,12 +405,30 @@ impl Layout<'_> {
         let gaps = view.style.gap * count_to_f32(shown.saturating_sub(1));
         let mut left = (axis.main(room) - gaps).max(0.0);
         let mut sizes = vec![Size::default(); view.children.len()];
-        for (child, size) in view.children.iter().zip(&mut sizes) {
-            if endless {
+        let mut steady = Vec::new();
+        for (place, (child, size)) in view.children.iter().zip(&mut sizes).enumerate() {
+            if endless || growth(child, axis).is_none() {
                 *size = self.measure(child, room, inherited);
-            } else if growth(child, axis).is_none() {
-                *size = self.measure(child, axis.size(left, axis.cross(room)), inherited);
-                left = (left - axis.main(*size)).max(0.0);
+                steady.push((place, axis.main(*size)));
+            }
+        }
+        if !endless {
+            let wanted: f32 = steady.iter().map(|(_, main)| main).sum();
+            if wanted > left {
+                steady.sort_by(|(_, first), (_, second)| first.total_cmp(second));
+                let mut waiting = steady.len();
+                for &(place, main) in &steady {
+                    let share = left / count_to_f32(waiting);
+                    if let (Some(child), Some(size), true) =
+                        (view.children.get(place), sizes.get_mut(place), main > share)
+                    {
+                        *size = self.measure(child, axis.size(share, axis.cross(room)), inherited);
+                    }
+                    left = (left - sizes.get(place).map_or(0.0, |&size| axis.main(size))).max(0.0);
+                    waiting -= 1;
+                }
+            } else {
+                left -= wanted;
             }
         }
         if !endless {
@@ -522,7 +552,12 @@ impl Layout<'_> {
                 .copied()
                 .unwrap_or(0.0)
                 .clamp(0.0, furthest);
-            let wants = Use::Scroll { axis, furthest };
+            let reports = view.style.touch.includes(TouchUse::REPORTS);
+            let wants = Use::Scroll {
+                axis,
+                furthest,
+                reports,
+            };
             scene.targets.push(Target {
                 key,
                 area: room.area,
@@ -683,6 +718,18 @@ fn find_field(view: &View, key: Key, inherited: Inherited) -> Option<(&Field, &S
             .children
             .iter()
             .find_map(|child| find_field(child, key, inherited)),
+    }
+}
+
+fn find_scroll(view: &View, key: Key, inherited: Inherited) -> Option<(&View, Axis, Inherited)> {
+    let inherited = inherited.with(&view.style);
+    match view.kind {
+        Kind::Scroll(axis) if view.style.key == Some(key) => Some((view, axis, inherited)),
+        Kind::Offstage => None,
+        _ => view
+            .children
+            .iter()
+            .find_map(|child| find_scroll(child, key, inherited)),
     }
 }
 

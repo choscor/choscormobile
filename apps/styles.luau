@@ -1,5 +1,5 @@
 --!strict
-local ui = require("@choscor/ui")
+local ui = require("@choscormobile/ui")
 
 local Filled = ui.ButtonStyle(function(button)
 	local color: ui.Color = if button.role == "danger" then "danger" else "accent"

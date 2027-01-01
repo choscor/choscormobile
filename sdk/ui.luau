@@ -1,8 +1,8 @@
 --!strict
 
-local controls = require("@choscor/controls")
-local reactive = require("@choscor/reactive")
-local view = require("@choscor/view")
+local controls = require("@choscormobile/controls")
+local reactive = require("@choscormobile/reactive")
+local view = require("@choscormobile/view")
 
 export type State<T> = reactive.State<T>
 export type Computed<T> = reactive.Computed<T>
@@ -82,7 +82,7 @@ export type ProgressParts = { fraction: number? }
 export type LabelParts = { title: View, icon: View }
 export type Choice = { label: string, chosen: boolean, choose: () -> () }
 export type PickerParts = { label: View, current: string, choices: { Choice }, open: State<boolean> }
-export type ListParts = { rows: { { key: string | number, view: View } } }
+export type ListParts = { content: View, first: boolean, last: boolean }
 export type SectionParts = { title: View?, footer: View?, children: { Child } }
 export type ScreenParts = { title: View, back: (() -> ())?, leading: { View }, trailing: { View }, content: View }
 export type SheetParts = { content: View, close: () -> () }

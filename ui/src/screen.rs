@@ -50,6 +50,12 @@ pub enum Event {
     Text(Key, String),
     Submit(Key),
     Focus(Key, bool),
+    Rows {
+        key: Key,
+        offset: f32,
+        viewport: f32,
+        sizes: Vec<f32>,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -83,6 +89,20 @@ pub struct Screen {
     focus: Option<Focus>,
     board: Option<Board>,
     damage: PixelRect,
+    reported: BTreeMap<Key, Report>,
+}
+
+#[derive(PartialEq)]
+struct Report {
+    step: i32,
+    viewport: f32,
+    sizes: Vec<f32>,
+}
+
+struct Anchor {
+    key: Key,
+    name: u32,
+    hidden: f32,
 }
 
 impl Axis {
@@ -112,6 +132,7 @@ impl Screen {
             focus: None,
             board: None,
             damage: PixelRect::default(),
+            reported: BTreeMap::new(),
         };
         screen.refresh();
         screen
@@ -134,10 +155,13 @@ impl Screen {
     }
 
     pub fn show(&mut self, view: View) {
+        let anchors = self.anchors();
         self.view = view;
         let mut keys = BTreeSet::new();
         collect_keys(&self.view, &mut keys);
         self.scrolled.retain(|key, _| keys.contains(key));
+        self.reported.retain(|key, _| keys.contains(key));
+        self.restore(&anchors);
         if let Some(focus) = self.focus {
             if let Some(field) = find_field(&mut self.view, focus.key) {
                 let caret = field.text.floor_char_boundary(focus.caret);
@@ -192,6 +216,90 @@ impl Screen {
         self.edit(stroke, &mut events);
         self.refresh();
         events
+    }
+
+    pub fn take_reports(&mut self) -> Vec<Event> {
+        let mut events = Vec::new();
+        for (key, axis, area) in self.reporting() {
+            let layout = self.layout();
+            let sizes = layout
+                .rows(&self.view, key, area)
+                .into_iter()
+                .map(|(_, size)| size);
+            let sizes: Vec<f32> = sizes.collect();
+            let viewport = axis.along(Point {
+                x: area.width,
+                y: area.height,
+            });
+            let offset = self.scrolled.get(&key).copied().unwrap_or(0.0);
+            let step = round(offset * 4.0 / viewport.max(1.0));
+            let report = Report {
+                step,
+                viewport,
+                sizes: sizes.clone(),
+            };
+            if self.reported.get(&key) != Some(&report) {
+                self.reported.insert(key, report);
+                events.push(Event::Rows {
+                    key,
+                    offset,
+                    viewport,
+                    sizes,
+                });
+            }
+        }
+        events
+    }
+
+    fn reporting(&self) -> Vec<(Key, Axis, Size)> {
+        let targets = self.scene.targets.iter();
+        targets
+            .filter_map(|target| match target.wants {
+                Use::Scroll {
+                    axis,
+                    reports: true,
+                    ..
+                } => Some((target.key, axis, target.area.size)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn anchors(&self) -> Vec<Anchor> {
+        let layout = self.layout();
+        let find = |(key, _, area)| {
+            let offset = self
+                .scrolled
+                .get(&key)
+                .copied()
+                .filter(|&offset| offset > 0.0)?;
+            let mut start = 0.0;
+            layout
+                .rows(&self.view, key, area)
+                .into_iter()
+                .find_map(|(name, size)| {
+                    let hidden = offset - start;
+                    start += size;
+                    name.filter(|_| start > offset)
+                        .map(|name| Anchor { key, name, hidden })
+                })
+        };
+        self.reporting().into_iter().filter_map(find).collect()
+    }
+
+    fn restore(&mut self, anchors: &[Anchor]) {
+        for anchor in anchors {
+            let area = self.scene.target(anchor.key).map(|target| target.area.size);
+            let rows = self
+                .layout()
+                .rows(&self.view, anchor.key, area.unwrap_or_default());
+            let place = rows.iter().position(|&(name, _)| name == Some(anchor.name));
+            if let Some(place) = place {
+                let before: f32 = rows.iter().take(place).map(|(_, size)| size).sum();
+                self.scrolled
+                    .insert(anchor.key, (before + anchor.hidden).max(0.0));
+            }
+        }
     }
 
     fn touch_down(&mut self, point: Point, events: &mut Vec<Event>) {

@@ -1,5 +1,5 @@
 --!strict
-local ui = require("@choscor/ui")
+local ui = require("@choscormobile/ui")
 
 local sizes = {
 	{ label = "Small", value = "small" },
