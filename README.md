@@ -19,6 +19,9 @@ ChoscorMobile: hello from Rust on bare-metal ARM64
   privilege level : EL1
   image in memory : 77 KiB
   memory check    : passed
+METRIC boot_ns 963000
+METRIC loaded_bytes 12304
+METRIC memory_bytes 77856
 BOOT OK
 ```
 
@@ -31,6 +34,27 @@ can be used in automation. `./sim.sh --help` lists the rest.
 | Other Ubuntu or Debian, Fedora, Arch | Supported by the script, not tested yet |
 | macOS with Homebrew | Supported by the script, not tested yet |
 | Windows | Only inside WSL2, not tested yet |
+
+## Measure it
+
+```sh
+./sim.sh measure
+```
+
+This reports the kernel's size and boot speed, and saves the numbers to
+`target/metrics.tsv` together with the commit and the board.
+
+| Result | Use it to |
+|---|---|
+| Lines of code, image size, memory, boot instructions | Compare versions. They repeat exactly with the same code, Rust and QEMU versions |
+| Boot time in microseconds | Compare runs on the same computer. It says nothing about a phone |
+
+If a repeatable number changed since your last run, the change is shown beside it. There
+are no limits: `measure` fails only if the system doesn't boot or report. Battery use, heat and processor cycles can only
+be measured on a real phone.
+
+To add a measurement, print `METRIC <name> <whole number>` from the kernel and add a
+`result` line to `measure` in `sim.sh`.
 
 ## What the simulator shows, and what it doesn't
 
@@ -48,7 +72,7 @@ The boot test is a test, not a proof. Nothing is formally verified yet.
 
 | Path | Purpose |
 |---|---|
-| `sim.sh` | Installs, builds, boots and tests |
+| `sim.sh` | Installs, builds, boots, tests and measures |
 | `kernel/src/boot.s` | All the handwritten startup assembly: set the stack, clear memory, enter Rust |
 | `kernel/src/main.rs` | The boot message and memory check |
 | `kernel/src/board.rs` | Everything specific to the simulated board: serial port and power-off |
