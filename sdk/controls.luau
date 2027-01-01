@@ -128,12 +128,37 @@ end
 controls.Text = text
 controls.animate = motion.animate
 controls.wait = task.wait
+controls.withoutAnimation = motion.withoutAnimation
 controls.task = task.start
 controls.Icon = icon
 controls.Spacer = spacer
 controls.Row = row
 controls.Column = column
 controls.Stack = stack
+
+function controls.FitFirst(first: any, children: { any }?): any
+	local made = new("First", children or first)
+	made.axis = if children then first else "both"
+	return made
+end
+
+function modifiers.bar(self, side, content)
+	if type(content) ~= "table" or (side ~= "top" and side ~= "bottom") then
+		error("bar needs 'top' or 'bottom' and a view", 2)
+	end
+	local main = stack({ self }):frame(WHOLE):grow()
+	return column(if side == "top" then { content, main } else { main, content }):frame(WHOLE)
+end
+
+function modifiers.badge(self, value)
+	if value == nil or value == 0 or value == "" then
+		return self
+	end
+	local mark = text(value):color("secondary")
+	local made = row({ self, spacer(), mark }):gap(8):frame(FILL):describe({ value = value })
+	made.swipe, made.rowOptions = self.swipe, self.rowOptions
+	return made
+end
 
 function controls.Group(children: { any }): any
 	return new("Group", children)
@@ -407,6 +432,10 @@ function modifiers.onSubmit(self, action)
 	return self:provide(controls.submitKey, action)
 end
 
+function controls.TextArea(placeholder: string, value: any): any
+	return controls.TextField(placeholder, value, { multiline = true }):frame({ maxWidth = math.huge, minHeight = 96, align = "top" })
+end
+
 function controls.TextField(placeholder: string, value: any, options: any): any
 	local given = options or {}
 	return TextField({
@@ -446,13 +475,18 @@ function controls.Each(items: { any }, key: (any) -> any, draw: (any) -> any): a
 end
 
 local listKey, ListStyle = styled("list", function(parts)
-	return column({
-		if parts.first then false else divider(),
-		stack({ parts.content })
-			:frame(FILL)
-			:align("leading")
-			:padding({ top = 12, bottom = 12, leading = 16, trailing = 16 }),
+	local content = row({
+		if parts.chosen then stack({ parts.content }):frame(FILL):align("leading") else parts.content,
+		if parts.chosen then icon("check") else false,
 	})
+		:gap(8)
+		:frame(FILL)
+		:align("leading")
+		:padding(parts.insets or { top = 12, bottom = 12, leading = 16, trailing = 16 })
+	if parts.background then
+		content:background(parts.background)
+	end
+	return column({ if parts.first or not parts.divided then false else divider(), content })
 end)
 controls.ListStyle = ListStyle
 
@@ -504,6 +538,32 @@ local function measureRows(window: any, rows: any)
 	end
 end
 
+local function isPicked(picked: any, name: any): boolean
+	return if type(picked) == "table" then picked[name] == true else picked == name
+end
+
+local function pick(picked: any, name: any): any
+	if type(picked) ~= "table" then
+		return name
+	end
+	local after = table.clone(picked)
+	after[name] = if after[name] then nil else true
+	return after
+end
+
+function modifiers.selection(self, choice)
+	if type(choice) ~= "table" then
+		error("selection needs a state", 2)
+	end
+	self.look.choice = choice
+	return self
+end
+
+function modifiers.row(self, options)
+	self.rowOptions = options
+	return self
+end
+
 local List = component(function(props)
 	local window = newWindow()
 	local refreshing = reactive.state(false)
@@ -520,6 +580,7 @@ local List = component(function(props)
 	return function()
 		local _ = window.moved.value
 		local draw = view.use(listKey)
+		local choice = props.choice
 		local items = props.items
 		local names: { any } = {}
 		local seen: { [any]: true } = {}
@@ -542,7 +603,29 @@ local List = component(function(props)
 		local rows: { any } = { stack({ waiting }):height(before + (if waiting then 48 else 0)):id("before") }
 		for index = window.first, math.min(window.last, #items) do
 			local content = props.row(items[index])
-			local drawn = draw({ content = content, first = index == 1, last = index == #items })
+			local options = content.rowOptions or {}
+			local isChosen = false
+			if choice then
+				isChosen = isPicked(choice.value, names[index])
+			end
+			local drawn = draw({
+				content = content,
+				first = index == 1,
+				last = index == #items,
+				chosen = isChosen,
+				divided = options.divided ~= false,
+				insets = options.insets,
+				background = options.background,
+			})
+			if choice and options.selectable ~= false then
+				local name = names[index]
+				drawn = stack({ drawn })
+					:frame(FILL)
+					:onTap(function()
+						choice.value = pick(choice.value, name)
+					end)
+					:describe({ chosen = isChosen })
+			end
 			if content.swipe then
 				drawn = SwipeRow({ content = drawn, actions = content.swipe })
 			end
@@ -557,6 +640,7 @@ local List = component(function(props)
 			scroll.look.onRefresh = refresh
 		end
 		scroll.look.onScroll = props.onScroll
+		scroll.look.scroll = props.scroll
 		local jump = props.scroller
 		if jump then
 			if jump.id ~= nil then
@@ -573,7 +657,7 @@ local List = component(function(props)
 		end
 		return scroll
 	end
-end, { refresh = true, scroller = true, onScroll = true })
+end, { refresh = true, scroller = true, onScroll = true, scroll = true, choice = true })
 
 function modifiers.refreshable(self, action)
 	if type(action) ~= "function" then
@@ -721,25 +805,73 @@ end
 local backKey = view.key("back", false :: any)
 
 local searchKey, SearchStyle = styled("search", function(parts)
-	return row({
-		icon("search"),
-		parts.field,
-		if parts.empty then false else controls.Button(icon("close"), parts.clear):describe({ label = "Clear" }),
-	})
-		:gap(8)
-		:padding({ leading = 16, trailing = 16, top = 8, bottom = 8 })
+	local lines: { any } = {
+		row({
+			icon("search"),
+			parts.field,
+			if parts.empty then false else controls.Button(icon("close"), parts.clear):describe({ label = "Clear" }),
+		}):gap(8),
+	}
+	if parts.scopes then
+		local scopes = {}
+		for index, scope in parts.scopes do
+			scopes[index] = text(scope.label)
+				:frame(FILL)
+				:opacity(if scope.chosen then 1 else FADED)
+				:onTap(scope.choose)
+				:describe({ role = "tab", chosen = scope.chosen })
+		end
+		lines[2] = row(scopes):gap(8)
+	end
+	for index, suggestion in parts.suggestions do
+		lines[index + 2] = text(suggestion.label):frame(FILL):align("leading"):height(36):onTap(suggestion.choose):id(index)
+	end
+	return column(lines):gap(8):padding({ leading = 16, trailing = 16, top = 8, bottom = 8 })
 end)
 controls.SearchStyle = SearchStyle
 
 local Search = component(function(props)
+	local typing = reactive.state(false)
 	return function()
-		local words = props.words
+		local words, options = props.words, props.options :: any
+		local scopes: { any }?, suggestions: { any } = nil, {}
+		if options.scopes then
+			local made: { any } = {}
+			scopes = made
+			for index, scope in options.scopes do
+				made[index] = {
+					label = scope.label,
+					chosen = options.scope.value == scope.value,
+					choose = function()
+						options.scope.value = scope.value
+					end,
+				}
+			end
+		end
+		local active = options.active or typing
+		if active.value and options.suggestions then
+			local suggest: (string) -> { string } = options.suggestions
+			for index, label in suggest(words.value) do
+				suggestions[index] = {
+					label = label,
+					choose = function()
+						words.value = label
+						active.value = false
+					end,
+				}
+			end
+		end
 		return view.use(searchKey)({
-			field = controls.TextField(props.prompt, words):frame(FILL),
+			field = controls.TextField(options.prompt or "Search", words)
+				:focused(active)
+				:submitLabel("search")
+				:frame(FILL),
 			empty = words.value == "",
 			clear = function()
 				words.value = ""
 			end,
+			scopes = scopes,
+			suggestions = suggestions,
 		})
 	end
 end)
@@ -791,8 +923,12 @@ function modifiers.toolbar(self, items)
 	return self
 end
 
-function modifiers.searchable(self, words, prompt)
-	self.look.search = { words = words, prompt = prompt or "Search" }
+function modifiers.searchable(self, words, options)
+	local given: any = if type(options) == "string" then { prompt = options } else options or {}
+	if given.scopes and not given.scope then
+		error("search scopes need a scope state", 2)
+	end
+	self.look.search = { words = words, options = given }
 	return self
 end
 

@@ -733,7 +733,7 @@ impl Screen {
         self.held = Some(held);
     }
 
-    fn start_moving(&self, held: &mut Held, axis: Axis, events: &mut Vec<Event>) {
+    fn start_moving(&mut self, held: &mut Held, axis: Axis, events: &mut Vec<Event>) {
         held.hold = None;
         if held.drag.is_some() {
             return;
@@ -744,8 +744,11 @@ impl Screen {
         release(held, Press::Cancelled, Point::default(), events);
         held.target = None;
         held.pressed = false;
-        if matches!(mover.wants, Use::Scroll { .. }) {
+        if let Use::Scroll { uses, .. } = mover.wants {
             held.scroll = Some(mover);
+            if uses.includes(TouchUse::CLOSES_BOARD) {
+                self.blur(events);
+            }
         } else {
             held.drag = Some(mover);
             events.push(mover.drag(Press::Began, held.start, Point::default()));
@@ -1042,13 +1045,14 @@ impl Screen {
         }
     }
 
-    const fn layout(&self) -> Layout<'_> {
+    fn layout(&self) -> Layout<'_> {
         Layout {
             type_setter: &self.type_setter,
             theme: self.theme,
             scale: self.scale,
             text_scale: self.text_scale,
             seek: None,
+            moving: self.moving(),
             scrolled: &self.scrolled,
             focus: self.focus,
             motion: &self.motion,
@@ -1068,10 +1072,43 @@ impl Screen {
         }
     }
 
+    fn moving(&self) -> Option<Key> {
+        let held = self.held.and_then(|held| held.scroll);
+        held.map(|target| target.key)
+            .or_else(|| self.coast.map(|coast| coast.key))
+            .or_else(|| self.glide.map(|glide| glide.key))
+    }
+
+    fn follow_ends(&mut self, scene: &Scene) -> bool {
+        let mut followed = false;
+        for target in &scene.targets {
+            let Use::Scroll { furthest, uses, .. } = target.wants else {
+                continue;
+            };
+            if !uses.includes(TouchUse::STARTS_LAST) {
+                continue;
+            }
+            let before = self.scrolled.get(&target.key).copied();
+            let was_last = before.is_none_or(|offset| offset >= self.furthest(target.key) - 1.0);
+            if was_last && before != Some(furthest) && self.moving().is_none() {
+                self.scrolled.insert(target.key, furthest);
+                followed = true;
+            }
+        }
+        followed
+    }
+
     fn refresh(&mut self) {
         let room = self.room();
         let layout = self.layout();
-        let mut scene = layout.scene(&self.view, room, self.size, false);
+        let scene = layout.scene(&self.view, room, self.size, false);
+        let followed = self.follow_ends(&scene);
+        let layout = self.layout();
+        let mut scene = if followed {
+            layout.scene(&self.view, room, self.size, false)
+        } else {
+            scene
+        };
         if !self.motion.is_idle() {
             let below = self.motion.ghost_marks(true, self.scale);
             scene.marks.splice(1..1, below);

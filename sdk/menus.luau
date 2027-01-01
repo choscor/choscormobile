@@ -127,6 +127,66 @@ function modifiers.contextMenu(self, actions)
 	return ContextMenu({ content = self, actions = actions })
 end
 
+local popoverKey, PopoverStyle = styled("popover", function(parts)
+	local anchor = parts.anchor
+	local middle = anchor.x + anchor.width / 2 - env.values.width / 2
+	local content = controls
+		.Stack({ parts.content })
+		:padding(12)
+		:background("background")
+		:border("separator")
+		:blocks()
+		:onTap(function() end)
+		:transition("fade", "snappy")
+	local opensUp = anchor.y + anchor.height > env.values.height * 0.6
+	return controls
+		.Stack({
+			controls.Stack({}):frame(WHOLE):onTap(parts.close),
+			if opensUp
+				then content:offset(middle, anchor.y - MARGIN - env.values.height)
+				else content:offset(middle, anchor.y + anchor.height + MARGIN),
+		})
+		:frame(WHOLE)
+		:align(if opensUp then "bottom" else "top")
+end)
+menus.PopoverStyle = PopoverStyle
+
+local PopoverPanel = component(function(props)
+	return function()
+		return view.use(popoverKey)({ content = props.content(), anchor = props.anchor(), close = props.close })
+	end
+end)
+
+local Popover = component(function(props)
+	local area = { x = 0, y = 0, width = 0, height = 0 }
+	return function()
+		return controls
+			.Stack({ props.view })
+			:onResize(function(now)
+				area = now
+			end)
+			:present(view.Overlay({
+				shown = props.shown,
+				draw = function(close)
+					return PopoverPanel({
+						content = props.content,
+						close = close,
+						anchor = function()
+							return area
+						end,
+					})
+				end,
+			}))
+	end
+end)
+
+function modifiers.popover(self, shown, content)
+	if type(content) ~= "function" then
+		error("popover needs a state and a function that returns a view", 2)
+	end
+	return Popover({ view = self, shown = shown, content = content })
+end
+
 local choicesKey, ChoicesStyle = styled("choices", function(parts)
 	local lines = {
 		parts.title and parts.title:font("footnote"),

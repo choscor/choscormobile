@@ -28,6 +28,7 @@ function view.new(kind: string, children: { any }?): any
 		presents = false,
 		layers = false,
 		swipe = false,
+		rowOptions = false,
 	}, viewRules)
 end
 
@@ -299,6 +300,7 @@ end
 setter("scale", "number")
 setter("rotation", "number")
 setter("hidden", "boolean", true)
+setter("redacted", "boolean", true)
 setter("snaps", "string")
 setter("pinned", "boolean", true)
 setter("underline", "boolean", true)
@@ -335,6 +337,24 @@ end
 
 function modifiers.fixedSize(self, axis)
 	self.look.fixedSize = { across = axis ~= "vertical", down = axis ~= "horizontal" }
+	return self
+end
+
+local SCROLL_OPTIONS = {
+	start = { top = true, bottom = true },
+	enabled = { [true] = true, [false] = true },
+	keyboard = { stays = true, closes = true },
+	bars = { [true] = true, [false] = true },
+}
+
+function modifiers.scroll(self, options)
+	for name, value in options do
+		local choices = (SCROLL_OPTIONS :: any)[name]
+		if not choices or not choices[value] then
+			error(`scroll can't have {name} = {value}`, 2)
+		end
+	end
+	self.look.scroll = options
 	return self
 end
 

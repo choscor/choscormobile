@@ -29,7 +29,7 @@ type Scope = reactive.Reader & {
 
 local pictures: { [string]: boolean } = {}
 local FITS: { [string]: number } = { natural = 0, inside = 1, cover = 2, stretch = 3 }
-local KINDS = { Column = 1, Row = 2, Stack = 3, Text = 4, Spacer = 5, Scroll = 6, Field = 7, Icon = 8, Offstage = 9, Shape = 10, Grid = 11, Picture = 12 }
+local KINDS = { Column = 1, Row = 2, Stack = 3, Text = 4, Spacer = 5, Scroll = 6, Field = 7, Icon = 8, Offstage = 9, Shape = 10, Grid = 11, Picture = 12, First = 13 }
 local MOST_PASSES = 16
 local MOST_NAMES = 20000
 local LARGEST = 10000000
@@ -358,6 +358,7 @@ local writers: { [string]: (any) -> number? } = {
 	shrinkText = measure(49),
 	textCase = choice(50, { normal = 0, upper = 1, lower = 2 }, "text case"),
 	evenDigits = switch(51),
+	redacted = switch(54),
 	focused = function(value)
 		writeByte(42)
 		writeByte(if value then 1 else 0)
@@ -501,12 +502,19 @@ end
 
 local DRAG_USES: { [string]: number } = { any = 4, horizontal = 64, vertical = 128 }
 
+local function scrollUses(options: any): number
+	return (if options.start == "bottom" then 16384 else 0)
+		+ (if options.enabled == false then 32768 else 0)
+		+ (if options.keyboard == "closes" then 65536 else 0)
+		+ (if options.bars == false then 131072 else 0)
+end
+
 local function writeEntry(entry: Entry): number
 	writeByte(11)
 	writeWhole(entry.id)
 	local style = entry.style
 	local count = 1
-	if style.animate and entry.movedAt == frames then
+	if style.animate and entry.movedAt == frames and not motion.quiet then
 		writeByte(25)
 		writeCurve(style.animate.curve)
 		count += 1
@@ -522,6 +530,7 @@ local function writeEntry(entry: Entry): number
 		+ (if style.onResize then 1024 else 0)
 		+ (if style.onScroll then 2048 else 0)
 		+ (if style.onAdjust then 8192 else 0)
+		+ (if style.scroll then scrollUses(style.scroll) else 0)
 		+ (if style.touchable == false then 4096 else 0)
 	if uses == 0 then
 		return count
@@ -842,6 +851,8 @@ local function writePlain(made: any, scope: Scope, path: string): number
 			writeByte(1)
 			writeLength(made.columns.min)
 		end
+	elseif kind == "First" then
+		writeByte(if made.axis == "horizontal" then 1 elseif made.axis == "vertical" then 2 else 0)
 	elseif kind == "Scroll" then
 		writeByte(if made.axis == "horizontal" then 1 else 0)
 	elseif kind == "Field" then
@@ -943,7 +954,7 @@ local function frame(): string
 		return answer("")
 	end
 	frames += 1
-	local curve: any = motion.take()
+	local curve: any = if motion.quiet then nil else motion.take()
 	for _ = 1, MOST_PASSES do
 		stale = false
 		writeAll(scope, curve)
@@ -954,6 +965,7 @@ local function frame(): string
 		end
 		curve = motion.take() or curve
 		if not stale then
+			motion.quiet = false
 			return answer(buffer.readstring(bytes, 0, length))
 		end
 	end

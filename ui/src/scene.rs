@@ -100,6 +100,7 @@ impl Scene {
         self.under(point).find(|target| match target.wants {
             Use::Touch(uses) => uses.includes(slides),
             Use::Field => false,
+            Use::Scroll { uses, .. } if uses.includes(TouchUse::STILL) => false,
             Use::Scroll {
                 axis: along,
                 furthest,

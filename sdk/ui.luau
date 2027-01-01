@@ -133,7 +133,7 @@ export type View = {
 	swipeActions: (self: View, { leading: { SwipeAction }?, trailing: { SwipeAction }?, full: boolean? }) -> View,
 	refreshable: (self: View, () -> ()) -> View,
 	task: <T>(self: View, () -> (), id: T?) -> View,
-	searchable: (self: View, State<string>, prompt: string?) -> View,
+	searchable: (self: View, State<string>, (string | SearchOptions)?) -> View,
 	overlay: (self: View, View, Align?) -> View,
 	aspectRatio: (self: View, ratio: number, ("fit" | "fill")?) -> View,
 	fixedSize: (self: View, ("horizontal" | "vertical")?) -> View,
@@ -146,6 +146,13 @@ export type View = {
 	describe: (self: View, Words) -> View,
 	onScroll: (self: View, ({ offset: number, furthest: number }) -> ()) -> View,
 	scroller: (self: View, Scroller) -> View,
+	scroll: (self: View, ScrollOptions) -> View,
+	bar: (self: View, "top" | "bottom", View) -> View,
+	badge: (self: View, (string | number)?) -> View,
+	row: (self: View, RowOptions) -> View,
+	selection: <T>(self: View, State<T>) -> View,
+	redacted: (self: View, boolean?) -> View,
+	popover: (self: View, State<boolean>, () -> View) -> View,
 	onTap: (self: View, () -> (), count: number?) -> View,
 	onLongPress: (self: View, () -> ()) -> View,
 	onPinch: (self: View, (Pinch, ended: boolean) -> ()) -> View,
@@ -172,10 +179,39 @@ export type ProgressParts = { fraction: number? }
 export type LabelParts = { title: View, icon: View }
 export type Choice = { label: string, chosen: boolean, choose: () -> () }
 export type PickerParts = { label: View, current: string, choices: { Choice }, open: State<boolean> }
-export type ListParts = { content: View, first: boolean, last: boolean }
+export type ListParts = {
+	content: View,
+	first: boolean,
+	last: boolean,
+	chosen: boolean,
+	divided: boolean,
+	insets: Insets?,
+	background: Color?,
+}
 export type SectionParts = { title: View?, footer: View?, children: { Child } }
 export type ScreenParts = { title: View, back: (() -> ())?, leading: { View }, trailing: { View }, search: View?, content: View }
-export type SearchParts = { field: View, empty: boolean, clear: () -> () }
+export type SearchOptions = {
+	prompt: string?,
+	active: State<boolean>?,
+	scope: State<any>?,
+	scopes: { { label: string, value: any } }?,
+	suggestions: ((words: string) -> { string })?,
+}
+export type SearchParts = {
+	field: View,
+	empty: boolean,
+	clear: () -> (),
+	scopes: { Choice }?,
+	suggestions: { { label: string, choose: () -> () } },
+}
+export type PopoverParts = { content: View, anchor: Rect, close: () -> () }
+export type RowOptions = { divided: boolean?, insets: Insets?, background: Color?, selectable: boolean? }
+export type ScrollOptions = {
+	start: ("top" | "bottom")?,
+	enabled: boolean?,
+	keyboard: ("stays" | "closes")?,
+	bars: boolean?,
+}
 export type SwipeActionParts = { label: View, icon: View | false, role: Role }
 export type TabParts = { label: View, icon: View, badge: (string | number | false), chosen: boolean, choose: () -> () }
 export type TabsParts = { tabs: { TabParts }, content: View }
@@ -238,6 +274,7 @@ type Ui = {
 	effect: (() -> ()) -> (),
 	scroller: () -> Scroller,
 	animate: (Curve, () -> (), done: (() -> ())?) -> (),
+	withoutAnimation: (() -> ()) -> (),
 	wait: (seconds: number) -> (),
 	task: (() -> ()) -> { cancel: () -> () },
 
@@ -247,6 +284,7 @@ type Ui = {
 	Group: ({ Child }) -> View,
 	Spacer: () -> View,
 	Empty: () -> View,
+	FitFirst: (({ View }) -> View) & (("horizontal" | "vertical", { View }) -> View),
 	Measured: ((Size) -> View) -> View,
 	Divider: () -> View,
 	Scroll: ("vertical" | "horizontal", { Child }) -> View,
@@ -288,6 +326,7 @@ type Ui = {
 	Notice: (title: string, { icon: string?, message: string?, actions: { View }? }?) -> View,
 	Gauge: (string | View, number, { min: number?, max: number?, shown: string? }?) -> View,
 	Timeline: (every: number, (Date) -> View) -> View,
+	TextArea: (placeholder: string, State<string>) -> View,
 	TextField: (placeholder: string, State<string>, { secure: boolean?, multiline: boolean? }?) -> View,
 
 	ButtonStyle: ((ButtonParts) -> View) -> Style,
@@ -307,6 +346,7 @@ type Ui = {
 	PagesStyle: ((PagesParts) -> View) -> Style,
 	SheetStyle: ((SheetParts) -> View) -> Style,
 	AlertStyle: ((AlertParts) -> View) -> Style,
+	PopoverStyle: ((PopoverParts) -> View) -> Style,
 	MenuStyle: ((MenuParts) -> View) -> Style,
 	ChoicesStyle: ((ChoicesParts) -> View) -> Style,
 	DatePickerStyle: ((DatePickerParts) -> View) -> Style,

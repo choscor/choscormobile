@@ -162,6 +162,11 @@ Add `--speak` to print what a screen reader would read. `ui.copy`, `ui.openLink`
 pulled down, and can rest at several `sizes`. `:keyboard`, `:submitLabel` and `:capitals` fit
 the keyboard to a text field.
 
+Lists take `:selection` for one or many chosen rows, and rows take `:badge` and `:row`.
+`:scroll({ start = "bottom" })` suits a chat, `:bar` keeps a view at the top or bottom,
+`:popover` opens a small panel beside a view, `:redacted` hides words that are not ready, and
+`ui.FitFirst` shows the first view that fits.
+
 Any action can pause with `ui.wait(seconds)` without stopping the screen. `:task` runs an
 action for as long as its view is there, and `:refreshable` runs one when a list is pulled
 down.

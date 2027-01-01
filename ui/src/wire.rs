@@ -268,6 +268,7 @@ impl Reader<'_> {
                 Kind::Icon(Icon::named(&name).ok_or(WireError::UnknownIcon(name))?)
             }
             9 => Kind::Offstage,
+            13 => Kind::First(self.choice(0, &[None, Some(Axis::Across), Some(Axis::Down)])?),
             12 => Kind::Picture(Shown {
                 name: self.text()?,
                 fit: self.choice(0, &[Fit::Natural, Fit::Inside, Fit::Cover, Fit::Stretch])?,
@@ -359,7 +360,7 @@ impl Reader<'_> {
                 style.snap = self.choice(property, &[Snap::Free, Snap::Pages, Snap::Views])?;
             }
             53 => style.stick = self.choice(property, &[Stick::Moves, Stick::Stays])?,
-            44..=51 => self.writing(property, &mut style.writing)?,
+            44..=51 | 54 => self.writing(property, &mut style.writing)?,
             28 => style.order = Some(self.whole()?),
             24 => {
                 let pose = self.choice(property, &POSES)?;
@@ -443,6 +444,7 @@ impl Reader<'_> {
                 let letters = [Letters::AsWritten, Letters::Upper, Letters::Lower];
                 writing.letters = Some(self.choice(property, &letters)?);
             }
+            54 => writing.redacted = Some(self.choice(property, &switch)?),
             51 => writing.even_digits = Some(self.choice(property, &switch)?),
             property => return Err(WireError::UnknownProperty(property)),
         }

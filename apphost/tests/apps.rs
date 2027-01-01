@@ -640,7 +640,7 @@ fn inbox_swipes_searches_and_zooms() {
     for letter in ["z", "z"] {
         app.type_key(&KeyPress::Text(letter.into())).expect("key");
     }
-    looks_like(&app, "inbox-searched", 0xA32F_4644_9C0B_FEB6);
+    looks_like(&app, "inbox-searched", 0x5495_41DF_E440_7CCD);
 }
 
 #[test]
@@ -1344,7 +1344,9 @@ fn flick(app: &mut App, from: Point, to: Point) {
         .expect("move");
     }
     app.touch(Touch::Up(to)).expect("up");
-    app.advance(3000).expect("rest");
+    for _ in 0..200 {
+        app.advance(16).expect("rest");
+    }
 }
 
 const fn at(x: f32, y: f32) -> Point {
@@ -1477,4 +1479,137 @@ fn keyboards_fit_what_is_typed() {
     }
     assert_eq!(find(&app, "Note").value, "Qw. Q");
     looks_like(&app, "keyboard-sentences", 0x39B8_0D9F_3B39_AFC3);
+}
+
+#[test]
+fn chats_start_at_the_end_and_stay_there() {
+    let mut app = screen(
+        "local count = ui.state(30)
+            return function()
+                local rows = {}
+                for index = 1, count.value do
+                    rows[index] = ui.Text(`Message {index}`):frame({ width = 300, height = 50 })
+                        :onTap(function() count.value += 1 end)
+                end
+                return ui.Scroll('vertical', rows):scroll({ start = 'bottom' })
+                    :onScroll(function(place) print(place.offset, place.furthest) end)
+            end",
+    );
+    assert!(app.take_log().ends_with("700 700\n"));
+    tap(&mut app, at(180.0, 780.0));
+    assert!(app.take_log().ends_with("750 750\n"));
+    flick(&mut app, at(180.0, 300.0), at(180.0, 400.0));
+    let log = app.take_log();
+    tap(&mut app, at(180.0, 780.0));
+    let after = app.take_log();
+    let offset = |log: &str| {
+        log.lines()
+            .last()
+            .and_then(|line| line.split(' ').next().map(str::to_owned))
+    };
+    assert_eq!(offset(&log), offset(&after));
+}
+
+#[test]
+fn scroll_bars_show_only_while_moving() {
+    let mut app = screen(
+        "local open = ui.state(true)
+            return function()
+                local rows = {}
+                for index = 1, 30 do rows[index] = ui.Text(`Row {index}`):frame({ width = 300, height = 50 }) end
+                return ui.Scroll('vertical', rows):scroll({ enabled = true })
+            end",
+    );
+    let still = fingerprint(&app);
+    app.touch(Touch::Down(at(180.0, 400.0))).expect("down");
+    app.touch(Touch::Move(at(180.0, 380.0))).expect("move");
+    app.touch(Touch::Move(at(180.0, 300.0))).expect("move");
+    looks_like(&app, "scroll-bar", 0x8F11_B7B4_EE8B_A8B2);
+    app.touch(Touch::Move(at(180.0, 400.0))).expect("move");
+    assert_ne!(fingerprint(&app), still);
+    app.touch(Touch::Up(at(180.0, 400.0))).expect("up");
+    app.advance(3000).expect("rest");
+    assert_eq!(fingerprint(&app), still);
+}
+
+#[test]
+fn lists_choose_one_or_many_rows() {
+    let mut app = screen(
+        "local one, many = ui.state(false :: any), ui.state({} :: any)
+            local items = { 'Mai', 'Lan', 'Minh' }
+            local function key(item) return item end
+            return function()
+                local names = {}
+                for name in many.value do table.insert(names, name) end
+                table.sort(names)
+                return ui.Column {
+                    ui.List(items, key, function(item)
+                        return ui.Text(item):badge(#item):row({ divided = item ~= 'Lan' })
+                    end):selection(one):height(200),
+                    ui.List(items, key, function(item)
+                        return ui.Text(item):row({ selectable = item ~= 'Lan', background = 'surface' })
+                    end):selection(many):height(200),
+                    ui.Text('x'):onChange(one.value, print):onChange(table.concat(names, ','), print),
+                }:frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+            end",
+    );
+    app.take_log();
+    tap(&mut app, at(100.0, 70.0));
+    assert_eq!(app.take_log(), "Lan\n");
+    for y in [215.0, 262.0, 310.0] {
+        tap(&mut app, at(100.0, y));
+    }
+    assert_eq!(app.take_log(), "Mai\nMai,Minh\n");
+    looks_like(&app, "list-chosen", 0xFCD2_7DBF_D219_96B2);
+    tap(&mut app, at(100.0, 215.0));
+    assert_eq!(app.take_log(), "Minh\n");
+}
+
+#[test]
+fn small_extras_look_right() {
+    let mut app = screen(
+        "local open, words, scope = ui.state(false), ui.state(''), ui.state('all')
+            return function()
+                return ui.Screen('Extras', {
+                    ui.FitFirst { ui.Text('This wide text does not fit on the screen at all'), ui.Text('Short') },
+                    ui.Column { ui.Text('Hidden words that are not ready'), ui.Icon('star') }:redacted(),
+                    ui.Text('Ask'):popover(open, function() return ui.Text('More about this') end)
+                        :onTap(function() open.value = true end),
+                    ui.TextArea('Notes', ui.state('')),
+                }):searchable(words, {
+                    scope = scope,
+                    scopes = { { label = 'All', value = 'all' }, { label = 'Unread', value = 'unread' } },
+                    suggestions = function(typed) return { typed .. 'Lan', typed .. 'Minh' } end,
+                }):bar('bottom', ui.Text('Now playing'):padding(12))
+            end",
+    );
+    looks_like(&app, "extras", 0xD12B_7871_8A57_03E4);
+    app.activate(find(&app, "Ask").key.expect("key"))
+        .expect("open");
+    app.advance(1000).expect("fade");
+    looks_like(&app, "extras-popover", 0xD57B_E272_B18D_B1C5);
+    tap(&mut app, at(20.0, 700.0));
+    app.advance(1000).expect("fade");
+    app.activate(find(&app, "Search").key.expect("key"))
+        .expect("search");
+    looks_like(&app, "extras-search", 0xFBC1_758D_457D_6B16);
+    app.activate(find(&app, "Minh").key.expect("key"))
+        .expect("choose");
+    assert_eq!(find(&app, "Search").value, "Minh");
+}
+
+#[test]
+fn changes_can_skip_their_animation() {
+    let mut app = screen(
+        "local wide = ui.state(false)
+            return function()
+                return ui.Column {}:frame({ width = if wide.value then 300 else 100, height = 50 })
+                    :background('accent'):animate('default', wide.value)
+                    :onTap(function()
+                        ui.withoutAnimation(function() wide.value = not wide.value end)
+                    end)
+            end",
+    );
+    tap(&mut app, at(180.0, 400.0));
+    assert!(!app.is_moving());
 }

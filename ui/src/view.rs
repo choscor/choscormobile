@@ -53,7 +53,7 @@ pub enum Align {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TouchUse(u16);
+pub struct TouchUse(u32);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Keyboard {
@@ -125,6 +125,7 @@ pub enum Kind {
     Shape(Drawing),
     Grid(Columns),
     Picture(Shown),
+    First(Option<Axis>),
     Offstage,
 }
 
@@ -261,6 +262,7 @@ pub struct Writing {
     pub least_size: Option<f32>,
     pub letters: Option<Letters>,
     pub even_digits: Option<bool>,
+    pub redacted: Option<bool>,
 }
 
 impl Writing {
@@ -273,6 +275,7 @@ impl Writing {
         least_size: None,
         letters: None,
         even_digits: None,
+        redacted: None,
     };
 
     #[must_use]
@@ -286,6 +289,7 @@ impl Writing {
             least_size: self.least_size.or(outer.least_size),
             letters: self.letters.or(outer.letters),
             even_digits: self.even_digits.or(outer.even_digits),
+            redacted: self.redacted.or(outer.redacted),
         }
     }
 }
@@ -461,6 +465,10 @@ impl TouchUse {
     pub const TRACKS: Self = Self(2048);
     pub const UNTOUCHED: Self = Self(4096);
     pub const ADJUSTS: Self = Self(8192);
+    pub const STARTS_LAST: Self = Self(1 << 14);
+    pub const STILL: Self = Self(1 << 15);
+    pub const CLOSES_BOARD: Self = Self(1 << 16);
+    pub const BARLESS: Self = Self(1 << 17);
 
     #[must_use]
     pub const fn only(self, wanted: Self) -> Self {
@@ -468,10 +476,7 @@ impl TouchUse {
     }
 
     pub fn from_bits(bits: u32) -> Option<Self> {
-        u16::try_from(bits)
-            .ok()
-            .filter(|&bits| bits < 16384)
-            .map(Self)
+        (bits < 1 << 18).then_some(Self(bits))
     }
 
     #[must_use]

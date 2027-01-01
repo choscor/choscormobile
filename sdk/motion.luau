@@ -72,6 +72,15 @@ function motion.animate(curve: any, change: any, done: any)
 	end
 end
 
+motion.quiet = false
+
+function motion.withoutAnimation(change: () -> ())
+	local before = motion.pending
+	change()
+	motion.pending = before
+	motion.quiet = before == nil
+end
+
 function motion.take(): Sound?
 	local pending = motion.pending
 	motion.pending = nil

@@ -81,6 +81,7 @@ pub struct Layout<'a> {
     pub scale: f32,
     pub text_scale: f32,
     pub seek: Option<u32>,
+    pub moving: Option<Key>,
     pub scrolled: &'a BTreeMap<Key, f32>,
     pub focus: Option<Focus>,
     pub motion: &'a Motion,
@@ -297,6 +298,9 @@ impl Inherited {
     }
 }
 
+const REDACTED_CORNER: f32 = 4.0;
+const BAR_WIDTH: f32 = 3.0;
+const SHORTEST_BAR: f32 = 32.0;
 const SHRINK_STEP: f32 = 0.95;
 const RULE_SHARE: f32 = 0.06;
 const UNDERLINE_SHARE: f32 = 0.86;
@@ -419,7 +423,12 @@ fn growth(view: &View, axis: Axis) -> Option<f32> {
             .iter()
             .filter(|child| child.kind != Kind::Spacer || own_axis == Some(axis))
             .any(|child| growth(child, axis).is_some()),
-        Kind::Picture(_) | Kind::Text(_) | Kind::Field(_) | Kind::Icon(_) | Kind::Offstage => false,
+        Kind::First(_)
+        | Kind::Picture(_)
+        | Kind::Text(_)
+        | Kind::Field(_)
+        | Kind::Icon(_)
+        | Kind::Offstage => false,
     };
     style.grow.or_else(|| flexes().then_some(1.0))
 }
@@ -618,6 +627,11 @@ impl Layout<'_> {
                     height: fill(inner.height),
                 }
             }
+            Kind::First(axis) => self
+                .first_fitting(view, *axis, inner, inherited)
+                .map_or_else(Size::default, |(_, child)| {
+                    self.measure(child, inner, inherited)
+                }),
             Kind::Picture(shown) => self.measure_picture(shown, inner),
             Kind::Spacer | Kind::Offstage => Size::default(),
         };
@@ -809,6 +823,33 @@ impl Layout<'_> {
                 height: limit(room.height, natural.height),
             },
         }
+    }
+
+    fn first_fitting<'a>(
+        &self,
+        view: &'a View,
+        axis: Option<Axis>,
+        room: Size,
+        inherited: Inherited,
+    ) -> Option<(usize, &'a View)> {
+        let endless = Size {
+            width: ENDLESS,
+            height: ENDLESS,
+        };
+        let fits = |child: &View| {
+            let size = self.measure(child, endless, inherited);
+            let across = axis == Some(Axis::Down) || size.width <= room.width + ROUNDING;
+            let down = axis == Some(Axis::Across) || size.height <= room.height + ROUNDING;
+            across && down
+        };
+        let mut children = view.children.iter().enumerate();
+        children
+            .find(|(_, child)| fits(child))
+            .or_else(|| view.children.iter().enumerate().last())
+    }
+
+    fn redact(&self, place: Place, scene: &mut Scene) {
+        self.fill(place, Color::Separator, REDACTED_CORNER, scene);
     }
 
     fn place_picture(&self, shown: &Shown, style: &Style, room: Place, scene: &mut Scene) {
@@ -1047,6 +1088,9 @@ impl Layout<'_> {
             Kind::Text(_) => self.place_text(view, inner, scene),
             Kind::Scroll(axis) => self.place_scroll(view, inner, *axis, scene),
             Kind::Field(field) => self.place_field(field, style.key, inner, scene),
+            Kind::Picture(_) | Kind::Icon(_) if inner.inherited.writing.redacted == Some(true) => {
+                self.redact(inner, scene);
+            }
             Kind::Icon(icon) => self.place_icon(*icon, inner, style.align, scene),
             Kind::Shape(drawing) => {
                 let path = drawing.path(inner.area, style.corner);
@@ -1060,6 +1104,15 @@ impl Layout<'_> {
                 );
             }
             Kind::Grid(columns) => self.place_grid(view, inner, *columns, scene),
+            Kind::First(axis) => {
+                let room = inner.area.size;
+                let found = self.first_fitting(view, *axis, room, inner.inherited);
+                if let Some((slot, child)) = found {
+                    let size = self.measure(child, room, inner.inherited);
+                    let area = aligned(size, inner.area, style.align);
+                    self.place(child, slot, Place { area, ..inner }, scene);
+                }
+            }
             Kind::Picture(shown) => self.place_picture(shown, style, inner, scene),
             Kind::Spacer | Kind::Offstage => {}
         }
@@ -1255,6 +1308,25 @@ impl Layout<'_> {
             moved,
             scene,
         );
+        let shows_bar = view.style.key.is_some()
+            && view.style.key == self.moving
+            && !view.style.touch.includes(TouchUse::BARLESS);
+        if shows_bar && furthest > 0.0 {
+            let viewport = axis.main(room.area.size);
+            let length = (viewport * viewport / axis.main(content)).max(SHORTEST_BAR);
+            let along = (viewport - length) * moved.max(0.0) / furthest;
+            let across = axis.cross(room.area.size) - BAR_WIDTH * 2.0;
+            let shift = axis.size(along, across);
+            let bar = Rect {
+                origin: Point {
+                    x: room.area.origin.x + shift.width,
+                    y: room.area.origin.y + shift.height,
+                },
+                size: axis.size(length, BAR_WIDTH),
+            };
+            let place = Place { area: bar, ..room };
+            self.fill(place, Color::Tertiary, BAR_WIDTH / 2.0, scene);
+        }
     }
 
     fn place_field(&self, field: &Field, key: Option<Key>, room: Place, scene: &mut Scene) {
@@ -1351,7 +1423,10 @@ impl Layout<'_> {
                 inherited: run.inherited,
                 ..inner
             };
-            self.write(words, place, run.inherited.color, scene);
+            let is_redacted = run.inherited.writing.redacted == Some(true);
+            if !is_redacted {
+                self.write(words, place, run.inherited.color, scene);
+            }
             let spans = spans.get(start..start + count).unwrap_or_default();
             start += count;
             if let (Some(part), Some(speech)) = (run.part, &mut scene.spoken)
@@ -1380,6 +1455,10 @@ impl Layout<'_> {
                     },
                     ..place
                 };
+                if is_redacted {
+                    self.redact(band(height * 0.15, height * 0.7), scene);
+                    continue;
+                }
                 let writing = run.inherited.writing;
                 let lines = [
                     (writing.underline, UNDERLINE_SHARE),
