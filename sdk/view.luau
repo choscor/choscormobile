@@ -298,7 +298,18 @@ function modifiers.onTap(self, action, count)
 	if type(action) ~= "function" or taps < 1 or taps % 1 ~= 0 then
 		error("onTap needs a function, and can take how many taps it waits for", 2)
 	end
-	self.look.onTap = { action = action, count = taps }
+	local all = self.look.onTap or { most = 1 }
+	all[taps] = action
+	all.most = math.max(all.most, taps)
+	self.look.onTap = all
+	return self
+end
+
+function modifiers.touches(self, order)
+	if order ~= "first" and order ~= "along" and order ~= "usual" then
+		error("a view hears touches 'first', 'along' with what is inside it, or the 'usual' way", 2)
+	end
+	self.look.touches = order
 	return self
 end
 

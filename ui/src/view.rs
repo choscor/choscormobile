@@ -113,6 +113,12 @@ pub struct Field {
     pub capitals: Capitals,
 }
 
+impl Field {
+    pub const fn takes_words(&self) -> bool {
+        matches!(self.keyboard, Keyboard::Letters) && !self.secure
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     Column,
@@ -499,6 +505,8 @@ impl TouchUse {
     pub const CLOSES_BOARD: Self = Self(1 << 16);
     pub const BARLESS: Self = Self(1 << 17);
     pub const LIFTS: Self = Self(1 << 18);
+    pub const FIRST: Self = Self(1 << 19);
+    pub const ALONG: Self = Self(1 << 20);
 
     #[must_use]
     pub const fn only(self, wanted: Self) -> Self {
@@ -506,7 +514,7 @@ impl TouchUse {
     }
 
     pub fn from_bits(bits: u32) -> Option<Self> {
-        (bits < 1 << 19).then_some(Self(bits))
+        (bits < 1 << 21).then_some(Self(bits))
     }
 
     #[must_use]

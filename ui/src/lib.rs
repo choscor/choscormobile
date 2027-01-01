@@ -21,6 +21,7 @@ mod picture;
 mod scene;
 mod screen;
 mod spoken;
+mod telex;
 mod text;
 mod view;
 mod wire;

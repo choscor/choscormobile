@@ -166,7 +166,7 @@ impl Scene {
     }
 
     pub fn touched(&self, point: Point) -> Option<&Target> {
-        self.under(point).find(|target| match target.wants {
+        self.best(point, |target| match target.wants {
             Use::Touch(uses) => uses.includes(TouchUse::DIRECT),
             Use::Field => true,
             Use::Scroll { .. } => false,
@@ -174,8 +174,10 @@ impl Scene {
     }
 
     pub fn wanting(&self, point: Point, wanted: TouchUse) -> Option<&Target> {
-        self.under(point)
-            .find(|target| matches!(target.wants, Use::Touch(uses) if uses.includes(wanted)))
+        self.best(
+            point,
+            |target| matches!(target.wants, Use::Touch(uses) if uses.includes(wanted)),
+        )
     }
 
     pub fn mover(&self, point: Point, axis: Axis) -> Option<&Target> {
@@ -183,8 +185,8 @@ impl Scene {
             Axis::Across => TouchUse::SLIDES_ACROSS,
             Axis::Down => TouchUse::SLIDES_DOWN,
         };
-        self.under(point).find(|target| match target.wants {
-            Use::Touch(uses) => uses.includes(slides),
+        self.best(point, |target| match target.wants {
+            Use::Touch(uses) => uses.includes(slides.and(TouchUse::DRAGS)),
             Use::Field => false,
             Use::Scroll { uses, .. } if uses.includes(TouchUse::STILL) => false,
             Use::Scroll {
@@ -193,6 +195,26 @@ impl Scene {
                 uses,
             } => along == axis && (furthest > 0.0 || uses.includes(TouchUse::REFRESHES)),
         })
+    }
+
+    fn best(&self, point: Point, fits: impl Fn(&Target) -> bool) -> Option<&Target> {
+        let is_first = |target: &&Target| matches!(target.wants, Use::Touch(uses) if uses.includes(TouchUse::FIRST));
+        let fitting = || self.under(point).filter(|target| fits(target));
+        fitting()
+            .filter(is_first)
+            .last()
+            .or_else(|| fitting().next())
+    }
+
+    pub fn along(&self, point: Point, tapped: Key) -> impl Iterator<Item = Key> {
+        let wants = |target: &&Target| {
+            matches!(target.wants, Use::Touch(uses)
+                if uses.includes(TouchUse::ALONG) && uses.includes(TouchUse::TAPS))
+        };
+        self.under(point)
+            .filter(wants)
+            .map(|target| target.key)
+            .filter(move |&key| key != tapped)
     }
 
     fn under(&self, point: Point) -> impl Iterator<Item = &Target> {

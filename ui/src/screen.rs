@@ -5,13 +5,14 @@ use alloc::vec::Vec;
 use crate::canvas::Canvas;
 use crate::color::Theme;
 use crate::geometry::{PixelRect, Point, Rect, Size};
-use crate::keyboard::{Board, Press as Stroke};
+use crate::keyboard::{Board, Press as Stroke, Script};
 use crate::layout::{FURTHEST_PULL, Focus, Layout};
 use crate::motion::Motion;
 use crate::num::round;
 use crate::picture::Picture;
 use crate::scene::{Scene, Target, Use};
 use crate::spoken::{Speech, Spoken};
+use crate::telex;
 use crate::text::Typesetter;
 use crate::view::{Axis, Field, Jump, JumpTo, Key, Kind, Snap, TouchUse, View};
 use crate::wire::FIRST_SYSTEM_KEY;
@@ -158,6 +159,7 @@ pub struct Screen {
     coast: Option<Coast>,
     focus: Option<Focus>,
     board: Option<Board>,
+    telex: bool,
     damage: PixelRect,
     reported: BTreeMap<Key, Report>,
     motion: Motion,
@@ -227,6 +229,7 @@ impl Screen {
             coast: None,
             focus: None,
             board: None,
+            telex: false,
             damage: PixelRect::default(),
             reported: BTreeMap::new(),
             motion: Motion::default(),
@@ -466,6 +469,10 @@ impl Screen {
         }
         self.refresh();
         events
+    }
+
+    pub const fn set_telex(&mut self, telex: bool) {
+        self.telex = telex;
     }
 
     pub fn type_key(&mut self, stroke: &Stroke) -> Vec<Event> {
@@ -990,6 +997,11 @@ impl Screen {
                     .board
                     .as_mut()
                     .and_then(|board| board.press(target.key));
+                match self.board.map(Board::script) {
+                    Some(Script::Plain) => self.telex = false,
+                    Some(Script::Telex) => self.telex = true,
+                    Some(Script::Fixed) | None => {}
+                }
                 if let Some(stroke) = stroke {
                     self.edit(&stroke, events);
                 }
@@ -997,6 +1009,8 @@ impl Screen {
             Use::Touch(uses) if uses.includes(TouchUse::TAPS) => {
                 let count = self.count_tap(target.key, point);
                 events.push(Event::Tap(target.key, count));
+                let others = self.scene.along(point, target.key);
+                events.extend(others.map(|key| Event::Tap(key, count)));
             }
             Use::Touch(_) | Use::Scroll { .. } => {}
         }
@@ -1018,8 +1032,10 @@ impl Screen {
         }
         self.blur(events);
         events.push(Event::Focus(key, true));
-        self.board = find_field(&mut self.view, key)
-            .map(|field| Board::new(field, field.text.get(..caret).unwrap_or_default()));
+        self.board = find_field(&mut self.view, key).map(|field| {
+            let before = field.text.get(..caret).unwrap_or_default();
+            Board::new(field, before, self.telex)
+        });
         self.focus = Some(Focus::at(key, caret));
         if let Some(target) = self.scene.target(key).copied() {
             self.reveal(&target);
@@ -1089,7 +1105,10 @@ impl Screen {
         };
         let before = field.text.get(..caret).unwrap_or_default();
         let previous = before.char_indices().next_back().map_or(0, |(at, _)| at);
+        let telex = self.telex && field.takes_words() && !has_choice;
+        let word = telex.then(|| written(before, stroke)).flatten();
         let typed = match stroke {
+            Stroke::Text(_) if let Some((_, word)) = &word => word.as_str(),
             Stroke::Text(text) => text.as_str(),
             Stroke::Return if field.multiline => "\n",
             Stroke::Return => {
@@ -1111,7 +1130,9 @@ impl Screen {
             }
             Stroke::Delete => "",
         };
-        let start = if has_choice {
+        let start = if let Some((start, _)) = word {
+            start
+        } else if has_choice {
             first
         } else if *stroke == Stroke::Delete {
             previous
@@ -1262,6 +1283,17 @@ impl Screen {
             .paint(&self.scene, &mut self.type_setter, self.scale, changed);
         self.damage = self.damage.union(changed);
     }
+}
+
+fn written(before: &str, stroke: &Stroke) -> Option<(usize, String)> {
+    let Stroke::Text(text) = stroke else {
+        return None;
+    };
+    let mut letters = text.chars();
+    let key = letters.next().filter(char::is_ascii_alphabetic)?;
+    let start = telex::word_start(before);
+    let word = before.get(start..).filter(|_| letters.next().is_none())?;
+    Some((start, telex::typed(word, key)))
 }
 
 impl Target {

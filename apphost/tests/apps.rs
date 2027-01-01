@@ -640,7 +640,7 @@ fn inbox_swipes_searches_and_zooms() {
     for letter in ["z", "z"] {
         app.type_key(&KeyPress::Text(letter.into())).expect("key");
     }
-    looks_like(&app, "inbox-searched", 0x5495_41DF_E440_7CCD);
+    looks_like(&app, "inbox-searched", 0x69FE_4676_73D2_2285);
 }
 
 #[test]
@@ -1175,7 +1175,7 @@ fn planner_plans() {
     tap(&mut app, Point { x: 30.0, y: 427.0 });
     app.type_key(&KeyPress::Text("Market".into()))
         .expect("type");
-    looks_like(&app, "planner-adding", 0x1486_C73E_8EDD_2AF5);
+    looks_like(&app, "planner-adding", 0x4E23_2E23_6AE1_FBC9);
     app.type_key(&KeyPress::Return).expect("return");
     app.advance(1000).expect("close");
     looks_like(&app, "planner-one", 0x6DBA_39A4_78C1_1F09);
@@ -1478,7 +1478,7 @@ fn keyboards_fit_what_is_typed() {
         tap(&mut app, key);
     }
     assert_eq!(find(&app, "Note").value, "Qw. Q");
-    looks_like(&app, "keyboard-sentences", 0x39B8_0D9F_3B39_AFC3);
+    looks_like(&app, "keyboard-sentences", 0x8C37_6E51_BD3A_2E0F);
 }
 
 #[test]
@@ -1592,7 +1592,7 @@ fn small_extras_look_right() {
     app.advance(1000).expect("fade");
     app.activate(find(&app, "Search").key.expect("key"))
         .expect("search");
-    looks_like(&app, "extras-search", 0xFBC1_758D_457D_6B16);
+    looks_like(&app, "extras-search", 0x6DA3_84EE_44D4_0DFE);
     app.activate(find(&app, "Minh").key.expect("key"))
         .expect("choose");
     assert_eq!(find(&app, "Search").value, "Minh");
@@ -1802,7 +1802,7 @@ fn words_in_a_field_can_be_cut_copied_and_replaced() {
     );
     let word = at(75.0, 130.0);
     hold(&mut app, word);
-    looks_like(&app, "field-word", 0x254E_8662_1F96_3208);
+    looks_like(&app, "field-word", 0x5717_FC8C_8E52_E428);
     tap(&mut app, at(102.0, 88.0));
     assert_eq!(asked(&mut app), [pair("copy", "chào")]);
     hold(&mut app, word);
@@ -2050,4 +2050,73 @@ fn content_changes_in_its_own_way() {
     app.advance(250).expect("done");
     looks_like(&app, "content-done", 0x58B3_24F9_C18A_583F);
     assert!(!app.is_moving());
+}
+
+#[test]
+fn vietnamese_is_written_with_telex() {
+    let mut app = screen(
+        "local note, mail = ui.state(''), ui.state('')
+            return function()
+                local wide = { maxWidth = math.huge }
+                return ui.Column {
+                    ui.TextField('Note', note):capitals('never'):frame(wide):height(40),
+                    ui.TextField('Mail', mail):keyboard('email'):frame(wide):height(40),
+                }:frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+                    :onChange(note.value, print)
+            end",
+    );
+    let write = |app: &mut App, keys: &str| {
+        for key in keys.chars() {
+            app.type_key(&KeyPress::Text(key.into())).expect("key");
+        }
+    };
+    tap(&mut app, at(180.0, 20.0));
+    write(&mut app, "tieengs ");
+    assert_eq!(find(&app, "Note").value, "tieengs ");
+    tap(&mut app, at(90.0, 772.0));
+    write(&mut app, "Vieejt");
+    looks_like(&app, "keyboard-telex", 0xCED8_F72C_A208_FC26);
+    assert_eq!(find(&app, "Note").value, "tieengs Việt");
+    app.type_key(&KeyPress::Delete).expect("delete");
+    write(&mut app, "n");
+    assert_eq!(find(&app, "Note").value, "tieengs Viện");
+    tap(&mut app, at(180.0, 60.0));
+    write(&mut app, "lees");
+    assert_eq!(find(&app, "Mail").value, "lees");
+}
+
+#[test]
+fn gestures_can_wait_come_first_or_go_along() {
+    let mut app = screen(
+        "local function said(word) return function() print(word) end end
+            local function box(view) return view:frame({ width = 360, height = 100 }) end
+            return function()
+                return ui.Column {
+                    box(ui.Text('Like')):onTap(said('once')):onTap(said('twice'), 2),
+                    box(ui.Stack { box(ui.Button('Inside', said('inside'))) }):onTap(said('first')):touches('first'),
+                    box(ui.Stack { box(ui.Button('Inside', said('inside'))) }):onTap(said('along')):touches('along'),
+                    box(ui.Stack { box(ui.Button('Inside', said('inside'))) }):onDrag(function(drag, ended) if ended then print(drag.moved.x) end end),
+                }:frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+            end",
+    );
+    let quick = |app: &mut App, y: f32| {
+        app.touch(Touch::Down(at(180.0, y))).expect("down");
+        app.touch(Touch::Up(at(180.0, y))).expect("up");
+    };
+    quick(&mut app, 50.0);
+    assert_eq!(app.take_log(), "");
+    app.advance(400).expect("wait");
+    assert_eq!(app.take_log(), "once\n");
+    quick(&mut app, 50.0);
+    app.advance(100).expect("short");
+    quick(&mut app, 50.0);
+    app.advance(1000).expect("wait");
+    assert_eq!(app.take_log(), "twice\n");
+    quick(&mut app, 150.0);
+    assert_eq!(app.take_log(), "first\n");
+    quick(&mut app, 250.0);
+    assert_eq!(app.take_log(), "inside\nalong\n");
+    quick(&mut app, 350.0);
+    drag(&mut app, at(180.0, 350.0), at(230.0, 350.0));
+    assert_eq!(app.take_log(), "inside\n50\n");
 }

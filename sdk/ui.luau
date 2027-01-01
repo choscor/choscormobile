@@ -180,6 +180,7 @@ export type View = {
 	selectable: (self: View, boolean?) -> View,
 	popover: (self: View, State<boolean>, () -> View) -> View,
 	onTap: (self: View, () -> (), count: number?) -> View,
+	touches: (self: View, "first" | "along" | "usual") -> View,
 	onLongPress: (self: View, () -> ()) -> View,
 	onPinch: (self: View, (Pinch, ended: boolean) -> ()) -> View,
 	onPress: (self: View, (pressed: boolean) -> ()) -> View,

@@ -9,7 +9,7 @@ local task = require("@choscormobile/task")
 local view = require("@choscormobile/view")
 
 type Environment = { key: any, value: any, parent: Environment? }
-type Entry = { id: number, visit: number, style: any, changing: any, moving: any, movedAt: number, pace: string?, thread: thread?, gone: boolean? }
+type Entry = { id: number, visit: number, style: any, changing: any, moving: any, movedAt: number, pace: string?, waiting: thread?, thread: thread?, gone: boolean? }
 type Scope = reactive.Reader & {
 	setup: any,
 	body: () -> any,
@@ -31,6 +31,7 @@ type Scope = reactive.Reader & {
 local pictures: { [string]: boolean } = {}
 local FITS: { [string]: number } = { natural = 0, inside = 1, cover = 2, stretch = 3 }
 local KINDS = { Column = 1, Row = 2, Stack = 3, Text = 4, Spacer = 5, Scroll = 6, Field = 7, Icon = 8, Offstage = 9, Shape = 10, Grid = 11, Picture = 12, First = 13 }
+local TAP_PAUSE = 0.3
 local MOST_PASSES = 16
 local MOST_NAMES = 20000
 local LARGEST = 10000000
@@ -589,6 +590,7 @@ local function writeEntry(entry: Entry): number
 		+ (if style.onAdjust then 8192 else 0)
 		+ (if style.scroll then scrollUses(style.scroll) else 0)
 		+ (if style.touchable == false then 4096 else 0)
+		+ (if style.touches == "first" then 524288 elseif style.touches == "along" then 1048576 else 0)
 	if uses == 0 then
 		return count
 	end
@@ -1155,6 +1157,33 @@ function runtime.wake(elapsed: string): string
 	return frame()
 end
 
+local function tap(entry: Entry?, count: number)
+	local taps = entry and entry.style.onTap
+	if not entry or not taps then
+		return
+	end
+	local waiting = entry.waiting
+	if waiting then
+		task.cancel(waiting)
+		entry.waiting = nil
+	end
+	local turn = (count - 1) % taps.most + 1
+	local action = taps[turn]
+	local goesOn = false
+	for more in taps do
+		goesOn = goesOn or type(more) == "number" and more > turn
+	end
+	if not goesOn or not action then
+		call(action)
+		return
+	end
+	entry.waiting = task.run(function()
+		task.wait(TAP_PAUSE)
+		entry.waiting = nil
+		call(action)
+	end)
+end
+
 function runtime.receive(message: string): string
 	local event = buffer.fromstring(message)
 	local kind = buffer.readu8(event, 0)
@@ -1162,10 +1191,7 @@ function runtime.receive(message: string): string
 	local entry = entries[id]
 	local style = if entry then entry.style else {}
 	if kind == 1 then
-		local tap = style.onTap
-		if tap and buffer.readu8(event, 5) % tap.count == 0 then
-			call(tap.action)
-		end
+		tap(entry, buffer.readu8(event, 5))
 	elseif kind == 2 then
 		call(style.onPress, buffer.readu8(event, 5) == 1)
 	elseif kind == 3 then

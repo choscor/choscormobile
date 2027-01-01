@@ -32,6 +32,15 @@ pub struct Board {
     capitals: Capitals,
     shifted: bool,
     symbols: bool,
+    script: Script,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Script {
+    #[default]
+    Fixed,
+    Plain,
+    Telex,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -40,28 +49,39 @@ enum Command {
     Symbols,
     Delete,
     Return,
+    Language,
 }
 
-const COMMANDS: [Command; 4] = [
+const COMMANDS: [Command; 5] = [
     Command::Shift,
     Command::Symbols,
     Command::Delete,
     Command::Return,
+    Command::Language,
 ];
 
 impl Board {
     pub const HEIGHT: f32 = KEY_HEIGHT * 4.0 + GAP * 5.0;
 
-    pub fn new(field: &Field, before: &str) -> Self {
+    pub fn new(field: &Field, before: &str, telex: bool) -> Self {
         let mut board = Self {
             kind: field.keyboard,
             submit: field.submit,
             capitals: field.capitals,
             shifted: false,
             symbols: false,
+            script: match (field.takes_words(), telex) {
+                (false, _) => Script::Fixed,
+                (true, false) => Script::Plain,
+                (true, true) => Script::Telex,
+            },
         };
         board.follow(before);
         board
+    }
+
+    pub const fn script(self) -> Script {
+        self.script
     }
 
     pub fn follow(&mut self, before: &str) {
@@ -93,6 +113,14 @@ impl Board {
             }
             Command::Symbols => {
                 self.symbols = !self.symbols;
+                None
+            }
+            Command::Language => {
+                self.script = match self.script {
+                    Script::Fixed => Script::Fixed,
+                    Script::Plain => Script::Telex,
+                    Script::Telex => Script::Plain,
+                };
                 None
             }
             Command::Delete => Some(Press::Delete),
@@ -154,13 +182,22 @@ impl Board {
             Submit::Search => icon("search"),
             Submit::Send => label("Send"),
         };
-        let bottom = vec![
+        let fixed = self.script == Script::Fixed;
+        let mut bottom = vec![
             command_key(Command::Symbols, label(switch), 2.0, false),
             letter_key(left, 1.0),
-            letter_key(' ', 4.0),
+            letter_key(' ', if fixed { 4.0 } else { 3.0 }),
             letter_key(right, 1.0),
             command_key(Command::Return, submit, 2.0, false),
         ];
+        if !fixed {
+            let language = label(if self.script == Script::Telex {
+                "VI"
+            } else {
+                "EN"
+            });
+            bottom.insert(1, command_key(Command::Language, language, 1.0, false));
+        }
         vec![
             row(self.letters(first)),
             row(self.letters(second)),
