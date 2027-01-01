@@ -1176,6 +1176,7 @@ local function readDrag(id: number, event: buffer): (any, boolean)
 	return {
 		start = start,
 		at = at,
+		cancelled = phase == "cancelled",
 		moved = { x = at.x - start.x, y = at.y - start.y },
 		size = { width = buffer.readf32(event, 14), height = buffer.readf32(event, 18) },
 		speed = { x = buffer.readf32(event, 22), y = buffer.readf32(event, 26) },

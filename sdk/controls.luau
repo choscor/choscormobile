@@ -106,7 +106,7 @@ local linkKey = view.key("open link", function(_: string): boolean?
 end)
 local pageKey = view.key("page transition", "trailing" :: any)
 local backKey = view.key("back", false :: any)
-controls.pageKey, controls.backKey = pageKey, backKey
+controls.pageKey, controls.backKey, controls.linkKey = pageKey, backKey, linkKey
 
 local function asView(label: any): any
 	return if type(label) == "table" then label else text(label)
@@ -730,7 +730,7 @@ local function movable(window: any, lifted: any, index: number, drawn: any, move
 				return
 			end
 			lifted.value = false
-			if to ~= index then
+			if to ~= index and not drag.cancelled then
 				move(index, to)
 			end
 		end, "held")

@@ -220,6 +220,12 @@ network: it answers with the files named by `--give FILE`.
 reader. `ui.Table` sorts by the column that was tapped, `ui.Canvas` draws freely with a brush,
 `ui.Split` has a divider that moves, and `ui.undo` remembers how to take back an action.
 
+`:draggable` lets a view be carried after a long press, and `:dropTarget` receives it inside the
+same app. With a screen reader, a double tap picks up and another one drops. `ui.RichText` reads
+`**bold**`, `*slanted*`, `~~struck~~`, `` `code` `` and `[links](address)`, and turns addresses and phone
+numbers into links. `:findBar(ui.finder())` finds words in every `ui.RichText` inside it.
+`:relativeFrame` gives a view a share of the nearest `:container()`, or of the screen.
+
 `ui.Pages` turns pages sideways, `:snaps` makes any scroll view stop at pages or views, and
 `:pinned` keeps a header at the top of one. A sheet follows the finger, closes when it is
 pulled down, and can rest at several `sizes`. `:keyboard`, `:submitLabel` and `:capitals` fit
