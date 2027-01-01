@@ -14,7 +14,8 @@ use choscormobile_user::kernel::{
     start_disk, stop, unix_time_ns, wait_for_notice, wait_for_stop, yield_now,
 };
 use choscormobile_user::layout::{
-    PAGE_SIZE, PRIVATE_VIEW, SCRATCH_PAGES, SECRET_PAGE, SHARED_VIEW, SHARED_VIEW_BYTES, SPARE_VIEW,
+    DELIVERED, DELIVERED_LENGTH, PAGE_SIZE, PRIVATE_VIEW, SCRATCH_PAGES, SECRET_PAGE, SHARED_VIEW,
+    SHARED_VIEW_BYTES, SPARE_VIEW,
 };
 use choscormobile_user::registers::registers_survive_interruption;
 use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
@@ -111,6 +112,7 @@ fn main(_: u64) {
     check_disk(&mut checks);
     check_real_time(&mut checks);
     check_randomness(&mut checks);
+    report_delivery(&mut checks);
     check_touch(&mut checks);
     let verdict = checks.all_passed;
     power_off(POWER, verdict);
@@ -389,6 +391,18 @@ fn check_randomness(checks: &mut Checks) {
     if let Some([word, ..]) = samples[0] {
         let _ = writeln!(checks.console, "  random sample {word:016x}");
     }
+}
+
+fn report_delivery(checks: &mut Checks) {
+    let length = unsafe { (DELIVERED_LENGTH as *const usize).read_volatile() };
+    let digest = (0..length).fold(0, |digest, offset| {
+        let byte = unsafe { (DELIVERED as *const u8).add(offset).read_volatile() };
+        (digest * 31 + u32::from(byte)) % 65521
+    });
+    let _ = writeln!(
+        checks.console,
+        "  delivered {length} bytes, digest {digest}"
+    );
 }
 
 fn check_touch(checks: &mut Checks) {

@@ -94,6 +94,12 @@ pub fn fill_frame(page: PhysicalPage, offset: usize, contents: &[u8]) {
     }
 }
 
+pub fn fill_shared(page: PhysicalPage, contents: &[u8; 8]) {
+    assert!(is_shared(page));
+    let start = kernel_address(page.address()).cast::<[u8; 8]>();
+    unsafe { start.write_volatile(*contents) };
+}
+
 pub struct PhysicalMemory;
 
 impl PhysicalMemory {

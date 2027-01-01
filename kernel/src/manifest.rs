@@ -17,13 +17,13 @@ mod storage;
 mod storm;
 
 #[cfg(feature = "app")]
-pub use app::{MANIFEST, PROCESSES, SHARED_REGIONS};
+pub use app::{DELIVERY, MANIFEST, PROCESSES, SHARED_REGIONS};
 #[cfg(not(any(feature = "app", feature = "storage", feature = "storm")))]
-pub use checks::{MANIFEST, PROCESSES, SHARED_REGIONS};
+pub use checks::{DELIVERY, MANIFEST, PROCESSES, SHARED_REGIONS};
 #[cfg(all(feature = "storage", not(feature = "app")))]
-pub use storage::{MANIFEST, PROCESSES, SHARED_REGIONS};
+pub use storage::{DELIVERY, MANIFEST, PROCESSES, SHARED_REGIONS};
 #[cfg(all(feature = "storm", not(any(feature = "app", feature = "storage"))))]
-pub use storm::{MANIFEST, PROCESSES, SHARED_REGIONS};
+pub use storm::{DELIVERY, MANIFEST, PROCESSES, SHARED_REGIONS};
 
 const CONSOLE_PROCESS: usize = 0;
 const DISPLAY_PROCESS: usize = 1;
@@ -87,6 +87,15 @@ impl Region {
         self.start + self.page_count * PAGE_SIZE
     }
 
+    pub const fn page_count(self) -> u64 {
+        self.page_count
+    }
+
+    pub const fn split_first_page(self) -> (PhysicalPage, Self) {
+        let rest = Self::at(self.start + PAGE_SIZE, self.page_count - 1);
+        (self.first_page(), rest)
+    }
+
     pub const fn first_page(&self) -> PhysicalPage {
         PhysicalPage::new(self.start).expect("a region is page-aligned")
     }
@@ -137,6 +146,8 @@ const TOUCH_RECYCLED_ADDRESS: u64 = 0x6300_1000;
 const SCREEN_PAGES: u64 = screen::BYTES.div_ceil(PAGE_SIZE);
 const DISK_REQUESTS_ADDRESS: u64 = 0x6400_0000;
 const DISK_RESULTS_ADDRESS: u64 = 0x6400_1000;
+#[cfg(any(feature = "app", not(any(feature = "storage", feature = "storm"))))]
+const DELIVERY_ADDRESS: u64 = 0x6030_0000;
 const DRAWING_ADDRESS: u64 = 0x6100_0000;
 const SCREEN_PIXELS_ADDRESS: u64 = 0x6200_0000;
 
@@ -147,6 +158,15 @@ const DRAWING_TO_WRITE: View = View {
     access: ViewAccess::ReadWrite,
     is_cleared_on_start: false,
 };
+#[cfg(any(feature = "app", not(any(feature = "storage", feature = "storm"))))]
+const fn delivery_in(region: Region) -> View {
+    View {
+        address: DELIVERY_ADDRESS,
+        region,
+        access: ViewAccess::ReadOnly,
+        is_cleared_on_start: false,
+    }
+}
 static VIEWS_OF_DISPLAY: [View; 2] = [
     View {
         address: DRAWING_ADDRESS,

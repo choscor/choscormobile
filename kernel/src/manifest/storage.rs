@@ -22,6 +22,8 @@ const WINDOWS_ADDRESS_IN_CHECKS: u64 = 0x6500_0000;
 const WINDOWS_REGION: Region = Region::after(DISK_DATA, WINDOWS * PAGES_PER_WINDOW);
 const MANAGER_OF_STORE: Badge = Badge(1 << 63 | 1);
 
+pub const DELIVERY: Option<Region> = None;
+
 pub static SHARED_REGIONS: [Region; 10] = [
     DRAWING,
     SCREEN_PIXELS,

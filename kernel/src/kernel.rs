@@ -1,5 +1,4 @@
 use crate::board::{self, FRAME_POOL_FRAMES, Interrupt, Serial};
-use crate::disk;
 use crate::manifest::{
     DISK_ENDPOINT, MANIFEST, PROCESSES, Region, SCREEN_PIXELS, SHARED_REGIONS, TOUCH_ENDPOINT,
     URGENCIES,
@@ -10,6 +9,7 @@ use crate::programs::{PROGRAMS, Segment};
 use crate::screen;
 use crate::touch;
 use crate::vectors::VectorRegisters;
+use crate::{delivery, disk};
 use choscormobile_kcore::abi::KernelCall;
 use choscormobile_kcore::capability::{Badge, Capability, EndpointId, ProcessId};
 use choscormobile_kcore::frames::{FrameError, FramePool};
@@ -176,6 +176,7 @@ impl Kernel {
             clear_page(page);
         }
         screen::show_pixels_at(SCREEN_PIXELS.first_page());
+        delivery::accept();
         for entry in &MANIFEST {
             let process = self
                 .system

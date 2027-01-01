@@ -2,7 +2,8 @@ use super::{
     CONSOLE_PROCESS, DISK_DATA, DISK_DESCRIPTORS, DISK_PROCESS, DISK_REQUESTS, DISK_RESULTS,
     DISPLAY_PROCESS, DRAWING, DRAWING_TO_WRITE, Entry, Region, SCREEN_PIXELS, SERVICES,
     TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED, URGENCY_OF_APPS, View,
-    ViewAccess, console, disk, display, endpoint_of, receive_at, send_to, service, touch,
+    ViewAccess, console, delivery_in, disk, display, endpoint_of, receive_at, send_to, service,
+    touch,
 };
 use crate::programs::{ATTACKER, ECHO, REFEREE};
 use choscormobile_kcore::capability::{Capability, ProcessId};
@@ -22,12 +23,15 @@ const URGENCY_OF_REFEREE: Urgency = Urgency(1);
 const SHARED_REGION: Region = Region::after(DISK_DATA, 2);
 const PRIVATE_REGION: Region = Region::after(SHARED_REGION, 1);
 const SPARE_REGION: Region = Region::after(PRIVATE_REGION, 1);
+const DELIVERY_REGION: Region = Region::after(SPARE_REGION, 2);
 const SHARED_VIEW_ADDRESS: u64 = 0x6000_0000;
 const PRIVATE_VIEW_ADDRESS: u64 = 0x6010_0000;
 const DISK_DATA_ADDRESS: u64 = 0x6410_0000;
 const SPARE_VIEW_ADDRESS: u64 = 0x6020_0000;
 
-pub static SHARED_REGIONS: [Region; 12] = [
+pub const DELIVERY: Option<Region> = Some(DELIVERY_REGION);
+
+pub static SHARED_REGIONS: [Region; 13] = [
     DRAWING,
     SCREEN_PIXELS,
     TOUCH_EVENTS,
@@ -40,9 +44,11 @@ pub static SHARED_REGIONS: [Region; 12] = [
     SHARED_REGION,
     PRIVATE_REGION,
     SPARE_REGION,
+    DELIVERY_REGION,
 ];
 
-static VIEWS_OF_REFEREE: [View; 5] = [
+static VIEWS_OF_REFEREE: [View; 6] = [
+    delivery_in(DELIVERY_REGION),
     DRAWING_TO_WRITE,
     View {
         address: DISK_DATA_ADDRESS,
