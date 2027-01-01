@@ -1,4 +1,4 @@
-use choscormobile_package::{Extent, Face, Moment, Widget};
+use choscormobile_package::{Control, Extent, Face, Moment, Widget};
 
 fn moment(minute: u32) -> Moment {
     Moment {
@@ -123,4 +123,66 @@ fn damaged_widgets_read_as_nothing_or_as_themselves() {
             }
         }
     }
+}
+
+fn card(extents: &[Extent], moments: usize) -> Widget {
+    let face = |&extent: &Extent| Face {
+        extent,
+        moments: (0..).take(moments).map(moment).collect(),
+    };
+    Widget {
+        faces: extents.iter().map(face).collect(),
+        ..widget("timer")
+    }
+}
+
+#[test]
+fn live_cards_hold_one_moment_and_only_their_sizes() {
+    let live = |card: Widget| Widget::read_live(&Widget::write_all(&[card])).is_some();
+    let both = [Extent::Compact, Extent::Expanded];
+    assert!(live(card(&both, 1)));
+    assert!(live(card(&both, 0)));
+    assert!(!live(card(&both, 2)));
+    assert!(!live(card(&[Extent::Small], 1)));
+    let bytes = Widget::write_all(&[card(&both, 1)]);
+    assert!(Widget::read_all(&bytes).is_none());
+    let named = |name: &str| Widget {
+        name: name.to_owned(),
+        ..card(&both, 1)
+    };
+    assert!(Widget::read_live(&Widget::write_all(&["a", "b"].map(named))).is_some());
+    assert!(Widget::read_live(&Widget::write_all(&["a", "b", "c"].map(named))).is_none());
+}
+
+fn control(name: &str, icon: &str, is_on: Option<bool>) -> Control {
+    Control {
+        name: name.to_owned(),
+        title: "Walk".to_owned(),
+        icon: icon.to_owned(),
+        is_on,
+    }
+}
+
+#[test]
+fn quick_controls_read_back_and_refuse_the_rest() {
+    let states = [Some(true), Some(false), None];
+    let controls: Vec<_> = (0..)
+        .zip(states)
+        .map(|(number, is_on)| control(&format!("walk {number}"), "heart", is_on))
+        .collect();
+    let bytes = Control::write_all(&controls);
+    assert_eq!(Control::read_all(&bytes), Some(controls));
+    for end in 0..bytes.len() {
+        assert!(Control::read_all(&bytes[..end]).is_none_or(|read| read.len() < 3));
+    }
+    let is_read = |controls: &[Control]| Control::read_all(&Control::write_all(controls)).is_some();
+    assert!(!is_read(&[control("walk", "bank", None)]));
+    assert!(!is_read(&[control("", "heart", None)]));
+    assert!(!is_read(&[
+        control("walk", "heart", None),
+        control("walk", "add", None)
+    ]));
+    let many = |count: u32| (0..count).map(|number| control(&number.to_string(), "heart", None));
+    assert!(is_read(&many(8).collect::<Vec<_>>()));
+    assert!(!is_read(&many(9).collect::<Vec<_>>()));
 }

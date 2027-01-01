@@ -219,6 +219,8 @@ fn mistakes_are_explained() {
     };
     assert!(view("ui.Text('a'):glow()").contains("app:2: a view has no 'glow'"));
     assert!(view("ui.Text('a'):padding('b')").contains("padding needs a number"));
+    assert!(view("ui.Text('a'):padding({ left = 4 })").contains("padding has no 'left'"));
+    assert!(view("ui.Text('a'):frame({ size = 4 })").contains("frame has no 'size'"));
     assert!(view("ui.Text('a'):color('teal')").contains("no color 'teal'"));
     assert!(view("ui.Text('a'):color({ hex = 'red' })").contains("like #RRGGBB"));
     assert!(view("ui.Text('a'):width(0/0)").contains("needs a length"));

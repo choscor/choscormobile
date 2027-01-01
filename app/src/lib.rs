@@ -21,7 +21,7 @@ use choscormobile_ui::{
 mod hand;
 mod program;
 
-pub use choscormobile_package::{About, Extent, Package, Saved, Widget, pack, unpack_all};
+pub use choscormobile_package::{About, Control, Extent, Package, Saved, Widget, pack, unpack_all};
 pub use hand::{Contact, Hand};
 
 const LIMITS: Limits = Limits {
@@ -33,7 +33,6 @@ const MOST_SAVED: usize = 1 << 20;
 const MOST_REQUESTS: usize = 64;
 const MOST_GIVEN: usize = 64;
 const MOST_REQUEST_BYTES: usize = 4 << 20;
-const WIDGETS: &str = "widgets";
 const MOST_ROUNDS: usize = 8;
 const RUNTIME: &str = "@choscormobile/runtime";
 pub const HOME_KIT: (&str, &str) = ("@choscormobile/home", include_str!("../../sdk/home.luau"));
@@ -338,6 +337,16 @@ impl App {
         self.settle()
     }
 
+    pub fn open_link(&mut self, link: &str) -> Result<(), AppError> {
+        self.run("link", link.as_bytes())?;
+        self.settle()
+    }
+
+    pub fn use_control(&mut self, name: &str) -> Result<(), AppError> {
+        self.run("control", name.as_bytes())?;
+        self.settle()
+    }
+
     fn surround(&mut self) -> Result<(), AppError> {
         let Size { width, height } = self.screen.size();
         let theme = match self.screen.theme() {
@@ -411,8 +420,21 @@ impl App {
         while !asked.is_empty() {
             let (mut request, rest) =
                 read_request(asked).ok_or(AppError::Screen(WireError::CutShort))?;
-            if request.kind == WIDGETS {
-                request.data = self.check_widgets(&request.data);
+            match request.kind.as_str() {
+                "widgets" => {
+                    let widgets = Widget::read_all(&request.data).unwrap_or_default();
+                    request.data = self.check_widgets(widgets);
+                }
+                "live" => {
+                    let cards = Widget::read_live(&request.data).unwrap_or_default();
+                    request.data = self.check_widgets(cards);
+                }
+                "controls" if Control::read_all(&request.data).is_none() => {
+                    self.notes
+                        .push_str("the quick controls need icons that the system has\n");
+                    request.data.clear();
+                }
+                _ => {}
             }
             if request.kind == "forgetPicture" {
                 if self.given.remove(&request.text) {
@@ -428,8 +450,7 @@ impl App {
         Ok(())
     }
 
-    fn check_widgets(&mut self, bytes: &[u8]) -> Vec<u8> {
-        let mut widgets = Widget::read_all(bytes).unwrap_or_default();
+    fn check_widgets(&mut self, mut widgets: Vec<Widget>) -> Vec<u8> {
         for widget in &mut widgets {
             for face in &mut widget.faces {
                 face.moments.retain(|moment| {

@@ -1,7 +1,10 @@
 use std::fs;
 use std::time::{Duration, Instant};
 
-use choscormobile_apphost::app::{App, Bundle, HOME_KIT, KIT, Widget, build, start};
+use choscormobile_apphost::app::{
+    App, Bundle, Control, HOME_KIT, KIT, Request, Widget, build, start,
+};
+use choscormobile_apphost::gallery;
 use choscormobile_apphost::png;
 use choscormobile_ui::{Point, Screen, Size, Theme, Touch, read_frame};
 
@@ -469,4 +472,119 @@ fn touches_written_by_hand_are_removed() {
     let at = found.expect("opacity");
     bytes.splice(at..at + 5, touch);
     assert_eq!(read_frame(&bytes).expect("frame").style, plain.style);
+}
+
+const SAMPLE: &str = include_str!("../../apps/walks.luau");
+const TOGGLE: Point = Point { x: 180.0, y: 235.0 };
+
+fn tap(app: &mut App, point: Point) {
+    app.touch(Touch::Down(point)).expect("down");
+    app.touch(Touch::Up(point)).expect("up");
+    app.advance(1000).expect("advance");
+}
+
+fn data<'a>(requests: &'a [Request], kind: &str) -> Option<&'a [u8]> {
+    let found = requests.iter().rfind(|request| request.kind == kind);
+    found.map(|request| &request.data[..])
+}
+
+fn walk_is_on(requests: &[Request]) -> Option<bool> {
+    let controls = Control::read_all(data(requests, "controls")?).expect("controls");
+    let [control] = &controls[..] else {
+        panic!("one control")
+    };
+    assert_eq!(
+        (control.name.as_str(), control.title.as_str()),
+        ("outside", "Walk")
+    );
+    control.is_on
+}
+
+fn cards(requests: &[Request]) -> Vec<(&'static str, usize)> {
+    let cards = Widget::read_live(data(requests, "live").expect("live")).expect("cards");
+    let faces = cards[0].faces.iter();
+    faces
+        .map(|face| (face.extent.name(), face.moments.len()))
+        .collect()
+}
+
+#[test]
+fn live_cards_and_quick_controls_follow_the_app() {
+    let mut app = open(SAMPLE);
+    app.advance(1000).expect("advance");
+    let first = app.take_requests();
+    assert_eq!(walk_is_on(&first), Some(false));
+    assert_eq!(cards(&first), [("compact", 0), ("expanded", 0)]);
+    tap(&mut app, TOGGLE);
+    let outside = app.take_requests();
+    assert_eq!(walk_is_on(&outside), Some(true));
+    assert_eq!(cards(&outside), [("compact", 1), ("expanded", 1)]);
+    app.use_control("outside").expect("control");
+    app.use_control("no such control").expect("nothing");
+    app.advance(1000).expect("advance");
+    let back = app.take_requests();
+    assert_eq!(walk_is_on(&back), Some(false));
+    assert_eq!(cards(&back), [("compact", 0), ("expanded", 0)]);
+}
+
+#[test]
+fn a_link_reaches_the_app() {
+    let mut app = open(SAMPLE);
+    app.open_link("something else").expect("link");
+    app.advance(1000).expect("advance");
+    assert_eq!(walk_is_on(&app.take_requests()), Some(false));
+    app.open_link("walk").expect("link");
+    app.advance(1000).expect("advance");
+    assert_eq!(walk_is_on(&app.take_requests()), Some(true));
+    open(WALKS).open_link("walk").expect("nobody listens");
+}
+
+#[test]
+fn live_cards_and_widgets_are_never_mixed_up() {
+    let mut app = open(SAMPLE);
+    app.advance(1000).expect("advance");
+    let requests = app.take_requests();
+    let (widgets, live) = (data(&requests, "widgets"), data(&requests, "live"));
+    assert!(widgets.and_then(Widget::read_all).is_some());
+    assert!(widgets.and_then(Widget::read_live).is_none());
+    assert!(live.and_then(Widget::read_all).is_none());
+}
+
+#[test]
+fn a_quick_control_needs_a_known_icon() {
+    let mut app = open(&SAMPLE.replace("icon = \"heart\"", "icon = \"bank\""));
+    app.advance(1000).expect("advance");
+    assert_eq!(data(&app.take_requests(), "controls"), Some(&[][..]));
+    assert!(app.take_log().contains("quick controls need icons"));
+}
+
+#[test]
+fn the_gallery_shows_widgets_and_live_cards() {
+    let mut app = open(SAMPLE);
+    app.advance(1000).expect("advance");
+    tap(&mut app, TOGGLE);
+    let tall = Size {
+        height: 900.0,
+        ..SIZE
+    };
+    let tall = Screen::new(tall, 2.0, Theme::Light);
+    let gallery = gallery::open(&mut app, tall, 0).expect("gallery");
+    let words: Vec<_> = gallery
+        .spoken()
+        .into_iter()
+        .map(|item| item.label)
+        .collect();
+    let titles = words.iter().filter(|label| label.contains(", "));
+    assert_eq!(titles.count(), 4);
+    for wanted in [
+        "Next walk, small",
+        "Next walk, medium",
+        "Outside now, compact",
+        "Walking",
+    ] {
+        assert!(
+            words.iter().any(|label| label == wanted),
+            "{wanted}: {words:?}"
+        );
+    }
 }
