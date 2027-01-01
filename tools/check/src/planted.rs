@@ -147,7 +147,7 @@ const PLANTS: [Plant; 46] = [
         OUTSIDE,
         Append(
             "Cargo.lock",
-            "\n[[package]]\nname = \"libc\"\nversion = \"0.2.0\"\nsource = \"registry+x\"\n",
+            "\n[[package]]\nname = \"itoa\"\nversion = \"0.2.0\"\nsource = \"registry+x\"\n",
         ),
         "not an approved outside crate",
     ),

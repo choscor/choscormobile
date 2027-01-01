@@ -2,17 +2,15 @@
 #![no_main]
 #![expect(clippy::float_arithmetic)]
 
-mod heap;
-
 use choscormobile_app::{App, AppError, Contact, Hand, Program};
 use choscormobile_ui::{PixelRect, Point, Screen as Drawn, Size, Theme};
 use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
+use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{Slot, random_words, receive_until};
 use choscormobile_user::screen::{Rectangle, Screen};
 use choscormobile_user::text::Console;
 use choscormobile_user::touch::{Phase, TimedTouch, TouchService};
 use core::fmt::Write as _;
-use heap::Heap;
 
 static APP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.pack"));
 

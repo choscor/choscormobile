@@ -1,0 +1,18 @@
+[package]
+name = "choscormobile-storebox"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+choscormobile-kcore = { path = "../kcore" }
+choscormobile-store = { path = "../store" }
+choscormobile-store-api = { path = "../store-api" }
+choscormobile-user = { path = "../user" }
+
+[[bin]]
+name = "choscormobile-storebox"
+path = "src/main.rs"
+test = false
+bench = false

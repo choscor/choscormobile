@@ -7,7 +7,29 @@ pub enum Purpose {
     NetworkProtocol,
 }
 
-const APPROVED: [(&str, Purpose); 0] = [];
+const APPROVED: [(&str, Purpose); 21] = [
+    ("aead", Purpose::Encryption),
+    ("argon2", Purpose::Encryption),
+    ("base64ct", Purpose::Encryption),
+    ("blake2", Purpose::Encryption),
+    ("block-buffer", Purpose::Encryption),
+    ("cfg-if", Purpose::Encryption),
+    ("chacha20", Purpose::Encryption),
+    ("chacha20poly1305", Purpose::Encryption),
+    ("cipher", Purpose::Encryption),
+    ("cmov", Purpose::Encryption),
+    ("cpufeatures", Purpose::Encryption),
+    ("crypto-common", Purpose::Encryption),
+    ("ctutils", Purpose::Encryption),
+    ("digest", Purpose::Encryption),
+    ("hybrid-array", Purpose::Encryption),
+    ("inout", Purpose::Encryption),
+    ("libc", Purpose::Encryption),
+    ("poly1305", Purpose::Encryption),
+    ("typenum", Purpose::Encryption),
+    ("universal-hash", Purpose::Encryption),
+    ("zeroize", Purpose::Encryption),
+];
 const OUR_LICENCE: &str = "license = \"Apache-2.0\"";
 const KERNEL_CRATES: [&str; 2] = ["choscormobile-kernel", "choscormobile-kcore"];
 
