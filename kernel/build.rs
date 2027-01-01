@@ -7,7 +7,15 @@ use std::process::Command;
 const SERVICES: [&str; 4] = ["console", "disk-driver", "display", "touch-driver"];
 const CHECKS: [&str; 3] = ["attacker", "echo", "referee"];
 const APP: [&str; 3] = ["appbox", "intruder", "shell-service"];
-const SOURCES: [&str; 5] = ["user", "disk/src", "kcore/src", "shell/src", "touch/src"];
+const STORAGE: [&str; 2] = ["storebox", "store-checks"];
+const SOURCES: [&str; 6] = [
+    "user",
+    "disk/src",
+    "kcore/src",
+    "shell/src",
+    "store-api/src",
+    "touch/src",
+];
 const SOURCES_OF_APP: [&str; 11] = [
     "app",
     "appbox",
@@ -21,6 +29,7 @@ const SOURCES_OF_APP: [&str; 11] = [
     "ui",
     "Cargo.lock",
 ];
+const SOURCES_OF_STORAGE: [&str; 3] = ["store", "storebox", "Cargo.lock"];
 const USER_TARGET: &str = "aarch64-unknown-none";
 const LOADABLE: u32 = 1;
 const EXECUTABLE: u32 = 1;
@@ -40,6 +49,8 @@ fn main() {
     let runs_app = env::var_os("CARGO_FEATURE_APP").is_some();
     let (own, packages, sources): (&[&str], &[&str], &[&str]) = if runs_app {
         (&APP, &["user", "appbox"], &SOURCES_OF_APP)
+    } else if env::var_os("CARGO_FEATURE_STORAGE").is_some() {
+        (&STORAGE, &["user", "storebox"], &SOURCES_OF_STORAGE)
     } else {
         (&CHECKS, &["user"], &[])
     };

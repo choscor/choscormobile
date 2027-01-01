@@ -51,6 +51,9 @@ BOOT OK
 used in automation. `./sim.sh app` boots the whole phone instead, with the home screen,
 uses two apps and saves the picture in `target/app.ppm`. `./sim.sh --help` lists the rest.
 
+`./sim.sh storage` boots with encrypted storage, kills the emulator five times while it saves, and
+checks that every finished save is still there.
+
 ### Supported computers
 
 | System | Status |
@@ -347,6 +350,36 @@ Drivers and services are ordinary processes, and so is the serial console.
 
 Not built yet: taking back a right that was passed on, priorities, several processor cores, and protection against speculative execution attacks such as Spectre.
 
+## Encrypted storage
+
+Apps save whole files through a store process. It encrypts them and writes them to the disk
+through the disk driver. An app reaches only its own files, because the right it holds names the
+app, and it can't change that name.
+
+- **Power cuts.** A save never overwrites anything still in use. It writes new blocks, then one
+  record that points to them, so a cut leaves the old file or the new one.
+- **Damage and tampering.** Every block is authenticated by the record that points to it. A
+  changed, swapped or outdated block gives an error instead of wrong data, and damage in one app's
+  files doesn't affect the other apps.
+- **Keys.** Argon2id turns the passcode into a key, using 19 MiB of memory per try to make guessing
+  slower. That key unlocks a random main key, which encrypts a table with one random key per app.
+  Files and their names are encrypted with the app's key, using XChaCha20-Poly1305.
+- **Wear.** Writes move across the whole disk, and the record moves through 32 places. Saving a
+  small file writes four blocks of 4 KiB.
+
+What it doesn't protect against:
+
+- A weak passcode. The simulator has no security chip, so someone with a copy of the disk can guess
+  as fast as their computers allow. A six-digit code falls quickly. A phone has to add a key that
+  never leaves its hardware.
+- Putting back an older copy of the whole disk. Noticing that needs a counter in hardware.
+- Recovering deleted data. Old encrypted blocks stay until they are written over, and anyone with
+  the passcode could still read them. Flash storage may also keep copies that no software can
+  reach, including the lock for an old passcode.
+- Someone who controls the phone while it is unlocked, or changes the system before the passcode
+  is typed. That needs secure boot.
+- Seeing how much is stored and when it changes.
+
 ## Tested and proved
 
 This runs the tests, the simulator and every proof, and then lists what is proved, tested,
@@ -362,10 +395,12 @@ tools:
 |---|---|---|
 | Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, attacks, quotas, passing rights, shared memory, a picture on the screen, two fingers on the touch screen, a disk, stopping a busy process, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
 | App test | `./sim.sh app`, and at the end of `./sim.sh test` | The home screen, the shell and two apps as separate processes of the real kernel in the emulator: the first app keeps its state while the other is open, and below the clock the phone's screen has exactly the same pixels as the picture drawn on this computer |
+| Storage tests | `cargo test --release -p choscormobile-store --target <your computer>` | The store that runs on the phone, on a simulated disk: a power cut at every write of eleven different steps, and for large files at the first, last and some middle writes, with the unfinished writes kept, lost or torn. Also thousands of cuts, restarts and disk errors in a row, changed, moved and outdated blocks, a full disk, wear, and random requests |
+| Storage on the phone | `./sim.sh storage`, and as part of `./sim.sh test` | The store, disk driver and kernel in the emulator: files survive a restart, apps can't reach each other's files, a stopped driver loses nothing, and killing the emulator while it saves loses no finished save. Killing it doesn't lose what the computer still holds in memory, so only the tests above cover that |
 | Every valid state | `cargo test --release -p choscormobile-kcore --target <your computer>` | Rights and messages: every step from every valid state of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, delivers only to the process that the right names, and gives a process a new right only if the sender held it, the process created it for its own endpoint, or a supervisor restarted it. Message contents are fixed, and a waiting message carries one of 3 rights |
 | Proofs of the design | `./prove.sh` ([Verus](https://github.com/verus-lang/verus)) | Rights and messages, for any number of processes, endpoints and rights: each step keeps the system valid, calls, replies and received messages give away only the right that was attached, and nobody keeps waiting for a stopped process |
 | Proofs of the messaging code | `./prove.sh` (Verus) | The code in `kcore/src/system.rs` and `queue.rs` does what that design says in every case, for up to 256 processes, endpoints and rights per process. It can't crash, read outside an array or loop forever. Messages arrive unchanged with the sender's badge, and a call, reply or receive changes no process that isn't part of it |
-| Proofs of the code | `./prove.sh` ([Kani](https://github.com/model-checking/kani)) | For every possible input: a new mapping makes exactly one page reachable, no page is both writable and executable, no process page runs as the kernel and no kernel page is open to processes. In a pool of 4 frames and 2 owners: an allocated frame was free, and releasing touches only its owner's frames. Any four raw touch events from a fresh start give only known fingers on the screen, and never crash the reader. Every request that the disk driver accepts stays on the disk |
+| Proofs of the code | `./prove.sh` ([Kani](https://github.com/model-checking/kani)) | For every possible input: a new mapping makes exactly one page reachable, no page is both writable and executable, no process page runs as the kernel and no kernel page is open to processes. In a pool of 4 frames and 2 owners: an allocated frame was free, and releasing touches only its owner's frames. Any four raw touch events from a fresh start give only known fingers on the screen, and never crash the reader. Every request that the disk driver accepts stays on the disk. Any record that says where the store begins is refused or has safe settings, a file's size always fits its blocks, and on a disk of 8 blocks a new block was free |
 
 `rustc -vV` prints the name of your computer's target on its `host` line.
 
@@ -379,6 +414,10 @@ What this leaves open:
 - The assembly and unsafe code in `kernel` is only tested. QEMU clears stale address
   translations by itself, so `./sim.sh test` checks that the kernel ran the instruction that
   clears them, not its effect.
+- The encryption comes from the [RustCrypto](https://github.com/RustCrypto) crates. Nothing here
+  proves it. NCC Group reviewed an early version of the ChaCha20-Poly1305 crate in 2020, and we
+  know of no such review of the Argon2 crate.
+- That a power cut never mixes two saves is tested, not proved.
 - Everything assumes that the compiler, the processor and the proof tools are correct.
 
 ## Layout
@@ -403,11 +442,14 @@ What this leaves open:
 | `check.sh`, `deny.toml`, `tools/check` | The code checks and their rules |
 | `kcore/` | The kernel's decisions, without unsafe code or hardware access: rights, messages, memory ownership, page tables |
 | `kernel/src/kernel.rs` | Carries out kernel calls and switches between processes |
-| `kernel/src/manifest.rs`, `manifest/` | The fixed lists of processes, and what each may do: `checks.rs` with the referee and the attackers, and `app.rs` with the shell, the home screen and 6 places for apps |
+| `kernel/src/manifest.rs`, `manifest/` | The fixed lists of processes, and what each may do: `checks.rs` with the referee and the attackers, `storage.rs` with the store, and `app.rs` with the shell, the home screen and 6 places for apps |
 | `kernel/src/memory.rs`, `processor.rs` | Access to physical memory and processor registers |
 | `kernel/src/board.rs` | Everything specific to the simulated board |
 | `kernel/src/boot.s`, `exceptions.s`, `copy.s` | All the handwritten assembly files: startup, entering and leaving the kernel, and copying memory. Jumping out of an error in the app engine takes a few more lines, in `clib/src/jump.rs` |
 | `kernel/build.rs`, `link.ld` | Builds the processes into the image, and where it sits in memory |
 | `disk/` | Checks requests to the disk, and lays out the memory it shares with the driver |
+| `store/` | Encrypted files that survive power cuts, without unsafe code |
+| `store-api/` | The requests and answers between the store and its clients |
+| `storebox/` | The store's process: its memory, and how it reaches the disk driver and its clients |
 | `touch/` | Turns the touch screen's raw events into fingers |
 | `user/` | The processes: console, disk, display, touch, echo, attacker and the referee that checks the result |

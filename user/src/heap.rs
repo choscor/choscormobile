@@ -1,11 +1,12 @@
-use choscormobile_user::kernel::map_pages;
-use choscormobile_user::layout::PAGE_SIZE;
+use crate::kernel::map_pages;
+use crate::layout::PAGE_SIZE;
 use core::alloc::{GlobalAlloc, Layout};
 use core::cell::UnsafeCell;
 use core::ptr;
 
 const START: usize = 0x10_0000_0000;
 const SMALLEST: usize = 16;
+const CACHE_LINE: usize = 64;
 const CLASSES: usize = 88;
 const PAGES_PER_CALL: u64 = 64;
 
@@ -29,6 +30,12 @@ impl Heap {
     }
 }
 
+impl Default for Heap {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 const fn class_of(size: usize) -> (usize, usize) {
     if size <= SMALLEST * 4 {
         let steps = size.div_ceil(SMALLEST);
@@ -42,9 +49,22 @@ const fn class_of(size: usize) -> (usize, usize) {
     (class, (1 << doubling) + quarter * step)
 }
 
+fn class_for(layout: Layout) -> (usize, usize) {
+    if layout.align() > SMALLEST {
+        class_of(layout.size().max(CACHE_LINE))
+    } else {
+        class_of(layout.size())
+    }
+}
+
 impl State {
     fn grow(&mut self, size: usize) -> *mut u8 {
-        let start = self.next;
+        let alignment = if size < CACHE_LINE {
+            SMALLEST
+        } else {
+            CACHE_LINE
+        };
+        let start = self.next.next_multiple_of(alignment);
         let Some(end) = start.checked_add(size) else {
             return ptr::null_mut();
         };
@@ -63,11 +83,11 @@ impl State {
 
 unsafe impl GlobalAlloc for Heap {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if layout.align() > SMALLEST {
+        if layout.align() > CACHE_LINE {
             return ptr::null_mut();
         }
         let state = unsafe { &mut *self.0.get() };
-        let (class, size) = class_of(layout.size());
+        let (class, size) = class_for(layout);
         let Some(free) = state.free.get_mut(class) else {
             return ptr::null_mut();
         };
@@ -81,17 +101,17 @@ unsafe impl GlobalAlloc for Heap {
 
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
         let state = unsafe { &mut *self.0.get() };
-        let (class, _) = class_of(layout.size());
+        let (class, _) = class_for(layout);
         unsafe { block.cast::<*mut u8>().write_unaligned(state.free[class]) };
         state.free[class] = block;
     }
 
     unsafe fn realloc(&self, block: *mut u8, layout: Layout, size: usize) -> *mut u8 {
-        if class_of(layout.size()).0 == class_of(size).0 {
+        let wanted = unsafe { Layout::from_size_align_unchecked(size, layout.align()) };
+        if class_for(layout).0 == class_for(wanted).0 {
             return block;
         }
         unsafe {
-            let wanted = Layout::from_size_align_unchecked(size, layout.align());
             let moved = self.alloc(wanted);
             if !moved.is_null() {
                 ptr::copy_nonoverlapping(block, moved, layout.size().min(size));

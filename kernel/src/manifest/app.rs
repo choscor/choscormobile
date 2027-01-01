@@ -23,7 +23,7 @@ const APP_PROGRAM: &Program = if cfg!(feature = "intruder") {
 } else {
     &APPBOX
 };
-const SURFACE_ADDRESS: u64 = 0x6500_0000;
+const SURFACE_ADDRESS: u64 = 0x6700_0000;
 const SURFACES_TO_READ_ADDRESS: u64 = 0x6800_0000;
 
 pub static SHARED_REGIONS: [Region; FIXED_REGIONS + SURFACES] = every_region();

@@ -2,11 +2,10 @@
 #![no_main]
 #![expect(clippy::float_arithmetic)]
 
-mod heap;
-
 use choscormobile_app::{App, AppError, Clock, Contact, Hand, Program, Request, unpack_all};
 use choscormobile_ui::{Insets, PixelRect, Point, Screen, Size, Theme};
 use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
+use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{Slot, random_words, receive_until, unix_time_ns};
 use choscormobile_user::screen::{HEIGHT, Rectangle, SCALE_PERCENT, WIDTH};
 use choscormobile_user::shell::{
@@ -16,7 +15,6 @@ use choscormobile_user::text::Console;
 use choscormobile_user::touch::{Phase, TimedTouch};
 use core::fmt::Write as _;
 use core::mem::take;
-use heap::Heap;
 
 extern crate alloc;
 
