@@ -2990,3 +2990,27 @@ fn an_icon_bounces_once_and_pulses_for_ever() {
     app.advance(300).expect("move");
     assert_ne!(fingerprint(&app), before);
 }
+
+#[test]
+fn a_preview_shows_one_view_without_the_app() {
+    let previews = "local ui = require('@choscormobile/ui')
+        return {
+            card = function() return ui.Text('only the card') end,
+            ['dark card'] = function() return ui.Text('night'):theme('dark') end,
+        }";
+    let bundle = Bundle {
+        main: "error('the app ran')".into(),
+        modules: vec![("previews".into(), previews.into())],
+        ..Bundle::default()
+    };
+    let shown = |name: &str| {
+        let mut bundle = bundle.clone();
+        bundle.show_preview(name).expect(name);
+        open(&bundle, Screen::new(SIZE, 2.0, Theme::Light))
+    };
+    assert_eq!(labels(&shown("dark card").expect("a preview")), "night\n");
+    let error = shown("cart").err().expect("no preview").to_string();
+    assert!(error.contains("there are: card, dark card"), "{error}");
+    assert!(bundle.clone().show_preview("\"] or error(\"").is_err());
+    assert!(Bundle::default().show_preview("card").is_err());
+}
