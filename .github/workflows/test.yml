@@ -65,7 +65,7 @@ jobs:
           needs kernel "${built[@]}" "${only_apps[@]}"
           needs phone "${built[@]}"
           needs proofs disk kcore store store-api touch proofs prove.sh Cargo.lock rust-toolchain.toml .github
-          needs macos sim.sh rust-toolchain.toml .cargo .github
+          [ "$GITHUB_EVENT_NAME" = push ] || needs macos sim.sh rust-toolchain.toml .cargo .github
 
   code:
     needs: plan
