@@ -1,41 +1,63 @@
 # Contributing to ChoscorMobile
 
 You can [create an issue](https://github.com/choscor/choscormobile/issues) to report a bug or to
-suggest a change. ChoscorMobile does not accept external pull requests. The maintainer directs
-the changes, and AI writes them and opens the pull requests.
+suggest a change. ChoscorMobile does not accept external pull requests. The maintainer decides
+what changes, and AI writes the code and opens the pull requests.
 
-A good report names the commit, the command you ran, and what you saw. The most useful one shows
-that something we call proved, tested or contained isn't.
+In a bug report, give the commit, the command you ran and its output. We especially want to hear
+about a proof or test here that claims more than it shows.
 
 ## Pull requests
 
-These rules are for the project's own changes:
+These rules apply to the project's own changes:
 
 - Keep each change small enough to explain and verify alone.
 - Add tests for the behavior, and never weaken a test to make it pass.
 - Run `./check.sh` before every push. Its output names the file and the rule. After a change in
   `tools/check`, also run `./check.sh planted`.
-- Say what is proved, what is tested and what is neither.
+- In the description, say which parts are proved and which are only tested.
 - The automated checks are the required review.
 
 ## Source of truth
 
-The code is the only source of truth. Put the meaning in names, types, error messages and tests,
-and the reason for a change in the commit message. `./check.sh` rejects code comments, and every
-document except the README, this file, CLAUDE.md, a security file, licence files and the Claude
-skills.
+When a document and the code disagree, the code is right. Put the meaning in names, types, error
+messages and tests, and the reason for a change in the commit message. `./check.sh` rejects code
+comments, and every document except the README, this file, CLAUDE.md, a security file, licence
+files and the Claude skills.
 
-## Supported computers
+## Run it
+
+```sh
+git clone https://github.com/choscor/choscormobile.git
+cd choscormobile
+./sim.sh
+```
+
+This builds the kernel and boots it in the [QEMU](https://www.qemu.org/) emulator. The first run
+offers to install what is missing. The output looks like this, shortened:
+
+```
+ChoscorMobile kernel
+  ok     two processes exchange a message
+  ok     calling without a capability is denied
+  ...
+  [kernel] stopped attacker 2: data access at 0xffffff8040200000
+  ok     attack contained: ReadKernelCode
+  ...
+BOOT OK
+```
+
+`./sim.sh test` does the same but fails unless the system reports a good boot, so it can be
+used in automation. `./sim.sh --help` lists the rest.
+
+### Supported computers
 
 | System | Status |
 |---|---|
 | Ubuntu 24.04 (x86-64, QEMU 8.2) | Tested on every pull request that can affect the boot, including a first install |
 | Other Ubuntu or Debian, Fedora, Arch | Supported by the script, not tested yet |
-| macOS 15 with Homebrew (Apple silicon) | Tested daily, and when `sim.sh` or the Rust setup changes. One deadline check still fails on some runs |
+| macOS 15 with Homebrew (Apple silicon) | Tested daily, and when `sim.sh` or the Rust setup changes. The test doesn't check there how late a process wakes after the processor sleeps |
 | Windows | Only inside WSL2, not tested yet |
-
-`./sim.sh` builds and boots the system. `./sim.sh test` does the same but fails unless the
-system reports a good boot, so it can be used in automation. `./sim.sh --help` lists the rest.
 
 ## Check it
 
@@ -50,9 +72,39 @@ a copy and fails unless the checks notice.
 
 ## Write and style apps
 
-`./app.sh apps/counter.luau` runs an app on your computer, and `./app.sh --help` lists the
-options. `sdk/ui.luau` has the type of everything an app can use. In `apps/`, `controls.luau`
-shows every control, `notes.luau` has a list and pages, and `styles.luau` shows styling.
+Apps are written in [Luau](https://luau.org/), a scripting language with types. An app
+describes its screen, which redraws when the state it reads changes. This is all of
+`apps/counter.luau`:
+
+```luau
+--!strict
+local ui = require("@choscormobile/ui")
+
+return function()
+	local count = ui.state(0)
+
+	return function()
+		return ui.Column {
+			ui.Text(`Tapped {count.value} times`):font("title"),
+			ui.Button("Tap me", function() count.value += 1 end),
+			count.value >= 10 and ui.Text("You like tapping."),
+		}
+			:gap(16)
+			:padding(24)
+	end
+end
+```
+
+```sh
+./app.sh apps/counter.luau
+```
+
+It prints an address to open in your browser. The browser shows the picture and passes on touches.
+The layout, text and drawing are done by the Rust code in `ui/`.
+
+`./app.sh --help` lists the options. Apps don't run on the simulated phone yet.
+`sdk/ui.luau` has the type of everything an app can use. In `apps/`, `controls.luau` shows every
+control, `notes.luau` has a list and pages, and `styles.luau` shows styling.
 
 Controls start plain. A style is a function that gets the parts of a control and returns how
 it looks. Set it on any view, and every control of that kind inside uses it, unless a closer
@@ -72,9 +124,9 @@ ui.Column { ui.Button("Save", save), ui.Button("Send", send) }:style(Filled)
 ```
 
 Toggles, sliders, steppers, pickers, text fields, progress bars, labels, lists, sections,
-screens, tabs, search fields, swipe actions, sheets and alerts work the same way. To reuse a set of changes on any view, write a
-function and pass it to `:apply`. To hand your own values down to the views inside, use
-`ui.key`, `:provide` and `ui.use`.
+screens, tabs, search fields, swipe actions, sheets and alerts work the same way. To reuse a set
+of changes on any view, write a function and pass it to `:apply`. To hand your own values down to
+the views inside, use `ui.key`, `:provide` and `ui.use`.
 
 ### Move and touch
 
@@ -117,8 +169,8 @@ This reports the kernel's size and boot speed, and saves the numbers to
 | Boot time in microseconds | Compare runs on the same computer. It says nothing about a phone |
 
 If a repeatable number changed since your last run, the change is shown beside it. There
-are no limits: `measure` fails only if the system doesn't boot or report. Battery use, heat and processor cycles can only
-be measured on a real phone.
+are no limits: `measure` fails only if the system doesn't boot or report. Battery use, heat and
+processor cycles can only be measured on a real phone.
 
 Boot instructions are counted with QEMU's `-icount shift=0`, which moves the emulated clock
 forward 1 ns per instruction, so the kernel's nanoseconds are instructions in that run.
@@ -134,21 +186,20 @@ METRIC message_round_trip_ns median=900 p99=1200 max=4000 samples=10000
 
 QEMU's `virt` board is a generic ARM64 computer, not a model of any phone.
 
-- **It shows** that processes run isolated from each other and from the kernel on an
-  emulated ARM64 processor.
-  Later it can also stand in for a display, touch input, storage and a network.
-- **It doesn't show** that the system runs on a real phone. It has no cellular modem
-  (so no SMS), Wi-Fi or Bluetooth chip, no phone bootloader, and none of a phone's own
-  drivers. Its speed and battery use say nothing about real hardware.
+It can show that processes are isolated from each other and from the kernel on an emulated ARM64
+processor. Later it can also stand in for a display, touch input, storage and a network.
+
+It can't show that the system runs on a real phone. It has no cellular modem (so no SMS), Wi-Fi or
+Bluetooth chip, phone bootloader or phone drivers. Its speed and battery use say nothing about real
+hardware.
 
 The first 64 MiB of simulated memory start filled with junk instead of zeros, because a real
 phone's memory isn't cleared either. Code that forgets to clear its memory fails here too.
 
 ## The kernel
 
-The kernel is a microkernel. It does only what must be privileged: memory, processes,
-messages between them, and time. Drivers and services are ordinary processes; even the
-serial console is one.
+The kernel is a microkernel. It handles memory, processes, messages between them, and time.
+Drivers and services are ordinary processes, and so is the serial console.
 
 - A process can use only what it was given. Each right is a capability in the process's
   own table, and processes name rights by position in that table.
@@ -167,10 +218,19 @@ serial console is one.
   sleeps until the next deadline, without a periodic tick.
 - Processes can use floating point. Their registers are saved and cleared like all others.
 
-Not built yet: taking back a right that was passed on, shared memory, priorities, several processor cores, and protection against speculative execution
-attacks such as Spectre.
+Not built yet: taking back a right that was passed on, shared memory, priorities, several processor
+cores, and protection against speculative execution attacks such as Spectre.
 
 ## Tested and proved
+
+This runs the tests, the simulator and every proof, and then lists what is proved, tested,
+assumed or missing. It needs 64-bit Intel or AMD Linux, and the first line installs the proof
+tools:
+
+```sh
+./prove.sh
+.claude/skills/proof-status/scripts/evidence.sh all
+```
 
 | Layer | Command | What it covers |
 |---|---|---|
