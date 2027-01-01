@@ -1,5 +1,8 @@
 use crate::board::{self, FRAME_POOL_FRAMES, Interrupt, Serial};
-use crate::manifest::{MANIFEST, PROCESSES, Region, SCREEN_PIXELS, SHARED_REGIONS, TOUCH_ENDPOINT};
+use crate::disk;
+use crate::manifest::{
+    DISK_ENDPOINT, MANIFEST, PROCESSES, Region, SCREEN_PIXELS, SHARED_REGIONS, TOUCH_ENDPOINT,
+};
 use crate::memory::{PhysicalMemory, clear_page, fill_frame, frame_page, kernel_address};
 use crate::processor;
 use crate::screen;
@@ -18,6 +21,7 @@ use core::mem::size_of;
 
 const ENDPOINTS: usize = PROCESSES;
 const SLOTS: usize = 48;
+const NANOSECONDS_PER_SECOND: u64 = 1_000_000_000;
 const NEVER: u64 = u64::MAX;
 const MOST_PAGES_PER_CALL: u64 = 64;
 const USER_STACK_TOP: u64 = 0x7000_0000;
@@ -82,6 +86,7 @@ impl Context {
 #[derive(Clone, Copy)]
 enum StopReason {
     Finished,
+    Ordered,
     DataAccess { address: u64 },
     InstructionAccess { address: u64 },
     ForbiddenInstruction { cause: u64 },
@@ -91,6 +96,7 @@ impl fmt::Display for StopReason {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Finished => write!(out, "finished"),
+            Self::Ordered => write!(out, "by its supervisor"),
             Self::DataAccess { address } => write!(out, "data access at {address:#x}"),
             Self::InstructionAccess { address } => write!(out, "code access at {address:#x}"),
             Self::ForbiddenInstruction { cause } => {
@@ -111,7 +117,9 @@ pub struct Kernel {
     slice_end: u64,
     deadlines: [u64; PROCESSES],
     notices: [bool; ENDPOINTS],
+    awaited: [Option<EndpointId>; PROCESSES],
     randomness: Generator,
+    unix_ns_at_start: u64,
 }
 
 impl Kernel {
@@ -127,7 +135,9 @@ impl Kernel {
             slice_end: 0,
             deadlines: [NEVER; PROCESSES],
             notices: [false; ENDPOINTS],
+            awaited: [None; PROCESSES],
             randomness: Generator::WITHOUT_SEED,
+            unix_ns_at_start: 0,
         }
     }
 
@@ -137,6 +147,20 @@ impl Kernel {
 
     pub const fn set_randomness(&mut self, randomness: Generator) {
         self.randomness = randomness;
+    }
+
+    pub fn read_real_time(&mut self) {
+        let now = u64::from(board::unix_seconds()) * NANOSECONDS_PER_SECOND;
+        let since_start = processor::ticks_to_ns(processor::clock_ticks());
+        self.unix_ns_at_start = now.saturating_sub(since_start);
+    }
+
+    fn unix_time(&self) -> Delivery {
+        let since_start = processor::ticks_to_ns(processor::clock_ticks());
+        Delivery {
+            message: Message([self.unix_ns_at_start + since_start, 0, 0, 0]),
+            ..Delivery::status_only(Status::Completed)
+        }
     }
 
     pub fn start_every_process(&mut self) {
@@ -154,11 +178,15 @@ impl Kernel {
                 .system
                 .create_process(entry.granted)
                 .expect("the manifest fits the kernel's tables");
-            self.load_program(process);
+            if entry.starts_stopped {
+                self.system.stop(process);
+            } else {
+                self.load_program(process, entry.argument);
+            }
         }
     }
 
-    fn load_program(&mut self, process: ProcessId) {
+    fn load_program(&mut self, process: ProcessId, argument: u64) {
         let entry = &MANIFEST[process.index()];
         self.frames
             .set_quota(process, entry.quota)
@@ -189,6 +217,9 @@ impl Kernel {
                 .expect("the window is free");
         }
         for view in entry.views {
+            if view.is_cleared_on_start {
+                view.region.pages().for_each(clear_page);
+            }
             for (offset, shared) in (0..).step_by(PAGE_BYTES).zip(view.region.pages()) {
                 let page =
                     UserPage::new(view.address + offset).expect("the manifest uses user addresses");
@@ -196,10 +227,13 @@ impl Kernel {
                     .expect("the view is free and the quota covers its tables");
             }
         }
+        if entry.uses_disk {
+            disk::restart();
+        }
         self.vectors[process.index()] = VectorRegisters::EMPTY;
         let context = &mut self.contexts[process.index()];
         *context = Context::EMPTY;
-        context.registers[0] = entry.argument;
+        context.registers[0] = argument;
         context.stack_pointer = USER_STACK_TOP;
         context.program_counter = entry.program.entry;
     }
@@ -323,9 +357,14 @@ impl Kernel {
     }
 
     fn handle_device(&mut self, slot: usize) -> Option<ProcessId> {
-        touch::take_interrupt(slot)
-            .then(|| self.notify(TOUCH_ENDPOINT))
-            .flatten()
+        let endpoint = if touch::take_interrupt(slot) {
+            TOUCH_ENDPOINT
+        } else if disk::take_interrupt(slot) {
+            DISK_ENDPOINT
+        } else {
+            return None;
+        };
+        self.notify(endpoint)
     }
 
     fn handle_timer(&mut self) -> bool {
@@ -342,23 +381,45 @@ impl Kernel {
         let now = processor::clock_ticks();
         for index in 0..PROCESSES {
             if self.deadlines[index] <= now {
-                self.deadlines[index] = NEVER;
-                self.system
-                    .stop_receiving(ProcessId::from_index(index), Status::DeadlinePassed);
+                self.wake_waiting(ProcessId::from_index(index), Status::DeadlinePassed);
             }
         }
     }
 
-    const fn notify(&mut self, endpoint: EndpointId) -> Option<ProcessId> {
-        let receiver = self.system.endpoints[endpoint.index()].receiver;
-        match receiver {
-            Some(waiting) => {
-                self.deadlines[waiting.index()] = NEVER;
-                self.system.stop_receiving(waiting, Status::Notified);
-            }
+    const fn wake_waiting(&mut self, process: ProcessId, reason: Status) {
+        self.deadlines[process.index()] = NEVER;
+        self.awaited[process.index()] = None;
+        self.system.stop_receiving(process, reason);
+        self.system.resume(process, reason);
+    }
+
+    fn notify(&mut self, endpoint: EndpointId) -> Option<ProcessId> {
+        let waiting = self.system.endpoints[endpoint.index()]
+            .receiver
+            .or_else(|| {
+                self.awaited
+                    .iter()
+                    .position(|awaited| *awaited == Some(endpoint))
+                    .map(ProcessId::from_index)
+            });
+        match waiting {
+            Some(process) => self.wake_waiting(process, Status::Notified),
             None => self.notices[endpoint.index()] = true,
         }
-        receiver
+        waiting
+    }
+
+    fn wait_for_notice(&mut self, process: ProcessId, slot: u64, deadline: u64) -> Option<Status> {
+        let Capability::Receive { endpoint } = self.system.capability(process, slot) else {
+            return Some(Status::Denied);
+        };
+        if self.take_notice(process, slot) {
+            return Some(Status::Notified);
+        }
+        self.system.pause(process);
+        self.awaited[process.index()] = Some(endpoint);
+        self.note_deadline(process, deadline);
+        None
     }
 
     fn create_send_right(&mut self, owner: ProcessId, slot: u64, badge: Badge) -> Delivery {
@@ -411,7 +472,7 @@ impl Kernel {
     fn note_deadline(&mut self, receiver: ProcessId, deadline: u64) {
         let waiting = matches!(
             self.system.processes[receiver.index()].activity,
-            Activity::Receiving { .. }
+            Activity::Receiving { .. } | Activity::Paused
         );
         if waiting && deadline != 0 {
             self.deadlines[receiver.index()] = deadline;
@@ -423,7 +484,7 @@ impl Kernel {
     fn sleep_until_a_process_is_ready(&mut self) -> ProcessId {
         loop {
             let deadline = self.earliest_deadline();
-            if deadline == NEVER && !touch::is_running() {
+            if deadline == NEVER && !touch::is_running() && !disk::is_running() {
                 stall();
             }
             processor::interrupt_at(deadline);
@@ -489,46 +550,18 @@ impl Kernel {
                 self.system.next_ready_after(caller)
             }
             Some(KernelCall::Exit) => self.stop_current(StopReason::Finished),
-            Some(KernelCall::MapMemory) => {
-                let (status, mapped) = self.map_new_pages(caller, first, message.0[0]);
-                context.deliver(Delivery {
-                    message: Message([mapped, 0, 0, 0]),
-                    ..Delivery::status_only(status)
-                });
-                None
-            }
-            Some(KernelCall::PowerOff) => {
-                if self.system.capability(caller, first) == Capability::PowerOff {
-                    finish(message.0[0] == 1);
-                }
-                context.deliver(Delivery::status_only(Status::Denied));
-                None
-            }
-            Some(KernelCall::CreateSendRight) => {
-                context.deliver(self.create_send_right(caller, first, Badge(message.0[0])));
-                None
-            }
-            Some(KernelCall::DropRight) => {
-                let status = self.system.drop_right(caller, first);
-                context.deliver(Delivery::status_only(status));
-                None
-            }
             Some(KernelCall::WaitForStop) => {
                 self.system.wait_for_stop(caller, first);
                 None
             }
-            Some(KernelCall::Restart) => {
-                let status = self.restart(caller, first);
-                context.deliver(Delivery::status_only(status));
+            Some(KernelCall::WaitForNotice) => {
+                if let Some(status) = self.wait_for_notice(caller, first, context.deadline()) {
+                    context.deliver(Delivery::status_only(status));
+                }
                 None
             }
-            Some(KernelCall::Notify) => {
-                let status = self.notify_through(caller, first);
-                context.deliver(Delivery::status_only(status));
-                None
-            }
-            Some(KernelCall::Random) => {
-                context.deliver(self.random_words());
+            Some(immediate) => {
+                context.deliver(self.answer_at_once(immediate, caller, first, message));
                 None
             }
             None => {
@@ -538,34 +571,110 @@ impl Kernel {
         }
     }
 
-    fn restart(&mut self, supervisor: ProcessId, slot: u64) -> Status {
+    fn answer_at_once(
+        &mut self,
+        call: KernelCall,
+        caller: ProcessId,
+        first: u64,
+        message: Message,
+    ) -> Delivery {
+        let status = match call {
+            KernelCall::MapMemory => {
+                let (status, mapped) = self.map_new_pages(caller, first, message.0[0]);
+                return Delivery {
+                    message: Message([mapped, 0, 0, 0]),
+                    ..Delivery::status_only(status)
+                };
+            }
+            KernelCall::CreateSendRight => {
+                return self.create_send_right(caller, first, Badge(message.0[0]));
+            }
+            KernelCall::UnixTime => return self.unix_time(),
+            KernelCall::Random => return self.random_words(),
+            KernelCall::PowerOff => {
+                if self.system.capability(caller, first) == Capability::PowerOff {
+                    finish(message.0[0] == 1);
+                }
+                Status::Denied
+            }
+            KernelCall::DropRight => self.system.drop_right(caller, first),
+            KernelCall::Restart => self.restart(caller, first, message.0[0]),
+            KernelCall::Stop => self.stop_supervised(caller, first),
+            KernelCall::IsStopped => match self.system.may_restart(caller, first) {
+                Ok(_) => Status::Completed,
+                Err(refused) => refused,
+            },
+            KernelCall::StartDisk => {
+                if MANIFEST[caller.index()].uses_disk && disk::look_at_requests() {
+                    Status::Completed
+                } else {
+                    Status::Denied
+                }
+            }
+            KernelCall::Notify => self.notify_through(caller, first),
+            KernelCall::Call
+            | KernelCall::Receive
+            | KernelCall::Reply
+            | KernelCall::ReplyAndReceive
+            | KernelCall::Yield
+            | KernelCall::Exit
+            | KernelCall::WaitForStop
+            | KernelCall::WaitForNotice => Status::UnknownCall,
+        };
+        Delivery::status_only(status)
+    }
+
+    fn restart(&mut self, supervisor: ProcessId, slot: u64, argument: u64) -> Status {
         match self.system.may_restart(supervisor, slot) {
             Ok(process) => {
                 self.system
                     .restart(process, MANIFEST[process.index()].granted);
-                self.load_program(process);
+                self.load_program(process, argument);
                 Status::Completed
             }
             Err(refused) => refused,
         }
     }
 
+    fn stop_supervised(&mut self, supervisor: ProcessId, slot: u64) -> Status {
+        let Capability::Supervise { process } = self.system.capability(supervisor, slot) else {
+            return Status::Denied;
+        };
+        if self.system.processes[process.index()].is_live() {
+            self.stop(process, StopReason::Ordered);
+        }
+        Status::Completed
+    }
+
     fn stop_current(&mut self, reason: StopReason) -> Option<ProcessId> {
-        let stopped = self.current;
+        self.stop(self.current, reason);
+        None
+    }
+
+    fn stop(&mut self, stopped: ProcessId, reason: StopReason) {
+        let entry = &MANIFEST[stopped.index()];
         let _ = writeln!(
             Serial,
             "  [kernel] stopped {} {}: {reason}",
-            MANIFEST[stopped.index()].name,
-            stopped.0
+            entry.name, stopped.0
         );
         let empty_root = self.empty_user_root.expect("the kernel tables exist");
+        if entry.uses_disk {
+            disk::stop();
+        }
         processor::forget_user_tables(stopped, empty_root);
         self.user_roots[stopped.index()] = None;
         self.contexts[stopped.index()] = Context::EMPTY;
         self.deadlines[stopped.index()] = NEVER;
+        self.awaited[stopped.index()] = None;
         self.system.stop(stopped);
         self.frames.release_all(stopped);
-        None
+        if let Some(root) = self.user_roots[self.current.index()] {
+            processor::use_user_tables(self.current, root);
+        }
+        if let Some(endpoint) = entry.reports_to {
+            self.notify(endpoint);
+        }
     }
 
     fn resume(&mut self, context: &mut Context, preferred: Option<ProcessId>) {

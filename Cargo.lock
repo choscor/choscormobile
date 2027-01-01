@@ -33,6 +33,10 @@ name = "choscormobile-clib"
 version = "0.0.0"
 
 [[package]]
+name = "choscormobile-disk"
+version = "0.0.0"
+
+[[package]]
 name = "choscormobile-kcore"
 version = "0.0.0"
 
@@ -40,6 +44,7 @@ version = "0.0.0"
 name = "choscormobile-kernel"
 version = "0.0.0"
 dependencies = [
+ "choscormobile-disk",
  "choscormobile-kcore",
  "choscormobile-touch",
 ]
@@ -63,6 +68,7 @@ version = "0.0.0"
 name = "choscormobile-user"
 version = "0.0.0"
 dependencies = [
+ "choscormobile-disk",
  "choscormobile-kcore",
  "choscormobile-touch",
 ]
