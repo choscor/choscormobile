@@ -31,6 +31,7 @@ LOCKED_PICTURE=target/locked.ppm
 WRONG_PICTURE=target/locked-wrong.ppm
 WAITING_PICTURE=target/locked-waiting.ppm
 GUESSES_PICTURE=target/app-guesses.ppm
+GUESSES_PICTURE_AFTER_RESTART=target/app-guesses-after-restart.ppm
 BYTES_ABOVE_APP=$((15 + 360 * 32 * 3))
 BYTES_ABOVE_KEYS=$((15 + 360 * 200 * 3))
 BYTES_ABOVE_ICONS=$((15 + 360 * 400 * 3))
@@ -489,7 +490,7 @@ guess_too_often() {
     wait_for_lock "$GUESSES_PICTURE" "$LOCKED_PICTURE"
     for _ in $(seq "$MOST_GUESSES"); do
         ! cmp -s -i "$BYTES_ABOVE_KEYS" "$GUESSES_PICTURE" "$WAITING_PICTURE" || break
-        enter "${WRONG_PASSCODE[@]}"
+        enter "${WRONG_PASSCODE[@]}" "${WRONG_PASSCODE[0]}"
         take_picture "$GUESSES_PICTURE"
         sleep 0.2
     done
@@ -499,7 +500,7 @@ guess_too_often() {
 guess_after_restart() {
     local log=$1 touches=0
     wait_for_phone "$log"
-    wait_for_lock "$GUESSES_PICTURE" "$WAITING_PICTURE"
+    wait_for_lock "$GUESSES_PICTURE_AFTER_RESTART" "$WAITING_PICTURE"
     enter "${PASSCODE[@]}"
     sleep "$SECONDS_TO_SETTLE"
     tap "$FIRST_APP"
@@ -564,7 +565,8 @@ intruder_test() {
 app_test() {
     local log=target/app-test.log second_log=target/app-after-restart.log
     local guess_log=target/app-guesses.log last_log=target/app-after-guesses.log
-    rm -f "$APP_PICTURE" "$APP_PICTURE_AFTER_RESTART" "$EXPECTED_APP_PICTURE" "$GUESSES_PICTURE"
+    rm -f "$APP_PICTURE" "$APP_PICTURE_AFTER_RESTART" "$EXPECTED_APP_PICTURE" \
+        "$GUESSES_PICTURE" "$GUESSES_PICTURE_AFTER_RESTART"
     draw_expected
     create_disk
     KEEPS_DISK=1
@@ -582,8 +584,10 @@ app_test() {
     cmp -i "$BYTES_ABOVE_APP" "$APP_PICTURE_AFTER_RESTART" "$EXPECTED_APP_PICTURE" ||
         die "the app lost what it saved when the phone restarted, see $APP_PICTURE_AFTER_RESTART"
     cmp -i "$BYTES_ABOVE_KEYS" "$GUESSES_PICTURE" "$WAITING_PICTURE" ||
-        die "a restart ended the wait after wrong passcodes, see $GUESSES_PICTURE"
-    ! grep 'app 1 is open' "$guess_log" "$last_log" || die 'a restart ended the wait after wrong passcodes'
+        die "wrong passcodes did not lead to an empty screen with a wait, see $GUESSES_PICTURE"
+    cmp -i "$BYTES_ABOVE_KEYS" "$GUESSES_PICTURE_AFTER_RESTART" "$WAITING_PICTURE" ||
+        die "a restart ended or changed the wait after wrong passcodes, see $GUESSES_PICTURE_AFTER_RESTART"
+    ! grep 'app 1 is open' "$guess_log" "$last_log" || die 'an app opened during the wait after wrong passcodes'
     say "App test passed: a restart did not end the wait after wrong passcodes, and the first app kept its $APP_TAPS taps while another was open, while the phone was locked and after a restart, and the screen below the clock matches the picture drawn on this computer"
 }
 

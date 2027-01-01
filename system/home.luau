@@ -257,12 +257,19 @@ local function prompt(place: home.Place): string
 	return word(if (place.wrong or 0) > 0 and entered.value == "" then "wrong" else "enter")
 end
 
+local function isReady(place: home.Place): boolean
+	return place.lock == "new" or (place.lock == "closed" and (place.rest or 0) == 0)
+end
+
 local KEYS = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "delete", "0", "done" }
 
-local function keypad(isNew: boolean, isReady: boolean): ui.View
+local function keypad(place: home.Place): ui.View
 	local function press(key: string)
-		if key == "done" then
-			submit(isNew)
+		local current = home.place()
+		if not isReady(current) then
+			return
+		elseif key == "done" then
+			submit(current.lock == "new")
 		elseif key == "delete" then
 			entered.value = string.sub(entered.value, 1, -2)
 		elseif #entered.value < LONGEST then
@@ -275,7 +282,7 @@ local function keypad(isNew: boolean, isReady: boolean): ui.View
 		local face = if isDigit
 			then ui.Text(key):font(26)
 			else ui.Icon(if key == "done" then "check" else "delete"):font(22)
-		local can = isReady and (key ~= "done" or #entered.value >= SHORTEST)
+		local can = isReady(place) and (key ~= "done" or #entered.value >= SHORTEST)
 		local button = ui.Button(
 			ui.Stack { face }:width(64):height(64):background(if isDigit then COAT else "clear"):corner(32),
 			function() press(key) end
@@ -298,19 +305,20 @@ local function dots(): ui.View
 end
 
 local function locked(place: home.Place): ui.View
-	local isNew = place.lock == "new"
-	local isReady = isNew or (place.lock == "closed" and (place.rest or 0) == 0)
 	return ui.Column {
 		ui.Text(clock(now.value)):font(56):evenDigits(),
 		ui.Spacer(),
 		ui.Text(prompt(place)):font("footnote"):textAlign("center"):frame({ maxWidth = 280, minHeight = 40 }),
 		dots(),
-		keypad(isNew, isReady),
+		keypad(place),
 	}
 		:gap(14)
 		:color(INK)
 		:padding({ top = ui.env.safeTop + 20, bottom = ui.env.safeBottom + 16 })
 		:frame({ maxWidth = math.huge, maxHeight = math.huge })
+		:onChange(isReady(place), function()
+			entered.value = ""
+		end)
 end
 
 local function card(place: home.Card): ui.View
