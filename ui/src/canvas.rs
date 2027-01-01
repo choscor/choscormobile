@@ -298,7 +298,7 @@ impl Canvas {
     }
 }
 
-fn blended(pixel: u32, color: Rgba, amount: u8) -> u32 {
+const fn blended(pixel: u32, color: Rgba, amount: u8) -> u32 {
     let [alpha, red, green, blue] = pixel.to_be_bytes();
     u32::from_be_bytes([
         mix(alpha, u8::MAX, amount),
