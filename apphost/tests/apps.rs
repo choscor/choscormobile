@@ -2614,6 +2614,40 @@ fn a_picture_from_far_away_arrives_and_is_forgotten() {
     assert!(labels(&app).contains("Gone"));
 }
 
+#[test]
+fn large_pictures_are_refused_when_their_room_is_full() {
+    let mut app = screen(
+        "local held: { string } = {}
+            return function()
+                return ui.Column {
+                    ui.Button('Pick', function()
+                        local found = ui.phone.pickPhotos(10)
+                        print(#found)
+                        table.move(found, 1, #found, #held + 1, held)
+                    end),
+                    ui.Button('Forget', function()
+                        for _, name in held do ui.phone.forgetPicture(name) end
+                        table.clear(held)
+                    end),
+                }
+            end",
+    );
+    let photo = png::encode_pixels(1600, &vec![[200, 30, 30]; 1600 * 1200]);
+    let photos = vec![photo; 10];
+    let mut pick = |label: &str| {
+        press(&mut app, label);
+        if let Some(request) = app.take_requests().pop() {
+            app.answer_with_pictures(request.number, &photos)
+                .expect("answer");
+        }
+        app.take_log()
+    };
+    assert_eq!(pick("Pick"), "4\n");
+    assert_eq!(pick("Pick"), "0\n");
+    assert_eq!(pick("Forget"), "");
+    assert_eq!(pick("Pick"), "4\n");
+}
+
 fn press(app: &mut App, label: &str) {
     app.activate(find(app, label).key.expect("key"))
         .expect(label);

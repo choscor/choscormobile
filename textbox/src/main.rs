@@ -150,6 +150,39 @@ impl Files for Stored {
     }
 }
 
+#[derive(PartialEq, Eq)]
+struct Told {
+    is_locked: bool,
+    waiting: usize,
+    states: Vec<(u32, State)>,
+}
+
+#[derive(Default)]
+struct Teller(Option<Told>);
+
+impl Teller {
+    fn tell(&mut self, desk: &Desk) {
+        let news = Told {
+            is_locked: desk.is_locked(),
+            waiting: desk.waiting(),
+            states: desk.states().collect(),
+        };
+        if !desk.has_started() || self.0.as_ref() == Some(&news) {
+            return;
+        }
+        let Told {
+            waiting, states, ..
+        } = self.0.insert(news);
+        tell_about_texts(SHELL, *waiting as u64);
+        let is_delivered = |(_, state): &&(u32, State)| *state == State::Delivered;
+        let delivered = states.iter().filter(is_delivered).count();
+        let _ = writeln!(
+            Console(CONSOLE),
+            "texts: {waiting} waiting, {delivered} delivered"
+        );
+    }
+}
+
 fn main(_: u64) {
     let mut modem = Modem {
         page: Shared::new(MODEM_PAGE, PAGE_SIZE),
@@ -159,7 +192,7 @@ fn main(_: u64) {
     let mut store = None;
     let mut desk = Desk::default();
     let mut counter = Counter::default();
-    let mut told = None;
+    let mut teller = Teller::default();
     let mut rests_until: Option<u64> = None;
     loop {
         if store.is_none() {
@@ -185,22 +218,7 @@ fn main(_: u64) {
         } else {
             wakes_at = now() + SECONDS_BEFORE_ANOTHER_TRY;
         }
-        let news = (
-            desk.is_locked(),
-            desk.waiting(),
-            desk.states().collect::<Vec<_>>(),
-        );
-        if told.as_ref() != Some(&news) {
-            tell_about_texts(SHELL, news.1 as u64);
-            let is_delivered = |(_, state): &&(u32, State)| *state == State::Delivered;
-            let delivered = news.2.iter().filter(is_delivered).count();
-            let _ = writeln!(
-                Console(CONSOLE),
-                "texts: {} waiting, {delivered} delivered",
-                news.1
-            );
-            told = Some(news);
-        }
+        teller.tell(&desk);
         let request = receive_until(REQUESTS, rests_until.unwrap_or_else(|| ticks_at(wakes_at)));
         if request.status == Status::Completed {
             reply(Message(answer(
@@ -209,6 +227,7 @@ fn main(_: u64) {
                 &mut desk,
                 &mut store,
             )));
+            teller.tell(&desk);
         }
     }
 }

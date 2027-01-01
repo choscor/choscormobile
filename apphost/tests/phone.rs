@@ -49,6 +49,16 @@ fn phone(apps: &[(&str, &str)]) -> Phone {
 }
 
 fn phone_looking(apps: &[(&str, &str)], theme: Theme, language: Language) -> Phone {
+    let look = Look {
+        size: SIZE,
+        scale: 2.0,
+        theme,
+        language,
+    };
+    phone_with(apps, look)
+}
+
+fn phone_with(apps: &[(&str, &str)], look: Look) -> Phone {
     let home = Bundle {
         main: include_str!("../../system/home.luau").to_owned(),
         ..Bundle::default()
@@ -57,12 +67,6 @@ fn phone_looking(apps: &[(&str, &str)], theme: Theme, language: Language) -> Pho
         .iter()
         .map(|(name, source)| app(name, source))
         .collect();
-    let look = Look {
-        size: SIZE,
-        scale: 2.0,
-        theme,
-        language,
-    };
     let clock = Clock {
         milliseconds: NEW_YEAR,
         ..Clock::default()
@@ -960,4 +964,98 @@ fn an_app_saves_into_photos_or_files_only_when_the_person_agrees() {
         assert_eq!(log.matches("holds").count(), held.len(), "{log}");
         assert!(held.iter().all(|line| log.contains(line)), "{log}");
     }
+}
+
+#[test]
+fn a_question_leaves_every_icon_reachable() {
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let size = Size {
+        width: 360.0,
+        height: 640.0,
+    };
+    let look = Look {
+        size,
+        scale: 1.0,
+        theme: Theme::Light,
+        language: Language::English,
+    };
+    let mut phone = phone_with(&names.map(|name| (name, HONEST)), look);
+    deliver(&mut phone, "Music", HONEST);
+    press(&mut phone, "Install");
+    let bottom = |phone: &Phone| {
+        let home = phone.app(Surface::Home).expect("the home screen runs");
+        let spoken = home.spoken().into_iter().find(|item| item.label == "Music");
+        let area = spoken.expect("an icon").area;
+        area.origin.y + area.size.height
+    };
+    save(&mut phone, "nine-apps-before.png");
+    assert!(bottom(&phone) <= size.height - 24.0);
+    hold(&mut phone, "Music");
+    press(&mut phone, "Remove");
+    save(&mut phone, "nine-apps.png");
+    let from = Point { x: 180.0, y: 560.0 };
+    drag(&mut phone, from, Point { x: 180.0, y: 300.0 });
+    save(&mut phone, "nine-apps-scrolled.png");
+    assert!(bottom(&phone) <= size.height - 24.0, "{}", bottom(&phone));
+}
+
+const TEXTER: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	return function()
+		return ui.Rectangle():onTap(function()
+			ui.texts.send("0900000001", "secret")
+			ui.wait(1)
+			ui.texts.send("0900000001", "another secret")
+			repeat
+				local text = ui.texts.next()
+				if text then ui.texts.keep(text.key) end
+			until not ui.texts.change()
+		end)
+	end
+end"#;
+
+fn phone_with_new_texts() -> Phone {
+    let other = |name| (name, HONEST);
+    let mut apps = ["A", "B", "C", "D", "E"].map(other).to_vec();
+    apps.push(("Texts", TEXTER));
+    let mut phone = phone(&apps);
+    press(&mut phone, "Texts");
+    for place in [MIDDLE, STRIP] {
+        phone.touch(Touch::Down(place)).expect("down");
+        phone.touch(Touch::Up(place)).expect("up");
+        phone.advance(1000).expect("time");
+    }
+    assert!(!says(&phone, "new text"));
+    for _ in 0..8 {
+        settle(&mut phone);
+    }
+    phone
+}
+
+#[test]
+fn new_texts_are_counted_until_messages_opens() {
+    let mut phone = phone_with_new_texts();
+    save(&mut phone, "texts-home.png");
+    assert!(says(&phone, "2 new texts"), "Messages took them unseen");
+    assert!(!says(&phone, "secret") && !says(&phone, "0900000001"));
+    press(&mut phone, "A");
+    save(&mut phone, "texts-app.png");
+    assert!(says(&phone, "2 new texts"), "the bar shows it");
+    phone.use_passcode();
+    settle(&mut phone);
+    save(&mut phone, "texts-lock.png");
+    assert!(says(&phone, "2 new texts"), "the lock screen shows it");
+    assert!(!says(&phone, "secret") && !says(&phone, "0900000001"));
+    press(&mut phone, "2 new texts");
+    assert!(phone.shell().is_locked());
+}
+
+#[test]
+fn a_touch_on_the_new_texts_opens_messages() {
+    let mut phone = phone_with_new_texts();
+    press(&mut phone, "2 new texts");
+    assert!(says(&phone, "Texts") && is_open(&phone));
+    tap(&mut phone, STRIP);
+    assert!(!says(&phone, "new text"));
 }

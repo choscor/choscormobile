@@ -25,6 +25,7 @@ export type Place = {
 	stopped: number?,
 	silent: number?,
 	rings: { number },
+	texts: { app: number, count: number }?,
 	cards: { Card },
 }
 
@@ -125,6 +126,9 @@ local function readPlace(text: string): Place
 			table.insert(found.cards, { id = at(1), x = at(2), y = at(3), width = at(4), height = at(5) })
 		elseif name == "ring" then
 			table.insert(found.rings, tonumber(value) or 0)
+		elseif name == "texts" then
+			local app, count = string.match(value, "^(%d+),(%d+)$")
+			found.texts = { app = tonumber(app) or 0, count = tonumber(count) or 0 }
 		else
 			found[name] = tonumber(value) or value
 		end

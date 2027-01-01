@@ -72,6 +72,9 @@ WORD_KEYS=('218,488' '257,438')
 TEXT_TAPS=("$MESSAGES_APP" "$PLUS" "$NAME_FIELD" "${ECHO_NUMBER[@]}" "$CONTINUE" "$WORDS" "${WORD_KEYS[@]}")
 SEND=327,379
 TEXT_PICTURE=target/text.ppm
+TEXT_ON_HOME_PICTURE=target/text-on-home.ppm
+TEXT_ON_LOCK_PICTURE=target/text-on-lock.ppm
+NEW_TEXT=180,357
 CHOOSE_CONTACT=150,179
 FIRST_CONTACT=150,168
 PICK_TAPS=("$CONTACTS_APP" "$PLUS" "$NAME_FIELD" "$LETTER_KEY" "$NUMBER_FIELD" "${NUMBER_KEYS[@]}" "$SAVE"
@@ -110,6 +113,7 @@ LATEST_WAKE_AFTER_SLEEP=10100000
 SECONDS_BETWEEN_TOUCHES=0.02
 SECONDS_BETWEEN_TAPS=0.1
 SECONDS_TO_SETTLE=1
+MILLISECONDS_TO_ANSWER=10000
 IDLE_SECONDS=15
 MOST_IDLE_KERNEL_ENTRIES=3
 DARK_RECORD=target/dark-exceptions.log
@@ -723,6 +727,9 @@ draw_text_steps() {
         taps+=(--tap "$key")
         draw_here "target/text-step-$step.ppm" "${taps[@]}"
     done
+    for key in "$SEND" "${WORD_KEYS[@]}" "$SEND" "$HOME_STRIP"; do taps+=(--tap "$key"); done
+    draw_here "$TEXT_ON_HOME_PICTURE" "${taps[@]}" --after "$MILLISECONDS_TO_ANSWER"
+    draw_here "$TEXT_ON_LOCK_PICTURE" "${taps[@]}" --tap "$LOCK_BUTTON" --after "$MILLISECONDS_TO_ANSWER"
 }
 
 write_texts() {
@@ -739,14 +746,19 @@ write_texts() {
     for key in "${WORD_KEYS[@]}"; do tap "$key"; done
     sleep "$SECONDS_TO_SETTLE"
     tap "$SEND"
-    sleep "$SECONDS_TO_SETTLE"
     tap "$HOME_STRIP"
     shows "$HOME_PICTURE" "$BYTES_ABOVE_ICONS"
     tap "$LOCK_BUTTON"
-    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_KEYS"
-    wait_for_line 'texts: [01] waiting, 2 delivered\|PANIC' "$log"
+    shows "$TEXT_ON_LOCK_PICTURE" "$BYTES_ABOVE_KEYS"
     enter "${PASSCODE[@]}"
+    shows "$TEXT_ON_HOME_PICTURE" "$BYTES_ABOVE_CARD"
     wait_for_line 'texts: 0 waiting, 2 delivered\|PANIC' "$log"
+    tap "$NEW_TEXT"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$HOME_STRIP"
+    shows "$HOME_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$MESSAGES_APP"
+    sleep "$SECONDS_TO_SETTLE"
     take_picture "$TEXT_PICTURE"
     echo '{"execute":"quit"}'
 }

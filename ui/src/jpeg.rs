@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use core::mem;
 
 use crate::num::{cosine, count_to_f32, round};
-use crate::picture::PictureError;
+use crate::picture::{PictureError, PictureLimits};
 
 pub const SIGNATURE: [u8; 3] = [0xFF, 0xD8, 0xFF];
 const LARGEST_SIDE: usize = 8192;
@@ -310,7 +310,7 @@ impl Reader {
         Some(())
     }
 
-    fn frame(&mut self, body: &[u8]) -> Result<(), PictureError> {
+    fn frame(&mut self, body: &[u8], limits: &PictureLimits) -> Result<(), PictureError> {
         let Some((&[depth, top, bottom, left, right, count], parts)) = body.split_first_chunk()
         else {
             return Err(PictureError::Damaged);
@@ -349,6 +349,11 @@ impl Reader {
             (only.across, only.down) = (1, 1);
         }
         let (across, down) = self.units();
+        let blocks = |part: &Part| across * part.across * down * part.down;
+        let blocks: usize = self.parts.iter().map(blocks).sum();
+        if blocks * size_of::<Block>() > limits.work {
+            return Err(PictureError::TooLarge);
+        }
         for part in &mut self.parts {
             part.wide = across * part.across;
             part.blocks = vec![[0; 64]; part.wide * down * part.down];
@@ -475,23 +480,28 @@ impl Reader {
         Some(bits.at)
     }
 
-    fn pixels(mut self) -> Vec<[u8; 4]> {
+    fn picture(mut self, limits: &PictureLimits) -> Decoded {
+        let shrink = limits.shrink(self.width, self.height);
+        let (width, height) = (self.width.div_ceil(shrink), self.height.div_ceil(shrink));
         let waves = waves();
         let (across, down) = self.most();
         let mut planes: Vec<Vec<u8>> = Vec::new();
         for part in &mut self.parts {
-            planes.push(part.plane(&self.scales[part.scale], &waves));
+            planes.push(part.plane(&self.scales[part.scale], &waves, shrink));
         }
         let keeps = match self.transform {
             Some(transform) => transform == 0,
             None => self.parts.iter().map(|part| part.id).eq(*b"RGB"),
         };
-        let mut pixels = Vec::with_capacity(self.width * self.height);
-        for y in 0..self.height {
-            for x in 0..self.width {
+        let mut pixels = Vec::with_capacity(width * height);
+        for y in 0..height {
+            for x in 0..width {
                 let mut parts = self.parts.iter().zip(&planes).map(|(part, plane)| {
                     let (x, y) = (x * part.across / across, y * part.down / down);
-                    plane.get(y * part.wide * 8 + x).copied().unwrap_or(0)
+                    plane
+                        .get(y * part.wide * 8 / shrink + x)
+                        .copied()
+                        .unwrap_or(0)
                 });
                 let first = parts.next().unwrap_or(0);
                 pixels.push(match (parts.next(), parts.next()) {
@@ -501,21 +511,28 @@ impl Reader {
                 });
             }
         }
-        pixels
+        Decoded {
+            width,
+            height,
+            pixels,
+        }
     }
 }
 
 impl Part {
-    fn plane(&mut self, scales: &[u16; 64], waves: &Waves) -> Vec<u8> {
-        let stride = self.wide * 8;
+    fn plane(&mut self, scales: &[u16; 64], waves: &Waves, shrink: usize) -> Vec<u8> {
+        let side = 8 / shrink;
+        let stride = self.wide * side;
         let blocks = mem::take(&mut self.blocks);
-        let mut plane = vec![0; blocks.len() * 64];
+        let mut plane = vec![0; blocks.len() * side * side];
         for (number, block) in blocks.iter().enumerate() {
-            let start = number / self.wide * stride * 8 + number % self.wide * 8;
-            let shades = shades(block, scales, waves);
-            for (row, line) in shades.as_chunks::<8>().0.iter().enumerate() {
+            let start = number / self.wide * stride * side + number % self.wide * side;
+            let shades = shrunk(shades(block, scales, waves), shrink);
+            for (row, line) in shades.as_chunks::<8>().0.iter().take(side).enumerate() {
                 let start = start + row * stride;
-                if let Some(target) = plane.get_mut(start..start + 8) {
+                if let (Some(target), Some(line)) =
+                    (plane.get_mut(start..start + side), line.get(..side))
+                {
                     target.copy_from_slice(line);
                 }
             }
@@ -584,6 +601,23 @@ fn shades(block: &Block, steps: &[u16; 64], waves: &Waves) -> [u8; 64] {
     shades
 }
 
+fn shrunk(mut shades: [u8; 64], shrink: usize) -> [u8; 64] {
+    let mut side = 8;
+    while side * shrink > 8 {
+        side /= 2;
+        for y in 0..side {
+            for x in 0..side {
+                let at = |right: usize, lower: usize| {
+                    u16::from(shades[(y * 2 + lower) * 8 + x * 2 + right])
+                };
+                let sum = at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1);
+                shades[y * 8 + x] = u8::try_from((sum + 2) / 4).unwrap_or(u8::MAX);
+            }
+        }
+    }
+    shades
+}
+
 fn shade(value: f32) -> u8 {
     u8::try_from(round(value.clamp(-128.0, 127.0)) + 128).unwrap_or(u8::MAX)
 }
@@ -647,7 +681,7 @@ fn turned(picture: Decoded, turn: u8) -> Decoded {
     }
 }
 
-pub fn decode(file: &[u8]) -> Result<Decoded, PictureError> {
+pub fn decode(file: &[u8], limits: &PictureLimits) -> Result<Decoded, PictureError> {
     let mut reader = Reader {
         scales: vec![[0; 64]; 4],
         ..Reader::default()
@@ -676,7 +710,7 @@ pub fn decode(file: &[u8]) -> Result<Decoded, PictureError> {
             0xC4 => reader.code_tables(body).ok_or(damaged)?,
             0xC0..=0xC2 => {
                 reader.is_gradual = kind == 0xC2;
-                reader.frame(body)?;
+                reader.frame(body, limits)?;
             }
             0xC3 | 0xC5..=0xCF => return Err(PictureError::Unusual),
             0xDD => {
@@ -697,19 +731,18 @@ pub fn decode(file: &[u8]) -> Result<Decoded, PictureError> {
         return Err(damaged);
     }
     let turn = reader.turn;
-    let picture = Decoded {
-        width: reader.width,
-        height: reader.height,
-        pixels: reader.pixels(),
-    };
-    Ok(turned(picture, turn))
+    Ok(turned(reader.picture(limits), turn))
 }
 
 #[cfg(test)]
 mod tests {
     use alloc::vec::Vec;
 
-    use super::{PictureError, decode};
+    use super::{PictureError, PictureLimits};
+
+    fn decode(file: &[u8]) -> Result<super::Decoded, PictureError> {
+        super::decode(file, &PictureLimits::NONE)
+    }
 
     const HALVED: [u8; 394] = [
         255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 255, 219, 0, 67,
@@ -859,5 +892,36 @@ mod tests {
         assert_eq!(changed(9, 4), Some(PictureError::Unusual));
         assert_eq!(changed(5, 0x80), Some(PictureError::TooLarge));
         assert_eq!(changed(9, 2), Some(PictureError::Damaged));
+    }
+
+    #[test]
+    fn a_shrunk_photo_keeps_its_colours() {
+        for (file, size, corners) in [
+            (&HALVED[..], (12, 8), [RED, GREEN, BLUE, YELLOW]),
+            (&GRADUAL, (8, 12), [BLUE, RED, YELLOW, GREEN]),
+        ] {
+            let limits = PictureLimits {
+                side: 12,
+                ..PictureLimits::NONE
+            };
+            let photo = super::decode(file, &limits).expect("photo");
+            assert_eq!((photo.width, photo.height), size);
+            assert_eq!(photo.pixels.len(), size.0 * size.1);
+            for (place, corner) in corners.into_iter().enumerate() {
+                let (right, lower) = (place % 2 * 2 + 1, place / 2 * 2 + 1);
+                let pixel = photo.pixels[size.1 * lower / 4 * size.0 + size.0 * right / 4];
+                let is_close = pixel
+                    .iter()
+                    .zip(corner)
+                    .all(|(shown, expected)| shown.abs_diff(expected) < 20);
+                assert!(is_close, "{pixel:?} {corner:?}");
+            }
+            let limits = PictureLimits {
+                work: 128,
+                ..PictureLimits::NONE
+            };
+            let refused = super::decode(file, &limits).err();
+            assert_eq!(refused, Some(PictureError::TooLarge));
+        }
     }
 }
