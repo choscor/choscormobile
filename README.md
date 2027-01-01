@@ -230,3 +230,8 @@ What this leaves open:
 | `kernel/src/boot.s`, `exceptions.s`, `copy.s` | All the handwritten assembly files: startup, entering and leaving the kernel, and copying memory |
 | `kernel/build.rs`, `link.ld` | Builds the processes into the image, and where it sits in memory |
 | `user/` | The processes: console, echo, attacker and the referee that checks the result |
+
+## Licence
+
+ChoscorMobile is open source under the [Apache License 2.0](LICENSE). The Luau engine and
+the fonts keep their own licences, listed in [NOTICE](NOTICE).

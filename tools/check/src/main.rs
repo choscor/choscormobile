@@ -7,6 +7,7 @@ mod lints;
 mod planted;
 mod rust;
 mod shell;
+mod svg;
 mod workflows;
 mod yaml;
 
@@ -18,9 +19,10 @@ use std::time::Instant;
 
 type Check = fn(&Repository) -> Result<(), String>;
 
-const CHECKS: [(&str, Check); 9] = [
+const CHECKS: [(&str, Check); 10] = [
     ("comments and documents", comments_and_documents),
     ("outside crates", dependencies::check),
+    ("our own licence", dependencies::own_licence),
     ("workflow safety", workflows::check),
     ("formatting", cargo::formatting),
     ("lints", cargo::lints),
