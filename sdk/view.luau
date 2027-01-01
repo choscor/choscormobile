@@ -134,6 +134,34 @@ function modifiers.overlay(self, layer, align)
 	return addLayer(self, 2, layer, align)
 end
 
+local SPILLS: { [string]: number } = { top = 1, bottom = 2, leading = 4, trailing = 8 }
+
+function modifiers.ignoreSafeArea(self, edge)
+	local bits = if edge == nil then 15 else SPILLS[edge :: any]
+	if not bits then
+		error(`there is no edge '{edge}'`, 2)
+	end
+	self.look.spills = bit32.bor(self.look.spills or 0, bits)
+	return self
+end
+
+function modifiers.safeAreaInset(self, edge, bar)
+	if (edge ~= "top" and edge ~= "bottom") or type(bar) ~= "table" or not bar.kind then
+		error("safeAreaInset needs 'top' or 'bottom', and a view", 2)
+	end
+	local layers = self.layers or {}
+	local holder = view.new("Column", { bar }):frame({ maxWidth = math.huge })
+	holder.look.layer = if edge == "top" then 4 else 5
+	table.insert(layers, holder)
+	self.layers = layers
+	return self
+end
+
+function modifiers.contentMargins(self, margins)
+	self.look.margins = if type(margins) == "number" then { top = margins, bottom = margins, leading = margins, trailing = margins } else margins
+	return self
+end
+
 function modifiers.mask(self, layer, align)
 	if type(layer) ~= "table" or not layer.kind then
 		error("mask needs a view", 2)

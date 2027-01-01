@@ -198,6 +198,13 @@ local function writePoint(point: any)
 	writeLength(point.y)
 end
 
+local function writeInsets(value: any)
+	writeLength(value.top or 0)
+	writeLength(value.trailing or 0)
+	writeLength(value.bottom or 0)
+	writeLength(value.leading or 0)
+end
+
 local function writePose(pose: any)
 	for _, value in { pose.acrossShare, pose.downShare, pose.x, pose.y, pose.scale, pose.opacity, pose.blur } do
 		writeLength(value)
@@ -264,10 +271,7 @@ local seeking: { id: any, at: number }? = nil
 local writers: { [string]: (any) -> number? } = {
 	padding = function(value)
 		writeByte(1)
-		writeLength(value.top or 0)
-		writeLength(value.trailing or 0)
-		writeLength(value.bottom or 0)
-		writeLength(value.leading or 0)
+		writeInsets(value)
 		return 1
 	end,
 	gap = measure(2),
@@ -317,6 +321,16 @@ local writers: { [string]: (any) -> number? } = {
 		writePose(value.enter)
 		writePose(value.leave)
 		writeCurve(value.curve)
+		return 1
+	end,
+	spills = function(value)
+		writeByte(61)
+		writeByte(value)
+		return 1
+	end,
+	margins = function(value)
+		writeByte(62)
+		writeInsets(value)
 		return 1
 	end,
 	swap = poses(59),

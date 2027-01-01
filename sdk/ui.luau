@@ -50,6 +50,10 @@ export type Env = {
 	read scale: number,
 	read textSize: number,
 	read phase: "active" | "background",
+	read safeTop: number,
+	read safeBottom: number,
+	read safeLeading: number,
+	read safeTrailing: number,
 }
 export type Frame = {
 	width: number?,
@@ -180,6 +184,9 @@ export type View = {
 	selectable: (self: View, boolean?) -> View,
 	popover: (self: View, State<boolean>, () -> View) -> View,
 	onTap: (self: View, () -> (), count: number?) -> View,
+	ignoreSafeArea: (self: View, ("top" | "bottom" | "leading" | "trailing")?) -> View,
+	safeAreaInset: (self: View, "top" | "bottom", View) -> View,
+	contentMargins: (self: View, number | Insets) -> View,
 	touches: (self: View, "first" | "along" | "usual") -> View,
 	onLongPress: (self: View, () -> ()) -> View,
 	onPinch: (self: View, (Pinch, ended: boolean) -> ()) -> View,

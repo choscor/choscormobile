@@ -4,7 +4,7 @@ use std::path::Path;
 use choscormobile_apphost::app::{self, App, Bundle, Clock, Saved, open, pack, unpack_all};
 use choscormobile_apphost::folder;
 use choscormobile_apphost::png;
-use choscormobile_ui::{KeyPress, Point, Role, Screen, Size, Spoken, Theme, Touch};
+use choscormobile_ui::{Insets, KeyPress, Point, Role, Screen, Size, Spoken, Theme, Touch};
 
 const COUNTER: &str = include_str!("../../apps/counter.luau");
 const SIZE: Size = Size {
@@ -2119,4 +2119,52 @@ fn gestures_can_wait_come_first_or_go_along() {
     quick(&mut app, 350.0);
     drag(&mut app, at(180.0, 350.0), at(230.0, 350.0));
     assert_eq!(app.take_log(), "inside\n50\n");
+}
+
+#[test]
+fn screens_keep_clear_of_the_edges() {
+    let mut app = screen(
+        "local open, note = ui.state(false), ui.state('')
+            return function()
+                local rows = {}
+                for index = 1, 20 do rows[index] = ui.Text(`Row {index}`):frame({ width = 300, height = 60 }):background('surface') end
+                local wide = { maxWidth = math.huge }
+                return ui.Scroll('vertical', rows)
+                    :safeAreaInset('top', ui.Text('Inbox'):frame(wide):height(50):background({ material = 'regular' }))
+                    :safeAreaInset('bottom', ui.TextField('Reply', note):frame(wide):height(44):padding({ leading = 16 }):background({ material = 'regular' }))
+                    :sheet(open, function() return ui.Text('Sheet'):height(200) end)
+            end",
+    );
+    app.set_insets(Insets {
+        top: 40.0,
+        bottom: 24.0,
+        ..Insets::default()
+    })
+    .expect("insets");
+    looks_like(&app, "edges-start", 0x3757_41FD_1E2F_46FE);
+    drag(&mut app, at(180.0, 500.0), at(180.0, 420.0));
+    app.advance(3000).expect("rest");
+    looks_like(&app, "edges-scrolled", 0x15EC_BE7B_DF60_E978);
+    tap(&mut app, at(180.0, 750.0));
+    looks_like(&app, "edges-typing", 0xCF5D_2BF6_5B3C_8B74);
+}
+
+#[test]
+fn a_view_can_fill_the_edges_too() {
+    let mut app = screen(
+        "return function()
+                return ui.Stack {
+                    ui.Rectangle():fill('accent'):ignoreSafeArea(),
+                    ui.Scroll('vertical', { ui.Text(`{ui.env.safeTop} {ui.env.safeBottom}`):frame({ maxWidth = math.huge }):height(900):background('surface') })
+                        :contentMargins({ top = 30, leading = 40, trailing = 40 }),
+                }:frame({ maxWidth = math.huge, maxHeight = math.huge })
+            end",
+    );
+    app.set_insets(Insets {
+        top: 40.0,
+        bottom: 24.0,
+        ..Insets::default()
+    })
+    .expect("insets");
+    looks_like(&app, "edges-filled", 0xCADD_3153_180E_1100);
 }

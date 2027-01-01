@@ -11,8 +11,8 @@ use core::time::Duration;
 
 use choscormobile_luau::{Engine, Limits};
 use choscormobile_ui::{
-    Canvas, Clip, Event, Key, KeyPress, Picture, PictureError, PixelRect, Screen, Size, Spoken,
-    Theme, Touch, WireError,
+    Canvas, Clip, Event, Insets, Key, KeyPress, Picture, PictureError, PixelRect, Screen, Size,
+    Spoken, Theme, Touch, WireError,
 };
 
 const LIMITS: Limits = Limits {
@@ -180,6 +180,11 @@ impl App {
         self.surround()
     }
 
+    pub fn set_insets(&mut self, insets: Insets) -> Result<(), AppError> {
+        self.screen.set_insets(insets);
+        self.surround()
+    }
+
     pub fn set_active(&mut self, is_active: bool) -> Result<(), AppError> {
         self.is_active = is_active;
         self.surround()
@@ -196,8 +201,13 @@ impl App {
         } else {
             "background"
         };
+        let insets = self.screen.insets();
         let text = format!(
-            "theme={theme} width={width} height={height} scale={} textSize={} phase={phase} clock={} zone={}",
+            "safeTop={} safeBottom={} safeLeading={} safeTrailing={} theme={theme} width={width} height={height} scale={} textSize={} phase={phase} clock={} zone={}",
+            insets.top,
+            insets.bottom,
+            insets.leading,
+            insets.trailing,
             self.screen.scale(),
             self.screen.text_scale(),
             self.clock.milliseconds,

@@ -4,13 +4,13 @@ use alloc::vec::Vec;
 
 use crate::canvas::Canvas;
 use crate::color::Theme;
-use crate::geometry::{PixelRect, Point, Rect, Size};
+use crate::geometry::{Insets, PixelRect, Point, Rect, Size};
 use crate::keyboard::{Board, Press as Stroke, Script};
 use crate::layout::{FURTHEST_PULL, Focus, Layout};
 use crate::motion::Motion;
 use crate::num::round;
 use crate::picture::Picture;
-use crate::scene::{Scene, Target, Use};
+use crate::scene::{Edges, Scene, Target, Use};
 use crate::spoken::{Speech, Spoken};
 use crate::telex;
 use crate::text::Typesetter;
@@ -160,6 +160,7 @@ pub struct Screen {
     focus: Option<Focus>,
     board: Option<Board>,
     telex: bool,
+    insets: Insets,
     damage: PixelRect,
     reported: BTreeMap<Key, Report>,
     motion: Motion,
@@ -230,6 +231,7 @@ impl Screen {
             focus: None,
             board: None,
             telex: false,
+            insets: Insets::default(),
             damage: PixelRect::default(),
             reported: BTreeMap::new(),
             motion: Motion::default(),
@@ -276,13 +278,10 @@ impl Screen {
     pub fn spoken(&self) -> Vec<Spoken> {
         let mut scene = Scene {
             spoken: Some(Speech::default()),
+            edges: self.edges(),
             ..Scene::default()
         };
-        let room = Rect {
-            origin: Point::default(),
-            size: self.room(),
-        };
-        self.layout().add(&self.view, room, &mut scene);
+        self.layout().add(&self.view, scene.edges.safe, &mut scene);
         scene.spoken.map_or_default(Speech::into_items)
     }
 
@@ -326,7 +325,7 @@ impl Screen {
         self.has_shown = true;
         let before = moves.then(|| {
             self.layout()
-                .scene(&self.view, self.room(), self.size, true)
+                .scene(&self.view, self.edges(), self.size, true)
         });
         self.view = view;
         let mut keys = BTreeSet::new();
@@ -358,7 +357,7 @@ impl Screen {
         {
             let after = self
                 .layout()
-                .scene(&self.view, self.room(), self.size, true);
+                .scene(&self.view, self.edges(), self.size, true);
             self.motion
                 .change(&before, &marks, &after.sight.unwrap_or_default());
         }
@@ -569,6 +568,15 @@ impl Screen {
         self.damage = self.canvas.bounds();
     }
 
+    pub fn set_insets(&mut self, insets: Insets) {
+        self.insets = insets;
+        self.refresh();
+    }
+
+    pub const fn insets(&self) -> Insets {
+        self.insets
+    }
+
     pub const fn size(&self) -> Size {
         self.size
     }
@@ -604,7 +612,7 @@ impl Screen {
                         seek: Some(name),
                         ..self.layout()
                     };
-                    let scene = layout.scene(&self.view, self.room(), self.size, false);
+                    let scene = layout.scene(&self.view, self.edges(), self.size, false);
                     let Some(found) = scene.landmark else {
                         continue;
                     };
@@ -1070,7 +1078,7 @@ impl Screen {
 
     fn reveal(&mut self, target: &Target) {
         let bottom = target.area.origin.y + target.area.size.height + FIELD_MARGIN;
-        let hidden = bottom - (self.size.height - Board::HEIGHT);
+        let hidden = bottom - (self.size.height - self.insets.bottom - Board::HEIGHT);
         let middle = Point {
             x: target.area.origin.x + target.area.size.width * 0.5,
             y: target.visible.origin.y + target.visible.size.height * 0.5,
@@ -1181,15 +1189,30 @@ impl Screen {
         }
     }
 
-    fn room(&self) -> Size {
-        let board = if self.board.is_some() {
-            Board::HEIGHT
-        } else {
-            0.0
+    fn edges(&self) -> Edges {
+        let whole = Rect {
+            origin: Point::default(),
+            size: self.size,
         };
-        Size {
-            height: (self.size.height - board).max(0.0),
-            ..self.size
+        let safe = whole.shrink(self.insets);
+        if self.board.is_none() {
+            return Edges { safe, whole };
+        }
+        let bottom = Insets {
+            bottom: Board::HEIGHT,
+            ..Insets::default()
+        };
+        let safe = safe.shrink(bottom);
+        let height = safe.origin.y + safe.size.height;
+        Edges {
+            safe,
+            whole: Rect {
+                size: Size {
+                    height,
+                    ..self.size
+                },
+                ..whole
+            },
         }
     }
 
@@ -1233,13 +1256,13 @@ impl Screen {
     }
 
     fn refresh(&mut self) {
-        let room = self.room();
+        let edges = self.edges();
         let layout = self.layout();
-        let scene = layout.scene(&self.view, room, self.size, false);
+        let scene = layout.scene(&self.view, edges, self.size, false);
         let followed = self.follow_ends(&scene);
         let layout = self.layout();
         let mut scene = if followed {
-            layout.scene(&self.view, room, self.size, false)
+            layout.scene(&self.view, edges, self.size, false)
         } else {
             scene
         };
@@ -1251,13 +1274,27 @@ impl Screen {
                 .extend(self.motion.ghost_marks(false, self.scale));
         }
         if let Some(board) = self.board {
+            let Rect { origin, size } = edges.safe;
             let origin = Point {
-                x: 0.0,
-                y: room.height,
+                y: origin.y + size.height,
+                ..origin
             };
             let size = Size {
-                width: room.width,
                 height: Board::HEIGHT,
+                ..size
+            };
+            scene.edges = Edges {
+                safe: Rect { origin, size },
+                whole: Rect {
+                    origin: Point {
+                        x: 0.0,
+                        y: origin.y,
+                    },
+                    size: Size {
+                        height: self.size.height - origin.y,
+                        ..self.size
+                    },
+                },
             };
             layout.add(&board.view(), Rect { origin, size }, &mut scene);
         }

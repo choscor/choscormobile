@@ -34,6 +34,16 @@ pub struct PixelRect {
     pub bottom: i32,
 }
 
+impl Point {
+    #[must_use]
+    pub fn minus(self, other: Self) -> Self {
+        Self {
+            x: self.x - other.x,
+            y: self.y - other.y,
+        }
+    }
+}
+
 impl Insets {
     #[must_use]
     pub const fn all(amount: f32) -> Self {
@@ -42,6 +52,16 @@ impl Insets {
             trailing: amount,
             bottom: amount,
             leading: amount,
+        }
+    }
+
+    #[must_use]
+    pub fn plus(self, other: Self) -> Self {
+        Self {
+            top: self.top + other.top,
+            trailing: self.trailing + other.trailing,
+            bottom: self.bottom + other.bottom,
+            leading: self.leading + other.leading,
         }
     }
 
@@ -75,6 +95,17 @@ impl Size {
 }
 
 impl Rect {
+    #[must_use]
+    pub fn expand(self, by: Insets) -> Self {
+        Self {
+            origin: Point {
+                x: self.origin.x - by.leading,
+                y: self.origin.y - by.top,
+            },
+            size: self.size.expand(by),
+        }
+    }
+
     #[must_use]
     pub fn shrink(self, by: Insets) -> Self {
         Self {

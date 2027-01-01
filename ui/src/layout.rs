@@ -13,12 +13,12 @@ use crate::num::{ceil, cosine, count_to_f32, floor, index, round, sine, to_f32};
 use crate::paint::{Blend, Gradient, Pattern};
 use crate::path::Path;
 use crate::picture::Picture;
-use crate::scene::{Clip, Mark, Passage, Scene, Shape, Target, Use};
+use crate::scene::{Clip, Edges, Mark, Passage, Scene, Shape, Target, Use};
 use crate::spoken::{Speech, finish};
 use crate::text::{TextBlock, Typesetter, Typography, Words};
 use crate::view::{
     Align, Aspect, Axis, Columns, Cut, Field, Fit, Font, Key, Kind, Layer, Letters, Limits,
-    Material, Shadow, Shown, Stick, Style, TouchUse, View, Weight, Writing,
+    Material, Shadow, Shown, Spills, Stick, Style, TouchUse, View, Weight, Writing,
 };
 
 use crate::wire::FIRST_SYSTEM_KEY;
@@ -497,8 +497,9 @@ impl Place {
 }
 
 impl Layout<'_> {
-    pub fn scene(&self, view: &View, room: Size, screen: Size, look: bool) -> Scene {
+    pub fn scene(&self, view: &View, edges: Edges, screen: Size, look: bool) -> Scene {
         let mut scene = Scene {
+            edges,
             sight: look.then(Sight::new),
             ..Scene::default()
         };
@@ -508,14 +509,7 @@ impl Layout<'_> {
         };
         let place = Place::whole(whole, self.base());
         self.fill(place, Color::Background, 0.0, &mut scene);
-        self.add(
-            view,
-            Rect {
-                size: room,
-                ..whole
-            },
-            &mut scene,
-        );
+        self.add(view, edges.safe, &mut scene);
         scene
     }
 
@@ -533,9 +527,10 @@ impl Layout<'_> {
             room,
             Align::Center,
         );
+        let within = room.expand(scene.edges.beyond(room));
         let place = Place {
             area,
-            ..Place::whole(room, inherited)
+            ..Place::whole(within, inherited)
         };
         self.place(view, 0, place, scene);
     }
@@ -577,7 +572,8 @@ impl Layout<'_> {
             width: width.unwrap_or_else(|| style.across.offer(offer.width)),
             height: height.unwrap_or_else(|| style.down.offer(offer.height)),
         };
-        let inner = room.shrink(style.padding);
+        let hug = self.hug(view, room, inherited);
+        let inner = room.shrink(hug);
         let content = match &view.kind {
             Kind::Column => self.measure_line(view, inner, Axis::Down, inherited).0,
             Kind::Row => self.measure_line(view, inner, Axis::Across, inherited).0,
@@ -638,11 +634,25 @@ impl Layout<'_> {
             Kind::Picture(shown) => self.measure_picture(shown, inner),
             Kind::Spacer | Kind::Offstage => Size::default(),
         };
-        let natural = content.expand(style.padding);
+        let natural = content.expand(hug);
         Size {
             width: width.unwrap_or_else(|| style.across.apply(natural.width, offer.width)),
             height: height.unwrap_or_else(|| style.down.apply(natural.height, offer.height)),
         }
+    }
+
+    fn hug(&self, view: &View, room: Size, inherited: Inherited) -> Insets {
+        let style = &view.style;
+        let mut hug = style.padding.plus(style.margins);
+        for child in &view.layers {
+            let height = match child.style.layer {
+                Layer::TopBar => &mut hug.top,
+                Layer::BottomBar => &mut hug.bottom,
+                Layer::Inside | Layer::Behind | Layer::Over | Layer::Mask => continue,
+            };
+            *height += self.measure(child, room, inherited).height;
+        }
+        hug
     }
 
     fn measure_layer(&self, view: &View, room: Size, inherited: Inherited) -> Size {
@@ -1130,6 +1140,11 @@ impl Layout<'_> {
 
     fn place_backing(&self, view: &View, body: Place, shown: &Look, scene: &mut Scene) {
         let style = &view.style;
+        let extra = scene.edges.beyond(body.rest.rect(body.area));
+        let body = Place {
+            area: body.area.expand(extra),
+            ..body
+        };
         if let Some(shadow) = style.shadow {
             self.cast(shadow, body, shown.corner, scene);
         }
@@ -1221,6 +1236,50 @@ impl Layout<'_> {
         }
     }
 
+    fn place_within_bars(
+        &self,
+        view: &View,
+        place: Place,
+        inner: Place,
+        shown: &Look,
+        scene: &mut Scene,
+    ) {
+        let is_bar = |child: &&View| matches!(child.style.layer, Layer::TopBar | Layer::BottomBar);
+        if !view.layers.iter().any(|child| is_bar(&child)) {
+            self.place_changing(view, inner, shown, scene);
+            return;
+        }
+        let area = place.rest.rect(place.area);
+        let edges = scene.edges;
+        let style = &view.style;
+        scene.edges = Edges {
+            safe: place
+                .rest
+                .rect(inner.area.expand(style.padding.plus(style.margins))),
+            whole: area.expand(edges.beyond(area)),
+        };
+        self.place_changing(view, inner, shown, scene);
+        scene.edges = edges;
+        let mut room = place.area;
+        for (slot, child) in (FIRST_LAYER..).zip(&view.layers) {
+            let height = self.measure(child, place.area.size, place.inherited).height;
+            let mut area = Rect {
+                size: Size {
+                    height,
+                    ..room.size
+                },
+                ..room
+            };
+            match child.style.layer {
+                Layer::TopBar => room.origin.y += height,
+                Layer::BottomBar => area.origin.y += room.size.height - height,
+                Layer::Inside | Layer::Behind | Layer::Over | Layer::Mask => continue,
+            }
+            room.size.height -= height;
+            self.place(child, slot, Place { area, ..place }, scene);
+        }
+    }
+
     fn place_changing(&self, view: &View, mut inner: Place, shown: &Look, scene: &mut Scene) {
         let start = scene.marks.len();
         if let Some((pose, amount)) = self.motion.swap(inner.id) {
@@ -1259,6 +1318,7 @@ impl Layout<'_> {
         let style = &view.style;
         let id = child_id(place.id, own_slot(style, slot));
         let mut inherited = place.inherited.with(style);
+        let place = let_out(style, place, &scene.edges);
         let target = self.look(style, &place, &inherited);
         let shown = near_edge(style, &place, scene.window, self.motion.shown(id, target));
         let place = self.freed(place, id);
@@ -1273,10 +1333,7 @@ impl Layout<'_> {
         } else {
             place.inherited.full * target.opacity
         };
-        let drift = Point {
-            x: shown.origin.x - target.origin.x,
-            y: shown.origin.y - target.origin.y,
-        };
+        let drift = shown.origin.minus(target.origin);
         let animate = style.animate.or(place.animate);
         if let Some(sight) = &mut scene.sight {
             let here = scene.marks.len()..scene.marks.len();
@@ -1327,7 +1384,11 @@ impl Layout<'_> {
         };
         let stretches = matches!(view.kind, Kind::Shape(_) | Kind::Picture(_));
         let inner = Place {
-            area: if stretches { body.area } else { place.area }.shrink(style.padding),
+            area: if stretches { body.area } else { place.area }.shrink(self.hug(
+                view,
+                place.area.size,
+                inherited,
+            )),
             ..place
         };
         if style.name.is_some() && style.name == self.seek {
@@ -1336,7 +1397,7 @@ impl Layout<'_> {
         Self::add_target(view, &place, scene);
         let heard = scene.spoken.as_ref().map_or(0, Speech::place);
         self.place_layers(view, Layer::Behind, place, scene);
-        self.place_changing(view, inner, &shown, scene);
+        self.place_within_bars(view, place, inner, &shown, scene);
         self.place_layers(view, Layer::Over, place, scene);
         if let Some(spoken) = &mut scene.spoken {
             let area = place.rest.rect(place.area);
@@ -1411,8 +1472,10 @@ impl Layout<'_> {
     fn place_scroll(&self, view: &View, room: Place, axis: Axis, scene: &mut Scene) {
         let content = self.measure_content(view, room.area.size, axis, room.inherited);
         let furthest = (axis.main(content) - axis.main(room.area.size)).max(0.0);
-        let visible = room.map.rect(room.area).intersect(room.visible);
-        let reach = room.rest.rect(room.area).intersect(room.reach);
+        let more = scene.edges.beyond(room.rest.rect(room.area));
+        let seen = room.area.expand(more.plus(view.style.margins));
+        let visible = room.map.rect(seen).intersect(room.visible);
+        let reach = room.rest.rect(seen).intersect(room.reach);
         let mut moved = 0.0;
         if let Some(key) = view.style.key {
             moved = self
@@ -1949,6 +2012,17 @@ fn own_slot(style: &Style, slot: usize) -> u64 {
         (Some(name), _) => u64::from(name) | NAMED,
         (None, Some(order)) => u64::from(order),
         (None, None) => u64::try_from(slot).map_or(u64::MAX, |slot| slot + 1),
+    }
+}
+
+fn let_out(style: &Style, place: Place, edges: &Edges) -> Place {
+    if style.spills == Spills(0) {
+        return place;
+    }
+    let extra = edges.beyond(place.rest.rect(place.area));
+    Place {
+        area: place.area.expand(style.spills.only(extra)),
+        ..place
     }
 }
 

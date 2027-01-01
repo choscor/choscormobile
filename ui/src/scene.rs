@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use crate::color::Rgba;
 use crate::effect::{Finish, blur_reach};
-use crate::geometry::{PixelRect, Point, Rect};
+use crate::geometry::{Insets, PixelRect, Point, Rect};
 use crate::motion::Sight;
 use crate::num::to_f32;
 use crate::paint::Pattern;
@@ -11,6 +11,8 @@ use crate::path::Path;
 use crate::spoken::Speech;
 use crate::text::{Glyph, Typesetter, Typography, Words};
 use crate::view::{Axis, Key, TouchUse, Weight};
+
+const TOUCHING: f32 = 0.5;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
@@ -85,6 +87,43 @@ pub struct Scene {
     pub writings: Vec<Passage>,
     pub chosen: Option<Rect>,
     pub window: Option<(Rect, Axis)>,
+    pub edges: Edges,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Edges {
+    pub safe: Rect,
+    pub whole: Rect,
+}
+
+impl Edges {
+    pub fn beyond(&self, area: Rect) -> Insets {
+        let ends = |rect: Rect| {
+            let Rect { origin, size } = rect;
+            (
+                origin.x,
+                origin.y,
+                origin.x + size.width,
+                origin.y + size.height,
+            )
+        };
+        let (left, top, right, bottom) = ends(area);
+        let (safe_left, safe_top, safe_right, safe_bottom) = ends(self.safe);
+        let (whole_left, whole_top, whole_right, whole_bottom) = ends(self.whole);
+        let extra = |at: f32, safe: f32, more: f32| {
+            if (at - safe).abs() < TOUCHING {
+                more.max(0.0)
+            } else {
+                0.0
+            }
+        };
+        Insets {
+            top: extra(top, safe_top, safe_top - whole_top),
+            trailing: extra(right, safe_right, whole_right - safe_right),
+            bottom: extra(bottom, safe_bottom, whole_bottom - safe_bottom),
+            leading: extra(left, safe_left, safe_left - whole_left),
+        }
+    }
 }
 
 impl Passage {

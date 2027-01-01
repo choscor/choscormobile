@@ -14,8 +14,8 @@ use crate::paint::{Gradient, Spread};
 use crate::screen::{Event, Press};
 use crate::view::{
     Align, Aspect, Axis, Border, Capitals, Columns, Cut, Field, Fit, Font, Jump, JumpTo, Key,
-    Keyboard, Kind, Layer, Letters, Look, Material, Meaning, Role, Shadow, Shown, Snap, Stick,
-    Style, Submit, TouchUse, View, Weight, Writing,
+    Keyboard, Kind, Layer, Letters, Look, Material, Meaning, Role, Shadow, Shown, Snap, Spills,
+    Stick, Style, Submit, TouchUse, View, Weight, Writing,
 };
 
 const DEEPEST_VIEW: usize = 64;
@@ -306,14 +306,7 @@ impl Reader<'_> {
     fn property(&mut self, style: &mut Style) -> Result<(), WireError> {
         let property = self.byte()?;
         match property {
-            1 => {
-                style.padding = Insets {
-                    top: self.length(property)?,
-                    trailing: self.length(property)?,
-                    bottom: self.length(property)?,
-                    leading: self.length(property)?,
-                }
-            }
+            1 => style.padding = self.insets(property)?,
             2 => style.gap = self.length(property)?,
             3 => style.width = Some(self.length(property)?),
             4 => style.height = Some(self.length(property)?),
@@ -348,6 +341,8 @@ impl Reader<'_> {
             23 => style.name = Some(self.whole()?),
             59 => style.swap = Some(Box::new([self.pose(property)?, self.pose(property)?])),
             60 => style.near = Some(Box::new([self.pose(property)?, self.pose(property)?])),
+            61 => style.spills = Spills(self.byte()?),
+            62 => style.margins = self.insets(property)?,
             58 => style.shared = Some(self.whole()?),
             29 => {
                 style.layer = self.choice(property, &LAYERS)?;
@@ -532,6 +527,15 @@ impl Reader<'_> {
         }
     }
 
+    fn insets(&mut self, property: u8) -> Result<Insets, WireError> {
+        Ok(Insets {
+            top: self.length(property)?,
+            trailing: self.length(property)?,
+            bottom: self.length(property)?,
+            leading: self.length(property)?,
+        })
+    }
+
     fn pose(&mut self, property: u8) -> Result<Pose, WireError> {
         Ok(Pose {
             share: self.point(property)?,
@@ -651,7 +655,14 @@ const ROLES: [Role; 9] = [
     Role::Tab,
 ];
 
-const LAYERS: [Layer; 4] = [Layer::Inside, Layer::Behind, Layer::Over, Layer::Mask];
+const LAYERS: [Layer; 6] = [
+    Layer::Inside,
+    Layer::Behind,
+    Layer::Over,
+    Layer::Mask,
+    Layer::TopBar,
+    Layer::BottomBar,
+];
 const MATERIALS: [Material; 3] = [Material::Thin, Material::Regular, Material::Thick];
 const BLENDINGS: [Blending; 21] = [
     Blending::Normal,

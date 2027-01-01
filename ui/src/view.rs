@@ -151,6 +151,8 @@ pub struct Border {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Style {
     pub padding: Insets,
+    pub margins: Insets,
+    pub spills: Spills,
     pub gap: f32,
     pub width: Option<f32>,
     pub height: Option<f32>,
@@ -354,6 +356,23 @@ pub enum Layer {
     Behind,
     Over,
     Mask,
+    TopBar,
+    BottomBar,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Spills(pub u8);
+
+impl Spills {
+    pub fn only(self, extra: Insets) -> Insets {
+        let pick = |bit: u8, amount: f32| if self.0 & bit == 0 { 0.0 } else { amount };
+        Insets {
+            top: pick(1, extra.top),
+            bottom: pick(2, extra.bottom),
+            leading: pick(4, extra.leading),
+            trailing: pick(8, extra.trailing),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -425,6 +444,8 @@ impl Default for Style {
 impl Style {
     pub const DEFAULT: Self = Self {
         padding: Insets::all(0.0),
+        margins: Insets::all(0.0),
+        spills: Spills(0),
         gap: 0.0,
         width: None,
         height: None,

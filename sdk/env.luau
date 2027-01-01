@@ -11,6 +11,10 @@ local values: { [string]: any } = {
 	height = reactive.state(0),
 	scale = reactive.state(1),
 	textSize = reactive.state(1),
+	safeTop = reactive.state(0),
+	safeBottom = reactive.state(0),
+	safeLeading = reactive.state(0),
+	safeTrailing = reactive.state(0),
 	phase = reactive.state("active"),
 }
 
