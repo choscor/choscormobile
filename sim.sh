@@ -15,6 +15,7 @@ INSTRUCTIONS_RUN=target/instructions-run.log
 RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
 BOOT_TIMEOUT_SECONDS=30
+LATEST_WAKE_INSTRUCTIONS=10100000
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
 
@@ -162,6 +163,12 @@ boot_test() {
     cat target/boot-test.log
     stale_translations_are_cleared "$INSTRUCTIONS_RUN" ||
         die 'the kernel never ran "tlbi aside1is", so a restarted process could reach old memory'
+    say 'Checking that deadlines are met, by counting instructions'
+    boot_logged target/deadline-test.log -icount "$ONE_NS_PER_INSTRUCTION"
+    wakes_on_time target/deadline-test.log || {
+        grep -a 'METRIC late' target/deadline-test.log
+        die 'a process woke long after its deadline'
+    }
     say 'Boot test passed'
 }
 
