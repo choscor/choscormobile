@@ -583,6 +583,19 @@ impl App {
     }
 
     pub fn press(&mut self, keys: &str) -> Result<(), AppError> {
+        if matches!(keys, "tab" | "shift+tab") {
+            let events = self.screen.step(keys == "tab");
+            return self.deliver(&events);
+        }
+        if let Some(place) = self.screen.ringed()
+            && let Some(key) = place.key
+        {
+            match keys {
+                "return" | "space" => return self.activate(key),
+                "left" | "right" if place.adjusts => return self.adjust(key, keys == "right"),
+                _ => {}
+            }
+        }
         self.run("press", keys.as_bytes())?;
         self.settle()
     }

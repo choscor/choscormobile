@@ -178,7 +178,10 @@ fn gather(view: &View, area: Rect, is_disabled: bool, start: usize, speech: &mut
         is_disabled,
         ..words
     }));
-    let acts = !covers && (touch.includes(TouchUse::TAPS) || touch.includes(TouchUse::ADJUSTS));
+    let takes_ring = touch.includes(TouchUse::TAKES_RING)
+        && spoken.iter().skip(start).all(|part| part.key.is_none());
+    let acts = !covers
+        && (touch.includes(TouchUse::TAPS) || touch.includes(TouchUse::ADJUSTS) || takes_ring);
     if !acts {
         let Some(meaning) = meaning else {
             return;

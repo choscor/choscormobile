@@ -580,6 +580,8 @@ impl TouchUse {
     pub const ALONG: Self = Self(1 << 20);
     pub const WATCHES: Self = Self(1 << 21);
     pub const LISTENS: Self = Self(1 << 22);
+    pub const TAKES_RING: Self = Self(1 << 23);
+    pub const SKIPS_RING: Self = Self(1 << 24);
 
     #[must_use]
     pub const fn only(self, wanted: Self) -> Self {
@@ -587,7 +589,7 @@ impl TouchUse {
     }
 
     pub fn from_bits(bits: u32) -> Option<Self> {
-        (bits < 1 << 23).then_some(Self(bits))
+        (bits < 1 << 25).then_some(Self(bits))
     }
 
     #[must_use]

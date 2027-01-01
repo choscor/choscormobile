@@ -689,6 +689,21 @@ function modifiers.screenReaderFocus(self, state)
 	end)
 end
 
+function modifiers.focusable(self, on)
+	local isState = type(on) == "table" and type(on.value) == "boolean"
+	if on ~= nil and type(on) ~= "boolean" and not isState then
+		error("focusable needs true, false, or a state that holds one of them", 2)
+	end
+	self.look.focusable = on ~= false
+	if isState then
+		self.look.focused = on.value
+		self.look.onFocus = function(now)
+			on.value = now
+		end
+	end
+	return self
+end
+
 function modifiers.fixedSize(self, axis)
 	self.look.fixedSize = { across = axis ~= "vertical", down = axis ~= "horizontal" }
 	return self
