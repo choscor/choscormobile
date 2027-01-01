@@ -134,13 +134,23 @@ function modifiers.overlay(self, layer, align)
 	return addLayer(self, 2, layer, align)
 end
 
-function modifiers.corner(self, corner)
+function modifiers.corner(self, corner, least)
+	self.look.followsCorner = nil
+	if corner == "concentric" then
+		if least ~= nil and type(least) ~= "number" then
+			error("a concentric corner's least size is a number", 2)
+		end
+		self.look.followsCorner = least or 0
+		self.look.corner = nil
+		self.look.corners = nil
+		return self
+	end
 	if type(corner) == "table" then
 		self.look.corners = corner
 		self.look.corner = math.max(corner.topLeading or 0, corner.topTrailing or 0, corner.bottomLeading or 0, corner.bottomTrailing or 0)
 		return self
 	elseif type(corner) ~= "number" then
-		error(`corner needs a number or a table of corners, not a {type(corner)}`, 2)
+		error(`corner needs a number, a table of corners or 'concentric', not a {type(corner)}`, 2)
 	end
 	self.look.corner = corner
 	self.look.corners = nil

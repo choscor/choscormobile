@@ -295,6 +295,7 @@ local writers: { [string]: (any) -> number? } = {
 	grow = measure(5),
 	background = paint(6),
 	corner = measure(7),
+	followsCorner = measure(69),
 	font = function(value)
 		writeByte(8)
 		if type(value) == "number" then

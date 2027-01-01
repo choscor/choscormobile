@@ -391,7 +391,7 @@ impl Reader<'_> {
             33 => style.turn = self.signed(property)?,
             34 => style.theme = Some(self.choice(property, &[Theme::Light, Theme::Dark])?),
             35 => style.tint = Some(self.color(property)?),
-            36..=43 => self.placing(property, style)?,
+            36..=43 | 69 => self.placing(property, style)?,
             52 => {
                 style.snap = self.choice(property, &[Snap::Free, Snap::Pages, Snap::Views])?;
             }
@@ -475,6 +475,7 @@ impl Reader<'_> {
 
     fn placing(&mut self, property: u8, style: &mut Style) -> Result<(), WireError> {
         match property {
+            69 => style.follows = Some(self.length(property)?),
             36 => style.hidden = self.choice(property, &[false, true])?,
             37 => {
                 let ratio = self.length(property)?;

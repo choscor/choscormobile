@@ -98,6 +98,24 @@ pub struct Scene {
     pub chosen: Option<Rect>,
     pub window: Option<(Rect, Axis)>,
     pub edges: Edges,
+    pub card: Option<Card>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Card {
+    pub area: Rect,
+    pub corner: f32,
+}
+
+impl Card {
+    pub fn inner_corner(&self, area: Rect) -> f32 {
+        let start = area.origin.minus(self.area.origin);
+        let right = self.area.size.width - area.size.width - start.x;
+        let bottom = self.area.size.height - area.size.height - start.y;
+        let gap = start.x.min(start.y).min(right).min(bottom);
+        let half = self.area.size.width.min(self.area.size.height) * 0.5;
+        self.corner.min(half) - gap.max(0.0)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
