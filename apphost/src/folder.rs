@@ -5,6 +5,7 @@ use std::path::Path;
 use crate::app::Bundle;
 
 const MAIN: &str = "main";
+const SHARED: &str = "shared";
 const DEEPEST_FOLDER: u32 = 8;
 
 pub fn read(path: &Path) -> io::Result<Bundle> {
@@ -14,10 +15,24 @@ pub fn read(path: &Path) -> io::Result<Bundle> {
         return Ok(bundle);
     }
     collect(path, "", DEEPEST_FOLDER, &mut bundle)?;
+    add_shared(&path.join("..").join(SHARED), &mut bundle)?;
     let main = bundle.modules.iter().position(|(name, _)| name == MAIN);
     let main = main.ok_or_else(|| io::Error::other("the folder has no main.luau"))?;
     bundle.main = bundle.modules.swap_remove(main).1;
     Ok(bundle)
+}
+
+fn add_shared(shared: &Path, bundle: &mut Bundle) -> io::Result<()> {
+    if !shared.is_dir() {
+        return Ok(());
+    }
+    let modules = bundle.modules.iter().map(|(name, _)| name);
+    let mut names = modules.chain(bundle.pictures.iter().map(|(name, _)| name));
+    if names.any(|name| name.split('/').next() == Some(SHARED)) {
+        let problem = "the app has its own 'shared', and so does the folder around it";
+        return Err(io::Error::other(problem));
+    }
+    collect(shared, &format!("{SHARED}/"), DEEPEST_FOLDER - 1, bundle)
 }
 
 fn collect(folder: &Path, prefix: &str, depth: u32, bundle: &mut Bundle) -> io::Result<()> {

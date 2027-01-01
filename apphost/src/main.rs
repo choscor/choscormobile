@@ -30,21 +30,20 @@ const SIMULATED_SIZE: Size = Size {
 const SETTLED: u32 = 5000;
 const SCALE: f32 = 2.0;
 const HOME: &str = "system/home.luau";
-const INSTALLED: [(&str, &str, &str, &str); 7] = [
-    ("counter", "Counter", "add", "#3F8F6B"),
+const INSTALLED: [(&str, &str, &str, &str); 6] = [
+    ("calculator", "Calculator", "add", "#A8572A"),
+    ("clock", "Clock", "clock", "#2F6F8C"),
     ("notes", "Notes", "edit", "#C98A12"),
-    ("planner", "Planner", "calendar", "#B4472F"),
-    ("inbox", "Inbox", "mail", "#3A6EA5"),
-    ("shapes", "Shapes", "star", "#7A5BA8"),
-    ("controls", "Controls", "settings", "#5C6670"),
-    ("styles", "Styles", "heart", "#B5476F"),
+    ("contacts", "Contacts", "people", "#3F8F6B"),
+    ("calendar", "Calendar", "calendar", "#B4472F"),
+    ("messages", "Messages", "message", "#3A6EA5"),
 ];
 const HELP: &str = "Usage: ./app.sh APP [options]
        ./app.sh --phone [options]
 
 Runs an app in a browser tab on this computer. APP is a .luau file, or a folder
 with main.luau, more .luau files and .png pictures. --phone runs the home screen
-with the example apps: tap the bottom edge to go home, pull it up to see what is
+with its apps: tap the bottom edge to go home, pull it up to see what is
 running, and pull it sideways for the app before this one.
 
   --lock               like --phone, but ask for a passcode first
@@ -173,14 +172,14 @@ fn now() -> Result<Clock, Box<dyn Error>> {
 }
 
 fn installed() -> io::Result<Vec<Installed>> {
-    let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps");
+    let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../system/apps");
     INSTALLED
         .iter()
         .map(|(file, name, icon, color)| {
             Ok(Installed {
                 about: About::new(name, icon, color)
                     .ok_or_else(|| io::Error::other(format!("{name} can't be listed")))?,
-                bundle: folder::read(&apps.join(format!("{file}.luau")))?,
+                bundle: folder::read(&apps.join(file))?,
             })
         })
         .collect()
@@ -359,7 +358,7 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
     }
     if options.phone.is_some() {
         if !options.app.is_empty() || options.speaks || options.keep.is_some() {
-            return Err("--phone runs the example apps, without --speak and --keep".into());
+            return Err("--phone runs the phone's own apps, without --speak and --keep".into());
         }
         return Ok(Some(options));
     }
