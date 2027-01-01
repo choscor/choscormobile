@@ -47,6 +47,8 @@ STOP_ALARM=288,189
 RINGING_PICTURE=target/alarm-rings.ppm
 ALARM_SECONDS=60
 SECONDS_BEFORE_ALARM=45
+SECONDS_LOUD=4
+SECONDS_MUTED=15
 BYTES_ABOVE_RINGING=$((15 + 360 * 150 * 3))
 SECOND_APP=137,450
 BUTTON=138,353
@@ -438,9 +440,24 @@ screen_test() {
         die "the screen does not show what the referee drew, see $SCREENSHOT"
 }
 
+only_the_alarm_is_heard() {
+    samples_heard | awk -v longest="$SECONDS_MUTED" '
+        { sample += 1 }
+        before <= 0 && $1 > 0 { waves[sample - rise] += 1; rise = sample }
+        { before = $1 }
+        END {
+            seconds = sample / 48000
+            alarm = waves[54] + waves[55] > 200 && waves[43] + waves[44] > 150
+            message = waves[61] + waves[62] > 90
+            printf "heard %.1f seconds of sound\n", seconds
+            exit !(alarm && !message && seconds < longest)
+        }'
+}
+
+samples_heard() { tail -c +45 "$SOUND_HEARD" | od -An -v -td2 | tr -s ' ' '\n' | grep .; }
+
 both_sounds_are_heard() {
-    tail -c +45 "$SOUND_HEARD" | od -An -v -td2 | tr -s ' ' '\n' | awk '
-        $1 == "" { next }
+    samples_heard | awk '
         { sample += 1 }
         before <= 0 && $1 > 0 { waves[sample - rise] += 1; rise = sample }
         { before = $1 }
@@ -910,6 +927,10 @@ set_timer_and_lock() {
     sleep "$SECONDS_BEFORE_ALARM"
     shows "$BLACK_PICTURE" "$BYTES_OF_HEADER"
     shows "$RINGING_PICTURE" "$BYTES_ABOVE_RINGING"
+    sleep "$SECONDS_LOUD"
+    press_button
+    sleep "$SECONDS_MUTED"
+    shows "$RINGING_PICTURE" "$BYTES_ABOVE_RINGING"
     tap "$STOP_ALARM"
     shows "$LOCKED_PICTURE" "$BYTES_ABOVE_RINGING"
     echo '{"execute":"quit"}'
@@ -923,10 +944,13 @@ alarm_test() {
     done
     draw_here "$RINGING_PICTURE" "${taps[@]}" --after $((ALARM_SECONDS * 1000 + 1000))
     ! cmp -s -i "$BYTES_ABOVE_RINGING" "$RINGING_PICTURE" "$LOCKED_PICTURE" || die 'the timer did not ring on this computer'
-    run_phone "$log" set_timer_and_lock
+    rm -f "$SOUND_HEARD"
+    SOUND=$SOUND_TO_FILE run_phone "$log" set_timer_and_lock
     ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped\|refused' "$log" ||
         die "the timer went wrong, see $log and $INSTALL_PICTURE"
-    say 'Alarm test passed: a timer of one minute left the locked phone dark for its first 45 seconds, then lit the lock screen and rang there, and was stopped there'
+    only_the_alarm_is_heard ||
+        die "the alarm was not heard until the button muted it, listen to $SOUND_HEARD"
+    say 'Alarm test passed: a timer of one minute left the locked phone dark for its first 45 seconds, then lit the lock screen and was heard until the button muted it, stayed on the screen, and was stopped there'
 }
 
 idle_test() {
