@@ -185,6 +185,15 @@ Built-in controls describe themselves to a screen reader, and `:describe` change
 Add `--speak` to print what a screen reader would read. `ui.copy`, `ui.openLink`, `ui.share`,
 `ui.announce` and `ui.buzz` ask the phone for something. The simulator only prints these.
 
+An action or a task can also wait for an answer. `ui.phone.pickFile`, `saveFile`, `pickPhotos`,
+`pickContact`, `clipboard` and `getPicture` return what the person chose, or nothing when they
+chose nothing. `ui.RemotePicture` shows a picture from an address. The simulator never uses the
+network: it answers with the files named by `--give FILE`.
+
+`ui.Chart` draws bars, lines, areas, points, rules and rings, and reads its values to a screen
+reader. `ui.Table` sorts by the column that was tapped, `ui.Canvas` draws freely with a brush,
+`ui.Split` has a divider that moves, and `ui.undo` remembers how to take back an action.
+
 `ui.Pages` turns pages sideways, `:snaps` makes any scroll view stop at pages or views, and
 `:pinned` keeps a header at the top of one. A sheet follows the finger, closes when it is
 pulled down, and can rest at several `sizes`. `:keyboard`, `:submitLabel` and `:capitals` fit
