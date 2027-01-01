@@ -40,7 +40,7 @@ jobs:
           changed checker check.sh deny.toml tools rust-toolchain.toml .github
           changed setup sim.sh rust-toolchain.toml .cargo .github
           changed boot . ':!*.md' ':!.claude' ':!check.sh' ':!deny.toml' ':!tools' ':!proofs' ':!prove.sh' ':!app.sh' ':!.luaurc'
-          changed apps app app.sh apphost apps clib luau sdk third_party ui Cargo.toml Cargo.lock rust-toolchain.toml .github
+          changed apps app app.sh apphost apps clib luau sdk shell system third_party ui Cargo.toml Cargo.lock rust-toolchain.toml .github
           changed logic disk kcore store store-api touch proofs prove.sh Cargo.lock rust-toolchain.toml .github
       - run: ./check.sh
       - if: steps.changed.outputs.checker == 'true'
@@ -50,9 +50,9 @@ jobs:
       - if: steps.changed.outputs.boot == 'true'
         run: ./sim.sh measure
       - if: steps.changed.outputs.apps == 'true'
-        run: cargo test --locked --target host-tuple --package choscormobile-app --package choscormobile-apphost --package choscormobile-clib --package choscormobile-luau --package choscormobile-ui
+        run: cargo test --locked --target host-tuple --package choscormobile-app --package choscormobile-apphost --package choscormobile-clib --package choscormobile-luau --package choscormobile-shell --package choscormobile-ui
       - if: steps.changed.outputs.apps == 'true'
-        run: cargo build --release --locked --target aarch64-unknown-none --package choscormobile-app
+        run: cargo build --release --locked --target aarch64-unknown-none --package choscormobile-app --package choscormobile-shell
       - if: steps.changed.outputs.logic == 'true'
         run: cargo test --release --locked -p choscormobile-disk -p choscormobile-kcore -p choscormobile-store -p choscormobile-touch --target x86_64-unknown-linux-gnu
       - if: steps.changed.outputs.logic == 'true'

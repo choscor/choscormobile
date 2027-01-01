@@ -31,6 +31,7 @@ const MOST_REQUESTS: usize = 64;
 const MOST_GIVEN: usize = 64;
 const MOST_ROUNDS: usize = 8;
 const RUNTIME: &str = "@choscormobile/runtime";
+pub const HOME_KIT: (&str, &str) = ("@choscormobile/home", include_str!("../../sdk/home.luau"));
 pub const KIT: [(&str, &str); 20] = [
     (
         "@choscormobile/motion",
@@ -292,6 +293,11 @@ impl App {
         self.surround()
     }
 
+    pub fn set_clock(&mut self, clock: Clock) -> Result<(), AppError> {
+        self.clock = clock;
+        self.surround()
+    }
+
     pub fn set_language(&mut self, language: Language) -> Result<(), AppError> {
         self.screen.set_language(language);
         self.surround()
@@ -311,6 +317,11 @@ impl App {
         self.screen
             .set_telex(self.settings.contains(&Setting::Telex));
         self.surround()
+    }
+
+    pub fn tell(&mut self, name: &str, text: &str) -> Result<(), AppError> {
+        self.run("tell", format!("{name}\n{text}").as_bytes())?;
+        self.settle()
     }
 
     fn surround(&mut self) -> Result<(), AppError> {

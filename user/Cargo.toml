@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 choscormobile-disk = { path = "../disk" }
 choscormobile-kcore = { path = "../kcore" }
+choscormobile-shell = { path = "../shell" }
 choscormobile-store-api = { path = "../store-api" }
 choscormobile-touch = { path = "../touch" }
 
@@ -55,6 +56,18 @@ bench = false
 [[bin]]
 name = "choscormobile-touch-driver"
 path = "src/bin/touch.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "choscormobile-shell-service"
+path = "src/bin/shell.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "choscormobile-intruder"
+path = "src/bin/intruder.rs"
 test = false
 bench = false
 

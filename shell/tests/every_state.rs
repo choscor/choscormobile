@@ -1,0 +1,332 @@
+use std::collections::{HashMap, HashSet};
+use std::thread;
+
+use choscormobile_shell::{
+    AppId, Area, Edges, Effect, Phase, Request, Shell, Slot, Surface, Touch, View, WAIT_FOR_ANSWER,
+};
+
+const SLOTS: usize = 2;
+const INSTALLED: u8 = 3;
+const FINGERS: u8 = 2;
+const EDGES: Edges = Edges::new(100, 200, 10, 10);
+const WINDOW: (i32, i32) = (50, 100);
+const STRIP: (i32, i32) = (50, 195);
+const PLACES: [(i32, i32); 4] = [WINDOW, STRIP, (50, 5), (95, 195)];
+const SURFACES: [Surface; 3] = [Surface::Home, Surface::App(Slot(0)), Surface::App(Slot(1))];
+
+type Small = Shell<SLOTS>;
+type Held = HashSet<(Surface, u8)>;
+
+#[derive(Clone, Copy, Debug)]
+enum Input {
+    Touch(Touch),
+    Request(Surface, Request),
+    Stopped(Surface),
+    Answered(Surface),
+    Drew(Surface),
+    Wait(u32),
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct World {
+    shell: Small,
+    held: Vec<(u8, u8)>,
+    live: [Option<AppId>; SLOTS],
+    home_runs: bool,
+}
+
+const fn touch(finger: u8, phase: Phase, (x, y): (i32, i32)) -> Input {
+    Input::Touch(Touch {
+        finger,
+        phase,
+        x,
+        y,
+    })
+}
+
+fn every_input() -> Vec<Input> {
+    let mut inputs = Vec::new();
+    for finger in 0..FINGERS {
+        for phase in [Phase::Down, Phase::Move, Phase::Up, Phase::Cancel] {
+            inputs.extend(PLACES.map(|place| touch(finger, phase, place)));
+        }
+    }
+    for surface in SURFACES {
+        for app in (0..=INSTALLED).map(AppId) {
+            inputs.push(Input::Request(surface, Request::Open(app)));
+            inputs.push(Input::Request(surface, Request::Close(app)));
+        }
+        inputs.push(Input::Request(surface, Request::GoHome));
+        inputs.push(Input::Request(surface, Request::Dismiss));
+        inputs.push(Input::Stopped(surface));
+        inputs.push(Input::Answered(surface));
+        inputs.push(Input::Drew(surface));
+    }
+    inputs.push(Input::Wait(WAIT_FOR_ANSWER));
+    inputs
+}
+
+fn apply(shell: &mut Small, input: Input) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    let mut effect = |effect| effects.push(effect);
+    match input {
+        Input::Touch(touch) => shell.touch(touch, &mut effect),
+        Input::Request(from, request) => {
+            let before = shell.clone();
+            let is_allowed = shell.request(from, request, &mut effect);
+            if from != Surface::Home || before.in_front() != Surface::Home {
+                assert!(!is_allowed, "only the visible home screen may ask");
+                assert_eq!(*shell, before, "a refused request changes nothing");
+            }
+        }
+        Input::Stopped(surface) => shell.stopped(surface, &mut effect),
+        Input::Answered(surface) => shell.answered(surface),
+        Input::Drew(surface) => shell.drew(surface, EDGES.window, &mut effect),
+        Input::Wait(time) => shell.advance(time, &mut effect),
+    }
+    effects
+}
+
+const fn number(surface: Surface) -> u8 {
+    match surface {
+        Surface::Home => 0,
+        Surface::App(slot) => slot.0 + 1,
+    }
+}
+
+fn step(before: &World, input: Input) -> World {
+    let mut after = before.clone();
+    let mut held: Held = before
+        .held
+        .iter()
+        .map(|(surface, finger)| (SURFACES[usize::from(*surface)], *finger))
+        .collect();
+    if let Input::Stopped(surface) = input {
+        held.retain(|(holder, _)| *holder != surface);
+        match surface {
+            Surface::Home => after.home_runs = false,
+            Surface::App(slot) => after.live[usize::from(slot.0)] = None,
+        }
+    }
+    let front = before.shell.in_front();
+    let effects = apply(&mut after.shell, input);
+    for effect in &effects {
+        match *effect {
+            Effect::Start(slot, app) => {
+                let place = &mut after.live[usize::from(slot.0)];
+                assert_eq!(*place, None, "a slot is started only when empty");
+                assert!(app.0 < INSTALLED, "only installed apps start");
+                let was_asked = matches!(
+                    input,
+                    Input::Request(Surface::Home, Request::Open(wanted)) if wanted == app
+                );
+                assert!(was_asked, "only the home screen starts apps");
+                *place = Some(app);
+            }
+            Effect::Stop(slot) => {
+                let stopped = after.live[usize::from(slot.0)].take();
+                assert!(stopped.is_some(), "only a running app is stopped");
+                held.retain(|(holder, _)| *holder != Surface::App(slot));
+            }
+            Effect::Pause(slot) | Effect::Resume(slot) => {
+                assert!(after.live[usize::from(slot.0)].is_some());
+            }
+            Effect::Touch(surface, touch) => check_touch(&after, &mut held, surface, touch, front),
+            Effect::StopHome => {
+                assert!(after.home_runs);
+                after.home_runs = false;
+                held.retain(|(holder, _)| *holder != Surface::Home);
+            }
+            Effect::StartHome => {
+                assert!(!after.home_runs);
+                after.home_runs = true;
+            }
+            Effect::Draw(area) => assert_eq!(area, area.intersect(&EDGES.screen)),
+            Effect::Report => {}
+        }
+    }
+    check_valid(before, &after, &held, &effects);
+    after.held = held
+        .iter()
+        .map(|(surface, finger)| (number(*surface), *finger))
+        .collect();
+    after.held.sort_unstable();
+    after
+}
+
+fn check_touch(world: &World, held: &mut Held, surface: Surface, touch: Touch, front: Surface) {
+    let (runs, origin) = match surface {
+        Surface::App(slot) => (world.live[usize::from(slot.0)].is_some(), EDGES.window),
+        Surface::Home => (world.home_runs, EDGES.screen),
+    };
+    assert!(runs, "a stopped program gets no touches");
+    assert_eq!(surface, front, "only what was in front gets touches");
+    let (x, y) = (touch.x + origin.left, touch.y + origin.top);
+    assert!(
+        EDGES.window.contains(x, y),
+        "no program learns about touches on the bar or the strip"
+    );
+    let key = (surface, touch.finger);
+    match touch.phase {
+        Phase::Down => assert!(held.insert(key), "a finger goes down once"),
+        Phase::Move => assert!(held.contains(&key), "only a held finger moves"),
+        Phase::Up | Phase::Cancel => assert!(held.remove(&key), "only a held finger lifts"),
+    }
+}
+
+fn check_valid(before: &World, after: &World, held: &Held, effects: &[Effect]) {
+    let shell = &after.shell;
+    for (slot, app) in (0..).map(Slot).zip(after.live) {
+        assert_eq!(shell.app_in(slot), app);
+    }
+    let front = shell.in_front();
+    assert!(
+        held.iter().all(|(surface, _)| *surface == front),
+        "no finger stays with an app that is out of view"
+    );
+    if let View::App(slot) = shell.view() {
+        let latest = shell.recent().next().map(|(slot, _)| slot);
+        assert_eq!(latest, Some(slot), "the shown app runs and is the latest");
+    }
+    let live = after.live.iter().flatten().count();
+    let recent: HashSet<_> = shell.recent().map(|(slot, _)| slot).collect();
+    assert_eq!(recent.len(), live, "every running app is in the switcher");
+    assert_eq!(shell.recent().count(), live, "no app is listed twice");
+    let apps: HashSet<_> = after.live.iter().flatten().collect();
+    assert_eq!(apps.len(), live, "no app runs twice");
+    if shell.view() != before.shell.view() {
+        assert!(effects.contains(&Effect::Report));
+        assert!(effects.contains(&Effect::Draw(EDGES.screen)));
+    }
+}
+
+fn check_going_home_works(shell: &Small) {
+    for finger in 0..=FINGERS {
+        let mut shell = shell.clone();
+        apply(&mut shell, touch(finger, Phase::Down, STRIP));
+        apply(&mut shell, touch(finger, Phase::Up, STRIP));
+        assert_eq!(shell.view(), View::Home, "a tap on the strip goes home");
+    }
+}
+
+fn check_picture(shell: &Small) {
+    const BLANK: u32 = 9;
+    let source = |surface, _, _| match surface {
+        Surface::Home => 0,
+        Surface::App(slot) => 0x0101_0101 * (u32::from(slot.0) + 1),
+    };
+    let mut pictures = HashMap::new();
+    shell.compose(EDGES.screen, BLANK, source, |x, y, color| {
+        pictures.insert((x, y), color);
+    });
+    assert_eq!(pictures.len(), 20_000, "every pixel is drawn");
+    let is_settled = shell.motion().is_none();
+    for ((x, y), color) in pictures {
+        if !EDGES.window.contains(x, y) {
+            assert_eq!(color, 0, "an app never covers the bar or the strip");
+        } else if is_settled {
+            match shell.view() {
+                View::App(slot) => {
+                    let own = source(Surface::App(slot), x, y);
+                    assert!(color == own || color == BLANK);
+                }
+                View::Home => assert_eq!(color, 0, "nothing covers the home screen"),
+                View::Switcher => {
+                    let in_card = shell.cards().any(|(_, _, card)| card.contains(x, y));
+                    assert!(in_card || color == 0, "an app stays inside its card");
+                }
+            }
+        }
+    }
+}
+
+fn successors(worlds: &[World], inputs: &[Input], seen: &HashSet<World>) -> HashSet<World> {
+    let mut found = HashSet::new();
+    for world in worlds {
+        check_going_home_works(&world.shell);
+        for input in inputs {
+            let next = step(world, *input);
+            if !seen.contains(&next) {
+                found.insert(next);
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn every_reachable_state_is_safe_and_can_go_home() {
+    let inputs = every_input();
+    let start = World {
+        shell: Small::new(EDGES, INSTALLED),
+        held: Vec::new(),
+        live: [None; SLOTS],
+        home_runs: true,
+    };
+    let mut seen = HashSet::from([start.clone()]);
+    let mut pictured = HashSet::new();
+    let mut newest = vec![start];
+    let helpers = thread::available_parallelism().map_or(1, usize::from);
+    while !newest.is_empty() {
+        for world in &newest {
+            let cards: Vec<_> = world.shell.cards().collect();
+            let picture = (world.shell.view(), cards, world.shell.motion().copied());
+            if pictured.insert(picture) {
+                check_picture(&world.shell);
+            }
+        }
+        let share = newest.len().div_ceil(helpers);
+        let found: Vec<HashSet<World>> = thread::scope(|scope| {
+            let working: Vec<_> = newest
+                .chunks(share)
+                .map(|worlds| scope.spawn(|| successors(worlds, &inputs, &seen)))
+                .collect();
+            working
+                .into_iter()
+                .map(|helper| helper.join().expect("every check holds"))
+                .collect()
+        });
+        newest.clear();
+        for world in found.into_iter().flatten() {
+            if seen.insert(world.clone()) {
+                newest.push(world);
+            }
+        }
+        assert!(seen.len() < 4_000_000, "too many states to check");
+    }
+    println!("{} states, {} pictures", seen.len(), pictured.len());
+    assert!(seen.len() > 1000, "the search stopped early");
+}
+
+#[test]
+fn a_frozen_app_is_stopped_in_time_and_an_idle_one_stays() {
+    let mut shell = Small::new(EDGES, INSTALLED);
+    let app = Surface::App(Slot(0));
+    let open = Input::Request(Surface::Home, Request::Open(AppId(1)));
+    apply(&mut shell, open);
+    apply(&mut shell, Input::Answered(app));
+    apply(&mut shell, Input::Wait(WAIT_FOR_ANSWER * 2));
+    assert_eq!(shell.in_front(), app);
+    apply(&mut shell, touch(0, Phase::Down, WINDOW));
+    apply(&mut shell, Input::Wait(WAIT_FOR_ANSWER - 1));
+    apply(&mut shell, touch(0, Phase::Move, WINDOW));
+    assert_eq!(shell.in_front(), app);
+    let effects = apply(&mut shell, Input::Wait(1));
+    assert!(effects.contains(&Effect::Stop(Slot(0))));
+    assert_eq!(shell.view(), View::Home);
+}
+
+#[test]
+fn cards_do_not_overlap_or_leave_the_window() {
+    for (width, height) in [(360, 640), (720, 1600), (1080, 2400)] {
+        let edges = Edges::new(width, height, height / 25, height / 33);
+        let cards: [Area; 6] = core::array::from_fn(|place| edges.card(place, 6));
+        for (place, card) in cards.iter().enumerate() {
+            assert!(!card.is_empty());
+            assert_eq!(card.intersect(&edges.window), *card);
+            for other in &cards[place + 1..] {
+                assert!(card.intersect(other).is_empty());
+            }
+        }
+    }
+}

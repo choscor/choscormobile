@@ -1,10 +1,13 @@
 [workspace]
-members = ["app", "appbox", "apphost", "clib", "disk", "kcore", "kernel", "luau", "store", "store-api", "storebox", "touch", "ui", "user"]
+members = ["app", "appbox", "apphost", "clib", "disk", "kcore", "kernel", "luau", "shell", "store", "store-api", "storebox", "touch", "ui", "user"]
 default-members = ["kernel"]
 resolver = "3"
 
 [profile.dev]
 panic = "abort"
+
+[profile.dev.package.choscormobile-shell]
+opt-level = 2
 
 [profile.dev.package.choscormobile-ui]
 opt-level = 2

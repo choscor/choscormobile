@@ -48,8 +48,8 @@ BOOT OK
 ```
 
 `./sim.sh test` does the same but fails unless the system reports a good boot, so it can be
-used in automation. `./sim.sh app` boots with the counter app on the screen instead, taps its
-button and saves the picture in `target/app.ppm`. `./sim.sh --help` lists the rest.
+used in automation. `./sim.sh app` boots the whole phone instead, with the home screen,
+uses two apps and saves the picture in `target/app.ppm`. `./sim.sh --help` lists the rest.
 
 `./sim.sh storage` boots with encrypted storage, kills the emulator five times while it saves, and
 checks that every finished save is still there.
@@ -131,6 +131,32 @@ Toggles, sliders, steppers, pickers, text fields, progress bars, labels, lists, 
 screens, tabs, search fields, swipe actions, sheets and alerts work the same way. To reuse a set
 of changes on any view, write a function and pass it to `:apply`. To hand your own values down to
 the views inside, use `ui.key`, `:provide` and `ui.use`.
+
+### The whole phone
+
+```sh
+./app.sh --phone
+```
+
+This opens the home screen with the example apps. Tap the strip at the bottom edge to go home, pull it
+up to see the running apps, and pull it sideways for the app used before this one. Up to 6 apps
+run at once, and opening another closes the one unused for longest.
+
+The home screen is a Luau app, `system/home.luau`. A small Rust part, `shell/`, decides what is on
+screen and who gets each touch:
+
+- The bar at the top and the strip at the bottom belong to the system. An app can't draw or feel
+  touches there, and the bar always names the app in front.
+- Only the home screen can open and close apps, and only while it is in front itself.
+- Going home needs nothing from the app. An app that crashes is closed, and so is one that
+  doesn't answer for 4 seconds.
+- An app that asks for a file, a photo, a contact or what was copied gets nothing, because the
+  phone has no permissions yet. `--give` works only for an app that runs alone.
+
+`shell/tests/every_state.rs` checks these rules in every state that 2 app slots, 3 apps and 2
+fingers can reach. That is a test at a small size, not a proof for all sizes. On this
+computer all apps run in one process, which shows the behavior and not the isolation. `./sim.sh app`
+runs the same shell and home screen on the kernel, with every app in its own process.
 
 ### Move and touch
 
@@ -371,7 +397,7 @@ tools:
 | Layer | Command | What it covers |
 |---|---|---|
 | Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, attacks, quotas, passing rights, shared memory, a picture on the screen, two fingers on the touch screen, a disk, stopping a busy process, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
-| App test | `./sim.sh app`, and at the end of `./sim.sh test` | The counter app as a process of the real kernel in the emulator: it opens, feels three taps, and the phone's screen has exactly the same pixels as the app drawn on this computer |
+| App test | `./sim.sh app`, and at the end of `./sim.sh test` | The home screen, the shell and two apps as separate processes of the real kernel in the emulator: the first app keeps its state while the other is open, and below the clock the phone's screen has exactly the same pixels as the picture drawn on this computer |
 | Storage tests | `cargo test --release -p choscormobile-store --target <your computer>` | The store that runs on the phone, on a simulated disk: a power cut at every write of eleven different steps, and for large files at the first, last and some middle writes, with the unfinished writes kept, lost or torn. Also thousands of cuts, restarts and disk errors in a row, changed, moved and outdated blocks, a full disk, wear, and random requests |
 | Storage on the phone | `./sim.sh storage`, and as part of `./sim.sh test` | The store, disk driver and kernel in the emulator: files survive a restart, apps can't reach each other's files, a stopped driver loses nothing, and killing the emulator while it saves loses no finished save. Killing it doesn't lose what the computer still holds in memory, so only the tests above cover that |
 | Every valid state | `cargo test --release -p choscormobile-kcore --target <your computer>` | Rights and messages: every step from every valid state of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, delivers only to the process that the right names, and gives a process a new right only if the sender held it, the process created it for its own endpoint, or a supervisor restarted it. Message contents are fixed, and a waiting message carries one of 3 rights |
@@ -408,16 +434,18 @@ What this leaves open:
 | `luau/` | The safe Rust side of the Luau engine, with its memory and time limits |
 | `third_party/luau/` | The Luau engine itself, in C++. The only other C++ is two small files around it, in `luau/src/` |
 | `app/` | One running app: its engine, its screen, what it saved and what it asks for. Works without a system library |
+| `shell/` | Decides which app is on screen and who gets each touch, without unsafe code or dependencies |
+| `system/` | The home screen, with the bar and the list of running apps |
 | `clib/` | The few C library functions that the engine needs on the phone, written in Rust |
 | `appbox/` | The process that runs one app on the phone: its memory, its screen and its touches |
-| `apphost/` | Runs an app in a browser page on a computer |
+| `apphost/` | Runs an app, or the whole phone, in a browser page on a computer |
 | `sim.sh` | Installs, builds, boots, tests and measures |
 | `.claude/skills/` | How Claude proves, tests and measures each part, and reports what is not proved |
 | `prove.sh`, `proofs/` | Runs every proof, and the proved description of the messaging rules |
 | `check.sh`, `deny.toml`, `tools/check` | The code checks and their rules |
 | `kcore/` | The kernel's decisions, without unsafe code or hardware access: rights, messages, memory ownership, page tables |
 | `kernel/src/kernel.rs` | Carries out kernel calls and switches between processes |
-| `kernel/src/manifest.rs`, `manifest/` | The fixed lists of processes, and what each may do: `checks.rs` with the referee and the attackers, `app.rs` with an app, and `storage.rs` with the store |
+| `kernel/src/manifest.rs`, `manifest/` | The fixed lists of processes, and what each may do: `checks.rs` with the referee and the attackers, `storage.rs` with the store, and `app.rs` with the shell, the home screen and 6 places for apps |
 | `kernel/src/memory.rs`, `processor.rs` | Access to physical memory and processor registers |
 | `kernel/src/board.rs` | Everything specific to the simulated board |
 | `kernel/src/boot.s`, `exceptions.s`, `copy.s` | All the handwritten assembly files: startup, entering and leaving the kernel, and copying memory. Jumping out of an error in the app engine takes a few more lines, in `clib/src/jump.rs` |

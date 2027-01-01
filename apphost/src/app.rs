@@ -2,7 +2,7 @@ use choscormobile_luau::compile;
 use choscormobile_ui::Screen;
 
 pub use choscormobile_app::{
-    App, AppError, Clock, KIT, Program, Request, Saved, Setting, pack, unpack_all,
+    App, AppError, Clock, HOME_KIT, KIT, Program, Request, Saved, Setting, pack, unpack_all,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -24,17 +24,16 @@ pub fn start(source: &str, screen: Screen) -> Result<App, AppError> {
 }
 
 pub fn open(bundle: &Bundle, screen: Screen) -> Result<App, AppError> {
-    App::open(&build(bundle)?, screen)
+    App::open(&build(bundle, &KIT)?, screen)
 }
 
-pub fn build(bundle: &Bundle) -> Result<Program, AppError> {
-    let kit = KIT.map(|(name, source)| (name.to_owned(), source));
+pub fn build(bundle: &Bundle, kit: &[(&str, &str)]) -> Result<Program, AppError> {
+    let kit = kit.iter().map(|&(name, source)| (name.to_owned(), source));
     let own = bundle
         .modules
         .iter()
         .map(|(name, source)| (format!("app/{name}"), source.as_str()));
     let modules = kit
-        .into_iter()
         .chain([("app".to_owned(), bundle.main.as_str())])
         .chain(own)
         .map(|(name, source)| Ok((name, compile(source)?)))
