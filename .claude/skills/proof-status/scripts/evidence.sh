@@ -2,7 +2,6 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
-KANI_VERSION=0.69.0
 CORE=kcore
 HOST_CRATES='kcore luau ui apphost'
 LOGS=target/evidence
@@ -10,11 +9,12 @@ failed=0
 
 usage() {
     cat >&2 <<'EOF'
-Usage: evidence.sh fast | all | proofs [HARNESS...]
+Usage: evidence.sh fast | all | design | proofs [HARNESS...]
 
   fast    tests, simulator and trusted code; proofs are reported as not run
   all     fast, then every proof (minutes)
-  proofs  only the proofs, or only those whose name contains HARNESS
+  design  only the Verus proofs (seconds)
+  proofs  every proof, or only the Kani proofs whose name contains HARNESS
 
 Exits with 0 only if nothing is FAILED, VACUOUS or UNKNOWN.
 EOF
@@ -25,14 +25,54 @@ line() { printf '%-9s%s\n' "$1" "$2"; }
 bad() { line "$1" "$2"; failed=1; }
 sources() { git ls-files --cached --others --exclude-standard -- "$@"; }
 
-proofs() {
-    local log=$LOGS/kani.log filters=() name status=0
+pinned() { sed -n "s/^$1=//p" prove.sh 2>/dev/null || true; }
+
+design_proofs() {
+    local file version verus name probe=$LOGS/probe.rs log=$LOGS/verus.log
+    version=$(pinned VERUS_VERSION)
+    verus=target/proof-tools/verus-$version/verus-x86-linux/verus
+    if [ -z "$(sources 'proofs/*.rs')" ]; then
+        line NONE 'no Verus proof exists'
+        return
+    fi
+    if [ ! -x "$verus" ]; then
+        bad UNKNOWN 'Verus proofs not run: run ./prove.sh once to install the pinned tools'
+        return
+    fi
+    while read -r file; do
+        if ! "$verus" --no-cheating --triggers-mode silent "$file" >"$log" 2>&1 ||
+            ! grep -qE 'results:: [1-9][0-9]* verified, 0 errors' "$log"; then
+            bad FAILED "$file, see $log"
+            continue
+        fi
+        awk '/^(pub )?proof fn / { inside = 1 }
+             { print }
+             inside && /^\{$/ { print "assert(false);"; inside = 0 }' "$file" >"$probe"
+        "$verus" --triggers-mode silent --multiple-errors 1 "$probe" >"$log" 2>&1 || true
+        while read -r name; do
+            if grep -qx "$name" "$LOGS/refuted.txt"; then
+                line DESIGN "$file: $name"
+            else
+                bad VACUOUS "$file: $name (its conditions can never hold, or the probe did not reach it)"
+            fi
+        done < <(
+            awk 'NR == FNR { if ($1 == "-->" && failed) { split($2, at, ":"); bad[at[2]] = 1 }; failed = /^error: assertion failed/; next }
+                 /^(pub )?proof fn / { name = $0; sub(/^(pub )?proof fn /, "", name); sub(/[(<].*/, "", name) }
+                 FNR in bad && /^assert\(false\);$/ { print name }' "$log" "$probe" >"$LOGS/refuted.txt"
+            sed -nE 's/^(pub )?proof fn ([a-z0-9_]+).*/\2/p' "$file"
+        )
+    done < <(sources 'proofs/*.rs')
+}
+
+code_proofs() {
+    local version log=$LOGS/kani.log filters=() name status=0
     if [ -z "$(sources "$CORE/src/*.rs" | xargs grep -l 'kani::proof' 2>/dev/null)" ]; then
         line NONE 'no Kani proof exists'
         return
     fi
-    if [[ $(cargo kani --version 2>/dev/null) != *" $KANI_VERSION "* ]]; then
-        bad UNKNOWN "proofs not run: needs Kani $KANI_VERSION. cargo install --locked kani-verifier --version $KANI_VERSION && cargo kani setup"
+    version=$(pinned KANI_VERSION)
+    if [[ $(cargo kani --version 2>/dev/null) != *" ${version:-missing} "* ]]; then
+        bad UNKNOWN 'Kani proofs not run: run ./prove.sh once to install the pinned tools'
         return
     fi
     for name in "$@"; do filters+=(--harness "$name"); done
@@ -96,23 +136,20 @@ trusted() {
         line ASSUMED "$file: $(grep -c '[^[:space:]]' "$file") lines of assembly"
     done < <(sources "kernel/*.s" "$CORE/*.s")
     [ ! -d third_party/luau ] || line ASSUMED 'the C++ Luau engine: its flaws stay inside one app only if process isolation holds'
-    line ASSUMED 'processor, firmware, Rust compiler, Kani and its solver'
-    if sources '*Cargo.toml' | xargs grep -qE '^vstd\b'; then
-        bad UNKNOWN 'Verus code exists, but this script does not run Verus'
-    else
-        line NONE 'no proof covers every size: no crate uses Verus'
-    fi
+    line ASSUMED 'processor, firmware, Rust compiler, Verus, Kani and their solvers'
+    line NONE 'no check that the DESIGN proofs describe the code that runs'
     line NONE 'no result from a real phone'
 }
 
 mode=${1:-}
-case $mode in fast | all | proofs) shift ;; *) usage ;; esac
+case $mode in fast | all | design | proofs) shift ;; *) usage ;; esac
 [ "$mode" = proofs ] || [ "$#" = 0 ] || usage
 mkdir -p "$LOGS"
 line COMMIT "$(git rev-parse --short=12 HEAD)$([ -z "$(git status --porcelain)" ] || printf '+changes')"
 case $mode in
-    proofs) proofs "$@" ;;
+    design) design_proofs ;;
+    proofs) [ "$#" != 0 ] || design_proofs; code_proofs "$@" ;;
     fast) tests; simulator; trusted; line 'NOT RUN' 'proofs' ;;
-    all) tests; simulator; trusted; proofs ;;
+    all) tests; simulator; trusted; design_proofs; code_proofs ;;
 esac
 exit "$failed"
