@@ -173,7 +173,7 @@ export type View = {
 	trim: (self: View, from: number, to: number) -> View,
 	color: (self: View, Color) -> View,
 	border: (self: View, Color, number?) -> View,
-	corner: (self: View, number | { topLeading: number?, topTrailing: number?, bottomLeading: number?, bottomTrailing: number? }) -> View,
+	corner: (self: View, "concentric" | number | { topLeading: number?, topTrailing: number?, bottomLeading: number?, bottomTrailing: number? }, least: number?) -> View,
 	opacity: (self: View, number) -> View,
 	blur: (self: View, number) -> View,
 	brightness: (self: View, number) -> View,

@@ -17,7 +17,7 @@ use crate::num::{ceil, cosine, count_to_f32, floor, index, round, sine, to_f32};
 use crate::paint::{Blend, Gradient, Pattern};
 use crate::path::Path;
 use crate::picture::Picture;
-use crate::scene::{Clip, Edges, Mark, Passage, Scene, Shape, Target, Use};
+use crate::scene::{Card, Clip, Edges, Mark, Passage, Scene, Shape, Target, Use};
 use crate::spoken::{Speech, finish};
 use crate::text::{Span, TextBlock, Typesetter, Typography, Words};
 use crate::view::{
@@ -924,7 +924,13 @@ impl Layout<'_> {
         self.fill(place, Color::Separator, REDACTED_CORNER, scene);
     }
 
-    fn place_picture(&self, shown: &Shown, style: &Style, room: Place, scene: &mut Scene) {
+    fn place_picture(
+        &self,
+        shown: &Shown,
+        (align, corner): (Align, f32),
+        room: Place,
+        scene: &mut Scene,
+    ) {
         let Some(picture) = self.pictures.get(&shown.name) else {
             return;
         };
@@ -932,7 +938,7 @@ impl Layout<'_> {
             Fit::Cover | Fit::Stretch => room.area.size,
             Fit::Natural | Fit::Inside => self.measure_picture(shown, room.area.size),
         };
-        let area = aligned(size, room.area, style.align);
+        let area = aligned(size, room.area, align);
         let natural = picture.size();
         let whole = if shown.fit == Fit::Cover {
             let share = (area.size.width / natural.width).max(area.size.height / natural.height);
@@ -967,7 +973,7 @@ impl Layout<'_> {
         let place = Place { area, ..room };
         let shape = self.placed(
             Shape::Fill {
-                corner: self.pixels(style.corner, room.map),
+                corner: self.pixels(corner, room.map),
             },
             &place,
         );
@@ -1276,7 +1282,7 @@ impl Layout<'_> {
         )
     }
 
-    fn place_content(&self, view: &View, inner: Place, scene: &mut Scene) {
+    fn place_content(&self, view: &View, inner: Place, corner: f32, scene: &mut Scene) {
         let style = &view.style;
         match &view.kind {
             Kind::Column => self.place_line(view, inner, Axis::Down, 0.0, scene),
@@ -1296,7 +1302,7 @@ impl Layout<'_> {
             }
             Kind::Icon(icon) => self.place_icon(*icon, inner, style.align, scene),
             Kind::Shape(drawing) => {
-                let path = drawing.path(inner.area, style.corner, style.corners.as_deref());
+                let path = drawing.path(inner.area, corner, style.corners.as_deref());
                 let gradient = style.gradient.as_ref();
                 self.mark(
                     Shape::Path(path),
@@ -1316,7 +1322,7 @@ impl Layout<'_> {
                     self.place(child, slot, Place { area, ..inner }, scene);
                 }
             }
-            Kind::Picture(shown) => self.place_picture(shown, style, inner, scene),
+            Kind::Picture(shown) => self.place_picture(shown, (style.align, corner), inner, scene),
             Kind::Spacer | Kind::Offstage => {}
         }
     }
@@ -1394,7 +1400,7 @@ impl Layout<'_> {
             inner.map = inner.map.inside(inner.area, &look, Point::default());
             inner.inherited.opacity *= look.opacity;
         }
-        self.place_content(view, inner, scene);
+        self.place_content(view, inner, shown.corner, scene);
         let end = scene.marks.len();
         let seen = scene.sight.as_mut().and_then(|all| all.get_mut(&inner.id));
         if let Some(content) = seen.and_then(|seen| seen.content.as_mut()) {
@@ -1426,7 +1432,12 @@ impl Layout<'_> {
         let id = child_id(place.id, own_slot(style, slot));
         let mut inherited = place.inherited.with(style);
         let place = let_out(style, place, &scene.edges);
-        let target = self.look(style, &place, &inherited);
+        let mut target = self.look(style, &place, &inherited);
+        if let Some(least) = style.follows {
+            let area = place.rest.rect(place.area);
+            let card = scene.card.as_ref();
+            target.corner = card.map_or(least, |card| card.inner_corner(area).max(least));
+        }
         let shown = near_edge(style, &place, scene.window, self.motion.shown(id, target));
         let place = self.freed(place, id);
         if shown.color != target.color {
@@ -1600,9 +1611,17 @@ impl Layout<'_> {
         }
         Self::add_target(view, &place, scene);
         let heard = scene.spoken.as_ref().map_or(0, Speech::place);
+        let card = scene.card;
+        if shown.corner > 0.0 {
+            scene.card = Some(Card {
+                area: place.rest.rect(place.area),
+                corner: shown.corner,
+            });
+        }
         self.place_layers(view, Layer::Behind, place, scene);
         self.place_within_bars(view, place, inner, shown, scene);
         self.place_layers(view, Layer::Over, place, scene);
+        scene.card = card;
         if let Some(spoken) = &mut scene.spoken {
             let area = place.rest.rect(place.area);
             finish(view, area, place.inherited.disabled, heard, spoken);

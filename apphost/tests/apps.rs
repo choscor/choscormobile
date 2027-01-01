@@ -3159,6 +3159,33 @@ fn a_wrong_or_late_answer_changes_nothing() {
     );
 }
 
+#[test]
+fn inner_corners_follow_the_card_around_them() {
+    let app = screen(
+        "local function card(gap, inside)
+            return ui.Stack { inside:frame({ maxWidth = math.huge, maxHeight = math.huge }) }
+                :padding(gap):frame({ width = 300, height = 130 }):background('surface'):corner(40):border('text')
+        end
+        return function()
+            return ui.Column {
+                card(10, ui.Text('Ten'):background('accent'):corner('concentric')),
+                card(24, ui.Rectangle():fill('danger'):corner('concentric')),
+                card(60, ui.Text('Least'):background('accent'):corner('concentric', 6)),
+                card(8, ui.Stack {
+                    ui.Text('Two deep'):frame({ maxWidth = math.huge, maxHeight = math.huge })
+                        :background('accent'):corner('concentric'),
+                }:padding(16):background('separator'):corner('concentric')),
+                ui.Text('No card'):padding(12):background('accent'):corner('concentric', 4),
+            }:gap(12)
+        end",
+    );
+    looks_like(&app, "concentric", 0x8714_BD46_2DDD_8509);
+    let found = problem(
+        "return function() return function() return ui.Text('a'):corner('concentric', 'b') end end",
+    );
+    assert!(found.contains("least size is a number"), "{found}");
+}
+
 const BENT: &str = "local open = ui.state(false)
     local taps = ui.state(0)
     local function card(name)
