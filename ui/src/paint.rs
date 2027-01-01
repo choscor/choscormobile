@@ -39,6 +39,13 @@ impl Pattern {
         }
     }
 
+    pub const fn is_level(&self) -> bool {
+        let Self::Blend(blend) = self else {
+            return false;
+        };
+        matches!(blend.spread, Spread::Linear { from, to } if (to.x - from.x).abs() <= 0.0)
+    }
+
     #[must_use]
     pub fn map(&self, place: impl Fn(Point) -> Point, zoom: f32) -> Self {
         match self {
