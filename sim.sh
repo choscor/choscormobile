@@ -15,6 +15,7 @@ INSTRUCTIONS_RUN=target/instructions-run.log
 RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
 BOOT_TIMEOUT_SECONDS=30
+LATEST_WAKE_INSTRUCTIONS=10100000
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
 
@@ -157,11 +158,30 @@ stale_translations_are_cleared() {
     grep -Eq '^OBJD-T: ([0-9a-f]{8})*[45][0-9a-f]8308d5|d50883[45][0-9a-f]' "$1"
 }
 
+lateness() {
+    tr -d '\r' <"$1" | sed -n "s/^METRIC $2_ns .*$3=\([0-9]*\) .*/\1/p"
+}
+
+wakes_on_time() {
+    local log=$1 busy asleep
+    busy=$(lateness "$log" late_while_busy max)
+    asleep=$(lateness "$log" late_after_sleep min)
+    [ -n "$busy" ] && [ -n "$asleep" ] || return 1
+    [ "$busy" -le "$LATEST_WAKE_INSTRUCTIONS" ] || return 1
+    [ "$(uname -s)" = Darwin ] || [ "$asleep" -le "$LATEST_WAKE_INSTRUCTIONS" ]
+}
+
 boot_test() {
     boot_logged target/boot-test.log -d in_asm -D "$INSTRUCTIONS_RUN"
     cat target/boot-test.log
     stale_translations_are_cleared "$INSTRUCTIONS_RUN" ||
         die 'the kernel never ran "tlbi aside1is", so a restarted process could reach old memory'
+    say 'Checking that deadlines are met, by counting instructions'
+    boot_logged target/deadline-test.log -icount "$ONE_NS_PER_INSTRUCTION"
+    wakes_on_time target/deadline-test.log || {
+        grep -a 'METRIC late' target/deadline-test.log
+        die 'a process woke long after its deadline'
+    }
     say 'Boot test passed'
 }
 
