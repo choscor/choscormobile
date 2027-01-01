@@ -31,7 +31,7 @@ const MOST_REQUESTS: usize = 64;
 const MOST_GIVEN: usize = 64;
 const MOST_ROUNDS: usize = 8;
 const RUNTIME: &str = "@choscormobile/runtime";
-pub const KIT: [(&str, &str); 20] = [
+pub const KIT: [(&str, &str); 21] = [
     (
         "@choscormobile/motion",
         include_str!("../../sdk/motion.luau"),
@@ -59,6 +59,7 @@ pub const KIT: [(&str, &str); 20] = [
         include_str!("../../sdk/charts.luau"),
     ),
     ("@choscormobile/rich", include_str!("../../sdk/rich.luau")),
+    ("@choscormobile/keys", include_str!("../../sdk/keys.luau")),
     ("@choscormobile/drops", include_str!("../../sdk/drops.luau")),
     (
         "@choscormobile/controls",
@@ -434,8 +435,24 @@ impl App {
     }
 
     pub fn type_key(&mut self, key: &KeyPress) -> Result<(), AppError> {
+        if !self.screen.is_typing() {
+            let name = match key {
+                KeyPress::Text(text) if text == " " => "space",
+                KeyPress::Text(text) => text,
+                KeyPress::Delete => "delete",
+                KeyPress::Return => "return",
+                KeyPress::Left => "left",
+                KeyPress::Right => "right",
+            };
+            return self.press(name);
+        }
         let events = self.screen.type_key(key);
         self.deliver(&events)
+    }
+
+    pub fn press(&mut self, keys: &str) -> Result<(), AppError> {
+        self.run("press", keys.as_bytes())?;
+        self.settle()
     }
 
     pub fn advance(&mut self, milliseconds: u32) -> Result<(), AppError> {

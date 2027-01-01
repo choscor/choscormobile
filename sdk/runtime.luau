@@ -4,6 +4,7 @@ local reactive = require("@choscormobile/reactive")
 local env = require("@choscormobile/env")
 local motion = require("@choscormobile/motion")
 local saved = require("@choscormobile/saved")
+local keys = require("@choscormobile/keys")
 local system = require("@choscormobile/system")
 local task = require("@choscormobile/task")
 local view = require("@choscormobile/view")
@@ -1209,6 +1210,11 @@ end
 
 function runtime.answer(answered: string): string
 	system.answer(answered)
+	return frame()
+end
+
+function runtime.press(name: string): string
+	keys.pressed(name)
 	return frame()
 end
 

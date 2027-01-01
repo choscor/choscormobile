@@ -53,6 +53,37 @@ function steps.Phases(phases: { any }, draw: (any) -> any, options: any): any
 	return Phases({ phases = phases, draw = draw, when = chosen.when, choose = chosen.curve or usual })
 end
 
+local EFFECTS: { [string]: { any } } = {
+	bounce = { 1, 1.3, 0.9 },
+	pulse = { 1, 0.3 },
+	wiggle = { 0, 12, -12 },
+	spin = { 0, 360 },
+}
+
+function view.modifiers.iconEffect(self, name, when)
+	local phases = EFFECTS[name :: string]
+	if not phases then
+		error(`there is no icon effect '{name}'`, 2)
+	end
+	return steps.Phases(phases, function(phase)
+		local made = view.new("Stack", { self })
+		if name == "pulse" then
+			return made:opacity(phase)
+		elseif name == "bounce" then
+			return made:scale(phase)
+		end
+		return made:rotation(phase)
+	end, {
+		when = when,
+		curve = function(phase)
+			if name == "spin" then
+				return if phase == 0 then { curve = "linear", duration = 0.001 } else { curve = "linear", duration = 1 }
+			end
+			return { curve = "easeInOut", duration = if name == "pulse" then 0.7 else 0.15 }
+		end,
+	})
+end
+
 local function readTracks(tracks: { [string]: { Keyframe } }): (Tracks, number)
 	local read: Tracks = {}
 	local lasts = 0

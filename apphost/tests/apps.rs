@@ -2939,3 +2939,54 @@ fn sizes_follow_the_container_and_guides_move_views() {
     );
     assert_eq!(area("moved").origin.x, area("half").origin.x - 30.0);
 }
+
+#[test]
+fn keys_reach_shortcuts_when_nobody_is_typing() {
+    let mut app = screen(
+        "local note, open = ui.state(''), ui.state(true)
+            return function()
+                return ui.Column {
+                    ui.TextField('Note', note),
+                    if open.value then ui.Text('inner'):shortcut('Shift + Ctrl + S', function(keys) print('save', keys) end) else false,
+                    ui.Button('Close', function() open.value = false end),
+                }:onKey(function(key) print('key', key) return key == 'a' end)
+            end",
+    );
+    app.press("ctrl+shift+s").expect("press");
+    app.type_key(&KeyPress::Text("a".into())).expect("key");
+    app.type_key(&KeyPress::Return).expect("key");
+    assert_eq!(app.take_log(), "save ctrl+shift+s\nkey a\nkey return\n");
+    press(&mut app, "Close");
+    app.press("ctrl+shift+s").expect("press");
+    assert_eq!(app.take_log(), "key ctrl+shift+s\n");
+    press(&mut app, "Note");
+    app.type_key(&KeyPress::Text("a".into())).expect("key");
+    assert_eq!(app.take_log(), "");
+    assert_eq!(find(&app, "Note").value, "a");
+}
+
+#[test]
+fn an_icon_bounces_once_and_pulses_for_ever() {
+    let mut app = screen(
+        "local count = ui.state(0)
+            return function()
+                return ui.Column {
+                    ui.Icon('add'):iconEffect('bounce', count.value),
+                    ui.Button('More', function() count.value += 1 end),
+                }
+            end",
+    );
+    app.advance(2000).expect("settle");
+    let still = fingerprint(&app);
+    app.activate(find(&app, "More").key.expect("key"))
+        .expect("more");
+    app.advance(60).expect("move");
+    assert_ne!(fingerprint(&app), still);
+    app.advance(5000).expect("settle");
+    assert_eq!(fingerprint(&app), still);
+    let mut app = screen("return function() return ui.Icon('add'):iconEffect('pulse') end");
+    app.advance(60_000).expect("wait");
+    let before = fingerprint(&app);
+    app.advance(300).expect("move");
+    assert_ne!(fingerprint(&app), before);
+}
