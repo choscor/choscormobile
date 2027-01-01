@@ -35,6 +35,7 @@ local WORDS = {
 		done = "Done",
 		empty = "Put what your apps show here. Press Add to choose.",
 		none = "No app offers a widget yet. Open an app once and look again.",
+		hide = "Hide",
 		gone = "This app no longer offers this widget",
 		small = "Small",
 		medium = "Medium",
@@ -90,6 +91,7 @@ local WORDS = {
 		done = "Xong",
 		empty = "Đặt thông tin từ ứng dụng ở đây. Bấm Thêm để chọn.",
 		none = "Chưa ứng dụng nào có tiện ích. Hãy mở một ứng dụng rồi xem lại.",
+		hide = "Ẩn",
 		gone = "Ứng dụng không còn tiện ích này",
 		small = "Nhỏ",
 		medium = "Vừa",
@@ -198,10 +200,36 @@ local function counted(texts: { count: number }): string
 	return if texts.count == 1 then word("text") else string.format(word("texts"), texts.count)
 end
 
+local BAR_CARD = { width = 200, height = 36, scale = 0.72 }
+
+local function barCard(place: home.Place): ui.View | false
+	for _, card in home.live() do
+		local app = appWith(card.app)
+		if app and card.app ~= place.front and table.find(card.sizes, "compact") then
+			return ui.Stack {
+				ui.Row { tile(app, 24), home.LiveCard(card, "compact"):grow(1) }
+					:gap(4)
+					:padding({ leading = 6 })
+					:frame({ width = BAR_CARD.width, height = BAR_CARD.height })
+					:color("text")
+					:background("surface")
+					:corner(18)
+					:clip()
+					:scale(BAR_CARD.scale),
+			}
+				:frame({ width = BAR_CARD.width * BAR_CARD.scale, height = ui.env.safeTop })
+				:describe({ group = nameOf(app) })
+		end
+	end
+	return false
+end
+
 local function bar(name: string?, place: home.Place): ui.View
 	local rings, texts = place.rings, place.texts
 	return ui.Row {
 		ui.Text(name or ""):lineLimit(1),
+		ui.Spacer(),
+		if place.view == "app" and not place.dark then barCard(place) else false,
 		ui.Spacer(),
 		name and #rings > 0 and ui.Icon("bell")
 			:font(16)
@@ -298,6 +326,41 @@ local function arrived(place: home.Place): ui.View | false
 		:style(Launcher)
 		:describe({ label = counted(texts) })
 		:transition("fade")
+end
+
+local function liveCard(app: home.Installed, card: home.Live, size: "compact" | "expanded"): ui.View
+	local shown = if size == "compact"
+		then ui.Row { tile(app, 24), home.LiveCard(card, size):frame({ maxWidth = math.huge, height = 36 }):clip() }
+			:gap(4)
+			:padding({ top = 6, bottom = 6, leading = 12, trailing = 4 })
+		else ui.Column {
+			ui.Row { tile(app, 20), ui.Text(nameOf(app)):font("footnote"):bold():lineLimit(1) }
+				:gap(6)
+				:padding({ top = 10, leading = 14 }),
+			home.LiveCard(card, size):frame({ maxWidth = math.huge, maxHeight = 110 }):fixedSize("vertical"):clip(),
+		}:align("leading")
+	return shown:color("text"):background("background"):corner(18)
+end
+
+local function liveCards(most: number, place: home.Place): { ui.Child }
+	local isLocked = place.view == "lock"
+	local size: "compact" | "expanded" = if isLocked or ui.env.height < 700 then "compact" else "expanded"
+	local found: { ui.Child } = {}
+	for _, card in home.live() do
+		local app = appWith(card.app)
+		if app and #found < most and table.find(card.sizes, size) then
+			local shown = liveCard(app, card, size)
+			if isLocked then
+				shown = shown:width(300)
+			else
+				shown = ui.Button(shown, function() home.open(app.id) end):contextMenu({
+					{ label = word("hide"), icon = "close", run = function() home.hideLive(app.id) end },
+				})
+			end
+			table.insert(found, shown:describe({ group = nameOf(app) }):transition("fade"):id(`{card.app} {card.index}`))
+		end
+	end
+	return found
 end
 
 local function question(app: home.Installed, text: string, actions: { ui.Child }): ui.View
@@ -426,6 +489,7 @@ local function launchers(place: home.Place): ui.View
 			:align("top")
 			:padding({ top = 28 }),
 		ui.Spacer(),
+		ui.Group(liveCards(1, place)),
 		ringing(place),
 		arrived(place),
 		troubled(place),
@@ -669,9 +733,11 @@ end
 
 local function locked(place: home.Place): ui.View
 	local rings, texts = ringing(place), arrived(place)
+	local most = if rings then 0 elseif texts or ui.env.height < 700 then 1 else 2
 	return ui.Column {
 		ui.Text(clock(now.value)):font(56):evenDigits():lineLimit(1):shrinkText(0.5),
 		ui.Spacer(),
+		ui.Group(liveCards(most, place)),
 		if rings then rings:width(300) else false,
 		if texts then texts:width(300) else false,
 		ui.Text(prompt(place)):font("footnote"):textAlign("center"):frame({ maxWidth = 280, minHeight = math.ceil(40 * math.max(1, ui.env.textSize)) }),

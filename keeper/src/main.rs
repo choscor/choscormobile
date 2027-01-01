@@ -7,11 +7,11 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use choscormobile_catalog::{
-    App, Board, Catalog, Offer, Refusal, Shelf, Spot, Stopped, free_file_name,
+    App, Board, Catalog, Live, Offer, Refusal, Shelf, Spot, Stopped, free_file_name,
 };
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_package::{
-    About, Extent, MOST_WIDGET_SET_BYTES, SIGNED_BYTES, Widget, split_sized,
+    About, Extent, MOST_LIVE_BYTES, MOST_WIDGET_SET_BYTES, SIGNED_BYTES, Widget, split_sized,
 };
 use choscormobile_shell::{AppId, MESSAGES, Outcome, SETTINGS};
 use choscormobile_user::heap::Heap;
@@ -19,12 +19,12 @@ use choscormobile_user::kernel::{
     Received, Slot, drop_right, is_stopped, notify, receive, reply, reply_with_right, restart,
 };
 use choscormobile_user::layout::{
-    BOARD_BYTES, DELIVERED, DELIVERED_LENGTH, FACES_BYTES, FOR_HOME_BYTES, LIST_BYTES,
+    BOARD_BYTES, DELIVERED, DELIVERED_LENGTH, FACES_BYTES, FOR_HOME_BYTES, LIST_BYTES, LIVE_BYTES,
     MOST_PACKAGE_BYTES, PACKAGE_BYTES, PACKAGES, PAGE_SIZE, STORE_WINDOW,
 };
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
-    APPS, FILE, GIVEN, Grant, KeeperService, Order, STORE_WINDOWS_IN_USE, TAKEN,
+    APPS, FILE, GIVEN, Grant, KeeperService, LIVE, Order, STORE_WINDOWS_IN_USE, TAKEN,
     TEXTS as TEXTS_BADGE, Ticket, WIDGETS, asked_about_apps, has_new_widgets, part_of,
 };
 use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
@@ -67,6 +67,7 @@ struct Keeper {
     texts_tickets: [Option<Ticket>; APPS],
     owners: [Option<(Ticket, u32)>; APPS],
     board: Board,
+    live: Live,
     about_apps: String,
     restarts_left: u8,
 }
@@ -84,6 +85,7 @@ fn main(_: u64) {
         texts_tickets: [None; APPS],
         owners: [None; APPS],
         board: Board::default(),
+        live: Live::default(),
         about_apps: String::new(),
         restarts_left: MOST_RESTARTS,
     };
@@ -183,10 +185,12 @@ impl Keeper {
             self.answer_about_apps(request.badge, ticket, offset);
             return;
         }
-        if let Some(ticket) = has_new_widgets(request.message.0) {
+        if let Some((ticket, are_live)) = has_new_widgets(request.message.0) {
             reply(Message::default());
-            if let Some(app) = self.owner(request.badge, ticket) {
-                self.learn_widgets(app);
+            match self.owner(request.badge, ticket) {
+                Some(app) if are_live => self.learn_live(app),
+                Some(app) => self.learn_widgets(app),
+                None => {}
             }
             return;
         }
@@ -313,6 +317,11 @@ impl Keeper {
                     self.show_board();
                 }
             }
+            Order::HideLive(app) => {
+                if self.live.forget(app) {
+                    self.show_live();
+                }
+            }
             Order::TakeWidget(number) => {
                 if self.board.take_away(number) {
                     self.save_board();
@@ -411,6 +420,19 @@ impl Keeper {
         self.shell.listed();
     }
 
+    fn learn_live(&mut self, app: u32) {
+        let cards = self.load(app, LIVE, MOST_LIVE_BYTES);
+        if cards.is_some_and(|cards| self.live.show(app, &cards)) {
+            self.show_live();
+        }
+    }
+
+    fn show_live(&self) {
+        let region = Shared::new(PACKAGES + FOR_HOME_BYTES - LIVE_BYTES, LIVE_BYTES);
+        hand_over(region, LIVE_BYTES, &self.live.pack());
+        self.shell.listed();
+    }
+
     fn learn_widgets(&mut self, app: u32) {
         let widgets = self.load_widgets(app).unwrap_or_default();
         let has_changed = self.knows_installed && self.board.learn(app, &widgets);
@@ -423,17 +445,21 @@ impl Keeper {
     }
 
     fn load_widgets(&self, app: u32) -> Option<Vec<Widget>> {
+        Widget::read_all(&self.load(app, WIDGETS, MOST_WIDGET_SET_BYTES)?)
+    }
+
+    fn load(&self, app: u32, name: &[u8], most: usize) -> Option<Vec<u8>> {
         let right = self.store.grant(area_of(app)?, WINDOW).ok()?;
         let mut store = StoreService::new(right, STORE_WINDOW);
         let mut bytes = Vec::new();
-        let found = read(&mut store, WIDGETS, |_, part| {
-            if bytes.len() <= MOST_WIDGET_SET_BYTES {
+        let found = read(&mut store, name, |_, part| {
+            if bytes.len() <= most {
                 bytes.extend_from_slice(part);
             }
         });
         drop_right(right);
         found.ok()?;
-        Widget::read_all(&bytes)
+        Some(bytes)
     }
 
     fn load_board(&mut self) {
@@ -578,6 +604,9 @@ impl Keeper {
         let mut disk = StoreShelf(&mut self.store);
         match self.catalog.remove_from(&mut disk, app) {
             Ok(true) => {
+                if self.live.forget(app) {
+                    self.show_live();
+                }
                 if self.board.forget(app) {
                     self.save_board();
                     self.show_board();

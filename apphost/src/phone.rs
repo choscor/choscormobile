@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt::{Arguments, Write as _};
 use std::io;
 
-use choscormobile_catalog::{Board, Catalog, Offer, Refusal, free_file_name};
+use choscormobile_catalog::{Board, Catalog, Live, Offer, Refusal, free_file_name};
 use choscormobile_package::Signed;
 use choscormobile_shell::{
     Alarms, AppId, Area, Attempt, CONTACTS, Colors, Edges, Effect, FILES, Guard, MESSAGES,
@@ -54,6 +54,7 @@ pub struct Phone {
     catalog: Catalog,
     board: Board,
     shows_board: bool,
+    live: Live,
     widgets: BTreeMap<u32, Vec<u8>>,
     programs: BTreeMap<u32, Program>,
     files: BTreeMap<u32, BTreeMap<String, Vec<u8>>>,
@@ -151,6 +152,7 @@ impl Phone {
             catalog,
             board: Board::default(),
             shows_board: true,
+            live: Live::default(),
             widgets: BTreeMap::new(),
             programs,
             files: BTreeMap::new(),
@@ -251,6 +253,7 @@ impl Phone {
     }
 
     fn show_board_on(&self, home: &mut App) -> Result<(), AppError> {
+        home.show_cards(self.live.cards())?;
         if self.shell.is_locked() {
             home.show_widgets(&[]);
             return home.tell("widgets", "");
@@ -269,7 +272,7 @@ impl Phone {
         self.settle(Surface::Home, outcome)
     }
 
-    fn learn_widgets(&mut self, surface: Surface, widgets: &[u8]) -> Vec<Effect> {
+    fn learn_widgets(&mut self, surface: Surface, widgets: &[u8], are_live: bool) -> Vec<Effect> {
         let Surface::App(slot) = surface else {
             return Vec::new();
         };
@@ -277,6 +280,13 @@ impl Phone {
         let Some(app) = app.filter(|_| self.shell.picks_for(slot).is_none()) else {
             return Vec::new();
         };
+        if are_live {
+            return if self.live.show(app.0, widgets) {
+                self.show_board()
+            } else {
+                Vec::new()
+            };
+        }
         let read = Widget::read_all(widgets).unwrap_or_default();
         self.widgets.insert(app.0, widgets.to_vec());
         if self.board.learn(app.0, &read) | self.board.shows(app.0) {
@@ -289,6 +299,10 @@ impl Phone {
     fn change_board(&mut self, kind: &str, text: &str) -> Vec<Effect> {
         if kind == "take widget" {
             self.board.take_away(text.parse().unwrap_or(0));
+            return self.show_board();
+        }
+        if kind == "hide live" {
+            self.live.forget(text.parse().unwrap_or(u32::MAX));
             return self.show_board();
         }
         let Some((app, index, extent)) = read_widget(text) else {
@@ -345,6 +359,7 @@ impl Phone {
                     self.alarms.forget(app);
                     self.widgets.remove(&app.0);
                     self.board.forget(app.0);
+                    self.live.forget(app.0);
                     effects.extend(self.show_board());
                 }
             }
@@ -435,7 +450,9 @@ impl Phone {
             let more = match request.kind.as_str() {
                 _ if request.is_about_files() => self.use_files(surface, &request),
                 _ if request.is_about_texts() => self.use_texts(surface, &request),
-                "widgets" => self.learn_widgets(surface, &request.data),
+                "widgets" | "live" => {
+                    self.learn_widgets(surface, &request.data, request.kind == "live")
+                }
                 _ if request.is_about_settings() => self.use_settings(surface, &request),
                 _ if request.picker().is_some() => self.pick(surface, request),
                 "picked" | "picked file" | "keep" => self.finish_picking(surface, &request),
@@ -480,8 +497,10 @@ impl Phone {
             && !self.shell.is_locked()
         {
             effects = self.change_apps(kind, app);
-        } else if matches!(kind, "place widget" | "take widget" | "open widget")
-            && surface == Surface::Home
+        } else if matches!(
+            kind,
+            "place widget" | "take widget" | "open widget" | "hide live"
+        ) && surface == Surface::Home
             && self.shell.in_front() == surface
             && !self.shell.is_locked()
         {
@@ -500,6 +519,11 @@ impl Phone {
                 }
                 if self.guard.is_open() {
                     self.shell.unlock(push);
+                    if let Some(slot) = self.shell.returns_to() {
+                        let is_quiet = self.alarms.ringing().next().is_none();
+                        let push = |effect| effects.push(effect);
+                        self.shell.go_back(slot, is_quiet, push);
+                    }
                 } else {
                     effects.push(Effect::Report);
                 }

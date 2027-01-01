@@ -29,6 +29,7 @@ enum Input {
     Wait(u32),
     Lock,
     Unlock,
+    GoBack(Slot, bool),
     Darken,
     Wake,
 }
@@ -83,6 +84,9 @@ fn every_input() -> Vec<Input> {
         Input::Wait(WAIT_FOR_ANSWER),
         Input::Lock,
         Input::Unlock,
+        Input::GoBack(Slot(0), true),
+        Input::GoBack(Slot(0), false),
+        Input::GoBack(Slot(1), true),
         Input::Darken,
         Input::Wake,
     ]);
@@ -136,6 +140,7 @@ fn apply(shell: &mut Small, input: Input) -> Vec<Effect> {
         Input::Wait(time) => shell.advance(time, &mut effect),
         Input::Lock => shell.lock(&mut effect),
         Input::Unlock => shell.unlock(&mut effect),
+        Input::GoBack(slot, is_wanted) => shell.go_back(slot, is_wanted, &mut effect),
         Input::Darken => shell.darken(&mut effect),
         Input::Wake => shell.wake(&mut effect),
     }
@@ -270,6 +275,7 @@ fn check_valid(before: &World, input: Input, after: &World, held: &Held, effects
             "the shown app runs and is the latest"
         );
     }
+    check_return(before, input, shell);
     if shell.is_locked() {
         assert_eq!(shell.view(), View::Home, "a locked phone shows no app");
         assert_eq!(shell.motion(), None, "a locked phone shows no app");
@@ -299,6 +305,40 @@ fn check_valid(before: &World, input: Input, after: &World, held: &Held, effects
     if shell.view() != before.shell.view() {
         assert!(effects.contains(&Effect::Report));
         assert!(effects.contains(&Effect::Draw(EDGES.screen)));
+    }
+}
+
+fn check_return(before: &World, input: Input, shell: &Small) {
+    let returns_to = shell.returns_to();
+    if let Some(slot) = returns_to {
+        assert!(
+            shell.app_in(slot).is_some(),
+            "only a running app comes back"
+        );
+        assert!(shell.picks_for(slot).is_none(), "a picker never comes back");
+        assert_eq!(shell.view(), View::Home);
+    }
+    let was = before.shell.returns_to();
+    if matches!(input, Input::Lock) {
+        let expected = match before.shell.view() {
+            View::App(slot) => Some(before.shell.picks_for(slot).unwrap_or(slot)),
+            _ => was,
+        };
+        assert_eq!(returns_to, expected, "the app that was open is remembered");
+    } else {
+        assert!(returns_to.is_none() || returns_to == was);
+    }
+    if let Input::GoBack(slot, is_wanted) = input {
+        let may = is_wanted
+            && was == Some(slot)
+            && !before.shell.is_locked()
+            && before.shell.trouble().is_none();
+        let expected = if may {
+            View::App(slot)
+        } else {
+            before.shell.view()
+        };
+        assert_eq!(shell.view(), expected);
     }
 }
 

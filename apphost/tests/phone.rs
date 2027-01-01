@@ -1268,7 +1268,8 @@ fn a_new_passcode_needs_the_old_one_and_replaces_it() {
     enter(&mut phone, "246802");
     assert!(says(&phone, "Nhập lại mật mã"));
     enter(&mut phone, "246802");
-    assert!(!phone.shell().is_locked());
+    assert!(is_open(&phone), "back in Settings");
+    tap(&mut phone, STRIP);
     press(&mut phone, "Khóa điện thoại");
     settle(&mut phone);
     enter(&mut phone, "135790");
@@ -1283,7 +1284,8 @@ fn the_old_passcode_can_be_kept() {
     let mut phone = start_to_change_the_passcode();
     enter(&mut phone, "135790");
     press(&mut phone, "Giữ mật mã cũ");
-    assert!(!phone.shell().is_locked());
+    assert!(is_open(&phone), "back in Settings");
+    tap(&mut phone, STRIP);
     press(&mut phone, "Khóa điện thoại");
     settle(&mut phone);
     enter(&mut phone, "135790");
@@ -1531,4 +1533,91 @@ return function() return function() return ui.Text("Heavy") end end"#;
     save(&mut phone, "widgets-heavy.png");
     assert_eq!(phone.take_log(), "");
     assert!(says(&phone, "Widgets") && says(&phone, "ế W"));
+}
+
+const TIMER: &str = r#"
+local ui = require("@choscormobile/ui")
+local count = ui.state(0)
+ui.liveCard("timer", {
+	title = "Timer",
+	views = function(size)
+		if count.value % 3 == 0 then
+			return nil
+		end
+		return ui.Row { ui.Icon("clock"), ui.Text(`{size} {count.value}`) }:gap(8):padding(8)
+	end,
+})
+return function()
+	return function()
+		return ui.Text("Timer"):frame({ maxWidth = math.huge, maxHeight = math.huge }):onTap(function() count.value += 1 end)
+	end
+end"#;
+
+fn phone_with_card() -> Phone {
+    let mut phone = locked_phone(&[("Honest", HONEST), ("Timer", TIMER)]);
+    press(&mut phone, "Timer");
+    tap(&mut phone, MIDDLE);
+    settle(&mut phone);
+    settle(&mut phone);
+    assert!(!says(&phone, "compact"), "its own bar stays plain");
+    tap(&mut phone, STRIP);
+    settle(&mut phone);
+    phone
+}
+
+#[test]
+fn a_live_card_shows_at_home_over_other_apps_and_on_the_lock() {
+    let mut phone = phone_with_card();
+    assert!(says(&phone, "expanded 1"));
+    save(&mut phone, "live-home.png");
+    press(&mut phone, "Honest");
+    assert!(says(&phone, "compact 1"));
+    save(&mut phone, "live-bar.png");
+    tap(&mut phone, STRIP);
+    press(&mut phone, "Lock the phone");
+    settle(&mut phone);
+    assert!(says(&phone, "compact 1") && !says(&phone, "expanded"));
+    save(&mut phone, "live-lock.png");
+    let front = phone.shell().in_front();
+    press(&mut phone, "compact 1");
+    assert_eq!(phone.shell().in_front(), front, "the lock stays shut");
+    enter(&mut phone, "135790");
+    press(&mut phone, "Timer, expanded 1");
+    assert!(is_open(&phone));
+}
+
+#[test]
+fn a_live_card_leaves_when_the_app_or_the_person_wants() {
+    let mut phone = phone_with_card();
+    press(&mut phone, "Timer, expanded 1");
+    tap(&mut phone, MIDDLE);
+    tap(&mut phone, MIDDLE);
+    tap(&mut phone, STRIP);
+    settle(&mut phone);
+    assert!(!says(&phone, "expanded"));
+    let mut phone = phone_with_card();
+    hold(&mut phone, "Timer, expanded 1");
+    press(&mut phone, "Hide");
+    assert!(!says(&phone, "expanded"));
+}
+
+#[test]
+fn a_live_card_with_an_end_leaves_by_itself() {
+    let ending = TIMER.replace(
+        ":padding(8)",
+        ":padding(8) :: any, ends = ui.add(ui.now(), { minutes = 2 }) }",
+    );
+    let ending = ending.replace("return ui.Row", "return { view = ui.Row");
+    let mut phone = locked_phone(&[("Honest", HONEST), ("Timer", &ending)]);
+    press(&mut phone, "Timer");
+    tap(&mut phone, MIDDLE);
+    settle(&mut phone);
+    tap(&mut phone, STRIP);
+    assert!(says(&phone, "expanded 1"));
+    press(&mut phone, "Lock the phone");
+    phone.advance(60_000).expect("time passes");
+    assert!(says(&phone, "compact 1"));
+    phone.advance(120_000).expect("time passes");
+    settle(&mut phone);
+    assert!(!says(&phone, "compact"));
 }

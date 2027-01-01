@@ -95,6 +95,7 @@ name = "choscormobile-appbox"
 version = "0.0.0"
 dependencies = [
  "choscormobile-app",
+ "choscormobile-catalog",
  "choscormobile-kcore",
  "choscormobile-sms",
  "choscormobile-ui",

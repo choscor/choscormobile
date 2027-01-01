@@ -111,6 +111,7 @@ pub struct Shell<const SLOTS: usize> {
     home_rests: u32,
     is_locked: bool,
     may_remove: Option<AppId>,
+    returns_to: Option<Slot>,
 }
 
 impl<const SLOTS: usize> Shell<SLOTS> {
@@ -131,6 +132,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
             home_rests: 0,
             is_locked: false,
             may_remove: None,
+            returns_to: None,
         }
     }
 
@@ -238,7 +240,12 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     }
 
     pub fn lock(&mut self, mut effect: impl FnMut(Effect)) {
+        let returns_to = match self.view {
+            View::App(slot) => Some(self.picks_for(slot).unwrap_or(slot)),
+            View::Home | View::Switcher => self.returns_to,
+        };
         self.show(View::Home, &mut effect);
+        self.returns_to = returns_to;
         self.is_locked = true;
         self.may_remove = None;
         self.motion = None;
@@ -249,6 +256,21 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     pub fn unlock(&mut self, mut effect: impl FnMut(Effect)) {
         self.is_locked = false;
         effect(Effect::Report);
+    }
+
+    #[must_use]
+    pub const fn returns_to(&self) -> Option<Slot> {
+        self.returns_to
+    }
+
+    pub fn go_back(&mut self, slot: Slot, is_wanted: bool, mut effect: impl FnMut(Effect)) {
+        if self.is_locked || self.returns_to != Some(slot) {
+            return;
+        }
+        self.returns_to = None;
+        if is_wanted && self.trouble.is_none() {
+            self.show(View::App(slot), &mut effect);
+        }
     }
 
     pub fn darken(&mut self, mut effect: impl FnMut(Effect)) {
@@ -445,6 +467,9 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     }
 
     fn press(&mut self, touch: Touch, effect: &mut impl FnMut(Effect)) {
+        if !self.is_locked {
+            self.returns_to = None;
+        }
         let Touch { finger, x, y, .. } = touch;
         let owner = self.in_front();
         let accepts = self.motion.is_none() && (owner != Surface::Home || self.home_runs);
@@ -596,6 +621,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
         }
         let asker = self.picks_for(slot);
         self.running[usize::from(slot.0)] = None;
+        self.returns_to.take_if(|returns_to| *returns_to == slot);
         self.leave_recent(slot);
         let picker = (0..SLOTS)
             .map(self::slot)
@@ -619,6 +645,9 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     }
 
     fn show(&mut self, view: View, effect: &mut impl FnMut(Effect)) {
+        if !self.is_locked {
+            self.returns_to = None;
+        }
         let before = self.view;
         if before == view {
             return;

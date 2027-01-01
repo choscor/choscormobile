@@ -553,7 +553,7 @@ type Ui = {
 	buzz: (("light" | "medium" | "strong" | "success" | "warning" | "failure")?) -> (),
 	saved: <T>(name: string, initial: T) -> State<T>,
 	widget: (name: string, WidgetOptions) -> (),
-	liveCard: (name: string, { title: string, about: string?, views: ("compact" | "expanded") -> View? }) -> (),
+	liveCard: (name: string, { title: string, about: string?, views: ("compact" | "expanded") -> View | { view: View, ends: Date | number } | nil }) -> (),
 	quickControl: (name: string, { title: string, icon: string, on: (() -> boolean)?, run: () -> () }) -> (),
 	onLink: ((link: string) -> ()) -> (),
 	render: (View, Size) -> string?,

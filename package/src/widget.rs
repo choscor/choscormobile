@@ -8,7 +8,7 @@ pub const MOST_WIDGET_SET_BYTES: usize = 256 << 10;
 const MOST_WIDGET_BYTES: usize = 64 << 10;
 const MOST_WIDGETS: usize = 16;
 const MOST_LIVE: usize = 2;
-const MOST_LIVE_BYTES: usize = 64 << 10;
+pub const MOST_LIVE_BYTES: usize = 64 << 10;
 const MOST_CONTROLS: usize = 8;
 const MOST_MOMENTS: usize = 32;
 const LONGEST_NAME: usize = 64;
@@ -31,6 +31,13 @@ pub struct Widget {
     pub title: String,
     pub about: String,
     pub faces: Vec<Face>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveCard {
+    pub about: String,
+    pub ends: Option<u32>,
+    pub views: Vec<(String, Vec<u8>)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
