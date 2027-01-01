@@ -108,7 +108,7 @@ fn partial_repaints_match_a_full_repaint() {
     for _ in 0..12 {
         tap(&mut tapped, BUTTON);
     }
-    let fresh = start(&COUNTER.replace("ui.state(0)", "ui.state(12)"));
+    let fresh = start(&COUNTER.replace("\"count\", 0", "\"count\", 12"));
     assert_eq!(fingerprint(&tapped), fingerprint(&fresh));
 }
 

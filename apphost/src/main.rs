@@ -47,6 +47,7 @@ with main.luau, more .luau files and .png pictures. --phone runs the home screen
 with the example apps: tap the bottom edge to go home, pull it up to see what is
 running, and pull it sideways for the app before this one.
 
+  --lock               like --phone, but ask for a passcode first
   --vietnamese         use Vietnamese instead of English
   --dark               use the dark colors
   --simulated          use the screen of the simulated phone, 360 by 640 pixels
@@ -60,6 +61,12 @@ running, and pull it sideways for the app before this one.
   --after MILLISECONDS wait this long after the last tap, to see an animation
   --picture FILE       save a .png or .ppm picture and stop, without a browser";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Start {
+    AtHome,
+    AtLock,
+}
+
 struct Options {
     app: String,
     theme: Theme,
@@ -68,7 +75,7 @@ struct Options {
     after: u32,
     picture: Option<String>,
     keep: Option<String>,
-    is_phone: bool,
+    phone: Option<Start>,
     language: Language,
     speaks: bool,
     given: Vec<String>,
@@ -102,7 +109,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("{HELP}");
         return Ok(());
     };
-    if options.is_phone {
+    if options.phone.is_some() {
         if let Some(file) = &options.pack {
             return Ok(fs::write(file, pack_phone()?)?);
         }
@@ -186,7 +193,11 @@ fn phone(options: &Options) -> Result<Phone, Box<dyn Error>> {
         theme: options.theme,
         language: options.language,
     };
-    Ok(Phone::start(&home()?, installed()?, look, now()?)?)
+    let mut phone = Phone::start(&home()?, installed()?, look, now()?)?;
+    if options.phone == Some(Start::AtLock) {
+        phone.use_passcode();
+    }
+    Ok(phone)
 }
 
 fn pack_phone() -> Result<Vec<u8>, Box<dyn Error>> {
@@ -304,7 +315,7 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
         after: SETTLED,
         picture: None,
         keep: None,
-        is_phone: false,
+        phone: None,
         language: Language::English,
         speaks: false,
         given: Vec::new(),
@@ -316,7 +327,10 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
         let mut value = || words.next().ok_or_else(|| format!("{word} needs a value"));
         match word.as_str() {
             "--help" | "-h" => return Ok(None),
-            "--phone" => options.is_phone = true,
+            "--phone" => {
+                options.phone.get_or_insert(Start::AtHome);
+            }
+            "--lock" => options.phone = Some(Start::AtLock),
             "--vietnamese" => options.language = Language::Vietnamese,
             "--dark" => options.theme = Theme::Dark,
             "--simulated" => options.is_simulated = true,
@@ -334,7 +348,7 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
             _ => return Err("only one app can run at a time".into()),
         }
     }
-    if options.is_phone {
+    if options.phone.is_some() {
         if !options.app.is_empty() || options.speaks || options.keep.is_some() {
             return Err("--phone runs the example apps, without --speak and --keep".into());
         }

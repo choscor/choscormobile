@@ -336,3 +336,110 @@ fn the_home_screen_follows_theme_and_language() {
     assert!(says(&phone, "Ứng dụng đang mở"));
     assert!(says(&phone, "Đóng Một"));
 }
+
+fn enter(phone: &mut Phone, passcode: &str) {
+    for digit in passcode.chars() {
+        press(phone, &digit.to_string());
+    }
+    press(phone, "OK");
+}
+
+fn locked_phone(apps: &[(&str, &str)]) -> Phone {
+    let mut phone = phone(apps);
+    phone.use_passcode();
+    settle(&mut phone);
+    enter(&mut phone, "135790");
+    enter(&mut phone, "135790");
+    assert!(!phone.shell().is_locked());
+    phone
+}
+
+#[test]
+fn a_new_passcode_has_to_be_typed_twice() {
+    let mut phone = phone(&[("Honest", HONEST)]);
+    phone.use_passcode();
+    settle(&mut phone);
+    save(&mut phone, "lock-new.png");
+    enter(&mut phone, "135790");
+    assert!(says(&phone, "Type the same passcode again"));
+    enter(&mut phone, "135791");
+    assert!(phone.shell().is_locked());
+    assert!(says(&phone, "The passcodes were different"));
+    enter(&mut phone, "135790");
+    enter(&mut phone, "135790");
+    assert!(!phone.shell().is_locked());
+    assert!(says(&phone, "Honest"));
+}
+
+#[test]
+fn a_locked_phone_shows_no_app_and_opens_only_with_the_passcode() {
+    let mut phone = locked_phone(&[("Honest", HONEST), ("Other", PAINTER)]);
+    press(&mut phone, "Honest");
+    tap(&mut phone, MIDDLE);
+    tap(&mut phone, STRIP);
+    press(&mut phone, "Lock the phone");
+    settle(&mut phone);
+    for _ in 0..2 {
+        pull_up(&mut phone);
+        drag(&mut phone, STRIP, Point { x: 340.0, y: 790.0 });
+        tap(&mut phone, STRIP);
+    }
+    assert!(phone.shell().is_locked());
+    assert_eq!(phone.shell().view(), View::Home);
+    assert!(!says(&phone, "Honest") && !says(&phone, "Other"));
+    enter(&mut phone, "000000");
+    assert!(phone.shell().is_locked());
+    assert!(says(&phone, "Wrong passcode"));
+    enter(&mut phone, "135790");
+    assert!(!phone.shell().is_locked());
+    press(&mut phone, "Honest");
+    phone.take_log();
+    tap(&mut phone, MIDDLE);
+    let log = phone.take_log();
+    assert!(log.contains('2'), "the app kept its state: {log}");
+}
+
+#[test]
+fn guessing_the_passcode_has_to_wait() {
+    let mut phone = locked_phone(&[("Honest", HONEST)]);
+    press(&mut phone, "Lock the phone");
+    for _ in 0..5 {
+        settle(&mut phone);
+        enter(&mut phone, "000000");
+    }
+    assert!(says(&phone, "Wait 30 seconds"));
+    save(&mut phone, "lock-rest.png");
+    phone.advance(20_000).expect("time passes");
+    assert!(says(&phone, "Wait"), "the phone still waits");
+    phone.advance(20_000).expect("time passes");
+    settle(&mut phone);
+    enter(&mut phone, "135790");
+    assert!(!phone.shell().is_locked());
+}
+
+#[test]
+fn an_app_cannot_lock_or_unlock_the_phone() {
+    let hostile = r#"
+local system = require("@choscormobile/system") :: any
+local ui = require("@choscormobile/ui")
+return function()
+	return function()
+		return ui.Rectangle():onTap(function()
+			system.ask("lock", "")
+			system.ask("unlock", "135790")
+		end):task(function()
+			while true do ui.wait(1); system.ask("unlock", "135790") end
+		end)
+	end
+end"#;
+    let mut phone = locked_phone(&[("Hostile", hostile)]);
+    press(&mut phone, "Hostile");
+    tap(&mut phone, MIDDLE);
+    assert!(is_open(&phone), "the app could not lock the phone");
+    tap(&mut phone, STRIP);
+    press(&mut phone, "Lock the phone");
+    for _ in 0..10 {
+        settle(&mut phone);
+    }
+    assert!(phone.shell().is_locked());
+}

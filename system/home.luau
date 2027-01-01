@@ -16,6 +16,19 @@ local WORDS = {
 		running = "Running apps",
 		close = "Close %s",
 		ok = "OK",
+		lock = "Lock the phone",
+		delete = "Delete the last digit",
+		new = "Choose a passcode with 6 or more digits",
+		again = "Type the same passcode again",
+		different = "The passcodes were different. Choose one again.",
+		enter = "Enter your passcode",
+		checking = "Checking…",
+		wrong = "Wrong passcode. Try again.",
+		rest = "Too many wrong passcodes. Wait %s before the next try.",
+		failed = "The phone can't read its storage.",
+		digits = "%d digits entered",
+		seconds = "%d seconds",
+		minutes = "%d minutes",
 	},
 	vi = {
 		stopped = "%s đã dừng đột ngột. Bạn có thể mở lại.",
@@ -23,6 +36,19 @@ local WORDS = {
 		running = "Ứng dụng đang mở",
 		close = "Đóng %s",
 		ok = "OK",
+		lock = "Khóa điện thoại",
+		delete = "Xóa số cuối",
+		new = "Chọn mật mã có ít nhất 6 chữ số",
+		again = "Nhập lại mật mã vừa chọn",
+		different = "Hai mật mã khác nhau. Hãy chọn lại.",
+		enter = "Nhập mật mã",
+		checking = "Đang kiểm tra…",
+		wrong = "Sai mật mã. Hãy thử lại.",
+		rest = "Sai mật mã quá nhiều lần. Hãy chờ %s rồi thử lại.",
+		failed = "Điện thoại không đọc được bộ nhớ.",
+		digits = "Đã nhập %d chữ số",
+		seconds = "%d giây",
+		minutes = "%d phút",
 	},
 }
 
@@ -162,7 +188,14 @@ local function launchers(place: home.Place): ui.View
 		table.insert(found, launcher(app):id(app.id))
 	end
 	return ui.Column {
-		ui.Row { today(), ui.Spacer() }:padding({ top = 28 }),
+		ui.Row {
+			today(),
+			ui.Spacer(),
+			place.key and ui.Button(ui.Icon("lock"):font(20):color(INK):padding(12), home.lock):describe({ label = word("lock") })
+				or false,
+		}
+			:align("top")
+			:padding({ top = 28 }),
 		ui.Spacer(),
 		troubled(place),
 		ui.Grid(4, found):gap(20),
@@ -177,6 +210,107 @@ local function launchers(place: home.Place): ui.View
 		:frame({ maxWidth = math.huge, maxHeight = math.huge })
 		:background(watchdog(), "topTrailing")
 		:style(Launcher)
+end
+
+local SHORTEST, LONGEST = 6, 23
+local entered, first = ui.state(""), ui.state(nil :: string?)
+local differed = ui.state(false)
+
+local function submit(isNew: boolean)
+	local passcode = entered.value
+	if #passcode < SHORTEST then
+		return
+	end
+	entered.value = ""
+	if not isNew then
+		home.unlock(passcode)
+	elseif not first.value then
+		first.value = passcode
+		differed.value = false
+	else
+		local isSame = first.value == passcode
+		first.value = nil
+		differed.value = not isSame
+		if isSame then
+			home.unlock(passcode)
+		end
+	end
+end
+
+local function waitText(seconds: number): string
+	if seconds < 60 then
+		return string.format(word("seconds"), seconds)
+	end
+	return string.format(word("minutes"), math.ceil(seconds / 60))
+end
+
+local function prompt(place: home.Place): string
+	if place.lock == "wait" or place.lock == "checking" then
+		return word("checking")
+	elseif place.lock == "failed" then
+		return word("failed")
+	elseif place.lock == "new" then
+		return word(if first.value then "again" elseif differed.value then "different" else "new")
+	elseif (place.rest or 0) > 0 then
+		return string.format(word("rest"), waitText(place.rest or 0))
+	end
+	return word(if (place.wrong or 0) > 0 and entered.value == "" then "wrong" else "enter")
+end
+
+local KEYS = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "delete", "0", "done" }
+
+local function keypad(isNew: boolean, isReady: boolean): ui.View
+	local function press(key: string)
+		if key == "done" then
+			submit(isNew)
+		elseif key == "delete" then
+			entered.value = string.sub(entered.value, 1, -2)
+		elseif #entered.value < LONGEST then
+			entered.value ..= key
+		end
+	end
+	local keys: { ui.Child } = {}
+	for _, key in KEYS do
+		local isDigit = #key == 1
+		local face = if isDigit
+			then ui.Text(key):font(26)
+			else ui.Icon(if key == "done" then "check" else "delete"):font(22)
+		local can = isReady and (key ~= "done" or #entered.value >= SHORTEST)
+		local button = ui.Button(
+			ui.Stack { face }:width(64):height(64):background(if isDigit then COAT else "clear"):corner(32),
+			function() press(key) end
+		):disabled(not can):opacity(if can then 1 else 0.4)
+		if not isDigit then
+			button = button:describe({ label = word(if key == "done" then "ok" else "delete") })
+		end
+		table.insert(keys, button:id(key))
+	end
+	return ui.Grid(3, keys):gap(10):width(240):style(Launcher)
+end
+
+local function dots(): ui.View
+	local found: { ui.Child } = {}
+	for index = 1, math.max(SHORTEST, #entered.value) do
+		local dot = ui.Circle():width(9):height(9)
+		table.insert(found, if index <= #entered.value then dot:fill(INK) else dot:stroke(INK, 1.5))
+	end
+	return ui.Row(found):gap(6):height(12):describe({ label = string.format(word("digits"), #entered.value) })
+end
+
+local function locked(place: home.Place): ui.View
+	local isNew = place.lock == "new"
+	local isReady = isNew or (place.lock == "closed" and (place.rest or 0) == 0)
+	return ui.Column {
+		ui.Text(clock(now.value)):font(56):evenDigits(),
+		ui.Spacer(),
+		ui.Text(prompt(place)):font("footnote"):textAlign("center"):frame({ maxWidth = 280, minHeight = 40 }),
+		dots(),
+		keypad(isNew, isReady),
+	}
+		:gap(14)
+		:color(INK)
+		:padding({ top = ui.env.safeTop + 20, bottom = ui.env.safeBottom + 16 })
+		:frame({ maxWidth = math.huge, maxHeight = math.huge })
 end
 
 local function card(place: home.Card): ui.View
@@ -228,6 +362,7 @@ return function()
 				then launchers(place)
 				else false,
 			if place.view == "switcher" then switcher(place) else false,
+			if place.view == "lock" then locked(place) else false,
 			ui.Column {
 				bar(if app then app.name elseif place.view == "switcher" then word("running") else nil),
 				ui.Spacer(),

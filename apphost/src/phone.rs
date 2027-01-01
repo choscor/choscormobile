@@ -4,7 +4,8 @@ use std::fmt::{Arguments, Write as _};
 use std::io;
 
 use choscormobile_shell::{
-    AppId, Area, Edges, Effect, Phase, Report, Request, Shell, Slot, Surface, Touch as FingerTouch,
+    AppId, Area, Attempt, Edges, Effect, Guard, Outcome, Phase, Report, Request, Shell, Slot,
+    Surface, Touch as FingerTouch, is_passcode,
 };
 use choscormobile_ui::{
     Canvas, Insets, KeyPress, Language, PixelRect, Point, Screen, Size, Theme, Touch,
@@ -43,6 +44,8 @@ pub struct Phone {
     fingers: [Option<Point>; 2],
     clock: Clock,
     clipboard: String,
+    guard: Guard,
+    passcode: Option<String>,
     canvas: Canvas,
     damage: Area,
     log: String,
@@ -126,6 +129,8 @@ impl Phone {
             fingers: [None; 2],
             clock,
             clipboard: String::new(),
+            guard: Guard::WITHOUT_LOCK,
+            passcode: None,
             canvas,
             damage: edges.screen,
             log: String::new(),
@@ -133,6 +138,14 @@ impl Phone {
         phone.home = Some(phone.open_home()?);
         phone.carry_out(vec![Effect::Report]);
         Ok(phone)
+    }
+
+    pub fn use_passcode(&mut self) {
+        self.guard = Guard::NEW;
+        self.guard.learn(Outcome::Missing);
+        let mut effects = Vec::new();
+        self.shell.lock(|effect| effects.push(effect));
+        self.carry_out(effects);
     }
 
     #[must_use]
@@ -269,6 +282,20 @@ impl Phone {
             if !is_allowed {
                 self.note(format_args!("{surface:?} may not ask for {wanted:?}"));
             }
+        } else if surface == Surface::Home && matches!(kind, "lock" | "unlock") {
+            let push = |effect| effects.push(effect);
+            if kind == "lock" {
+                if self.guard.close() {
+                    self.shell.lock(push);
+                }
+            } else {
+                self.try_passcode(text);
+                if self.guard.is_open() {
+                    self.shell.unlock(push);
+                } else {
+                    effects.push(Effect::Report);
+                }
+            }
         } else if self.shell.in_front() != surface {
             self.note(format_args!("{surface:?} may not ask for {kind} now"));
         } else if kind == "copy" {
@@ -280,6 +307,22 @@ impl Phone {
             self.note(format_args!("The app asks: {kind} {text}"));
         }
         effects
+    }
+
+    fn try_passcode(&mut self, passcode: &str) {
+        if !is_passcode(passcode.as_bytes()) {
+            return;
+        }
+        let outcome = match self.guard.attempt() {
+            None => return,
+            Some(Attempt::Create) => {
+                self.passcode = Some(passcode.to_owned());
+                Outcome::Opened
+            }
+            Some(Attempt::Unlock) if self.passcode.as_deref() == Some(passcode) => Outcome::Opened,
+            Some(Attempt::Unlock) => Outcome::Wrong,
+        };
+        self.guard.learn(outcome);
     }
 
     fn carry_out(&mut self, effects: Vec<Effect>) {
@@ -331,7 +374,7 @@ impl Phone {
                 Err(error) => self.settle(Surface::Home, Err(error)),
             },
             Effect::Report => {
-                let report = Report(&self.shell).to_string();
+                let report = Report(&self.shell, &self.guard).to_string();
                 self.ask(Surface::Home, |host| host.app.tell("place", &report))
             }
             Effect::Draw(area) => {
@@ -462,6 +505,9 @@ impl Device for Phone {
         }
         self.shell
             .advance(milliseconds, |effect| effects.push(effect));
+        if self.guard.advance(milliseconds) {
+            effects.push(Effect::Report);
+        }
         self.carry_out(effects);
         Ok(())
     }
@@ -479,6 +525,7 @@ impl Device for Phone {
                 if waits { Some(0) } else { change }
             })
             .chain(self.shell.next_change())
+            .chain(self.guard.next_change())
             .min()
     }
 

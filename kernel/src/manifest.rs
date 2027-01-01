@@ -76,6 +76,12 @@ impl Region {
         region
     }
 
+    #[cfg(feature = "app")]
+    const fn part(self, first_page: u64, page_count: u64) -> Self {
+        assert!(first_page + page_count <= self.page_count);
+        Self::at(self.start + first_page * PAGE_SIZE, page_count)
+    }
+
     const fn end(self) -> u64 {
         self.start + self.page_count * PAGE_SIZE
     }

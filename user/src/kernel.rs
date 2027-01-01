@@ -50,6 +50,11 @@ pub fn reply(message: Message) -> Status {
     enter_kernel(KernelCall::Reply as u64, 0, message).status
 }
 
+pub fn reply_with_right(message: Message, right: Slot) -> Status {
+    let number = KernelCall::Reply as u64;
+    enter(number, 0, message, right.0 + 1, NO_DEADLINE).status
+}
+
 pub fn notify(endpoint: Slot) -> Status {
     enter_kernel(KernelCall::Notify as u64, endpoint.0, Message::default()).status
 }

@@ -2,15 +2,22 @@
 #![no_main]
 #![expect(clippy::float_arithmetic)]
 
-use choscormobile_app::{App, AppError, Clock, Contact, Hand, Program, Request, unpack_all};
+use choscormobile_app::{
+    App, AppError, Clock, Contact, Hand, Program, Request, Saved, pack, unpack_all,
+};
 use choscormobile_ui::{Insets, PixelRect, Point, Screen, Size, Theme};
 use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
 use choscormobile_user::heap::Heap;
-use choscormobile_user::kernel::{Slot, random_words, receive_until, unix_time_ns};
+use choscormobile_user::kernel::{
+    Slot, drop_right, random_words, receive, receive_until, unix_time_ns,
+};
+use choscormobile_user::layout::STORE_WINDOW;
 use choscormobile_user::screen::{HEIGHT, Rectangle, SCALE_PERCENT, WIDTH};
 use choscormobile_user::shell::{
-    BAR, CLOSE, DISMISS, Event, GO_HOME, LAUNCH, NO_APP, STRIP, ShellService,
+    BAR, CLOSE, DISMISS, Event, GO_HOME, LAUNCH, LOCK, NO_APP, STORE_CLOSED, STRIP, ShellService,
+    claim_store,
 };
+use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
 use choscormobile_user::touch::{Phase, TimedTouch};
 use core::fmt::Write as _;
@@ -20,6 +27,7 @@ extern crate alloc;
 
 use alloc::format;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 
 static APPS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.pack"));
@@ -27,7 +35,12 @@ static APPS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.pack"));
 const CONSOLE: Slot = Slot(0);
 const SHELL: Slot = Slot(1);
 const WAKES: Slot = Slot(2);
+const KEEPER: Slot = Slot(3);
+const LONGEST_WITHOUT_DRAWING: u64 = 50;
 const HOME: u64 = 0;
+const SAVED: &[u8] = b"saved";
+const MOST_SAVED_BYTES: u64 = 4 << 20;
+const MILLISECONDS_BEFORE_SAVING: u64 = 1000;
 const MILLISECONDS_PER_FRAME: u32 = 16;
 const LONGEST_SLEEP: u32 = 60_000;
 const NANOSECONDS_PER_MILLISECOND: u64 = 1_000_000;
@@ -47,28 +60,89 @@ struct Running {
     now: u64,
     is_paused: bool,
     unanswered: Vec<u32>,
+    store: Option<StoreService>,
+    unsaved_since: Option<u64>,
 }
 
 fn main(argument: u64) {
     let mut console = Console(CONSOLE);
-    let problem = match open(argument) {
+    let shell = ShellService(SHELL);
+    let (store, saved, is_paused) = if argument == HOME {
+        (None, Saved::new(), false)
+    } else {
+        open_store(&shell, &mut console)
+    };
+    let problem = match open(argument, saved) {
         Ok((app, scale)) => {
             let _ = writeln!(console, "app {argument} is open");
             Running {
                 scale,
                 app,
-                shell: ShellService(SHELL),
+                shell,
                 console: Console(CONSOLE),
                 hand: Hand::new(),
                 now: milliseconds(),
-                is_paused: false,
+                is_paused,
                 unanswered: Vec::new(),
+                store,
+                unsaved_since: None,
             }
             .run()
         }
         Err(problem) => problem,
     };
     let _ = writeln!(console, "app {argument} stopped: {problem}");
+}
+
+fn open_store(shell: &ShellService, console: &mut Console) -> (Option<StoreService>, Saved, bool) {
+    let mut is_paused = false;
+    loop {
+        match shell.next_event() {
+            Some(Event::Pause) => is_paused = true,
+            Some(Event::Resume) => is_paused = false,
+            Some(Event::Storage(ticket)) => {
+                let Some(right) = claim_store(KEEPER, ticket) else {
+                    continue;
+                };
+                let mut store = StoreService::new(right, STORE_WINDOW);
+                match read_saved(&mut store) {
+                    Ok(saved) => return (Some(store), saved, is_paused),
+                    Err(Answer::Damaged) => {
+                        let _ = writeln!(console, "what the app saved is damaged");
+                        return (Some(store), Saved::new(), is_paused);
+                    }
+                    Err(_) => {
+                        drop_right(right);
+                        shell.ask(STORE_CLOSED, NO_APP);
+                    }
+                }
+            }
+            Some(_) => {}
+            None => {
+                receive(WAKES);
+            }
+        }
+    }
+}
+
+fn read_saved(store: &mut StoreService) -> Result<Saved, Answer> {
+    let mut packed = Vec::new();
+    let mut part = vec![0; WINDOW_BYTES];
+    loop {
+        match store.read(SAVED, packed.len() as u64, &mut part) {
+            Err(Answer::NotFound) if packed.is_empty() => return Ok(Saved::new()),
+            Err(problem) => return Err(problem),
+            Ok((length, copied)) => {
+                packed.extend_from_slice(&part[..copied]);
+                if packed.len() as u64 >= length {
+                    return unpack_all(&packed).ok_or(Answer::Damaged);
+                }
+                if copied == 0 || length > MOST_SAVED_BYTES {
+                    return Err(Answer::Damaged);
+                }
+            }
+        }
+    }
 }
 
 fn milliseconds() -> u64 {
@@ -100,7 +174,7 @@ fn program(argument: u64) -> Option<(Program, String)> {
     Some((program, list))
 }
 
-fn open(argument: u64) -> Result<(App, f32), AppError> {
+fn open(argument: u64, saved: Saved) -> Result<(App, f32), AppError> {
     let is_home = argument == HOME;
     let scale = points(SCALE_PERCENT, 100.0);
     let height = if is_home {
@@ -115,6 +189,7 @@ fn open(argument: u64) -> Result<(App, f32), AppError> {
     let (mut program, list) = program(argument).unwrap_or_default();
     program.seed = random_words().map_or(0, |[word, ..]| (word >> 32) as u32);
     program.clock = clock();
+    program.saved = saved;
     let mut screen = Screen::new(size, scale, Theme::Light);
     if is_home {
         screen.set_insets(Insets {
@@ -144,8 +219,13 @@ impl Running {
         if !self.is_paused {
             started = self.catch_up()?;
         }
-        while let Some(event) = self.shell.next_event() {
-            self.feel(event)?;
+        let draws_by = milliseconds() + LONGEST_WITHOUT_DRAWING;
+        let mut has_more = true;
+        while has_more && milliseconds() < draws_by {
+            match self.shell.next_event() {
+                Some(event) => self.feel(event)?,
+                None => has_more = false,
+            }
         }
         self.show();
         let log = self.app.take_log();
@@ -156,24 +236,56 @@ impl Running {
                 self.unanswered.push(request.number);
             }
         }
+        let saves_in = self.keep_saved();
         let waits = match self.app.next_change() {
+            _ if has_more => 0,
             _ if self.is_paused => LONGEST_SLEEP,
             _ if !self.unanswered.is_empty() => MILLISECONDS_PER_FRAME,
             Some(0) => MILLISECONDS_PER_FRAME,
             Some(change) => change.min(LONGEST_SLEEP),
             None => LONGEST_SLEEP,
         };
+        let waits = saves_in.map_or(waits, |saves| waits.min(saves));
         let wakes = started + u64::from(waits) * ticks_per_second() / 1000;
         receive_until(WAKES, wakes);
         Ok(())
     }
 
+    fn keep_saved(&mut self) -> Option<u32> {
+        let now = milliseconds();
+        if self.app.take_saved().is_some() {
+            self.unsaved_since.get_or_insert(now);
+        }
+        let waited = now.saturating_sub(self.unsaved_since?);
+        let store = self.store.as_mut()?;
+        if !self.is_paused && waited < MILLISECONDS_BEFORE_SAVING {
+            return u32::try_from(MILLISECONDS_BEFORE_SAVING - waited).ok();
+        }
+        match store.save(SAVED, &pack(self.app.saved())) {
+            Ok(()) => self.unsaved_since = None,
+            Err(Answer::Locked | Answer::DiskFailed | Answer::NoReply) => {
+                self.store = None;
+                self.shell.ask(STORE_CLOSED, NO_APP);
+            }
+            Err(problem) => {
+                self.unsaved_since = None;
+                let _ = writeln!(self.console, "the app could not save: {problem:?}");
+            }
+        }
+        None
+    }
+
     fn pass_on(&mut self, request: &Request) {
+        if request.kind == "unlock" {
+            self.shell.unlock(request.text.as_bytes());
+            return;
+        }
         let kind = match request.kind.as_str() {
             "launch" => LAUNCH,
             "close" => CLOSE,
             "home" => GO_HOME,
             "dismiss" => DISMISS,
+            "lock" => LOCK,
             _ => return,
         };
         let app = request.text.parse().unwrap_or(NO_APP);
@@ -195,6 +307,11 @@ impl Running {
                     self.catch_up()?;
                 }
                 self.app.set_active(true)
+            }
+            Event::Storage(ticket) => {
+                self.store =
+                    claim_store(KEEPER, ticket).map(|right| StoreService::new(right, STORE_WINDOW));
+                Ok(())
             }
             Event::Place => {
                 let mut bytes = Vec::new();
