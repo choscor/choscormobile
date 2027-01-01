@@ -310,17 +310,18 @@ tools:
 | Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, attacks, quotas, passing rights, shared memory, a picture on the screen, two fingers on the touch screen, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
 | Every valid state | `cargo test --release -p choscormobile-kcore --target <your computer>` | Rights and messages: every step from every valid state of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, delivers only to the process that the right names, and gives a process a new right only if the sender held it, the process created it for its own endpoint, or a supervisor restarted it. Message contents are fixed, and a waiting message carries one of 3 rights |
 | Proofs of the design | `./prove.sh` ([Verus](https://github.com/verus-lang/verus)) | Rights and messages, for any number of processes, endpoints and rights: each step keeps the system valid, calls, replies and received messages give away only the right that was attached, and nobody keeps waiting for a stopped process |
+| Proofs of the messaging code | `./prove.sh` (Verus) | The code in `kcore/src/system.rs` and `queue.rs` does what that design says in every case, for up to 256 processes, endpoints and rights per process. It can't crash, read outside an array or loop forever. Messages arrive unchanged with the sender's badge, and a call, reply or receive changes no process that isn't part of it |
 | Proofs of the code | `./prove.sh` ([Kani](https://github.com/model-checking/kani)) | For every possible input: a new mapping makes exactly one page reachable, no page is both writable and executable, no process page runs as the kernel and no kernel page is open to processes. In a pool of 4 frames and 2 owners: an allocated frame was free, and releasing touches only its owner's frames. Any four raw touch events from a fresh start give only known fingers on the screen, and never crash the reader |
 
 `rustc -vV` prints the name of your computer's target on its `host` line.
 
 What this leaves open:
 
-- The Verus proof is about `proofs/messaging.rs`, a description of the messaging rules, not
-  about the code in `kcore/src/system.rs`. No tool checks that the two agree. The code itself
-  is covered by the check of every valid state, at its small size.
-- Kani can't check that code yet: versions 0.67 and 0.69 wrongly report that a value just
-  written to an array of processes reads back differently.
+- The proof of the messaging code assumes that the kernel runs its steps only for a running
+  process, and restarts only a stopped one. The code that does this is in `kernel/src/kernel.rs`
+  and is only tested.
+- That proof doesn't cover which status a caller reads, or the number of the slot where a
+  received right was put. Every valid state and the boot test check those.
 - The assembly and unsafe code in `kernel` is only tested. QEMU clears stale address
   translations by itself, so `./sim.sh test` checks that the kernel ran the instruction that
   clears them, not its effect.

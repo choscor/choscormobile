@@ -1,5 +1,6 @@
 #![no_std]
 #![forbid(unsafe_code)]
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod abi;
 pub mod capability;
@@ -13,3 +14,9 @@ pub mod system;
 
 #[cfg(kani)]
 mod proofs;
+
+#[cfg(verus_keep_ghost)]
+#[path = "../../proofs/messaging.rs"]
+pub mod messaging;
+#[cfg(verus_keep_ghost)]
+pub mod model;

@@ -112,7 +112,7 @@ fn every_plausible_process() -> Vec<SmallProcess> {
                         capabilities,
                         owes_reply_to: *owes_reply_to,
                         delivery,
-                        ..Process::ABSENT
+                        ..Process::absent()
                     };
                     if is_plausible(&process) {
                         add_with_every_parcel(process, &mut all);

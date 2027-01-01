@@ -349,7 +349,7 @@ impl Kernel {
         }
     }
 
-    fn notify(&mut self, endpoint: EndpointId) -> Option<ProcessId> {
+    const fn notify(&mut self, endpoint: EndpointId) -> Option<ProcessId> {
         let receiver = self.system.endpoints[endpoint.index()].receiver;
         match receiver {
             Some(waiting) => {

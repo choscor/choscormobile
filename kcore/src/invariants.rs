@@ -35,7 +35,7 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
             .capabilities
             .iter()
             .chain([&process.outgoing.right])
-            .all(|capability| self.names_known_objects(capability))
+            .all(Self::names_known_objects)
         {
             return Some(Violation::CapabilityNamesUnknownObject);
         }
