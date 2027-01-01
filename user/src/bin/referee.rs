@@ -171,8 +171,10 @@ fn check_passing_rights(checks: &mut Checks) {
         call(session, report).message.0[0] == 77 && call(ECHO, report).message.0[0] == 0,
     );
     checks.record(
-        "a right that the sender does not hold cannot be passed on",
-        call_with_right(ECHO, Message::default(), EMPTY_SLOT).status == Status::Denied,
+        "a request cannot fill a service's table with rights",
+        [EMPTY_SLOT, ECHO, session]
+            .into_iter()
+            .all(|right| call_with_right(ECHO, Message::default(), right).status == Status::Denied),
     );
     checks.record(
         "a dropped right stops working",

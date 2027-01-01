@@ -8,17 +8,21 @@ use choscormobile_kcore::system::Urgency;
 
 #[cfg(feature = "app")]
 mod app;
-#[cfg(not(any(feature = "app", feature = "storage")))]
+#[cfg(not(any(feature = "app", feature = "storage", feature = "storm")))]
 mod checks;
 #[cfg(all(feature = "storage", not(feature = "app")))]
 mod storage;
+#[cfg(all(feature = "storm", not(any(feature = "app", feature = "storage"))))]
+mod storm;
 
 #[cfg(feature = "app")]
 pub use app::{MANIFEST, PROCESSES, SHARED_REGIONS};
-#[cfg(not(any(feature = "app", feature = "storage")))]
+#[cfg(not(any(feature = "app", feature = "storage", feature = "storm")))]
 pub use checks::{MANIFEST, PROCESSES, SHARED_REGIONS};
 #[cfg(all(feature = "storage", not(feature = "app")))]
 pub use storage::{MANIFEST, PROCESSES, SHARED_REGIONS};
+#[cfg(all(feature = "storm", not(any(feature = "app", feature = "storage"))))]
+pub use storm::{MANIFEST, PROCESSES, SHARED_REGIONS};
 
 const CONSOLE_PROCESS: usize = 0;
 const DISPLAY_PROCESS: usize = 1;
@@ -129,7 +133,7 @@ const DISK_RESULTS_ADDRESS: u64 = 0x6400_1000;
 const DRAWING_ADDRESS: u64 = 0x6100_0000;
 const SCREEN_PIXELS_ADDRESS: u64 = 0x6200_0000;
 
-#[cfg(any(feature = "app", not(feature = "storage")))]
+#[cfg(any(feature = "app", not(any(feature = "storage", feature = "storm"))))]
 const DRAWING_TO_WRITE: View = View {
     address: DRAWING_ADDRESS,
     region: DRAWING,

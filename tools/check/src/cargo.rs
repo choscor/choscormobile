@@ -4,7 +4,7 @@ use crate::{fail_with, lints};
 use std::process::Command;
 
 const BARE_METAL: &str = "aarch64-unknown-none-softfloat";
-const STORAGE: &str = "choscormobile-kernel/storage";
+const SETUPS: [&str; 2] = ["choscormobile-kernel/storage", "choscormobile-kernel/storm"];
 const HOST: &str = "host-tuple";
 const OWN_MANIFEST: &str = "tools/check/Cargo.toml";
 
@@ -111,11 +111,13 @@ pub fn lints(repository: &Repository) -> Result<(), String> {
             &["--target", BARE_METAL, "--all-features"],
             &lints::BARE_METAL,
         )?;
-        clippy(
-            |member| member.bare_metal,
-            &["--target", BARE_METAL, "--features", STORAGE],
-            &lints::BARE_METAL,
-        )?;
+        for setup in SETUPS {
+            clippy(
+                |member| member.bare_metal,
+                &["--target", BARE_METAL, "--features", setup],
+                &lints::BARE_METAL,
+            )?;
+        }
         clippy(
             |member| member.bare_metal && member.library,
             &["--tests", "--target", HOST],
@@ -167,14 +169,13 @@ pub fn unused(repository: &Repository) -> Result<(), String> {
 }
 
 pub fn own_tests(repository: &Repository) -> Result<(), String> {
-    finish(cargo(repository).args([
-        "test",
-        "--quiet",
-        "--locked",
-        "--target",
-        HOST,
-        "--manifest-path",
-        OWN_MANIFEST,
-    ]))
+    let output = std::path::absolute(repository.root.join("target/check/own"))
+        .map_err(|error| error.to_string())?;
+    finish(
+        cargo(repository)
+            .env("CARGO_TARGET_DIR", output)
+            .args(["test", "--quiet", "--locked", "--target", HOST])
+            .args(["--manifest-path", OWN_MANIFEST]),
+    )
     .map(drop)
 }

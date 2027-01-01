@@ -347,6 +347,8 @@ Drivers and services are ordinary processes, and so is the serial console.
 - A disk driver reads and writes the simulator's disk in blocks of 4 KiB, up to eight at once.
   The kernel chooses which memory the disk may touch, and the driver can't change that or see
   the data that passes through. The disk stops before its driver is stopped or restarted.
+- A service can give a right to a process that asks it, in its answer. A request can't carry a
+  right, so nobody can fill a service's table of rights.
 - A process can notify another without waiting for it, if it may send to it. A notice carries
   no data.
 - A service can sleep until a notice or a deadline and still answer its caller afterwards.
@@ -409,6 +411,7 @@ tools:
 | Layer | Command | What it covers |
 |---|---|---|
 | Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, attacks, quotas, passing rights, shared memory, a picture on the screen, two fingers on the touch screen, a disk, stopping a busy process, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
+| Random attacks | `./sim.sh storm`, 40 boots every night and 1 for each change to what boots | Six programs make random kernel calls, with random rights, addresses and deadlines, while a watcher stops and restarts them, 5,000 rounds for each boot. The kernel is built with its own checks on, so after every call it tests all its messaging rules, and that stopped programs keep no memory or deadline. `STORM_SEED` repeats the same random choices, but the timing can differ slightly |
 | App test | `./sim.sh app`, and at the end of `./sim.sh test` | The home screen, the shell and two apps as separate processes of the real kernel in the emulator: the first app keeps its state while the other is open, and below the clock the phone's screen has exactly the same pixels as the picture drawn on this computer |
 | Storage tests | `cargo test --release -p choscormobile-store --target <your computer>` | The store that runs on the phone, on a simulated disk: a power cut at every write of eleven different steps, and for large files at the first, last and some middle writes, with the unfinished writes kept, lost or torn. Also thousands of cuts, restarts and disk errors in a row, changed, moved and outdated blocks, a full disk, wear, random requests, and a power cut at every write of counting a wrong or right passcode |
 | Storage on the phone | `./sim.sh storage`, and as part of `./sim.sh test` | The store, disk driver and kernel in the emulator: files survive a restart, apps can't reach each other's files, a stopped driver loses nothing, and killing the emulator while it saves loses no finished save. Killing it doesn't lose what the computer still holds in memory, so only the tests above cover that |

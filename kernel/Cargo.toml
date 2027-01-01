@@ -9,6 +9,7 @@ publish = false
 app = []
 intruder = ["app"]
 storage = []
+storm = []
 
 [dependencies]
 choscormobile-disk = { path = "../disk" }

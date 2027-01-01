@@ -509,6 +509,10 @@ impl Kernel {
         let first = context.registers[0];
         let message = context.message();
         let number = KernelCall::from_number(context.registers[8]);
+        if number == Some(KernelCall::Call) && context.attached(number) != 0 {
+            context.deliver(Delivery::status_only(Status::Denied));
+            return None;
+        }
         let Some(parcel) = self.system.pack(caller, message, context.attached(number)) else {
             context.deliver(Delivery::status_only(Status::Denied));
             return None;
@@ -670,6 +674,7 @@ impl Kernel {
         self.awaited[stopped.index()] = None;
         self.system.stop(stopped);
         self.frames.release_all(stopped);
+        debug_assert!(self.frames.is_consistent());
         if let Some(root) = self.user_roots[self.current.index()] {
             processor::use_user_tables(self.current, root);
         }
@@ -678,8 +683,19 @@ impl Kernel {
         }
     }
 
+    fn stopped_processes_keep_nothing(&self) -> bool {
+        (0..PROCESSES).all(|index| {
+            self.system.processes[index].is_live()
+                || (self.user_roots[index].is_none()
+                    && self.frames.held_by(ProcessId::from_index(index)) == 0
+                    && self.deadlines[index] == NEVER
+                    && self.awaited[index].is_none())
+        })
+    }
+
     fn resume(&mut self, context: &mut Context, preferred: Option<ProcessId>) {
         debug_assert_eq!(self.system.violation(), None);
+        debug_assert!(self.stopped_processes_keep_nothing());
         let system = &self.system;
         let may_run = |process: &ProcessId| system.may_run(*process, &URGENCIES);
         let next = preferred

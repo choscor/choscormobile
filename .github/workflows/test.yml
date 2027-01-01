@@ -49,6 +49,8 @@ jobs:
         run: ./sim.sh test --yes
       - if: steps.changed.outputs.boot == 'true'
         run: ./sim.sh measure
+      - if: steps.changed.outputs.boot == 'true'
+        run: STORM_SEED=1 ./sim.sh storm
       - if: steps.changed.outputs.apps == 'true'
         run: cargo test --locked --target host-tuple --package choscormobile-app --package choscormobile-apphost --package choscormobile-clib --package choscormobile-luau --package choscormobile-shell --package choscormobile-ui
       - if: steps.changed.outputs.apps == 'true'
@@ -76,6 +78,16 @@ jobs:
       - run: ./check.sh
       - run: ./sim.sh test --yes
       - run: ./sim.sh measure
+
+  storms:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: STORMS=40 ./sim.sh storm --yes
 
   gate:
     needs: [linux, boot-macos]

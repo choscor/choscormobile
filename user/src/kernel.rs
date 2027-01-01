@@ -150,7 +150,7 @@ pub fn enter_kernel(number: u64, first: u64, message: Message) -> Received {
     enter(number, first, message, 0, NO_DEADLINE)
 }
 
-fn enter(number: u64, first: u64, message: Message, attached: u64, deadline: u64) -> Received {
+pub fn enter(number: u64, first: u64, message: Message, attached: u64, deadline: u64) -> Received {
     let [mut word0, mut word1, mut word2, mut word3] = message.0;
     let status: u64;
     let badge: u64;

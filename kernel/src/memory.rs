@@ -9,7 +9,7 @@ use choscormobile_kcore::paging::{
 };
 use core::ptr::addr_of;
 
-const KERNEL_TABLES: usize = 56;
+const KERNEL_TABLES: usize = 88;
 
 #[repr(C, align(4096))]
 struct TablePool([[u64; ENTRIES_PER_TABLE]; KERNEL_TABLES]);
