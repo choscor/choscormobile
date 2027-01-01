@@ -149,6 +149,10 @@ from `ui.env` changes with it. `ui.effect` runs an action again whenever a state
 `ui.add` and `ui.formatDate` work with dates, `:focused` opens the keyboard from a state, and
 `apps/planner.luau` shows them with menus, choices and the date picker.
 
+Built-in controls describe themselves to a screen reader, and `:describe` changes the words.
+Add `--speak` to print what a screen reader would read. `ui.copy`, `ui.openLink`, `ui.share`,
+`ui.announce` and `ui.buzz` ask the phone for something. The simulator only prints these.
+
 Any action can pause with `ui.wait(seconds)` without stopping the screen. `:task` runs an
 action for as long as its view is there, and `:refreshable` runs one when a list is pulled
 down.

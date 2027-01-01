@@ -4,7 +4,7 @@ use std::path::Path;
 use choscormobile_apphost::app::{App, Bundle, Clock, Saved, pack, unpack_all};
 use choscormobile_apphost::folder;
 use choscormobile_apphost::png;
-use choscormobile_ui::{KeyPress, Point, Screen, Size, Theme, Touch};
+use choscormobile_ui::{KeyPress, Point, Role, Screen, Size, Spoken, Theme, Touch};
 
 const COUNTER: &str = include_str!("../../apps/counter.luau");
 const SIZE: Size = Size {
@@ -1204,4 +1204,100 @@ fn context_menus_open_on_a_long_press() {
     app.advance(600).expect("menu");
     tap(&mut app, Point { x: 200.0, y: 440.0 });
     assert_eq!(app.take_log(), "hello\n");
+}
+
+fn heard(app: &App) -> Vec<(String, String, Role)> {
+    let items = app.spoken().into_iter();
+    items
+        .map(|item| (item.label, item.value, item.role))
+        .collect()
+}
+
+fn find(app: &App, label: &str) -> Spoken {
+    let mut items = app.spoken().into_iter();
+    let found = items.find(|item| item.label == label);
+    found.unwrap_or_else(|| panic!("nothing says {label}: {:?}", heard(app)))
+}
+
+#[test]
+fn screen_readers_hear_every_control() {
+    let item = |label: &str, value: &str, role| (label.to_owned(), value.to_owned(), role);
+    let mut app = screen(
+        "local on, level, name = ui.state(false), ui.state(0.5), ui.state('Lan')
+            return function()
+                return ui.Column {
+                    ui.Text('Plain words'),
+                    ui.Icon('star'),
+                    ui.Button(ui.Label('Add', 'add'), function() print('added') end),
+                    ui.Button(ui.Icon('delete'), function() end):describe({ label = 'Remove', hint = 'Cannot be undone' }),
+                    ui.Toggle('Wi-Fi', on),
+                    ui.Slider(level, { label = 'Volume' }),
+                    ui.TextField('Name', name),
+                    ui.TextField('PIN', name, { secure = true }),
+                    ui.Row { ui.Text('3'), ui.Text('messages') }:describe({}),
+                    ui.Text('Secret'):describe({ hidden = true }),
+                    ui.Button('Off', function() print('never') end):disabled(),
+                }
+            end",
+    );
+    assert_eq!(
+        heard(&app),
+        [
+            item("Plain words", "", Role::Plain),
+            item("Add", "", Role::Button),
+            item("Remove", "", Role::Button),
+            item("Wi-Fi", "off", Role::Toggle),
+            item("Volume", "50%", Role::Slider),
+            item("Name", "Lan", Role::Field),
+            item("PIN", "•••", Role::Field),
+            item("3, messages", "", Role::Plain),
+            item("Off", "", Role::Button),
+        ]
+    );
+    assert_eq!(find(&app, "Remove").hint, "Cannot be undone");
+    app.activate(find(&app, "Wi-Fi").key.expect("key"))
+        .expect("activate");
+    app.adjust(find(&app, "Volume").key.expect("key"), true)
+        .expect("adjust");
+    app.activate(find(&app, "Add").key.expect("key"))
+        .expect("activate");
+    let off = find(&app, "Off");
+    assert!(off.is_disabled);
+    app.activate(off.key.expect("key")).expect("activate");
+    assert_eq!(find(&app, "Wi-Fi").value, "on");
+    assert_eq!(find(&app, "Volume").value, "60%");
+    assert_eq!(app.take_log(), "added\n");
+}
+
+#[test]
+fn screen_readers_stay_inside_what_is_open() {
+    let mut app = reopen(PLANNER, Saved::new());
+    app.activate(find(&app, "more").key.expect("key"))
+        .expect("activate");
+    let labels: Vec<String> = app.spoken().into_iter().map(|item| item.label).collect();
+    assert_eq!(labels, ["Show latest first", "Remove all"]);
+}
+
+#[test]
+fn apps_ask_the_phone_for_things() {
+    let mut app = screen(
+        "return function()
+            return ui.Link('Help', 'https://example.com/help'):frame({ maxWidth = math.huge, maxHeight = math.huge })
+                :onAppear(function() ui.copy('words') ui.buzz() end)
+        end",
+    );
+    let asked = |app: &mut App| -> Vec<(String, String)> {
+        let requests = app.take_requests().into_iter();
+        requests
+            .map(|request| (request.kind, request.text))
+            .collect()
+    };
+    let pair = |kind: &str, text: &str| (kind.to_owned(), text.to_owned());
+    assert_eq!(
+        asked(&mut app),
+        [pair("copy", "words"), pair("buzz", "light")]
+    );
+    app.activate(find(&app, "Help").key.expect("key"))
+        .expect("activate");
+    assert_eq!(asked(&mut app), [pair("open", "https://example.com/help")]);
 }

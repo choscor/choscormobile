@@ -11,6 +11,7 @@ use crate::motion::Motion;
 use crate::num::round;
 use crate::picture::Picture;
 use crate::scene::{Scene, Target, Use};
+use crate::spoken::{Speech, Spoken};
 use crate::text::Typesetter;
 use crate::view::{Axis, Field, Jump, JumpTo, Key, Kind, TouchUse, View};
 use crate::wire::FIRST_SYSTEM_KEY;
@@ -78,6 +79,7 @@ pub enum Event {
     Text(Key, String),
     Submit(Key),
     Focus(Key, bool),
+    Adjust(Key, bool),
     Rows {
         key: Key,
         offset: f32,
@@ -233,6 +235,44 @@ impl Screen {
             || self.glide.is_some()
             || !self.motion.is_idle()
             || self.held.is_some_and(|held| held.hold.is_some())
+    }
+
+    pub fn spoken(&self) -> Vec<Spoken> {
+        let mut scene = Scene {
+            spoken: Some(Speech::default()),
+            ..Scene::default()
+        };
+        let room = Rect {
+            origin: Point::default(),
+            size: self.room(),
+        };
+        self.layout().add(&self.view, room, &mut scene);
+        scene.spoken.map_or_default(Speech::into_items)
+    }
+
+    pub fn activate(&mut self, key: Key) -> Vec<Event> {
+        let mut events = Vec::new();
+        match self.scene.target(key).map(|target| target.wants) {
+            Some(Use::Touch(uses)) if uses.includes(TouchUse::TAPS) => {
+                events.push(Event::Tap(key, 1));
+            }
+            Some(Use::Field) => {
+                let end = find_field(&mut self.view, key).map_or(0, |field| field.text.len());
+                self.open_field(key, end, &mut events);
+                self.refresh();
+            }
+            _ => {}
+        }
+        events
+    }
+
+    pub fn adjust(&self, key: Key, up: bool) -> Vec<Event> {
+        let wants = self.scene.target(key).map(|target| target.wants);
+        let adjusts = matches!(wants, Some(Use::Touch(uses)) if uses.includes(TouchUse::ADJUSTS));
+        adjusts
+            .then_some(Event::Adjust(key, up))
+            .into_iter()
+            .collect()
     }
 
     pub const fn is_typing(&self) -> bool {

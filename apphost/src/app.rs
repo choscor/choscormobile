@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use choscormobile_luau::{Engine, Limits};
 use choscormobile_ui::{
-    Canvas, Event, KeyPress, Picture, PictureError, PixelRect, Screen, Size, Theme, Touch,
-    WireError,
+    Canvas, Event, Key, KeyPress, Picture, PictureError, PixelRect, Screen, Size, Spoken, Theme,
+    Touch, WireError,
 };
 
 const LIMITS: Limits = Limits {
@@ -14,9 +14,10 @@ const LIMITS: Limits = Limits {
 };
 const LONGEST_GAP: u32 = 10_000;
 const MOST_SAVED: usize = 1 << 20;
+const MOST_REQUESTS: usize = 64;
 const MOST_ROUNDS: usize = 8;
 const RUNTIME: &str = "@choscormobile/runtime";
-const KIT: [(&str, &str); 13] = [
+const KIT: [(&str, &str); 14] = [
     (
         "@choscormobile/motion",
         include_str!("../../sdk/motion.luau"),
@@ -24,6 +25,10 @@ const KIT: [(&str, &str); 13] = [
     (
         "@choscormobile/drawing",
         include_str!("../../sdk/drawing.luau"),
+    ),
+    (
+        "@choscormobile/system",
+        include_str!("../../sdk/system.luau"),
     ),
     ("@choscormobile/env", include_str!("../../sdk/env.luau")),
     ("@choscormobile/task", include_str!("../../sdk/task.luau")),
@@ -73,6 +78,13 @@ pub struct App {
     clock: Clock,
     saved: Saved,
     has_saved: bool,
+    requests: Vec<Request>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub kind: String,
+    pub text: String,
 }
 
 #[derive(Debug)]
@@ -143,6 +155,7 @@ impl App {
             clock: bundle.clock,
             saved: bundle.saved.clone(),
             has_saved: false,
+            requests: Vec::new(),
         };
         let saved = pack(&app.saved);
         app.run("restore", &saved)?;
@@ -201,6 +214,37 @@ impl App {
 
     pub fn take_saved(&mut self) -> Option<&Saved> {
         core::mem::take(&mut self.has_saved).then_some(&self.saved)
+    }
+
+    pub fn take_requests(&mut self) -> Vec<Request> {
+        core::mem::take(&mut self.requests)
+    }
+
+    #[must_use]
+    pub fn spoken(&self) -> Vec<Spoken> {
+        self.screen.spoken()
+    }
+
+    pub fn activate(&mut self, key: Key) -> Result<(), AppError> {
+        let events = self.screen.activate(key);
+        self.deliver(&events)
+    }
+
+    pub fn adjust(&mut self, key: Key, up: bool) -> Result<(), AppError> {
+        let events = self.screen.adjust(key, up);
+        self.deliver(&events)
+    }
+
+    fn note(&mut self, mut asked: &[u8]) -> Result<(), AppError> {
+        while !asked.is_empty() {
+            let (kind, text, rest) = unpack(asked).ok_or(AppError::Screen(WireError::CutShort))?;
+            let text = String::from_utf8_lossy(&text).into_owned();
+            if self.requests.len() < MOST_REQUESTS {
+                self.requests.push(Request { kind, text });
+            }
+            asked = rest;
+        }
+        Ok(())
     }
 
     fn keep(&mut self, mut changes: &[u8]) -> Result<(), AppError> {
@@ -323,8 +367,10 @@ impl App {
         let (sleeps, rest) = answer
             .split_first_chunk()
             .ok_or(AppError::Screen(WireError::CutShort))?;
-        let (changes, frame) = split_sized(rest).ok_or(AppError::Screen(WireError::CutShort))?;
+        let (changes, rest) = split_sized(rest).ok_or(AppError::Screen(WireError::CutShort))?;
+        let (asked, frame) = split_sized(rest).ok_or(AppError::Screen(WireError::CutShort))?;
         self.keep(changes)?;
+        self.note(asked)?;
         self.sleeps = Some(u32::from_le_bytes(*sleeps)).filter(|&sleeps| sleeps != u32::MAX);
         if !frame.is_empty() {
             self.screen.show(choscormobile_ui::decode(frame)?);

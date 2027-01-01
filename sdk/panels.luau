@@ -22,7 +22,8 @@ local disclosureKey, DisclosureStyle = styled("disclosure", function(parts)
 		row({ parts.label, controls.Spacer(), icon("forward"):rotation(if parts.open then 90 else 0) })
 			:frame(FILL)
 			:gap(8)
-			:onTap(parts.toggle),
+			:onTap(parts.toggle)
+			:describe({ value = if parts.open then "open" else "closed" }),
 		if parts.open then column(parts.children):frame(FILL):align("leading"):gap(12):transition("fade") else false,
 	}):gap(12)
 end)
@@ -164,23 +165,23 @@ end
 local dateKey, DatePickerStyle = styled("date picker", function(parts)
 	local cells = {}
 	for index, name in { "M", "T", "W", "T", "F", "S", "S" } do
-		cells[index] = text(name):font("caption"):frame(FILL)
+		cells[index] = text(name):font("caption"):frame(FILL):describe({ hidden = true })
 	end
 	for _ = 1, parts.skipped do
 		cells[#cells + 1] = controls.Stack({}):height(40)
 	end
 	for _, day in parts.days do
 		local number = text(day.day):opacity(if day.disabled then 0.3 else 1):bold(day.today)
-		local cell = controls.Stack({ number }):frame(FILL):height(40):onTap(day.choose):disabled(day.disabled)
+		local cell = controls.Stack({ number }):frame(FILL):height(40):onTap(day.choose):disabled(day.disabled):describe({ chosen = day.chosen })
 		cells[#cells + 1] = if day.chosen then cell:border("text") else cell
 	end
 	return column({
 		row({
-			controls.Button(icon("back"), parts.before),
+			controls.Button(icon("back"), parts.before):describe({ label = "Earlier month" }),
 			controls.Spacer(),
 			text(dates.formatDate(parts.month, "MMMM yyyy")):bold(),
 			controls.Spacer(),
-			controls.Button(icon("forward"), parts.after),
+			controls.Button(icon("forward"), parts.after):describe({ label = "Later month" }),
 		}):frame(FILL),
 		controls.Grid(7, cells),
 		parts.time and row({ parts.time.hour, parts.time.minute }):gap(24),

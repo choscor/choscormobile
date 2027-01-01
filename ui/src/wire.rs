@@ -1,3 +1,4 @@
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -12,7 +13,7 @@ use crate::paint::{Gradient, Spread};
 use crate::screen::{Event, Press};
 use crate::view::{
     Align, Aspect, Axis, Border, Columns, Field, Fit, Font, Jump, JumpTo, Key, Keyboard, Kind,
-    Layer, Shadow, Shown, Style, TouchUse, View, Weight,
+    Layer, Meaning, Role, Shadow, Shown, Style, TouchUse, View, Weight,
 };
 
 const DEEPEST_VIEW: usize = 64;
@@ -105,6 +106,7 @@ pub fn encode(event: &Event) -> Vec<u8> {
         Event::Refresh(key) => (10, key),
         Event::Measured(key, _) => (11, key),
         Event::Scrolled { key, .. } => (12, key),
+        Event::Adjust(key, _) => (13, key),
         Event::Pinch { key, .. } => (9, key),
     };
     let mut bytes = vec![kind];
@@ -112,7 +114,9 @@ pub fn encode(event: &Event) -> Vec<u8> {
     match event {
         Event::Submit(_) | Event::Hold(_) | Event::Refresh(_) => {}
         Event::Tap(_, count) => bytes.push(*count),
-        Event::Press(_, on) | Event::Focus(_, on) => bytes.push(u8::from(*on)),
+        Event::Press(_, on) | Event::Focus(_, on) | Event::Adjust(_, on) => {
+            bytes.push(u8::from(*on));
+        }
         Event::Drag {
             phase,
             at,
@@ -347,7 +351,7 @@ impl Reader<'_> {
             33 => style.turn = self.signed(property)?,
             34 => style.theme = Some(self.choice(property, &[Theme::Light, Theme::Dark])?),
             35 => style.tint = Some(self.color(property)?),
-            36..=42 => self.placing(property, style)?,
+            36..=43 => self.placing(property, style)?,
             28 => style.order = Some(self.whole()?),
             24 => {
                 let pose = self.choice(property, &POSES)?;
@@ -385,6 +389,16 @@ impl Reader<'_> {
                 );
             }
             42 => style.focus = Some(self.choice(property, &[false, true])?),
+            43 => {
+                style.meaning = Some(Box::new(Meaning {
+                    label: self.text()?,
+                    value: self.text()?,
+                    hint: self.text()?,
+                    role: self.choice(property, &ROLES)?,
+                    chosen: self.choice(property, &[false, true])?,
+                    hidden: self.choice(property, &[false, true])?,
+                }));
+            }
             39 => style.priority = self.signed(property)?,
             40 => style.depth = self.signed(property)?,
             41 => {
@@ -519,6 +533,18 @@ impl Reader<'_> {
         })
     }
 }
+
+const ROLES: [Role; 9] = [
+    Role::Plain,
+    Role::Button,
+    Role::Toggle,
+    Role::Slider,
+    Role::Heading,
+    Role::Picture,
+    Role::Field,
+    Role::Link,
+    Role::Tab,
+];
 
 const LAYERS: [Layer; 3] = [Layer::Inside, Layer::Behind, Layer::Over];
 const POSES: [Pose; 7] = [

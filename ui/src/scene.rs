@@ -5,6 +5,7 @@ use crate::geometry::{PixelRect, Point, Rect};
 use crate::motion::Sight;
 use crate::paint::Pattern;
 use crate::path::Path;
+use crate::spoken::Speech;
 use crate::text::Glyph;
 use crate::view::{Axis, Key, TouchUse};
 
@@ -58,6 +59,7 @@ pub struct Scene {
     pub targets: Vec<Target>,
     pub sight: Option<Sight>,
     pub landmark: Option<Rect>,
+    pub spoken: Option<Speech>,
 }
 
 impl Scene {

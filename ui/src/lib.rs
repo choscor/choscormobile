@@ -19,6 +19,7 @@ mod path;
 mod picture;
 mod scene;
 mod screen;
+mod spoken;
 mod text;
 mod view;
 mod wire;
@@ -33,7 +34,9 @@ pub use motion::{Curve, Pose, Timing, Transition};
 pub use paint::{Gradient, Spread};
 pub use picture::{Picture, PictureError};
 pub use screen::{Event, Press, Screen, Touch};
+pub use spoken::Spoken;
 pub use view::{
-    Align, Axis, Border, Field, Font, Key, Keyboard, Kind, Limits, Style, TouchUse, View, Weight,
+    Align, Axis, Border, Field, Font, Key, Keyboard, Kind, Limits, Role, Style, TouchUse, View,
+    Weight,
 };
 pub use wire::{WireError, decode, encode};

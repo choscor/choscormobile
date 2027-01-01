@@ -91,7 +91,7 @@ setter("grow", "number", 1)
 setter("align", "string")
 setter("textAlign", "string")
 setter("bold", "boolean", true)
-for _, name in { "onPress", "onRefresh", "onResize", "onScroll", "onLongPress", "onPinch", "onSubmit", "onText" } do
+for _, name in { "onPress", "onRefresh", "onResize", "onScroll", "onAdjust", "onLongPress", "onPinch", "onSubmit", "onText" } do
 	setter(name, "function")
 end
 setter("blocks", "boolean", true)
@@ -308,6 +308,18 @@ function modifiers.aspectRatio(self, ratio, mode)
 		error("aspectRatio needs width divided by height", 2)
 	end
 	self.look.aspectRatio = { ratio = ratio, covers = mode == "fill" }
+	return self
+end
+
+function modifiers.describe(self, words)
+	if type(words) ~= "table" then
+		error("describe needs a table, such as { label = \"Play\" }", 2)
+	end
+	local all = table.clone(self.look.describe or {})
+	for name, value in words do
+		all[name] = value
+	end
+	self.look.describe = all
 	return self
 end
 

@@ -1,3 +1,4 @@
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::Cell;
@@ -131,6 +132,7 @@ pub struct Style {
     pub depth: f32,
     pub jump: Option<Jump>,
     pub focus: Option<bool>,
+    pub meaning: Option<Box<Meaning>>,
     pub turn: f32,
     pub theme: Option<Theme>,
     pub tint: Option<Color>,
@@ -187,6 +189,30 @@ pub struct Shadow {
     pub color: Color,
     pub blur: f32,
     pub shift: Point,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Role {
+    #[default]
+    Plain,
+    Button,
+    Toggle,
+    Slider,
+    Heading,
+    Picture,
+    Field,
+    Link,
+    Tab,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Meaning {
+    pub label: String,
+    pub value: String,
+    pub hint: String,
+    pub role: Role,
+    pub chosen: bool,
+    pub hidden: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -302,6 +328,7 @@ impl Style {
         depth: 0.0,
         jump: None,
         focus: None,
+        meaning: None,
         turn: 0.0,
         theme: None,
         tint: None,
@@ -331,6 +358,7 @@ impl TouchUse {
     pub const MEASURES: Self = Self(1024);
     pub const TRACKS: Self = Self(2048);
     pub const UNTOUCHED: Self = Self(4096);
+    pub const ADJUSTS: Self = Self(8192);
 
     #[must_use]
     pub const fn only(self, wanted: Self) -> Self {
@@ -340,7 +368,7 @@ impl TouchUse {
     pub fn from_bits(bits: u32) -> Option<Self> {
         u16::try_from(bits)
             .ok()
-            .filter(|&bits| bits < 8192)
+            .filter(|&bits| bits < 16384)
             .map(Self)
     }
 

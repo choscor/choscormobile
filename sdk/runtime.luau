@@ -4,6 +4,7 @@ local reactive = require("@choscormobile/reactive")
 local env = require("@choscormobile/env")
 local motion = require("@choscormobile/motion")
 local saved = require("@choscormobile/saved")
+local system = require("@choscormobile/system")
 local task = require("@choscormobile/task")
 local view = require("@choscormobile/view")
 
@@ -223,6 +224,7 @@ local function writeShape(made: any)
 	writeLength(made.to)
 end
 
+local ROLES = { plain = 0, button = 1, toggle = 2, slider = 3, heading = 4, picture = 5, field = 6, link = 7, tab = 8 }
 local seeking: { id: any, at: number }? = nil
 
 local writers: { [string]: (any) -> number? } = {
@@ -326,6 +328,16 @@ local writers: { [string]: (any) -> number? } = {
 	end,
 	layoutPriority = measure(39),
 	zIndex = measure(40),
+	describe = function(value)
+		writeByte(43)
+		writeText(value.label or "")
+		writeText(tostring(value.value or ""))
+		writeText(value.hint or "")
+		writeByte(ROLES[value.role or "plain"] or error(`there is no role '{value.role}'`, 0))
+		writeByte(if value.chosen then 1 else 0)
+		writeByte(if value.hidden then 1 else 0)
+		return 1
+	end,
 	focused = function(value)
 		writeByte(42)
 		writeByte(if value then 1 else 0)
@@ -365,7 +377,7 @@ local writers: { [string]: (any) -> number? } = {
 	end,
 }
 
-local HANDLERS = { "onTap", "onPress", "onDrag", "onLongPress", "onPinch", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "onRefresh", "onResize", "onScroll", "task", "animate" }
+local HANDLERS = { "onTap", "onPress", "onDrag", "onLongPress", "onPinch", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "onRefresh", "onResize", "onScroll", "onAdjust", "task", "animate" }
 
 local function call(action: ((...any) -> ())?, ...: any)
 	if action ~= nil then
@@ -390,7 +402,7 @@ local function hasLook(made: any): boolean
 		return true
 	end
 	for name in made.look do
-		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" or name == "onLongPress" or name == "onPinch" or name == "onResize" or name == "animate" or name == "touchable" then
+		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" or name == "onLongPress" or name == "onPinch" or name == "onResize" or name == "onAdjust" or name == "animate" or name == "touchable" then
 			return true
 		end
 	end
@@ -489,6 +501,7 @@ local function writeEntry(entry: Entry): number
 		+ (if style.onRefresh then 512 else 0)
 		+ (if style.onResize then 1024 else 0)
 		+ (if style.onScroll then 2048 else 0)
+		+ (if style.onAdjust then 8192 else 0)
 		+ (if style.touchable == false then 4096 else 0)
 	if uses == 0 then
 		return count
@@ -895,10 +908,11 @@ local NEVER = 0xFFFFFFFF
 
 local function answer(drawing: string): string
 	local changes = saved.take()
+	local asked = system.take()
 	local head = buffer.create(8)
 	buffer.writeu32(head, 0, math.min(task.nextWake() or NEVER, NEVER))
 	buffer.writeu32(head, 4, #changes)
-	return buffer.tostring(head) .. changes .. drawing
+	return buffer.tostring(head) .. changes .. string.pack("<s4", asked) .. drawing
 end
 
 local function frame(): string
@@ -1016,6 +1030,8 @@ function runtime.receive(message: string): string
 		})
 	elseif kind == 12 then
 		call(style.onScroll, { offset = buffer.readf32(event, 5), furthest = buffer.readf32(event, 9) })
+	elseif kind == 13 then
+		call(style.onAdjust, buffer.readu8(event, 5) == 1)
 	elseif kind == 10 then
 		call(style.onRefresh)
 	elseif kind == 8 then

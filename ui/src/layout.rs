@@ -12,6 +12,7 @@ use crate::paint::{Blend, Gradient, Pattern};
 use crate::path::Path;
 use crate::picture::Picture;
 use crate::scene::{Clip, Mark, Scene, Shape, Target, Use};
+use crate::spoken::{Speech, finish};
 use crate::text::{TextBlock, Typesetter, Typography};
 use crate::view::{
     Align, Aspect, Axis, Columns, Field, Fit, Font, Key, Kind, Layer, Limits, Shadow, Shown, Style,
@@ -1059,9 +1060,14 @@ impl Layout<'_> {
             scene.landmark = Some(place.rest.rect(place.area));
         }
         Self::add_target(view, &place, scene);
+        let heard = scene.spoken.as_ref().map_or(0, Speech::place);
         self.place_layers(view, Layer::Behind, place, scene);
         self.place_content(view, inner, scene);
         self.place_layers(view, Layer::Over, place, scene);
+        if let Some(spoken) = &mut scene.spoken {
+            let area = place.rest.rect(place.area);
+            finish(view, area, inherited.disabled, heard, spoken);
+        }
         if shown.border.alpha > 0 {
             let width = style.border.map_or(1.0, |border| border.width) * place.map.zoom;
             let shape = Shape::Border {

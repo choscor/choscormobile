@@ -4,6 +4,7 @@ local drawing = require("@choscormobile/drawing")
 local reactive = require("@choscormobile/reactive")
 local env = require("@choscormobile/env")
 local motion = require("@choscormobile/motion")
+local system = require("@choscormobile/system") :: any
 local task = require("@choscormobile/task")
 local view = require("@choscormobile/view")
 
@@ -172,6 +173,12 @@ function controls.Button(label: any, action: () -> (), options: any): any
 	return Button({ label = label, action = action, role = options and options.role })
 end
 
+function controls.Link(label: any, address: string): any
+	return controls.Button(label, function()
+		system.openLink(address)
+	end):describe({ role = "link" })
+end
+
 local toggleKey, ToggleStyle = styled("toggle", function(parts)
 	local box = stack(if parts.on then { icon("check"):font(14) } else {}):width(22):height(22):border("text")
 	return row({ parts.label, spacer(), box }):gap(8):opacity(if parts.disabled then FADED else 1)
@@ -187,9 +194,11 @@ local Toggle = component(function(props)
 				on = on.value,
 				disabled = view.use(view.disabledKey),
 			}),
-		}):onTap(function()
-			on.value = not on.value
-		end)
+		})
+			:onTap(function()
+				on.value = not on.value
+			end)
+			:describe({ role = "toggle", value = if on.value then "on" else "off" })
 	end
 end)
 
@@ -270,12 +279,17 @@ local Slider = component(function(props)
 			value.value = math.clamp(chosen, low, high)
 			dragging.value = not ended
 		end)
+			:onAdjust(function(up)
+				local by = step or (high - low) / 10
+				value.value = math.clamp(reading + (if up then by else -by), low, high)
+			end)
+			:describe({ role = "slider", label = props.name, value = `{math.round((reading - low) / (high - low) * 100)}%` })
 	end
 end)
 
 function controls.Slider(value: any, options: any): any
 	local low, high, step = limits(options)
-	return Slider({ value = value, low = low, high = high, step = step })
+	return Slider({ name = options and options.label or "Slider", value = value, low = low, high = high, step = step })
 end
 
 local stepperKey, StepperStyle = styled("stepper", function(parts)
@@ -294,8 +308,8 @@ local Stepper = component(function(props)
 		return view.use(stepperKey)({
 			label = labelled(props.label),
 			value = value.value,
-			less = controls.Button(icon("remove"), change(-step)):disabled(value.value <= props.low),
-			more = controls.Button(icon("add"), change(step)):disabled(value.value >= props.high),
+			less = controls.Button(icon("remove"), change(-step)):disabled(value.value <= props.low):describe({ label = "Less", value = value.value }),
+			more = controls.Button(icon("add"), change(step)):disabled(value.value >= props.high):describe({ label = "More", value = value.value }),
 		})
 	end
 end)
@@ -686,7 +700,7 @@ local searchKey, SearchStyle = styled("search", function(parts)
 	return row({
 		icon("search"),
 		parts.field,
-		if parts.empty then false else controls.Button(icon("close"), parts.clear),
+		if parts.empty then false else controls.Button(icon("close"), parts.clear):describe({ label = "Clear" }),
 	})
 		:gap(8)
 		:padding({ leading = 16, trailing = 16, top = 8, bottom = 8 })
@@ -708,7 +722,7 @@ end)
 
 local screenKey, ScreenStyle = styled("screen", function(parts)
 	local title = parts.title:font("heading"):lineLimit(1)
-	local back = parts.back and controls.Button(icon("back"), parts.back)
+	local back = parts.back and controls.Button(icon("back"), parts.back):describe({ label = "Back" })
 	local side = { maxWidth = math.huge }
 	return column({
 		row({
@@ -734,7 +748,7 @@ local Screen = component(function(props)
 			side[#side + 1] = new("Group", { item.view }):id(index)
 		end
 		return view.use(screenKey)({
-			title = text(props.title),
+			title = text(props.title):describe({ role = "heading" }),
 			back = view.use(backKey),
 			leading = leading,
 			trailing = trailing,
@@ -767,6 +781,7 @@ local tabsKey, TabsStyle = styled("tabs", function(parts)
 			:frame(FILL)
 			:opacity(if tab.chosen then 1 else FADED)
 			:onTap(tab.choose)
+			:describe({ role = "tab", chosen = tab.chosen })
 	end
 	return column({
 		parts.content,

@@ -10,7 +10,7 @@ use choscormobile_apphost::app::{App, pack, unpack_all};
 use choscormobile_apphost::folder;
 use choscormobile_apphost::png;
 use choscormobile_apphost::server::Server;
-use choscormobile_ui::{Point, Screen, Size, Theme, Touch};
+use choscormobile_ui::{Point, Role, Screen, Size, Spoken, Theme, Touch};
 
 const SIZE: Size = Size {
     width: 360.0,
@@ -26,6 +26,7 @@ with main.luau, more .luau files and .png pictures.
   --dark               use the dark colors
   --port NUMBER        use this port instead of a free one
   --tap X,Y            tap here first; can be repeated
+  --speak              print what a screen reader would read, and stop
   --keep FILE          keep what the app saves in this file between runs
   --after MILLISECONDS wait this long after the last tap, to see an animation
   --picture FILE.png   save a picture and stop, without a browser";
@@ -38,6 +39,7 @@ struct Options {
     after: u32,
     picture: Option<String>,
     keep: Option<String>,
+    speaks: bool,
 }
 
 fn main() -> ExitCode {
@@ -76,6 +78,12 @@ fn run() -> Result<(), Box<dyn Error>> {
     app.advance(options.after)?;
     print!("{}", app.take_log());
     keep(&mut app, options.keep.as_deref())?;
+    if options.speaks {
+        for item in app.spoken() {
+            println!("{}", reading(&item));
+        }
+        return Ok(());
+    }
     if let Some(picture) = options.picture {
         fs::write(&picture, png::encode(app.canvas()))?;
         println!("Saved {picture}");
@@ -90,7 +98,29 @@ fn run() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn reading(item: &Spoken) -> String {
+    let role = match item.role {
+        Role::Plain => "",
+        Role::Button => "button",
+        Role::Toggle => "toggle",
+        Role::Slider => "slider",
+        Role::Heading => "heading",
+        Role::Picture => "picture",
+        Role::Field => "text field",
+        Role::Link => "link",
+        Role::Tab => "tab",
+    };
+    let chosen = if item.is_chosen { "chosen" } else { "" };
+    let disabled = if item.is_disabled { "disabled" } else { "" };
+    let parts = [&item.label, &item.value, role, chosen, disabled, &item.hint];
+    let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
+    parts.join(", ")
+}
+
 fn keep(app: &mut App, file: Option<&str>) -> io::Result<()> {
+    for request in app.take_requests() {
+        println!("The app asks: {} {}", request.kind, request.text);
+    }
     if let (Some(saved), Some(file)) = (app.take_saved(), file) {
         let fresh = format!("{file}.new");
         fs::write(&fresh, pack(saved))?;
@@ -108,6 +138,7 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
         after: SETTLED,
         picture: None,
         keep: None,
+        speaks: false,
     };
     while let Some(word) = words.next() {
         let mut value = || words.next().ok_or_else(|| format!("{word} needs a value"));
@@ -117,6 +148,7 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
             "--port" => options.port = value()?.parse()?,
             "--tap" => options.taps.push(point(&value()?)?),
             "--after" => options.after = value()?.parse()?,
+            "--speak" => options.speaks = true,
             "--keep" => options.keep = Some(value()?),
             "--picture" => options.picture = Some(value()?),
             _ if word.starts_with('-') => return Err(format!("unknown option {word}").into()),

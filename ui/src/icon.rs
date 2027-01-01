@@ -144,6 +144,10 @@ impl Icon {
             .map(Self)
     }
 
+    pub fn name(self) -> &'static str {
+        ICONS.get(self.0).map_or("", |(name, _)| name)
+    }
+
     pub fn outline(self) -> Path {
         let drawing = ICONS.get(self.0).map_or("", |(_, drawing)| drawing);
         let mut lines = Path::default();

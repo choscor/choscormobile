@@ -6,6 +6,7 @@ local menus = require("@choscormobile/menus")
 local panels = require("@choscormobile/panels")
 local reactive = require("@choscormobile/reactive")
 local saved = require("@choscormobile/saved")
+local system = require("@choscormobile/system") :: any
 local view = require("@choscormobile/view")
 
 export type State<T> = reactive.State<T>
@@ -24,6 +25,14 @@ export type Align = "center" | "top" | "bottom" | "leading" | "trailing" | "topL
 export type Insets = { top: number?, trailing: number?, bottom: number?, leading: number? }
 export type Point = { x: number, y: number }
 export type Size = { width: number, height: number }
+export type Words = {
+	label: string?,
+	value: (string | number)?,
+	hint: string?,
+	role: ("plain" | "button" | "toggle" | "slider" | "heading" | "picture" | "field" | "link" | "tab")?,
+	chosen: boolean?,
+	hidden: boolean?,
+}
 export type Rect = { x: number, y: number, width: number, height: number }
 export type Scroller = {
 	scrollTo: (self: Scroller, id: string | number, ("top" | "center" | "bottom" | "leading" | "trailing")?) -> (),
@@ -121,6 +130,8 @@ export type View = {
 	hidden: (self: View, boolean?) -> View,
 	touchable: (self: View, boolean) -> View,
 	onResize: (self: View, (Rect) -> ()) -> View,
+	onAdjust: (self: View, (up: boolean) -> ()) -> View,
+	describe: (self: View, Words) -> View,
 	onScroll: (self: View, ({ offset: number, furthest: number }) -> ()) -> View,
 	scroller: (self: View, Scroller) -> View,
 	onTap: (self: View, () -> (), count: number?) -> View,
@@ -177,6 +188,7 @@ export type NoticeParts = { icon: View?, title: View, message: View?, actions: {
 export type GaugeParts = { label: View, value: View, fraction: number }
 
 export type Limits = { min: number?, max: number?, step: number? }
+export type SliderLimits = { min: number?, max: number?, step: number?, label: string? }
 
 type Ui = {
 	state: <T>(T) -> State<T>,
@@ -184,6 +196,11 @@ type Ui = {
 	computed: <T>(() -> T) -> Computed<T>,
 	part: <T>(get: () -> T, set: (T) -> ()) -> State<T>,
 	untracked: <T>(() -> T) -> T,
+	copy: (text: string) -> (),
+	openLink: (address: string) -> (),
+	share: (text: string) -> (),
+	announce: (text: string) -> (),
+	buzz: (("light" | "medium" | "strong" | "success" | "warning" | "failure")?) -> (),
 	saved: <T>(name: string, initial: T) -> State<T>,
 	now: () -> Date,
 	date: ({ year: number, month: number, day: number, hour: number?, minute: number?, second: number? }) -> Date,
@@ -237,8 +254,9 @@ type Ui = {
 	Progress: (number?) -> View,
 
 	Button: (string | View, () -> (), { role: Role? }?) -> View,
+	Link: (string | View, address: string) -> View,
 	Toggle: (string | View, State<boolean>) -> View,
-	Slider: (State<number>, Limits?) -> View,
+	Slider: (State<number>, SliderLimits?) -> View,
 	Stepper: (string | View, State<number>, Limits?) -> View,
 	Picker: <T>(string | View, State<T>, { { label: string, value: T } }) -> View,
 	Menu: (string | View, { Action }) -> View,
@@ -286,6 +304,11 @@ local ui: { [string]: any } = {
 	component = view.component,
 	key = view.key,
 	use = view.use,
+	copy = system.copy,
+	openLink = system.openLink,
+	share = system.share,
+	announce = system.announce,
+	buzz = system.buzz,
 	saved = saved.saved,
 	effect = function(action: () -> ())
 		view.effect(action)
