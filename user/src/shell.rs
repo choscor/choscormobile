@@ -3,7 +3,7 @@ use crate::layout::{PAGE_SIZE, SURFACE};
 use crate::screen::{HEIGHT, Rectangle, WIDTH};
 use crate::touch::TimedTouch;
 use choscormobile_kcore::system::{MESSAGE_WORDS, Message, Status};
-use choscormobile_shell::{LONGEST_PASSCODE, Outcome};
+use choscormobile_shell::{LONGEST_PASSCODE, Outcome, Preferences};
 
 pub const BAR: usize = 32;
 pub const STRIP: usize = 24;
@@ -40,6 +40,11 @@ pub const SILENCE: u64 = 25;
 pub const MAKE_ROOM: u64 = 26;
 pub const TEXTS_WAITING: u64 = 28;
 pub const READ_OFFERED: u64 = 27;
+pub const READ_SETTINGS: u64 = 29;
+pub const CHANGE_SETTINGS: u64 = 30;
+pub const CHANGE_PASSCODE: u64 = 31;
+pub const KEEP_PASSCODE: u64 = 32;
+pub const KNOWN_SETTINGS: u64 = 33;
 pub const GIVES_FILE: u64 = 1;
 pub const KEEPS_FILE: u64 = 2;
 pub const FILE: &[u8] = b"file/";
@@ -60,6 +65,7 @@ const STORAGE: u64 = 8;
 const LIST: u64 = 9;
 const PICKED: u64 = 10;
 const TEXTS_CHANGED: u64 = 11;
+const SETTINGS_CHANGED: u64 = 12;
 const GIVEN_WORDS: usize = MESSAGE_WORDS - 2;
 const ORDER_CREATE: u64 = 1;
 const ORDER_UNLOCK: u64 = 2;
@@ -71,6 +77,8 @@ const ORDER_INSTALL: u64 = 7;
 const ORDER_DECLINE: u64 = 8;
 const ORDER_REMOVE: u64 = 9;
 const ORDER_COPY: u64 = 10;
+const ORDER_RENEW: u64 = 11;
+const ORDER_KEEP_SETTINGS: u64 = 12;
 const NEEDS_PACKAGE: u64 = 1 << 32;
 const OUTCOMES: [Outcome; 5] = [
     Outcome::Missing,
@@ -94,6 +102,7 @@ pub enum Event {
     List,
     Picked,
     Texts,
+    Settings(Preferences),
 }
 
 impl Event {
@@ -107,6 +116,7 @@ impl Event {
             Some(Self::List) => Message([LIST, 0, 0, 0]),
             Some(Self::Picked) => Message([PICKED, 0, 0, 0]),
             Some(Self::Texts) => Message([TEXTS_CHANGED, 0, 0, 0]),
+            Some(Self::Settings(settings)) => Message([SETTINGS_CHANGED, settings.to_word(), 0, 0]),
             Some(Self::Storage(Ticket(ticket))) => Message([STORAGE, ticket, 0, 0]),
         }
     }
@@ -119,6 +129,7 @@ impl Event {
             LIST => Some(Self::List),
             PICKED => Some(Self::Picked),
             TEXTS_CHANGED => Some(Self::Texts),
+            SETTINGS_CHANGED => Preferences::from_word(message.0[1]).map(Self::Settings),
             STORAGE => Some(Self::Storage(Ticket(message.0[1]))),
             _ => TimedTouch::from_message(message).map(Self::Touch),
         }
@@ -149,6 +160,13 @@ impl ShellService {
     pub fn ask(&self, request: u64, app: u64) -> bool {
         let answer = call(self.0, Message([request, app, 0, 0]));
         answer.status == Status::Completed && answer.message.0[0] == 1
+    }
+
+    pub fn settings(&self) -> Option<Preferences> {
+        let answer = call(self.0, Message([READ_SETTINGS, 0, 0, 0]));
+        (answer.status == Status::Completed)
+            .then(|| Preferences::from_word(answer.message.0[0]))
+            .flatten()
     }
 
     pub fn unlock(&self, passcode: &[u8]) -> bool {
@@ -266,6 +284,8 @@ pub struct Grant {
 pub enum Order {
     Create(Passcode),
     Unlock(Passcode),
+    Renew(Passcode),
+    KeepSettings(u64),
     Lock,
     Check,
     Grant(Grant),
@@ -283,6 +303,8 @@ impl Order {
             None => Message::default(),
             Some(Self::Create(passcode)) => with(ORDER_CREATE, passcode.to_words()),
             Some(Self::Unlock(passcode)) => with(ORDER_UNLOCK, passcode.to_words()),
+            Some(Self::Renew(passcode)) => with(ORDER_RENEW, passcode.to_words()),
+            Some(Self::KeepSettings(word)) => with(ORDER_KEEP_SETTINGS, [word, 0, 0]),
             Some(Self::Lock) => with(ORDER_LOCK, [0; 3]),
             Some(Self::Check) => with(ORDER_CHECK, [0; 3]),
             Some(Self::Grant(grant)) => {
@@ -309,6 +331,8 @@ impl Order {
         match kind {
             ORDER_CREATE => passcode().map(Self::Create),
             ORDER_UNLOCK => passcode().map(Self::Unlock),
+            ORDER_RENEW => passcode().map(Self::Renew),
+            ORDER_KEEP_SETTINGS => Some(Self::KeepSettings(first)),
             ORDER_LOCK => Some(Self::Lock),
             ORDER_CHECK => Some(Self::Check),
             ORDER_GRANT => Some(Self::Grant(Grant {
@@ -346,6 +370,10 @@ impl KeeperService {
             self.0,
             Message([REPORT, outcome as u64, wrong_tries.into(), 0]),
         );
+    }
+
+    pub fn knows_settings(&self, word: u64) {
+        call(self.0, Message([KNOWN_SETTINGS, word, 0, 0]));
     }
 
     pub fn is_ready(&self, slot: u8, ticket: Ticket) {

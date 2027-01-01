@@ -2,7 +2,9 @@ use crate::deposits::{Deposits, Front, RESERVED_APP};
 use crate::disk::{Disk, Randomness};
 use crate::error::StoreError;
 use crate::seal::Effort;
-use crate::store::{FileWriter, Limits, Store, erase, exists, wrong_tries};
+use crate::store::{
+    FileWriter, Limits, Store, erase, exists, keep_open_word, open_word, wrong_tries,
+};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use choscormobile_store_api::{Answer, Client, MOST_DEPOSITED_BYTES, Operation, WINDOW_BYTES};
@@ -168,6 +170,10 @@ impl<D: Disk + Clone, R: Randomness + Clone> Service<D, R> {
             Operation::WrongTries => {
                 return Ok(Reply::done(wrong_tries(&mut self.disk)?, 0));
             }
+            Operation::OpenWord => {
+                return Ok(Reply::done(open_word(&mut self.disk)?, 0));
+            }
+            Operation::KeepOpenWord => keep_open_word(&mut self.disk, first)?,
             Operation::Grant => {
                 let app = app_number(first)?;
                 let window = u8::try_from(second).map_err(|_| Answer::BadRequest)?;

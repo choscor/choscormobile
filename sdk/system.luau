@@ -206,6 +206,40 @@ function texts.change(): boolean
 end
 system.texts = table.freeze(texts)
 
+local settings = {
+	textSizes = table.freeze({ 85, 100, 115, 130, 150 }),
+	screenTimes = table.freeze({ 15, 30, 60, 120, 300 }),
+}
+
+function settings.read(): any
+	local found = request("settings read", "")
+	if not found then
+		return nil
+	end
+	local read: { [string]: any } = {}
+	for name, value in string.gmatch(found[1], "(%w+)=(%S+)") do
+		if value == "true" or value == "false" then
+			read[name] = value == "true"
+		else
+			read[name] = tonumber(value) or value
+		end
+	end
+	return read
+end
+
+function settings.change(changes: { [string]: any }): boolean
+	local lines: { string } = {}
+	for name, value in changes do
+		table.insert(lines, `{name}={value}`)
+	end
+	return request("settings change", "", table.concat(lines, "\n")) ~= nil
+end
+
+function settings.changePasscode(): boolean
+	return request("settings passcode", "") ~= nil
+end
+system.settings = table.freeze(settings)
+
 for name, kind in { copy = "copy", openLink = "open", share = "share", announce = "say" } :: { [string]: string } do
 	(system :: any)[name] = function(text: string)
 		ask(kind, text)

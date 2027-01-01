@@ -7,13 +7,14 @@ use alloc::boxed::Box;
 pub const PLACES: u32 = 2;
 pub const FIRST_FREE_BLOCK: u32 = SLOTS + PLACES;
 
-const MAGIC: [u8; 8] = *b"CHMTRIES";
-const CHECKED_BYTES: usize = 24;
+const MAGIC: [u8; 8] = *b"CHMOPEN1";
+const CHECKED_BYTES: usize = 32;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tries {
     change: u64,
     pub wrong: u64,
+    pub open_word: u64,
 }
 
 impl Tries {
@@ -31,15 +32,24 @@ impl Tries {
         Ok(newest)
     }
 
-    pub fn save(self, disk: &mut impl Disk, wrong: u64) -> Result<Self, StoreError> {
+    pub fn count(self, disk: &mut impl Disk, wrong: u64) -> Result<Self, StoreError> {
+        Self { wrong, ..self }.save(disk)
+    }
+
+    pub fn keep(self, disk: &mut impl Disk, open_word: u64) -> Result<Self, StoreError> {
+        Self { open_word, ..self }.save(disk)
+    }
+
+    fn save(self, disk: &mut impl Disk) -> Result<Self, StoreError> {
         let next = Self {
             change: self.change.wrapping_add(1),
-            wrong,
+            ..self
         };
         let mut block = Box::new([0; BLOCK_BYTES]);
         block[..8].copy_from_slice(&MAGIC);
         block[8..16].copy_from_slice(&next.change.to_le_bytes());
-        block[16..CHECKED_BYTES].copy_from_slice(&wrong.to_le_bytes());
+        block[16..24].copy_from_slice(&next.wrong.to_le_bytes());
+        block[24..CHECKED_BYTES].copy_from_slice(&next.open_word.to_le_bytes());
         let sum = checksum(&block[..CHECKED_BYTES]);
         block[CHECKED_BYTES..CHECKED_BYTES + CHECKSUM_BYTES].copy_from_slice(&sum);
         let place = u32::from(next.change % 2 == 1);
@@ -52,10 +62,12 @@ impl Tries {
         let (checked, rest) = block.split_at_checked(CHECKED_BYTES)?;
         let sum = rest.get(..CHECKSUM_BYTES)?;
         let (magic, numbers) = checked.split_first_chunk::<8>()?;
-        let (change, wrong) = numbers.split_first_chunk::<8>()?;
+        let (change, numbers) = numbers.split_first_chunk::<8>()?;
+        let (wrong, open_word) = numbers.split_first_chunk::<8>()?;
         let found = Self {
             change: u64::from_le_bytes(*change),
-            wrong: u64::from_le_bytes(*wrong.first_chunk()?),
+            wrong: u64::from_le_bytes(*wrong),
+            open_word: u64::from_le_bytes(*open_word.first_chunk()?),
         };
         (*magic == MAGIC && checksum(checked) == sum).then_some(found)
     }

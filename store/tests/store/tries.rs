@@ -1,6 +1,6 @@
-use crate::simulated::{PASSCODE, SharedDisk, create, open};
+use crate::simulated::{PASSCODE, QUICK, SharedDisk, create, open};
 use choscormobile_store::error::StoreError;
-use choscormobile_store::store::{erase, wrong_tries};
+use choscormobile_store::store::{erase, keep_open_word, open_word, wrong_tries};
 use std::collections::BTreeSet;
 
 const WRONG: &[u8] = b"wrong";
@@ -89,7 +89,7 @@ fn no_passcode_is_tried_when_the_count_cannot_be_saved() {
 #[test]
 fn a_damaged_count_never_keeps_the_owner_out() {
     let good = disk_after(7).snapshot();
-    for place in 0..56 {
+    for place in 0..64 {
         for block in PLACES {
             let mut medium = good.clone();
             medium.durable[block][place] ^= 0x10;
@@ -106,4 +106,42 @@ fn a_damaged_count_never_keeps_the_owner_out() {
     let disk = SharedDisk::holding(medium);
     assert_eq!(count(&disk), 0);
     open(&disk, 2, PASSCODE).unwrap();
+}
+
+#[test]
+fn the_open_word_stays_while_passcodes_are_tried_and_stores_are_replaced() {
+    let disk = disk_after(2);
+    assert_eq!(open_word(&mut disk.clone()), Ok(0));
+    keep_open_word(&mut disk.clone(), 77).unwrap();
+    assert_eq!(count(&disk), 2, "keeping it forgives no wrong try");
+    assert!(open(&disk, 2, WRONG).is_err());
+    assert_eq!(count(&disk), 3);
+    let mut store = open(&disk, 2, PASSCODE).unwrap();
+    store.change_passcode(b"another", QUICK).unwrap();
+    drop(store);
+    let disk = SharedDisk::holding(disk.snapshot());
+    assert_eq!(open_word(&mut disk.clone()), Ok(77));
+}
+
+#[test]
+fn a_cut_leaves_the_old_or_the_new_open_word_and_every_wrong_try() {
+    let disk = disk_after(3);
+    keep_open_word(&mut disk.clone(), 77).unwrap();
+    let start = disk.snapshot();
+    keep_open_word(&mut disk.clone(), 78).unwrap();
+    let length = disk.snapshot().operations - start.operations;
+    let mut seen = BTreeSet::new();
+    for cut in 0..length {
+        for torn in 0..16 {
+            let disk = SharedDisk::holding(start.clone());
+            disk.0.borrow_mut().fails_from = start.operations + cut;
+            keep_open_word(&mut disk.clone(), 78).unwrap_err();
+            disk.0
+                .borrow_mut()
+                .lose_power(|_, sector| torn == 15 || sector < torn % 8);
+            seen.insert(open_word(&mut disk.clone()).unwrap());
+            assert_eq!(count(&disk), 3);
+        }
+    }
+    assert_eq!(seen, BTreeSet::from([77, 78]));
 }

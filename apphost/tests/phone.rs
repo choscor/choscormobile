@@ -5,7 +5,7 @@ use choscormobile_apphost::app::{About, Bundle, Clock, package};
 use choscormobile_apphost::device::Device as _;
 use choscormobile_apphost::phone::{Look, Phone};
 use choscormobile_apphost::png;
-use choscormobile_shell::{Surface, View};
+use choscormobile_shell::{Slot, Surface, View};
 use choscormobile_ui::{Language, Point, Size, Theme, Touch};
 
 const SIZE: Size = Size {
@@ -1058,4 +1058,127 @@ fn a_touch_on_the_new_texts_opens_messages() {
     assert!(says(&phone, "Texts") && is_open(&phone));
     tap(&mut phone, STRIP);
     assert!(!says(&phone, "new text"));
+}
+
+const SETTINGS_IN_STEPS: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	local taps = ui.state(0)
+	local settings = ui.settings
+	local function step()
+		taps.value += 1
+		if taps.value == 1 then
+			local before = settings.read()
+			print("before", before.language, before.textSize, before.boldText, before.screenOffAfter)
+			print("wrong", settings.change({ textSize = 101 }), settings.change({ passcode = true } :: any))
+			print("taken", settings.change({ language = "vi", colors = "dark", textSize = 150, boldText = true }))
+			print("after", settings.read().language, settings.read().textSize, settings.read().boldText)
+		else
+			print("passcode", settings.changePasscode())
+		end
+	end
+	return function()
+		return ui.Text(`{ui.env.locale} {ui.env.theme}`)
+			:frame({ maxWidth = math.huge, maxHeight = math.huge })
+			:onTap(step)
+	end
+end"#;
+
+fn phone_with_settings(other: &str) -> Phone {
+    let mut apps = [("Other", other); 9];
+    apps[8] = ("Settings", SETTINGS_IN_STEPS);
+    locked_phone(&apps)
+}
+
+#[test]
+fn settings_change_the_home_screen_and_every_open_app_at_once() {
+    let mut phone = phone_with_settings(HONEST);
+    let light = phone.canvas().pixels().to_vec();
+    press(&mut phone, "Settings");
+    phone.take_log();
+    tap(&mut phone, MIDDLE);
+    let log = phone.take_log();
+    for line in [
+        "before en 100 false 30",
+        "wrong false false",
+        "taken true",
+        "after vi 150 true",
+    ] {
+        assert!(log.contains(line), "{line} is not in {log}");
+    }
+    let settings = phone.app(Surface::App(Slot(0))).expect("Settings runs");
+    assert_eq!(settings.spoken()[0].label, "vi dark");
+    tap(&mut phone, STRIP);
+    save(&mut phone, "settings-home.png");
+    assert_ne!(phone.canvas().pixels(), light);
+    press(&mut phone, "Khóa điện thoại");
+    save(&mut phone, "settings-lock.png");
+    assert!(says(&phone, "Nhập mật mã"));
+}
+
+#[test]
+fn another_app_reads_the_settings_but_changes_nothing() {
+    let mut phone = phone_with_settings(SETTINGS_IN_STEPS);
+    press(&mut phone, "Other");
+    phone.take_log();
+    tap(&mut phone, MIDDLE);
+    tap(&mut phone, MIDDLE);
+    let log = phone.take_log();
+    for line in [
+        "before en 100",
+        "taken false",
+        "after en 100 false",
+        "passcode false",
+    ] {
+        assert!(log.contains(line), "{line} is not in {log}");
+    }
+    assert!(!phone.shell().is_locked());
+}
+
+fn start_to_change_the_passcode() -> Phone {
+    let mut phone = phone_with_settings(HONEST);
+    press(&mut phone, "Settings");
+    tap(&mut phone, MIDDLE);
+    tap(&mut phone, MIDDLE);
+    assert!(phone.shell().is_locked());
+    assert!(says(&phone, "Nhập mật mã hiện tại để chọn mật mã mới"));
+    save(&mut phone, "passcode-now.png");
+    phone
+}
+
+#[test]
+fn a_new_passcode_needs_the_old_one_and_replaces_it() {
+    let mut phone = start_to_change_the_passcode();
+    enter(&mut phone, "222222");
+    assert!(says(&phone, "Sai mật mã"));
+    enter(&mut phone, "135790");
+    assert!(
+        phone.shell().is_locked(),
+        "a passcode is still to be chosen"
+    );
+    assert!(says(&phone, "Chọn mật mã mới"));
+    save(&mut phone, "passcode-new.png");
+    enter(&mut phone, "246802");
+    assert!(says(&phone, "Nhập lại mật mã"));
+    enter(&mut phone, "246802");
+    assert!(!phone.shell().is_locked());
+    press(&mut phone, "Khóa điện thoại");
+    settle(&mut phone);
+    enter(&mut phone, "135790");
+    assert!(phone.shell().is_locked(), "the old passcode is gone");
+    settle(&mut phone);
+    enter(&mut phone, "246802");
+    assert!(!phone.shell().is_locked());
+}
+
+#[test]
+fn the_old_passcode_can_be_kept() {
+    let mut phone = start_to_change_the_passcode();
+    enter(&mut phone, "135790");
+    press(&mut phone, "Giữ mật mã cũ");
+    assert!(!phone.shell().is_locked());
+    press(&mut phone, "Khóa điện thoại");
+    settle(&mut phone);
+    enter(&mut phone, "135790");
+    assert!(!phone.shell().is_locked());
 }

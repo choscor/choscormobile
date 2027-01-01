@@ -26,6 +26,9 @@ local WORDS = {
 		delete = "Delete the last digit",
 		new = "Choose a passcode with 6 or more digits",
 		again = "Type the same passcode again",
+		renew = "Choose a new passcode with 6 or more digits",
+		now = "Enter your current passcode to choose a new one",
+		keep = "Keep the old passcode",
 		different = "The passcodes were different. Choose one again.",
 		enter = "Enter your passcode",
 		checking = "Checking…",
@@ -64,6 +67,9 @@ local WORDS = {
 		delete = "Xóa số cuối",
 		new = "Chọn mật mã có ít nhất 6 chữ số",
 		again = "Nhập lại mật mã vừa chọn",
+		renew = "Chọn mật mã mới có ít nhất 6 chữ số",
+		now = "Nhập mật mã hiện tại để chọn mật mã mới",
+		keep = "Giữ mật mã cũ",
 		different = "Hai mật mã khác nhau. Hãy chọn lại.",
 		enter = "Nhập mật mã",
 		checking = "Đang kiểm tra…",
@@ -120,11 +126,15 @@ end)
 
 local leaving = ui.state(nil :: home.Installed?)
 
+local function nameHeight(): number
+	return math.ceil(16 * math.max(1, ui.env.textSize))
+end
+
 local function launcher(app: home.Installed): ui.View
 	local button = ui.Button(
 		ui.Column {
 			tile(app, 60),
-			ui.Text(nameOf(app)):font(12):color(INK):lineLimit(1),
+			ui.Text(nameOf(app)):font(12):color(INK):lineLimit(1):shrinkText(0.6):frame({ minHeight = nameHeight() }),
 		}
 			:gap(6)
 			:frame({ maxWidth = math.huge }),
@@ -314,8 +324,8 @@ end
 
 local function today(): ui.View
 	return ui.Column {
-		ui.Text(clock(now.value)):font(72):evenDigits(),
-		ui.Text(ui.formatDate(now.value, "dddd, d MMMM")):font("heading"),
+		ui.Text(clock(now.value)):font(72):evenDigits():lineLimit(1):shrinkText(0.5),
+		ui.Text(ui.formatDate(now.value, "dddd, d MMMM")):font("heading"):lineLimit(1):shrinkText(0.6),
 	}
 		:align("leading")
 		:color(INK)
@@ -354,13 +364,14 @@ local function watchdog(): ui.View
 		:describe(HIDDEN)
 end
 
-local ROW, ROW_GAP, MOST_ROWS = 82, 20, 3
+local TILE, ROW_GAP, MOST_ROWS = 66, 20, 3
 
 local function launchers(place: home.Place): ui.View
 	local found: { ui.Child } = {}
 	for _, app in home.apps() do
 		table.insert(found, launcher(app):id(app.id))
 	end
+	local row = TILE + nameHeight()
 	local rows = math.clamp(math.ceil(#found / 4), 1, MOST_ROWS)
 	return ui.Column {
 		ui.Row {
@@ -377,7 +388,7 @@ local function launchers(place: home.Place): ui.View
 		troubled(place),
 		asked(),
 		ui.Scroll("vertical", { ui.Grid(4, found):gap(ROW_GAP) })
-			:frame({ minHeight = ROW, maxHeight = rows * (ROW + ROW_GAP) - ROW_GAP })
+			:frame({ minHeight = row, maxHeight = rows * (row + ROW_GAP) - ROW_GAP })
 			:layoutPriority(1),
 	}
 		:gap(24)
@@ -424,21 +435,25 @@ local function waitText(seconds: number): string
 	return string.format(word("minutes"), math.ceil(seconds / 60))
 end
 
+local function isChoosing(place: home.Place): boolean
+	return place.lock == "new" or place.lock == "renew"
+end
+
 local function prompt(place: home.Place): string
 	if place.lock == "wait" or place.lock == "checking" then
 		return word("checking")
 	elseif place.lock == "failed" then
 		return word("failed")
-	elseif place.lock == "new" then
-		return word(if first.value then "again" elseif differed.value then "different" else "new")
+	elseif isChoosing(place) then
+		return word(if first.value then "again" elseif differed.value then "different" else place.lock :: string)
 	elseif (place.rest or 0) > 0 then
 		return string.format(word("rest"), waitText(place.rest or 0))
 	end
-	return word(if (place.wrong or 0) > 0 and entered.value == "" then "wrong" else "enter")
+	return word(if (place.wrong or 0) > 0 and entered.value == "" then "wrong" elseif place.renews then "now" else "enter")
 end
 
 local function isReady(place: home.Place): boolean
-	return place.lock == "new" or (place.lock == "closed" and (place.rest or 0) == 0)
+	return isChoosing(place) or (place.lock == "closed" and (place.rest or 0) == 0)
 end
 
 local KEYS = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "delete", "0", "done" }
@@ -449,7 +464,7 @@ local function keypad(place: home.Place): ui.View
 		if not isReady(current) then
 			return
 		elseif key == "done" then
-			submit(current.lock == "new")
+			submit(isChoosing(current))
 		elseif key == "delete" then
 			entered.value = string.sub(entered.value, 1, -2)
 		elseif #entered.value < LONGEST then
@@ -487,20 +502,25 @@ end
 local function locked(place: home.Place): ui.View
 	local rings, texts = ringing(place), arrived(place)
 	return ui.Column {
-		ui.Text(clock(now.value)):font(56):evenDigits(),
+		ui.Text(clock(now.value)):font(56):evenDigits():lineLimit(1):shrinkText(0.5),
 		ui.Spacer(),
 		if rings then rings:width(300) else false,
 		if texts then texts:width(300) else false,
-		ui.Text(prompt(place)):font("footnote"):textAlign("center"):frame({ maxWidth = 280, minHeight = 40 }),
+		ui.Text(prompt(place)):font("footnote"):textAlign("center"):frame({ maxWidth = 280, minHeight = math.ceil(40 * math.max(1, ui.env.textSize)) }),
 		dots(),
 		keypad(place),
+		if place.lock == "renew"
+			then ui.Button(ui.Text(word("keep")):font("footnote"):bold():color(INK):padding(8), home.keepPasscode)
+			else false,
 	}
 		:gap(14)
 		:color(INK)
 		:padding({ top = ui.env.safeTop + 20, bottom = ui.env.safeBottom + 16 })
 		:frame({ maxWidth = math.huge, maxHeight = math.huge })
-		:onChange(isReady(place), function()
+		:onChange(`{place.lock} {isReady(place)}`, function()
 			entered.value = ""
+			first.value = nil
+			differed.value = false
 		end)
 end
 

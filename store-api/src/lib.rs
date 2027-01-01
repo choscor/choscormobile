@@ -55,10 +55,12 @@ pub enum Operation {
     Erase = 21,
     Grant = 22,
     WrongTries = 23,
+    OpenWord = 24,
+    KeepOpenWord = 25,
 }
 
 impl Operation {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 20] = [
         Self::State,
         Self::Read,
         Self::Start,
@@ -77,6 +79,8 @@ impl Operation {
         Self::Erase,
         Self::Grant,
         Self::WrongTries,
+        Self::OpenWord,
+        Self::KeepOpenWord,
     ];
 
     pub fn from_number(number: u64) -> Option<Self> {

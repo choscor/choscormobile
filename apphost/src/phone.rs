@@ -5,9 +5,9 @@ use std::io;
 
 use choscormobile_catalog::{Catalog, Offer, free_file_name};
 use choscormobile_shell::{
-    Alarms, AppId, Area, Attempt, CONTACTS, Edges, Effect, FILES, Guard, MESSAGES, NewTexts,
-    Outcome, PHOTOS, Phase, Report, Request, Shell, Slot, Surface, Touch as FingerTouch,
-    is_passcode,
+    Alarms, AppId, Area, Attempt, CONTACTS, Colors, Edges, Effect, FILES, Guard, MESSAGES,
+    NewTexts, Outcome, PHOTOS, Phase, Preferences, Report, Request, Shell, Slot, Surface,
+    Touch as FingerTouch, is_passcode,
 };
 use choscormobile_ui::{
     Canvas, Insets, KeyPress, Language, PixelRect, Point, Screen, Size, Theme, Touch,
@@ -33,9 +33,21 @@ pub struct Look {
     pub language: Language,
 }
 
+impl Look {
+    fn preferences(self) -> Preferences {
+        let mut preferences = Preferences::NEW;
+        preferences.speaks_vietnamese = self.language == Language::Vietnamese;
+        if self.theme == Theme::Dark {
+            preferences.colors = Colors::Dark;
+        }
+        preferences
+    }
+}
+
 pub struct Phone {
     shell: Shell<SLOTS>,
     look: Look,
+    preferences: Preferences,
     catalog: Catalog,
     programs: BTreeMap<u32, Program>,
     files: BTreeMap<u32, BTreeMap<String, Vec<u8>>>,
@@ -129,6 +141,7 @@ impl Phone {
         let mut phone = Self {
             shell: Shell::new(edges),
             look,
+            preferences: look.preferences(),
             catalog,
             programs,
             files: BTreeMap::new(),
@@ -188,14 +201,14 @@ impl Phone {
         let Look { size, scale, .. } = self.look;
         let mut program = self.home_program.clone();
         program.clock = self.clock;
-        let mut screen = Screen::new(size, scale, self.look.theme);
+        program.preferences = Some(self.preferences);
+        let mut screen = Screen::new(size, scale, Theme::Light);
         screen.set_insets(Insets {
             top: BAR,
             bottom: STRIP,
             ..Insets::default()
         });
         let mut app = App::open(&program, screen)?;
-        app.set_language(self.look.language)?;
         app.tell("apps", &self.list())?;
         Ok(Host::new(app))
     }
@@ -266,9 +279,9 @@ impl Phone {
         program.is_picking = asker.is_some();
         let offer = asker.and_then(|asker| self.offer_of(asker));
         program.offered = offer.map(|offer| offer.text.clone());
-        let mut app = App::open(&program, Screen::new(size, scale, self.look.theme))?;
-        app.set_language(self.look.language)?;
-        Ok(Host::new(app))
+        program.preferences = Some(self.preferences);
+        let screen = Screen::new(size, scale, Theme::Light);
+        Ok(Host::new(App::open(&program, screen)?))
     }
 
     fn host(&mut self, surface: Surface) -> Option<&mut Host> {
@@ -336,6 +349,7 @@ impl Phone {
             let more = match request.kind.as_str() {
                 _ if request.is_about_files() => self.use_files(surface, &request),
                 _ if request.is_about_texts() => self.use_texts(surface, &request),
+                _ if request.is_about_settings() => self.use_settings(surface, &request),
                 _ if request.picker().is_some() => self.pick(surface, request),
                 "picked" | "picked file" | "keep" => self.finish_picking(surface, &request),
                 kind => self.respond(surface, kind, &request.text),
@@ -378,14 +392,18 @@ impl Phone {
             && !self.shell.is_locked()
         {
             effects = self.change_apps(kind, app);
-        } else if surface == Surface::Home && matches!(kind, "lock" | "unlock") {
+        } else if surface == Surface::Home && matches!(kind, "lock" | "unlock" | "keep passcode") {
             let push = |effect| effects.push(effect);
             if kind == "lock" {
                 if self.guard.close() {
                     self.shell.lock(push);
                 }
             } else {
-                self.try_passcode(text);
+                if kind == "unlock" {
+                    self.try_passcode(text);
+                } else {
+                    self.guard.keep_passcode();
+                }
                 if self.guard.is_open() {
                     self.shell.unlock(push);
                 } else {
@@ -402,6 +420,34 @@ impl Phone {
         } else {
             self.note(format_args!("The app asks: {kind} {text}"));
         }
+        effects
+    }
+
+    fn use_settings(&mut self, surface: Surface, request: &Asked) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        let may_change = self.shell.may_change_settings(surface);
+        let before = self.preferences;
+        let found = match request.kind.as_str() {
+            "settings read" => Some(before),
+            "settings change" => request.changed(before).filter(|_| may_change),
+            _ => (may_change && self.guard.renew()).then_some(before),
+        };
+        if request.kind == "settings passcode" && found.is_some() {
+            self.shell.lock(|effect| effects.push(effect));
+        }
+        if let Some(host) = self.host(surface) {
+            host.unanswered.retain(|waiting| *waiting != request.number);
+        }
+        if let Some(changed) = found.filter(|found| *found != before) {
+            self.preferences = changed;
+            let apps = (0..).map(Slot).take(SLOTS).map(Surface::App);
+            for surface in apps.chain([Surface::Home]) {
+                effects.extend(self.ask(surface, |host| host.app.set_preferences(changed)));
+            }
+        }
+        effects.extend(self.ask(surface, |host| {
+            host.app.answer_about_settings(request, found)
+        }));
         effects
     }
 
@@ -535,7 +581,7 @@ impl Phone {
         }
         let outcome = match self.guard.attempt() {
             None => return,
-            Some(Attempt::Create) => {
+            Some(Attempt::Create | Attempt::Renew) => {
                 self.passcode = Some(passcode.to_owned());
                 Outcome::Opened
             }
@@ -636,9 +682,11 @@ impl Phone {
     }
 
     fn compose(&mut self) {
-        let blank = match self.look.theme {
-            Theme::Light => 0xFFFF_FFFF,
-            Theme::Dark => 0xFF00_0000,
+        let minute = self.clock.minute_of_day();
+        let blank = if self.preferences.colors.are_dark(minute) {
+            0xFF00_0000
+        } else {
+            0xFFFF_FFFF
         };
         let home = self.home.as_ref().map(|host| host.app.canvas());
         let apps = self

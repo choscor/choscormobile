@@ -5,6 +5,7 @@ pub const CONTACTS: AppId = AppId(3);
 pub const MESSAGES: AppId = AppId(5);
 pub const PHOTOS: AppId = AppId(6);
 pub const FILES: AppId = AppId(7);
+pub const SETTINGS: AppId = AppId(8);
 pub const WAIT_FOR_ANSWER: u32 = 4000;
 const REST_OF_HOME: u32 = 1000;
 const FINGERS: usize = 10;
@@ -170,6 +171,16 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     #[must_use]
     pub fn app_in(&self, slot: Slot) -> Option<AppId> {
         self.slot(slot).map(|running| running.app)
+    }
+
+    #[must_use]
+    pub fn may_change_settings(&self, from: Surface) -> bool {
+        let Surface::App(slot) = from else {
+            return false;
+        };
+        self.in_front() == from
+            && self.app_in(slot) == Some(SETTINGS)
+            && self.picks_for(slot).is_none()
     }
 
     #[must_use]

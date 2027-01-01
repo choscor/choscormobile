@@ -13,6 +13,7 @@ pub enum Key {
     Closed,
     Checking,
     Open,
+    Renewing,
     Failed,
 }
 
@@ -20,6 +21,7 @@ pub enum Key {
 pub enum Attempt {
     Create,
     Unlock,
+    Renew,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -36,6 +38,7 @@ pub struct Guard {
     key: Key,
     wrong: u8,
     rests: u32,
+    renews: bool,
 }
 
 impl Guard {
@@ -43,6 +46,7 @@ impl Guard {
         key: Key::Unknown,
         wrong: 0,
         rests: 0,
+        renews: false,
     };
     pub const WITHOUT_LOCK: Self = Self {
         key: Key::Unused,
@@ -57,6 +61,16 @@ impl Guard {
     #[must_use]
     pub const fn is_open(&self) -> bool {
         matches!(self.key, Key::Open | Key::Unused)
+    }
+
+    #[must_use]
+    pub const fn has_opened_store(&self) -> bool {
+        matches!(self.key, Key::Open | Key::Renewing)
+    }
+
+    #[must_use]
+    pub const fn will_renew(&self) -> bool {
+        self.renews
     }
 
     #[must_use]
@@ -77,6 +91,7 @@ impl Guard {
     pub const fn attempt(&mut self) -> Option<Attempt> {
         let attempt = match self.key {
             Key::Missing => Attempt::Create,
+            Key::Renewing => Attempt::Renew,
             Key::Closed if self.rests == 0 => Attempt::Unlock,
             _ => return None,
         };
@@ -85,11 +100,29 @@ impl Guard {
     }
 
     pub const fn close(&mut self) -> bool {
-        let can_close = matches!(self.key, Key::Open);
+        let can_close = self.has_opened_store();
         if can_close {
             self.key = Key::Closed;
         }
+        self.renews = false;
         can_close
+    }
+
+    pub const fn renew(&mut self) -> bool {
+        let can_renew = matches!(self.key, Key::Open);
+        if can_renew {
+            self.key = Key::Closed;
+            self.renews = true;
+        }
+        can_renew
+    }
+
+    pub const fn keep_passcode(&mut self) -> bool {
+        let can_keep = matches!(self.key, Key::Renewing);
+        if can_keep {
+            self.key = Key::Open;
+        }
+        can_keep
     }
 
     pub fn learn(&mut self, outcome: Outcome) {
@@ -97,7 +130,11 @@ impl Guard {
             (Key::Checking, Outcome::Opened) => {
                 self.wrong = 0;
                 self.rests = 0;
-                Key::Open
+                if core::mem::take(&mut self.renews) {
+                    Key::Renewing
+                } else {
+                    Key::Open
+                }
             }
             (Key::Checking, Outcome::Wrong) => {
                 self.wrong = self.wrong.saturating_add(1);
@@ -105,7 +142,7 @@ impl Guard {
                 Key::Closed
             }
             (Key::Unused, _)
-            | (Key::Open, Outcome::Missing)
+            | (Key::Open | Key::Renewing, Outcome::Missing)
             | (_, Outcome::Opened | Outcome::Wrong) => self.key,
             (_, Outcome::Missing) => Key::Missing,
             (_, Outcome::Closed) => Key::Closed,

@@ -7,7 +7,7 @@ use choscormobile_app::{
     Saved, pack, unpack_all,
 };
 use choscormobile_ui::{Insets, PixelRect, Point, Screen, Size, Theme};
-use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
+use choscormobile_user::clock::{VIETNAM_ZONE_MINUTES, ticks, ticks_per_second, ticks_to_ns};
 use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{Slot, random_words, receive, receive_until, unix_time_ns};
 use choscormobile_user::layout::{
@@ -16,9 +16,10 @@ use choscormobile_user::layout::{
 use choscormobile_user::screen::{HEIGHT, Rectangle, SCALE_PERCENT, WIDTH};
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
-    BAR, CANCEL_ALARM, CLOSE, DECLINE, DISMISS, Event, FILE, GIVEN, GIVES_FILE, GO_HOME, INSTALL,
-    KEEPS_FILE, LAUNCH, LOCK, LONGEST_PICKED, MAKE_ROOM, NO_APP, PICK, PICKING, REMOVE, SET_ALARM,
-    SILENCE, STORE_CLOSED, STRIP, ShellService, TAKEN, claim_store,
+    BAR, CANCEL_ALARM, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE, DECLINE, DISMISS, Event, FILE,
+    GIVEN, GIVES_FILE, GO_HOME, INSTALL, KEEP_PASSCODE, KEEPS_FILE, LAUNCH, LOCK, LONGEST_PICKED,
+    MAKE_ROOM, NO_APP, PICK, PICKING, REMOVE, SET_ALARM, SILENCE, STORE_CLOSED, STRIP,
+    ShellService, TAKEN, claim_store,
 };
 use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
@@ -51,7 +52,6 @@ const MILLISECONDS_PER_FRAME: u32 = 16;
 const LONGEST_SLEEP: u32 = 60_000;
 const LONGEST_PAUSE: u32 = 3_600_000;
 const NANOSECONDS_PER_MILLISECOND: u64 = 1_000_000;
-const VIETNAM_ZONE_MINUTES: i32 = 7 * 60;
 
 #[global_allocator]
 static HEAP: Heap = Heap::making_room_with(close_another_app);
@@ -283,6 +283,7 @@ fn open(argument: u64, is_picking: bool, saved: Saved) -> Result<(App, f32), App
     program.seed = random_words().map_or(0, |[word, ..]| (word >> 32) as u32);
     program.clock = clock();
     program.saved = saved;
+    program.preferences = ShellService(SHELL).settings();
     program.is_picking = is_picking;
     if is_picking {
         let mut name = Vec::new();
@@ -325,6 +326,7 @@ impl Running {
         self.show();
         let log = self.app.take_log();
         let _ = self.console.write_str(&log);
+        let mut has_answered = false;
         for request in self.app.take_requests() {
             if request.is_about_files() {
                 self.about_files.push(request);
@@ -332,6 +334,11 @@ impl Running {
             }
             if request.is_about_texts() && self.texts.is_some() {
                 self.about_texts.push(request);
+                continue;
+            }
+            if request.is_about_settings() {
+                self.use_settings(&request)?;
+                has_answered = true;
                 continue;
             }
             if let Some(picker) = request.picker()
@@ -345,7 +352,7 @@ impl Running {
                 self.unanswered.push(request.number);
             }
         }
-        let is_answered = self.use_files()? | self.use_texts()?;
+        let is_answered = self.use_files()? | self.use_texts()? | has_answered;
         let saves_in = self.keep_saved();
         let waits = match self.app.next_change() {
             _ if has_more || is_answered => 0,
@@ -359,6 +366,18 @@ impl Running {
         let wakes = started + u64::from(waits) * ticks_per_second() / 1000;
         receive_until(WAKES, wakes);
         Ok(())
+    }
+
+    fn use_settings(&mut self, request: &Request) -> Result<(), AppError> {
+        let found = self.shell.settings();
+        let found = match request.kind.as_str() {
+            "settings read" => found,
+            "settings change" => found
+                .and_then(|found| request.changed(found))
+                .filter(|wanted| self.shell.ask(CHANGE_SETTINGS, wanted.to_word())),
+            _ => found.filter(|_| self.shell.ask(CHANGE_PASSCODE, NO_APP)),
+        };
+        self.app.answer_about_settings(request, found)
     }
 
     fn use_files(&mut self) -> Result<bool, AppError> {
@@ -498,6 +517,7 @@ impl Running {
             "home" => GO_HOME,
             "dismiss" => DISMISS,
             "lock" => LOCK,
+            "keep passcode" => KEEP_PASSCODE,
             "install" => INSTALL,
             "decline" => DECLINE,
             "remove" => REMOVE,
@@ -540,6 +560,7 @@ impl Running {
                 }
                 Ok(())
             }
+            Event::Settings(settings) => self.app.set_preferences(settings),
             Event::List => {
                 let list = handed_over(LIST_BYTES - PAGE_SIZE);
                 self.app.tell("apps", &String::from_utf8_lossy(&list))

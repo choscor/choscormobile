@@ -16,10 +16,11 @@ export type Offer = { app: Installed, refusal: string }
 export type Card = { id: number, x: number, y: number, width: number, height: number }
 export type Place = {
 	view: "home" | "switcher" | "app" | "lock",
-	lock: ("wait" | "new" | "closed" | "checking" | "failed")?,
+	lock: ("wait" | "new" | "renew" | "closed" | "checking" | "failed")?,
 	wrong: number?,
 	rest: number?,
 	key: number?,
+	renews: number?,
 	front: number?,
 	asker: number?,
 	stopped: number?,
@@ -75,6 +76,10 @@ end
 
 function home.back()
 	system.ask("home", "")
+end
+
+function home.keepPasscode()
+	system.ask("keep passcode", "")
 end
 
 function home.lock()
