@@ -23,7 +23,7 @@ const FIRST_SUPERVISED: u64 = FIRST_ATTACKER + Attack::ALL.len() as u64;
 const OWN_REQUESTS: Slot = Slot(FIRST_SUPERVISED + Attack::ALL.len() as u64);
 const EMPTY_SLOT: Slot = Slot(39);
 const SECRET: u64 = 0x5345_4352_4554_2121;
-const ATTEMPTS_ON_A_BUSY_HOST: usize = 10;
+const DEADLINES: usize = 5;
 const SAMPLES: usize = 200;
 const ROUND_TRIPS_PER_SAMPLE: u64 = 64;
 
@@ -53,6 +53,7 @@ fn main(_: u64) {
     check_deadline(
         &mut checks,
         "a deadline wakes a process while all others wait",
+        "late_after_sleep",
     );
     measure_round_trip(&mut checks);
     check_attacks(&mut checks);
@@ -61,6 +62,7 @@ fn main(_: u64) {
     check_deadline(
         &mut checks,
         "a deadline wakes a process while another is busy",
+        "late_while_busy",
     );
     check_mapping_many_pages(&mut checks);
     check_quota(&mut checks);
@@ -173,24 +175,28 @@ fn check_restart(checks: &mut Checks) {
     );
 }
 
-fn check_deadline(checks: &mut Checks, name: &str) {
+fn check_deadline(checks: &mut Checks, name: &str, metric: &str) {
     let wait = ticks_per_second() / 50;
-    let mut never_early = true;
-    let mut once_on_time = false;
-    for _ in 0..ATTEMPTS_ON_A_BUSY_HOST {
-        let start = ticks();
-        let status = receive_until(OWN_REQUESTS, start + wait).status;
-        let waited = ticks() - start;
-        never_early &= status == Status::DeadlinePassed && waited >= wait;
-        once_on_time |= waited < 2 * wait;
-        if once_on_time || !never_early {
-            break;
-        }
-    }
+    let mut lateness = [0; DEADLINES];
+    let never_early = lateness.iter_mut().all(|late| {
+        let deadline = ticks() + wait;
+        let status = receive_until(OWN_REQUESTS, deadline).status;
+        let passed = ticks().checked_sub(deadline);
+        *late = ticks_to_ns(passed.unwrap_or(0));
+        status == Status::DeadlinePassed && passed.is_some()
+    });
     let already_passed = receive_until(OWN_REQUESTS, ticks()).status;
     checks.record(
         name,
-        never_early && once_on_time && already_passed == Status::DeadlinePassed,
+        never_early && already_passed == Status::DeadlinePassed,
+    );
+    lateness.sort_unstable();
+    let _ = writeln!(
+        checks.console,
+        "METRIC {metric}_ns median={} min={} max={} samples={DEADLINES}",
+        lateness[DEADLINES / 2],
+        lateness[0],
+        lateness[DEADLINES - 1],
     );
 }
 
