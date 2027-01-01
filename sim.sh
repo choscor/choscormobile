@@ -104,6 +104,9 @@ SECONDS_STILL_LIT=20
 BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
+PHONE_TESTS=(install_test dark_test app_test idle_test pick_test intruder_test hoarder_test)
+SHARE=${SHARE:-0}
+SHARES=${SHARES:-1}
 KEEPS_DISK=0
 STORE_KILLS=5
 MOST_SAVES_BEFORE_KILL=150
@@ -860,6 +863,7 @@ dark_test() {
 
 intruder_test() {
     local log=target/intruder-test.log
+    build_with_app intruder
     draw_expected
     run_phone "$log" meet_intruders
     ! grep 'FAILED\|PANIC\|stopped home\|stopped shell' "$log" >/dev/null || die 'an intruder got through'
@@ -885,6 +889,7 @@ meet_hoarders() {
 
 hoarder_test() {
     local log=target/hoarder-test.log
+    build_with_app hoarder
     draw_expected
     run_phone "$log" meet_hoarders
     ! grep 'FAILED\|PANIC\|stopped [^a]' "$log" >/dev/null || die 'an app that takes much memory harmed another part of the phone'
@@ -1111,6 +1116,17 @@ commit() {
     echo "$id"
 }
 
+phone_tests() {
+    local place
+    [[ "$SHARE $SHARES" =~ ^[0-9]+\ [1-9][0-9]*$ ]] && [ "$SHARE" -lt "$SHARES" ] && [ "$SHARES" -le "${#PHONE_TESTS[@]}" ] ||
+        die 'SHARE counts from 0 up to SHARES, and each share needs a test'
+    build_with_app
+    draw_expected
+    for place in "${!PHONE_TESTS[@]}"; do
+        if [ $((place % SHARES)) = "$SHARE" ]; then "${PHONE_TESTS[place]}"; fi
+    done
+}
+
 measure() {
     local counted=target/measure-counted.log timed=target/measure-timed.log
     local value times='' rust asm sorted
@@ -1176,9 +1192,9 @@ done
 setup
 case ${COMMAND:-run} in
     setup) say 'Everything is installed. Start with ./sim.sh' ;;
-    test) build; boot_test; build_with_storage; storage_test; build_with_app; app_test; install_test; pick_test; idle_test; dark_test; build_with_app intruder; intruder_test; build_with_app hoarder; hoarder_test ;;
+    test) build; boot_test; build_with_storage; storage_test; phone_tests ;;
     boot) build; boot_test ;;
-    app) build_with_app; app_test; install_test; pick_test; idle_test; dark_test; build_with_app intruder; intruder_test; build_with_app hoarder; hoarder_test ;;
+    app) phone_tests ;;
     storage) build_with_storage; storage_test ;;
     storm) build_storm; storm ;;
     measure) build; measure ;;

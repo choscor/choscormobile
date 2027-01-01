@@ -319,7 +319,8 @@ KiB together. `ui.quickControl` is a switch or a button that the system draws it
 icon. `run` is what it does, and `on` says whether it is on. `ui.onLink` gets the link of a widget that
 was tapped.
 
-`apps/walks.luau` has one of each. `package/src/widget.rs` has the format and
+`./app.sh apps/walks.luau --widgets` shows an app's widgets and live cards on this computer. Each
+`--tap` goes to the app first. `package/src/widget.rs` has the format and
 `apphost/tests/widgets.rs` attacks it. The limits are tested, not proved. The phone doesn't collect
 or show any of these yet.
 
@@ -528,6 +529,11 @@ app, and it can't change that name.
 - **Wrong tries.** Each try of a passcode is counted on the disk before it is checked, and the right
   passcode clears the count. The process with the manager right can read it while the store is
   locked, so that a wait after wrong tries can outlast a restart. The store itself makes nobody wait.
+- **While locked.** One process can hold the right to leave short messages, at most 256 of them, for
+  texts that arrive on a locked phone. They get a place of their own at the end of the disk. The store
+  encrypts each with a key that it replaces afterwards, so what is saved can't be read again before
+  the passcode is typed. After a restart it takes none until the passcode has been typed. No
+  process has this right yet.
 - **Wear.** Writes move across the whole disk, and the record moves through 32 places. Saving a
   small file writes four blocks of 4 KiB. The count of wrong tries stays in two places.
 
@@ -568,9 +574,10 @@ tools:
 | Idle phone | `./sim.sh app`, and as part of `./sim.sh test` | The whole phone in the emulator with the home screen open and nobody touching it: programs enter the kernel at most 3 times in 15 seconds that don't include a change of the clock. It doesn't measure battery use, and it doesn't see a wake-up that the kernel handles alone |
 | Dark screen | `./sim.sh app`, and as part of `./sim.sh test` | The whole phone in the emulator: the button and 30 seconds without a touch both turn the screen black and lock the phone with an app open or the home screen open, a touch in the dark does nothing, 20 pictures taken while it lights up show only the lock or black, and programs enter the kernel at most 3 times in 15 dark seconds. A test of every state checks that no finger stays down. The top of the screen with the clock is compared only on this computer |
 | Much memory | `./sim.sh app`, and as part of `./sim.sh test` | Four programs in place of the apps, each taking 50 MiB and reading all of it back. The one in front always gets its memory, because the shell closes the app in the background that was used longest ago, and nothing else stops |
-| Storage tests | `cargo test --release -p choscormobile-store --target <your computer>` | The store that runs on the phone, on a simulated disk: a power cut at every write of eleven different steps, and for large files at the first, last and some middle writes, with the unfinished writes kept, lost or torn. Also thousands of cuts, restarts and disk errors in a row, changed, moved and outdated blocks, a full disk, wear, random requests, and a power cut at every write of counting a wrong or right passcode |
+| Storage tests | `cargo test --release -p choscormobile-store --target <your computer>` | The store that runs on the phone, on a simulated disk: a power cut at every write of eleven different steps, and for large files at the first, last and some middle writes, with the unfinished writes kept, lost or torn. Also thousands of cuts, restarts and disk errors in a row, changed, moved and outdated blocks, a full disk, wear, random requests, and a power cut at every write of counting a wrong or right passcode, and of leaving or clearing messages on a locked phone |
 | Storage on the phone | `./sim.sh storage`, and as part of `./sim.sh test` | The store, disk driver and kernel in the emulator: files survive a restart, apps can't reach each other's files, a stopped driver loses nothing, and killing the emulator while it saves loses no finished save. Killing it doesn't lose what the computer still holds in memory, so only the tests above cover that |
-| Text messages | `cargo test --release -p choscormobile-sms --target <your computer>` | Reading and writing SMS: every letter of the basic alphabet, every Vietnamese letter, where a long text is cut, Vietnamese numbers in every usual form, company names, delivery reports, and 800,000 random or damaged messages. Nothing is sent or received yet |
+| Text messages | `cargo test --release -p choscormobile-sms --target <your computer>` | Reading and writing SMS: every letter of the basic alphabet, every Vietnamese letter, where a long text is cut, Vietnamese numbers in every usual form, company names, delivery reports, and 800,000 random or damaged messages. `every_delivery.rs` runs the SMS service through every order of events for one text in and one text out, of two parts each, with a full disk, a phone that locks and unlocks, and up to two power cuts, modem restarts or app crashes: no text is lost, and neither the network nor the app gets anything twice. With locking, it tries at most one busy network answer, and eight without. The service remembers the last 16 parts the app took, so an older one that the network repeats would show again. No phone process uses the service yet |
+| Simulated mobile network | `cargo test --release -p choscormobile-modem --target <your computer>` | The same service against a small mobile network that answers, refuses, is busy, and repeats what the phone didn't confirm. Also a flood of texts, a missing part, and two long texts with the same number |
 | Every valid state | `cargo test --release -p choscormobile-kcore --target <your computer>` | Rights and messages: every step from every valid state of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, delivers only to the process that the right names, and gives a process a new right only if the sender held it, the process created it for its own endpoint, or a supervisor restarted it. Message contents are fixed, and a waiting message carries one of 3 rights |
 | Proofs of the design | `./prove.sh` ([Verus](https://github.com/verus-lang/verus)) | Rights and messages, for any number of processes, endpoints and rights: each step keeps the system valid, calls, replies and received messages give away only the right that was attached, and nobody keeps waiting for a stopped process |
 | Proofs of the messaging code | `./prove.sh` (Verus) | The code in `kcore/src/system.rs` and `queue.rs` does what that design says in every case, for up to 256 processes, endpoints and rights per process. It can't crash, read outside an array or loop forever. Messages arrive unchanged with the sender's badge, and a call, reply or receive changes no process that isn't part of it |
@@ -634,7 +641,8 @@ What this leaves open:
 | `kernel/src/boot.s`, `exceptions.s`, `copy.s` | All the handwritten assembly files: startup, entering and leaving the kernel, and copying memory. Jumping out of an error in the app engine takes a few more lines, in `clib/src/jump.rs` |
 | `kernel/build.rs`, `link.ld` | Builds the processes into the image, and where it sits in memory |
 | `disk/` | Checks requests to the disk, and lays out the memory it shares with the driver |
-| `sms/` | The format of text messages: alphabets, long texts, numbers and delivery reports, without unsafe code. Bytes from strangers are read here |
+| `modem/` | The simulated mobile network. A driver for a real modem has to offer the same `Line` from `sms/src/line.rs` |
+| `sms/` | Text messages, without unsafe code: their format, where bytes from strangers are read, and the service that sends, keeps and joins them |
 | `sound/` | The notes of each sound, the orders to the sound device, and the memory it shares with its driver |
 | `store/` | Encrypted files that survive power cuts, without unsafe code |
 | `store-api/` | The requests and answers between the store and its clients |

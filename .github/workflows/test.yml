@@ -129,12 +129,18 @@ jobs:
     if: needs.plan.outputs.phone == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      matrix:
+        share: [0, 1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           submodules: true
       - run: ./sim.sh app --yes
+        env:
+          SHARE: ${{ strategy.job-index }}
+          SHARES: ${{ strategy.job-total }}
 
   proofs:
     needs: plan

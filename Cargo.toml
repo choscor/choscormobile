@@ -10,6 +10,7 @@ members = [
     "keeper",
     "kernel",
     "luau",
+    "modem",
     "package",
     "shell",
     "sms",
@@ -34,6 +35,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.choscormobile-shell]
+opt-level = 2
+
+[profile.dev.package.choscormobile-modem]
 opt-level = 2
 
 [profile.dev.package.choscormobile-sms]

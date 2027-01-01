@@ -8,7 +8,7 @@ use crate::text::{Unit, Units};
 pub const MOST_BODY_OCTETS: usize = 140;
 pub const MOST_SEPTETS: usize = 160;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Body {
     coding: Coding,
     octets: [u8; MOST_BODY_OCTETS],
