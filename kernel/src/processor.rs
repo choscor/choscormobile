@@ -18,6 +18,26 @@ pub fn exception_level() -> u64 {
     (current_el >> 2) & 0b11
 }
 
+pub fn remember_core(number: usize) {
+    unsafe { asm!("msr tpidr_el1, {}", in(reg) number, options(nomem, nostack)) };
+}
+
+pub fn this_core() -> usize {
+    let number: usize;
+    unsafe { asm!("mrs {}, tpidr_el1", out(reg) number, options(nomem, nostack)) };
+    number
+}
+
+pub fn core_started_by_firmware() -> u64 {
+    let affinity: u64;
+    unsafe { asm!("mrs {}, mpidr_el1", out(reg) affinity, options(nomem, nostack)) };
+    affinity & 0xFF
+}
+
+pub fn finish_writes() {
+    unsafe { asm!("dsb ish", options(nostack)) };
+}
+
 pub fn clock_ticks() -> u64 {
     let ticks: u64;
     unsafe { asm!("isb", "mrs {}, cntvct_el0", out(reg) ticks, options(nostack)) };
@@ -135,6 +155,12 @@ fn address_space_number(process: ProcessId) -> u64 {
 pub fn use_user_tables(process: ProcessId, root: PhysicalPage) {
     let value = root.address() | address_space_number(process);
     unsafe { asm!("dsb ishst", "msr ttbr0_el1, {}", "isb", in(reg) value, options(nostack)) };
+}
+
+pub fn leave_user_tables(empty_root: PhysicalPage) {
+    unsafe {
+        asm!("msr ttbr0_el1, {}", "isb", in(reg) empty_root.address(), options(nostack));
+    }
 }
 
 pub fn forget_user_tables(process: ProcessId, empty_root: PhysicalPage) {

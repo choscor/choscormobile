@@ -573,12 +573,13 @@ pub open spec fn is_between(p: int, previous: int, passed: int, processes: int) 
 pub open spec fn comes_first<const SLOTS: usize>(
     processes: Seq<Process<SLOTS>>,
     urgencies: Seq<Urgency>,
+    taken: Seq<bool>,
     chosen: int,
     previous: int,
 ) -> bool {
     forall|p: int|
         0 <= p < processes.len() && is_sooner(p, chosen, previous)
-            && (#[trigger] processes[p]).activity is Ready ==> urgencies[p].0 < urgencies[chosen].0
+            && (#[trigger] processes[p]).activity is Ready && !taken[p] ==> urgencies[p].0 < urgencies[chosen].0
 }
 
 pub open spec fn is_sooner(p: int, chosen: int, previous: int) -> bool {
@@ -594,11 +595,17 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize> System<
     ENDPOINTS,
     SLOTS,
 > {
-    pub open spec fn is_most_urgent(&self, chosen: int, urgencies: Seq<Urgency>) -> bool {
+    pub open spec fn is_most_urgent(
+        &self,
+        chosen: int,
+        urgencies: Seq<Urgency>,
+        taken: Seq<bool>,
+    ) -> bool {
         &&& 0 <= chosen < PROCESSES
         &&& self.processes@[chosen].activity is Ready
+        &&& !taken[chosen]
         &&& forall|p: int|
-            0 <= p < PROCESSES && (#[trigger] self.processes@[p]).activity is Ready
+            0 <= p < PROCESSES && (#[trigger] self.processes@[p]).activity is Ready && !taken[p]
                 ==> urgencies[p].0 <= urgencies[chosen].0
     }
 }

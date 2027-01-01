@@ -5,6 +5,7 @@
 pub mod abi;
 pub mod budgets;
 pub mod capability;
+pub mod cores;
 pub mod device_tree;
 pub mod frames;
 pub mod invariants;

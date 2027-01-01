@@ -48,9 +48,16 @@ SECTIONS
         . += 64K;
         __stack_top = .;
     }
+
+    .other_stacks (NOLOAD) : AT(ADDR(.other_stacks) - KERNEL_OFFSET) ALIGN(4K)
+    {
+        __other_stacks_start = .;
+        . += 7 * (4K + 16K);
+    }
     __image_end = .;
 
     /DISCARD/ : { *(.comment) *(.eh_frame*) }
 }
 
 _start_physical = _start - KERNEL_OFFSET;
+_start_other_core_physical = _start_other_core - KERNEL_OFFSET;

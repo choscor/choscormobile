@@ -1,9 +1,9 @@
 use super::{
-    BUTTON_PROCESS, CONSOLE_PROCESS, DISK_DATA, DISK_PROCESS, DISPLAY_PROCESS, DRAWING_TO_WRITE,
-    Entry, OWNER_PROCESS, Region, SCREEN_PAGES, SERVICES, SHARED_BY_SERVICES, SOUND_SAMPLES,
+    BUTTON_PROCESS, DISK_DATA, DISK_PROCESS, DISPLAY_PROCESS, DRAWING_TO_WRITE, Entry,
+    OWNER_PROCESS, Region, SCREEN_PAGES, SERVICES, SHARED_BY_SERVICES, SOUND_SAMPLES,
     SPEAKER_PROCESS, TOUCH_PROCESS, URGENCY_OF_APPS, View, ViewAccess, button, console,
-    delivery_in, disk, display, endpoint_of, receive_at, send_to, service, speaker, touch,
-    with_regions_of_services,
+    delivery_in, disk, display, endpoint_of, print_as, receive_at, send_to, service, speaker,
+    touch, with_regions_of_services,
 };
 use crate::programs::{
     APPBOX, HOARDER, INTRUDER, KEEPER, MODEMBOX, Program, SHELL_SERVICE, STOREBOX, TEXTBOX,
@@ -111,7 +111,7 @@ static RIGHTS_OF_KEEPER: [Capability; 8] = [
         badge: MANAGER_OF_STORE,
     },
     supervise(STORE_PROCESS),
-    send_to(CONSOLE_PROCESS),
+    print_as(KEEPER_PROCESS),
     Capability::Send {
         endpoint: endpoint_of(TEXTS_PROCESS),
         badge: BADGE_OF_MESSAGES,
@@ -138,7 +138,7 @@ static RIGHTS_OF_TEXTS: [Capability; 5] = [
         endpoint: endpoint_of(SHELL_PROCESS),
         badge: BADGE_OF_TEXTS,
     },
-    send_to(CONSOLE_PROCESS),
+    print_as(TEXTS_PROCESS),
 ];
 static RIGHTS_OF_MODEM: [Capability; 2] = [receive_at(MODEM_PROCESS), send_to(TEXTS_PROCESS)];
 static VIEWS_OF_HOME: [View; 2] = [surface_to_draw(0), package_of(0)];
@@ -239,7 +239,7 @@ const fn every_view_of_an_app() -> [[View; 3]; SURFACES] {
 
 const fn rights_of_surface(surface: usize) -> [Capability; 3] {
     [
-        send_to(CONSOLE_PROCESS),
+        print_as(process_of(surface)),
         Capability::Send {
             endpoint: endpoint_of(SHELL_PROCESS),
             badge: Badge(surface as u64),

@@ -2,14 +2,17 @@ use crate::board::{
     DEVICE_PAGES, DEVICE_TREE, FRAME_POOL_END, FRAME_POOL_FRAMES, FRAME_POOL_START,
     MOST_DEVICE_TREE_BYTES, SHARED_MEMORY_END, SHARED_MEMORY_START,
 };
+use crate::lock::MOST_CORES;
 use choscormobile_kcore::frames::{FrameIndex, FrameMemory};
 use choscormobile_kcore::paging::{
     BLOCK_SIZE, Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelBlock, KernelPage,
     PAGE_BYTES, PAGE_SIZE, PhysicalPage, TableMemory, map_kernel, map_kernel_block,
 };
+use core::ops::Range;
 use core::ptr::addr_of;
 
 const KERNEL_TABLES: usize = 16;
+const BYTES_OF_OTHER_STACK: usize = 4 * PAGE_BYTES;
 
 #[repr(C, align(4096))]
 struct TablePool([[u64; ENTRIES_PER_TABLE]; KERNEL_TABLES]);
@@ -25,6 +28,7 @@ unsafe extern "C" {
     static __stack_start: u8;
     static __stack_top: u8;
     static __image_end: u8;
+    static __other_stacks_start: u8;
 }
 
 pub const fn kernel_address(physical: u64) -> *mut u8 {
@@ -126,24 +130,44 @@ impl TableMemory for PhysicalMemory {
     }
 }
 
-pub struct KernelTables {
-    pub kernel_root: PhysicalPage,
-    pub empty_user_root: PhysicalPage,
+pub fn kernel_root() -> PhysicalPage {
+    kernel_table(0)
 }
 
-pub fn build_kernel_tables() -> KernelTables {
+pub fn empty_user_root() -> PhysicalPage {
+    kernel_table(1)
+}
+
+fn stack_of(core: usize) -> Range<*const u8> {
+    match core.checked_sub(1) {
+        None => addr_of!(__stack_start)..addr_of!(__stack_top),
+        Some(other) => {
+            let guard = other * (PAGE_BYTES + BYTES_OF_OTHER_STACK);
+            let start = addr_of!(__other_stacks_start).wrapping_add(guard + PAGE_BYTES);
+            start..start.wrapping_add(BYTES_OF_OTHER_STACK)
+        }
+    }
+}
+
+pub fn stack_top(core: usize) -> u64 {
+    stack_of(core).end as u64
+}
+
+pub fn build_kernel_tables() {
     assert!(physical_address(addr_of!(__image_end)) <= FRAME_POOL_START);
     let mut builder = KernelTableBuilder { used: 2 };
     let text = addr_of!(__image_start)..addr_of!(__text_end);
     let constants = addr_of!(__text_end)..addr_of!(__rodata_end);
     let variables = addr_of!(__rodata_end)..addr_of!(__bss_end);
-    let stack = addr_of!(__stack_start)..addr_of!(__stack_top);
+    assert!(stack_of(MOST_CORES - 1).end <= addr_of!(__image_end));
     for (range, access) in [
         (text, KernelAccess::Execute),
         (constants, KernelAccess::ReadOnly),
         (variables, KernelAccess::ReadWrite),
-        (stack, KernelAccess::ReadWrite),
-    ] {
+    ]
+    .into_iter()
+    .chain((0..MOST_CORES).map(|core| (stack_of(core), KernelAccess::ReadWrite)))
+    {
         builder.map_range(
             physical_address(range.start),
             physical_address(range.end),
@@ -167,10 +191,6 @@ pub fn build_kernel_tables() -> KernelTables {
             page.address() + PAGE_SIZE,
             KernelAccess::Device,
         );
-    }
-    KernelTables {
-        kernel_root: kernel_table(0),
-        empty_user_root: kernel_table(1),
     }
 }
 

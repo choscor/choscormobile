@@ -28,7 +28,7 @@ pub use storage::{DELIVERY, MANIFEST, PROCESSES, SHARED_REGIONS};
 #[cfg(all(feature = "storm", not(any(feature = "app", feature = "storage"))))]
 pub use storm::{DELIVERY, MANIFEST, PROCESSES, SHARED_REGIONS};
 
-const CONSOLE_PROCESS: usize = 0;
+pub const CONSOLE_PROCESS: usize = 0;
 const DISPLAY_PROCESS: usize = 1;
 const TOUCH_PROCESS: usize = 2;
 const DISK_PROCESS: usize = 3;
@@ -388,6 +388,13 @@ const fn receive_at(process: usize) -> Capability {
 
 const fn endpoint_of(process: usize) -> EndpointId {
     EndpointId::from_index(process)
+}
+
+const fn print_as(process: usize) -> Capability {
+    Capability::Send {
+        endpoint: endpoint_of(CONSOLE_PROCESS),
+        badge: Badge(process as u64),
+    }
 }
 
 const fn send_to(process: usize) -> Capability {

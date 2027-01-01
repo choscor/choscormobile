@@ -138,6 +138,7 @@ RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
 BOOT_TIMEOUT_SECONDS=30
 STORM_TIMEOUT_SECONDS=300
+LATEST_WAKE_IN_STORM=9999999
 STORMS=${STORMS:-1}
 STORM_SEED=${STORM_SEED:-}
 LATEST_WAKE_WHILE_BUSY=100000
@@ -162,6 +163,7 @@ TIMED_BOOTS=${TIMED_BOOTS:-100}
 PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test settings_test intruder_test hoarder_test speaker_test)
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
+CORES=${CORES:-2}
 KEEPS_DISK=0
 STORE_KILLS=5
 MOST_SAVES_BEFORE_KILL=150
@@ -365,7 +367,7 @@ expected_delivery() {
 emulate() {
     [ "$KEEPS_DISK" = 1 ] || create_disk
     exec qemu-system-aarch64 -global virtio-mmio.force-legacy=false \
-        -machine virt,memory-backend=ram -cpu cortex-a76 -smp 1 -m "${RAM_MIB}M" \
+        -machine virt,memory-backend=ram -cpu cortex-a76 -smp "$CORES" -m "${RAM_MIB}M" \
         -object "memory-backend-file,id=ram,size=${RAM_MIB}M,mem-path=$DIRTY_RAM,share=off" \
         -drive "file=$DISK,if=none,id=disk,format=raw" -device virtio-blk-device,drive=disk \
         ${DELIVER:+-fw_cfg "name=opt/choscormobile/delivery,file=$DELIVER"} \
@@ -1500,7 +1502,7 @@ long_test() {
     head -c $((360 * 640 * 3)) /dev/zero >>"$BLACK_PICTURE"
     draw_expected
     prepare_packages
-    DELIVER=$DOLLY run_phone "$log" use_phone_for_long -icount "$ONE_NS_PER_INSTRUCTION" >/dev/null
+    DELIVER=$DOLLY run_phone "$log" use_phone_for_long -smp 1 -icount "$ONE_NS_PER_INSTRUCTION" >/dev/null
     ! grep -a 'never saw\|PANIC\|stopped [^a]' "$log" || die "the phone did not keep working, see $log and $LONG_PICTURE"
     rounds=$(cat "$LONG_ROUNDS")
     [ "$(census_of_rounds "$log" | grep -c .)" = "$rounds" ] || die "a press of the power button was lost, see $log"
@@ -1513,16 +1515,25 @@ long_test() {
     say "Long test passed: $rounds rounds of opening six apps, one that stops at once, and turning the screen off and on lost no tap, leaked nothing and got no slower"
 }
 
+no_service_stopped() {
+    ! grep -aE 'stopped (console|display|touch|button|speaker|disk|watcher) ' "$1" || die "a service stopped, see $1"
+    printf '%s' "$(grep -a 'cores :' "$1" | tr -d '\r')"
+    grep -a 'storm:' "$1"
+}
+
 storm() {
-    local number seed log=target/storm.log
+    local number seed log=target/storm.log cores_log=target/storm-on-cores.log
     case $STORMS in '' | 0* | *[!0-9]*) die 'STORMS must be a whole number above 0' ;; esac
     for number in $(seq "$STORMS"); do
         seed=${STORM_SEED:-$(od -An -tu4 -N4 /dev/urandom | tr -d ' ')}
         say "Storm $number of $STORMS. Repeat it with STORM_SEED=$seed ./sim.sh storm"
         BOOT_TIMEOUT_SECONDS=$STORM_TIMEOUT_SECONDS boot_logged "$log" \
-            -seed "$seed" -rtc base="$TEST_DATE",clock=vm -icount "$ONE_NS_PER_INSTRUCTION"
-        ! grep -aE 'stopped (console|display|touch|disk|watcher) ' "$log" || die "a service stopped, see $log"
-        grep -a 'storm:' "$log"
+            -seed "$seed" -rtc base="$TEST_DATE",clock=vm -smp 1 -icount "$ONE_NS_PER_INSTRUCTION"
+        no_service_stopped "$log"
+        [ "$(lateness "$log" late_in_storm max)" -le "$LATEST_WAKE_IN_STORM" ] ||
+            die "a more urgent process waited for a whole turn, see $log"
+        BOOT_TIMEOUT_SECONDS=$STORM_TIMEOUT_SECONDS boot_logged "$cores_log" -smp 4 -seed "$seed" -rtc base="$TEST_DATE"
+        no_service_stopped "$cores_log"
     done
 }
 
@@ -1568,7 +1579,7 @@ loader_test() {
 boot_test() {
     loader_test
     prepare_delivery "$MOST_DELIVERED_BYTES_IN_TEST"
-    DELIVER=$DELIVERY boot_logged target/boot-test.log -rtc base="$TEST_DATE" -d in_asm -D "$INSTRUCTIONS_RUN"
+    DELIVER=$DELIVERY boot_logged target/boot-test.log -smp 4 -rtc base="$TEST_DATE" -d in_asm -D "$INSTRUCTIONS_RUN"
     cat target/boot-test.log
     stale_translations_are_cleared "$INSTRUCTIONS_RUN" ||
         die 'the kernel never ran "tlbi aside1is", so a restarted process could reach old memory'
@@ -1582,7 +1593,7 @@ boot_test() {
     disk_kept_what_was_written || die 'the disk does not hold what the referee wrote'
     say 'Checking that deadlines are met, by counting instructions'
     prepare_delivery $((MOST_DELIVERED_BYTES_IN_TEST + 1))
-    DELIVER=$DELIVERY boot_logged target/deadline-test.log -icount "$ONE_NS_PER_INSTRUCTION"
+    DELIVER=$DELIVERY boot_logged target/deadline-test.log -smp 1 -icount "$ONE_NS_PER_INSTRUCTION"
     [ "$(delivered target/deadline-test.log)" = '0 bytes, digest 0' ] ||
         die 'the kernel accepted a file that is too large'
     wakes_on_time target/deadline-test.log || {
@@ -1693,10 +1704,10 @@ measure() {
     case $TIMED_BOOTS in '' | 0* | *[!0-9]*) die 'TIMED_BOOTS must be a whole number above 0' ;; esac
 
     say 'Booting once, counting instructions'
-    boot_logged "$counted" -icount "$ONE_NS_PER_INSTRUCTION"
+    boot_logged "$counted" -smp 1 -icount "$ONE_NS_PER_INSTRUCTION"
     say "Booting $TIMED_BOOTS times, timing each"
     for _ in $(seq "$TIMED_BOOTS"); do
-        boot_logged "$timed"
+        boot_logged "$timed" -smp 1
         value=$(metric "$timed" boot_ns)
         times="$times$((value / 1000))
 "
