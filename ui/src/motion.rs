@@ -71,6 +71,14 @@ pub struct Seen {
     pub animate: Option<Timing>,
     pub marks: Range<usize>,
     pub offstage: bool,
+    pub content: Option<Content>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Content {
+    pub what: Kind,
+    pub poses: [Pose; 2],
+    pub marks: Range<usize>,
 }
 
 pub type Sight = BTreeMap<u64, Seen>;
@@ -93,6 +101,11 @@ struct Group {
     speed: f32,
 }
 
+struct Swap {
+    pose: Pose,
+    group: u32,
+}
+
 struct Ghost {
     marks: Vec<Mark>,
     pose: Pose,
@@ -106,6 +119,7 @@ pub struct Motion {
     tracks: BTreeMap<u64, Track>,
     groups: BTreeMap<u32, Group>,
     ghosts: Vec<Ghost>,
+    swaps: BTreeMap<u64, Swap>,
     next_group: u32,
 }
 
@@ -183,15 +197,19 @@ impl Look {
         }
     }
 
-    fn posed(mut self, pose: Pose) -> Self {
-        let away = pose.away(self.size, 1.0);
+    fn posed(self, pose: Pose) -> Self {
+        self.toward_pose(&pose, 1.0)
+    }
+
+    pub fn toward_pose(mut self, pose: &Pose, amount: f32) -> Self {
+        let away = pose.away(self.size, amount);
         self.shift = Point {
             x: self.shift.x + away.x,
             y: self.shift.y + away.y,
         };
-        self.opacity *= pose.opacity;
-        self.zoom *= pose.zoom;
-        self.effects.blur += pose.blur;
+        self.opacity *= between(1.0, pose.opacity, amount).clamp(0.0, 1.0);
+        self.zoom *= between(1.0, pose.zoom, amount).max(0.0);
+        self.effects.blur += (pose.blur * amount).max(0.0);
         self
     }
 }
@@ -366,6 +384,12 @@ impl Motion {
         self.groups.is_empty()
     }
 
+    pub fn swap(&self, id: u64) -> Option<(&Pose, f32)> {
+        let swap = self.swaps.get(&id)?;
+        let progress = self.groups.get(&swap.group).map_or(1.0, Group::amount);
+        Some((&swap.pose, 1.0 - progress))
+    }
+
     pub fn flies(&self, id: u64) -> bool {
         self.tracks.get(&id).is_some_and(|track| track.flies)
     }
@@ -388,6 +412,8 @@ impl Motion {
             .retain(|_, track| groups.contains_key(&track.group));
         self.ghosts
             .retain(|ghost| groups.contains_key(&ghost.group));
+        self.swaps
+            .retain(|_, swap| groups.contains_key(&swap.group));
     }
 
     pub fn change(&mut self, before: &Sight, marks: &[Mark], after: &Sight) {
@@ -442,12 +468,46 @@ impl Motion {
         self.tracks = tracks;
         self.hold_in_place(before, after);
         self.leave_ghosts(before, marks, after, (&partners, &mut started));
+        self.swap_contents(before, marks, after, &mut started);
         let used = |id: &u32| {
             self.tracks.values().any(|track| track.group == *id)
+                || self.swaps.values().any(|swap| swap.group == *id)
                 || self.ghosts.iter().any(|ghost| ghost.group == *id)
         };
         let groups: Vec<u32> = self.groups.keys().copied().filter(used).collect();
         self.groups.retain(|id, _| groups.contains(id));
+    }
+
+    fn swap_contents(
+        &mut self,
+        before: &Sight,
+        marks: &[Mark],
+        after: &Sight,
+        started: &mut Started,
+    ) {
+        self.swaps.retain(|id, _| after.contains_key(id));
+        for (&id, seen) in after {
+            let Some((new, curve)) = seen.content.as_ref().zip(seen.animate) else {
+                continue;
+            };
+            let Some(old) = before.get(&id) else { continue };
+            let Some(content) = old.content.as_ref().filter(|old| old.what != new.what) else {
+                continue;
+            };
+            let group = self.start(curve, started);
+            let [enter, leave] = new.poses;
+            self.swaps.insert(id, Swap { pose: enter, group });
+            self.ghosts.push(Ghost {
+                marks: marks
+                    .get(content.marks.clone())
+                    .unwrap_or_default()
+                    .to_vec(),
+                pose: leave,
+                area: old.area,
+                below: false,
+                group,
+            });
+        }
     }
 
     fn hold_in_place(&mut self, before: &Sight, after: &Sight) {

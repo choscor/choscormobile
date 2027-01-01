@@ -35,7 +35,7 @@ pub use keyboard::Press as KeyPress;
 pub use motion::{Curve, Pose, Timing, Transition};
 pub use paint::{Gradient, Spread};
 pub use picture::{Picture, PictureError};
-pub use screen::{Clip, Event, Press, Screen, Touch};
+pub use screen::{Clip, Event, Pace, Press, Screen, Touch};
 pub use spoken::Spoken;
 pub use view::{
     Align, Axis, Border, Capitals, Field, Font, Key, Keyboard, Kind, Limits, Role, Style, Submit,

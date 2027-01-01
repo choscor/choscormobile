@@ -8,7 +8,7 @@ use crate::drawing::Drawing;
 use crate::effect::{Blending, Effects};
 use crate::geometry::{Insets, Point, Size};
 use crate::icon::Icon;
-use crate::motion::{Timing, Transition};
+use crate::motion::{Pose, Timing, Transition};
 use crate::paint::Gradient;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -164,6 +164,8 @@ pub struct Style {
     pub key: Option<Key>,
     pub name: Option<u32>,
     pub shared: Option<u32>,
+    pub swap: Option<Box<[Pose; 2]>>,
+    pub near: Option<Box<[Pose; 2]>>,
     pub order: Option<u32>,
     pub layer: Layer,
     pub gradient: Option<Gradient>,
@@ -442,6 +444,8 @@ impl Style {
         key: None,
         name: None,
         shared: None,
+        swap: None,
+        near: None,
         order: None,
         layer: Layer::Inside,
         gradient: None,

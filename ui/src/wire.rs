@@ -157,10 +157,14 @@ pub fn encode(event: &Event) -> Vec<u8> {
             }
         }
         Event::Scrolled {
-            offset, furthest, ..
+            offset,
+            furthest,
+            pace,
+            ..
         } => {
             bytes.extend(offset.to_le_bytes());
             bytes.extend(furthest.to_le_bytes());
+            bytes.push(*pace as u8);
         }
         Event::Text(_, text) => bytes.extend(text.as_bytes()),
     }
@@ -342,6 +346,8 @@ impl Reader<'_> {
             20 => style.across.largest = Some(self.length(property)?),
             21 => style.down.smallest = self.length(property)?,
             23 => style.name = Some(self.whole()?),
+            59 => style.swap = Some(Box::new([self.pose(property)?, self.pose(property)?])),
+            60 => style.near = Some(Box::new([self.pose(property)?, self.pose(property)?])),
             58 => style.shared = Some(self.whole()?),
             29 => {
                 style.layer = self.choice(property, &LAYERS)?;

@@ -702,6 +702,7 @@ local List = component(function(props)
 			scroll.look.onRefresh = refresh
 		end
 		scroll.look.onScroll = props.onScroll
+		scroll.look.onScrollPhase = props.onScrollPhase
 		scroll.look.scroll = props.scroll
 		local jump = props.scroller
 		if jump then
@@ -719,7 +720,7 @@ local List = component(function(props)
 		end
 		return scroll
 	end
-end, { refresh = true, scroller = true, onScroll = true, scroll = true, choice = true, move = true })
+end, { refresh = true, scroller = true, onScroll = true, onScrollPhase = true, scroll = true, choice = true, move = true })
 
 function modifiers.refreshable(self, action)
 	if type(action) ~= "function" then

@@ -1999,3 +1999,55 @@ fn a_shared_view_flies_to_its_new_place() {
     app.advance(600).expect("closed");
     looks_like(&app, "shared-small", 0x67FD_DDAD_DCFD_5717);
 }
+
+#[test]
+fn scrolling_tells_how_it_moves_and_shapes_what_is_near_the_edge() {
+    let mut app = screen(
+        "local phases = {}
+            return function()
+                local cards = {}
+                for index = 1, 12 do
+                    cards[index] = ui.Text(`Card {index}`):frame({ width = 300, height = 120 }):background('surface')
+                        :scrollTransition({ before = { scale = 0.6, opacity = 0.2 }, after = { x = 120 } })
+                end
+                return ui.Scroll('vertical', cards):onScrollPhase(function(now, before) print(before, now) end)
+            end",
+    );
+    looks_like(&app, "scroll-edge-start", 0x5987_3956_DCE5_1468);
+    app.touch(Touch::Down(at(180.0, 400.0))).expect("down");
+    app.touch(Touch::Move(at(180.0, 380.0))).expect("move");
+    app.advance(16).expect("frame");
+    app.touch(Touch::Move(at(180.0, 330.0))).expect("move");
+    app.advance(16).expect("frame");
+    looks_like(&app, "scroll-edge", 0x8E6B_A6D9_8F88_1D07);
+    assert_eq!(app.take_log(), "idle dragging\n");
+    app.touch(Touch::Up(at(180.0, 330.0))).expect("up");
+    app.advance(16).expect("frame");
+    for _ in 0..100 {
+        app.advance(50).expect("rest");
+    }
+    assert_eq!(app.take_log(), "dragging coasting\ncoasting idle\n");
+}
+
+#[test]
+fn content_changes_in_its_own_way() {
+    let mut app = screen(
+        "local count = ui.state(7)
+            local curve = { curve = 'linear', duration = 0.4 }
+            return function()
+                return ui.Column {
+                    ui.Text(count.value):font('largeTitle'):contentTransition('number'):animate(curve, count.value),
+                    ui.Text(`{count.value} left`):padding(12):background('surface'):contentTransition('fade'):animate(curve, count.value),
+                    ui.Icon(if count.value % 2 == 1 then 'star' else 'check'):contentTransition('symbol'):animate(curve, count.value),
+                    ui.Button('Next', function() count.value += 1 end),
+                }:gap(20)
+            end",
+    );
+    let button = find(&app, "Next").key.expect("key");
+    app.activate(button).expect("activate");
+    app.advance(200).expect("half");
+    looks_like(&app, "content-half", 0xFE6F_9A05_D87D_6F84);
+    app.advance(250).expect("done");
+    looks_like(&app, "content-done", 0x58B3_24F9_C18A_583F);
+    assert!(!app.is_moving());
+}

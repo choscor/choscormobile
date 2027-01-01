@@ -84,6 +84,7 @@ pub struct Scene {
     pub spoken: Option<Speech>,
     pub writings: Vec<Passage>,
     pub chosen: Option<Rect>,
+    pub window: Option<(Rect, Axis)>,
 }
 
 impl Passage {

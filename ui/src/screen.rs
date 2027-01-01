@@ -64,6 +64,7 @@ pub enum Event {
         key: Key,
         offset: f32,
         furthest: f32,
+        pace: Pace,
     },
     Press(Key, bool),
     Drag {
@@ -89,6 +90,15 @@ pub enum Event {
         viewport: f32,
         sizes: Vec<f32>,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Pace {
+    Still = 0,
+    Dragged = 1,
+    Coasting = 2,
+    Gliding = 3,
 }
 
 #[derive(Clone, Copy)]
@@ -159,7 +169,7 @@ pub struct Screen {
     pulled: Option<Key>,
     pictures: BTreeMap<String, Picture>,
     measured: BTreeMap<Key, Rect>,
-    tracked: BTreeMap<Key, (f32, f32)>,
+    tracked: BTreeMap<Key, (f32, f32, Pace)>,
     jumps: BTreeMap<Key, u32>,
     wishes: BTreeMap<Key, bool>,
     glide: Option<Glide>,
@@ -192,7 +202,7 @@ struct Anchor {
 }
 
 impl Axis {
-    const fn along(self, point: Point) -> f32 {
+    pub const fn along(self, point: Point) -> f32 {
         match self {
             Self::Across => point.x,
             Self::Down => point.y,
@@ -512,12 +522,14 @@ impl Screen {
                 }
                 Use::Scroll { furthest, uses, .. } if uses.includes(TouchUse::TRACKS) => {
                     let offset = self.scrolled.get(&key).copied().unwrap_or(0.0);
-                    if self.tracked.get(&key) != Some(&(offset, furthest)) {
-                        self.tracked.insert(key, (offset, furthest));
+                    let pace = self.pace(key);
+                    if self.tracked.get(&key) != Some(&(offset, furthest, pace)) {
+                        self.tracked.insert(key, (offset, furthest, pace));
                         events.push(Event::Scrolled {
                             key,
                             offset,
                             furthest,
+                            pace,
                         });
                     }
                 }
@@ -1157,6 +1169,19 @@ impl Screen {
         Size {
             height: (self.size.height - board).max(0.0),
             ..self.size
+        }
+    }
+
+    fn pace(&self, key: Key) -> Pace {
+        let dragged = self.held.and_then(|held| held.scroll);
+        if dragged.is_some_and(|target| target.key == key) {
+            Pace::Dragged
+        } else if self.coast.is_some_and(|coast| coast.key == key) {
+            Pace::Coasting
+        } else if self.glide.is_some_and(|glide| glide.key == key) || self.pulled == Some(key) {
+            Pace::Gliding
+        } else {
+            Pace::Still
         }
     }
 

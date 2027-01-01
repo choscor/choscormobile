@@ -94,7 +94,7 @@ setter("grow", "number", 1)
 setter("align", "string")
 setter("textAlign", "string")
 setter("bold", "boolean", true)
-for _, name in { "onPress", "onRefresh", "onResize", "onScroll", "onAdjust", "onLongPress", "onPinch", "onSubmit", "onText" } do
+for _, name in { "onPress", "onRefresh", "onResize", "onScroll", "onScrollPhase", "onAdjust", "onLongPress", "onPinch", "onSubmit", "onText" } do
 	setter(name, "function")
 end
 setter("blocks", "boolean", true)
@@ -390,6 +390,29 @@ function modifiers.transition(self, pose, curve)
 		leave = readPose(both.leave or "none"),
 		curve = motion.read(curve),
 	}
+	return self
+end
+
+local SWAPS: { [string]: any } = {
+	none = false,
+	fade = { "fade", "fade" },
+	number = { { opacity = 0, edge = "bottom" }, { opacity = 0, edge = "top" } },
+	countdown = { { opacity = 0, edge = "top" }, { opacity = 0, edge = "bottom" } },
+	symbol = { { opacity = 0, scale = 0.4 }, { opacity = 0, scale = 0.4 } },
+}
+
+function modifiers.contentTransition(self, name)
+	local swap = if type(name) == "string" then SWAPS[name] else { name.enter or "none", name.leave or "none" }
+	if swap == nil then
+		error(`there is no content transition '{name}'`, 2)
+	end
+	self.look.swap = if swap then { readPose(swap[1]), readPose(swap[2]) } else nil
+	return self
+end
+
+function modifiers.scrollTransition(self, pose)
+	local both = if type(pose) == "table" and (pose.before or pose.after) then pose else { before = pose, after = pose }
+	self.look.near = { readPose(both.before or "none"), readPose(both.after or "none") }
 	return self
 end
 

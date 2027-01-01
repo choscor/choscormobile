@@ -81,6 +81,7 @@ export type Pen = {
 	arc: (self: Pen, x: number, y: number, radius: number, from: number, to: number) -> Pen,
 	close: (self: Pen) -> Pen,
 }
+export type ScrollPhase = "idle" | "dragging" | "coasting" | "moving"
 export type Edge = "leading" | "trailing" | "top" | "bottom"
 export type Pose = "none" | "fade" | "scale" | "blur" | Edge
 	| { edge: Edge?, x: number?, y: number?, scale: number?, opacity: number?, blur: number? }
@@ -150,6 +151,8 @@ export type View = {
 	scale: (self: View, number) -> View,
 	animate: <T>(self: View, Curve?, T) -> View,
 	transition: (self: View, Transition, Curve?) -> View,
+	contentTransition: (self: View, "none" | "fade" | "number" | "countdown" | "symbol" | { enter: Pose?, leave: Pose? }) -> View,
+	scrollTransition: (self: View, Pose | { before: Pose?, after: Pose? }) -> View,
 	shared: (self: View, name: string | number) -> View,
 	swipeActions: (self: View, { leading: { SwipeAction }?, trailing: { SwipeAction }?, full: boolean? }) -> View,
 	refreshable: (self: View, () -> ()) -> View,
@@ -165,7 +168,8 @@ export type View = {
 	onResize: (self: View, (Rect) -> ()) -> View,
 	onAdjust: (self: View, (up: boolean) -> ()) -> View,
 	describe: (self: View, Words) -> View,
-	onScroll: (self: View, ({ offset: number, furthest: number }) -> ()) -> View,
+	onScroll: (self: View, ({ offset: number, furthest: number, phase: ScrollPhase }) -> ()) -> View,
+	onScrollPhase: (self: View, (now: ScrollPhase, before: ScrollPhase) -> ()) -> View,
 	scroller: (self: View, Scroller) -> View,
 	scroll: (self: View, ScrollOptions) -> View,
 	bar: (self: View, "top" | "bottom", View) -> View,

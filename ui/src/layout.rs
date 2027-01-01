@@ -2,12 +2,13 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use crate::color::{Color, Rgba, Theme};
 use crate::effect::{Blending, Effects, Finish, blur_reach};
 use crate::geometry::{Insets, PixelRect, Point, Rect, Size};
 use crate::icon::Icon;
-use crate::motion::{Look, Motion, Seen, Sight, Timing, child_id};
+use crate::motion::{Content, Look, Motion, Seen, Sight, Timing, child_id};
 use crate::num::{ceil, cosine, count_to_f32, floor, index, round, sine, to_f32};
 use crate::paint::{Blend, Gradient, Pattern};
 use crate::path::Path;
@@ -1220,6 +1221,28 @@ impl Layout<'_> {
         }
     }
 
+    fn place_changing(&self, view: &View, mut inner: Place, shown: &Look, scene: &mut Scene) {
+        let start = scene.marks.len();
+        if let Some((pose, amount)) = self.motion.swap(inner.id) {
+            let look = Look {
+                shift: Point::default(),
+                zoom: 1.0,
+                turn: 0.0,
+                opacity: 1.0,
+                ..*shown
+            };
+            let look = look.toward_pose(pose, amount);
+            inner.map = inner.map.inside(inner.area, &look, Point::default());
+            inner.inherited.opacity *= look.opacity;
+        }
+        self.place_content(view, inner, scene);
+        let end = scene.marks.len();
+        let seen = scene.sight.as_mut().and_then(|all| all.get_mut(&inner.id));
+        if let Some(content) = seen.and_then(|seen| seen.content.as_mut()) {
+            content.marks = start..end;
+        }
+    }
+
     fn place_border(&self, view: &View, place: Place, shown: &Look, scene: &mut Scene) {
         if shown.border.alpha == 0 {
             return;
@@ -1237,7 +1260,7 @@ impl Layout<'_> {
         let id = child_id(place.id, own_slot(style, slot));
         let mut inherited = place.inherited.with(style);
         let target = self.look(style, &place, &inherited);
-        let shown = self.motion.shown(id, target);
+        let shown = near_edge(style, &place, scene.window, self.motion.shown(id, target));
         let place = self.freed(place, id);
         if shown.color != target.color {
             inherited.color = Color::Exact(shown.color);
@@ -1256,21 +1279,21 @@ impl Layout<'_> {
         };
         let animate = style.animate.or(place.animate);
         if let Some(sight) = &mut scene.sight {
-            sight.insert(
-                id,
-                Seen {
-                    parent: place.id,
-                    kind: core::mem::discriminant(&view.kind),
-                    shown,
-                    target,
-                    area: place.map.rect(place.area),
-                    shared: style.shared,
-                    transition: style.transition,
-                    animate,
-                    marks: scene.marks.len()..scene.marks.len(),
-                    offstage: view.kind == Kind::Offstage,
-                },
-            );
+            let here = scene.marks.len()..scene.marks.len();
+            let seen = Seen {
+                parent: place.id,
+                kind: core::mem::discriminant(&view.kind),
+                shown,
+                target,
+                area: place.map.rect(place.area),
+                shared: style.shared,
+                transition: style.transition,
+                animate,
+                marks: here.clone(),
+                offstage: view.kind == Kind::Offstage,
+                content: content_of(view, here),
+            };
+            sight.insert(id, seen);
         }
         if view.kind == Kind::Offstage || style.hidden {
             return;
@@ -1313,7 +1336,7 @@ impl Layout<'_> {
         Self::add_target(view, &place, scene);
         let heard = scene.spoken.as_ref().map_or(0, Speech::place);
         self.place_layers(view, Layer::Behind, place, scene);
-        self.place_content(view, inner, scene);
+        self.place_changing(view, inner, &shown, scene);
         self.place_layers(view, Layer::Over, place, scene);
         if let Some(spoken) = &mut scene.spoken {
             let area = place.rest.rect(place.area);
@@ -1416,6 +1439,8 @@ impl Layout<'_> {
             origin: room.area.origin,
             size,
         };
+        let window = Some((room.rest.rect(room.area), axis));
+        let outer = core::mem::replace(&mut scene.window, window);
         self.place_line(
             view,
             Place {
@@ -1428,6 +1453,7 @@ impl Layout<'_> {
             moved,
             scene,
         );
+        scene.window = outer;
         let shows_bar = view.style.key.is_some()
             && view.style.key == self.moving
             && !view.style.touch.includes(TouchUse::BARLESS);
@@ -1924,6 +1950,28 @@ fn own_slot(style: &Style, slot: usize) -> u64 {
         (None, Some(order)) => u64::from(order),
         (None, None) => u64::try_from(slot).map_or(u64::MAX, |slot| slot + 1),
     }
+}
+
+fn content_of(view: &View, marks: Range<usize>) -> Option<Content> {
+    let poses = **view.style.swap.as_ref()?;
+    Some(Content {
+        what: view.kind.clone(),
+        poses,
+        marks,
+    })
+}
+
+fn near_edge(style: &Style, place: &Place, window: Option<(Rect, Axis)>, look: Look) -> Look {
+    let (Some(poses), Some((window, axis))) = (style.near.as_deref(), window) else {
+        return look;
+    };
+    let area = place.rest.rect(place.area);
+    let length = axis.main(area.size).max(1.0);
+    let before = axis.along(window.origin) - axis.along(area.origin);
+    let after = axis.main(area.size) - axis.main(window.size) - before;
+    let share = |hidden: f32| (hidden / length).clamp(0.0, 1.0);
+    look.toward_pose(&poses[0], share(before))
+        .toward_pose(&poses[1], share(after))
 }
 
 fn scrolled_origin(origin: Point, axis: Axis, moved: f32) -> Point {

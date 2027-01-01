@@ -9,7 +9,7 @@ local task = require("@choscormobile/task")
 local view = require("@choscormobile/view")
 
 type Environment = { key: any, value: any, parent: Environment? }
-type Entry = { id: number, visit: number, style: any, changing: any, moving: any, movedAt: number, thread: thread?, gone: boolean? }
+type Entry = { id: number, visit: number, style: any, changing: any, moving: any, movedAt: number, pace: string?, thread: thread?, gone: boolean? }
 type Scope = reactive.Reader & {
 	setup: any,
 	body: () -> any,
@@ -203,6 +203,15 @@ local function writePose(pose: any)
 	end
 end
 
+local function poses(property: number): (any) -> number
+	return function(value)
+		writeByte(property)
+		writePose(value[1])
+		writePose(value[2])
+		return 1
+	end
+end
+
 local flights: { [any]: number } = {}
 local flown = 0
 
@@ -309,6 +318,8 @@ local writers: { [string]: (any) -> number? } = {
 		writeCurve(value.curve)
 		return 1
 	end,
+	swap = poses(59),
+	near = poses(60),
 	shared = function(value)
 		if not flights[value] then
 			flown += 1
@@ -444,7 +455,7 @@ local writers: { [string]: (any) -> number? } = {
 	end,
 }
 
-local HANDLERS = { "onTap", "onPress", "onDrag", "onLongPress", "onPinch", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "onRefresh", "onResize", "onScroll", "onAdjust", "task", "animate" }
+local HANDLERS = { "onTap", "onPress", "onDrag", "onLongPress", "onPinch", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "onRefresh", "onResize", "onScroll", "onScrollPhase", "onAdjust", "task", "animate" }
 
 local function call(action: ((...any) -> ())?, ...: any)
 	if action ~= nil then
@@ -574,7 +585,7 @@ local function writeEntry(entry: Entry): number
 		+ (if style.onPinch then 256 else 0)
 		+ (if style.onRefresh then 512 else 0)
 		+ (if style.onResize then 1024 else 0)
-		+ (if style.onScroll then 2048 else 0)
+		+ (if style.onScroll or style.onScrollPhase then 2048 else 0)
 		+ (if style.onAdjust then 8192 else 0)
 		+ (if style.scroll then scrollUses(style.scroll) else 0)
 		+ (if style.touchable == false then 4096 else 0)
@@ -1090,6 +1101,7 @@ function runtime.start(names: string): string
 	return frame()
 end
 
+local PACES = { "idle", "dragging", "coasting", "moving" }
 local PHASES = { "began", "moved", "ended", "cancelled" }
 
 local drags: { [number]: any } = {}
@@ -1166,7 +1178,15 @@ function runtime.receive(message: string): string
 			height = buffer.readf32(event, 17),
 		})
 	elseif kind == 12 then
-		call(style.onScroll, { offset = buffer.readf32(event, 5), furthest = buffer.readf32(event, 9) })
+		local place = { offset = buffer.readf32(event, 5), furthest = buffer.readf32(event, 9), phase = PACES[buffer.readu8(event, 13) + 1] }
+		local before = entry and entry.pace or "idle"
+		if entry then
+			entry.pace = place.phase
+		end
+		if before ~= place.phase then
+			call(style.onScrollPhase, place.phase, before)
+		end
+		call(style.onScroll, place)
 	elseif kind == 13 then
 		call(style.onAdjust, buffer.readu8(event, 5) == 1)
 	elseif kind == 10 then
