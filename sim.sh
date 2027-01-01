@@ -787,17 +787,19 @@ draw_photo_steps() {
     ./app.sh apps/postcard --pack "$POSTCARD" --key "$keys/maker"
     rm -r "$keys"
     for key in "${PASSCODE[@]}" "${PASSCODE[@]}"; do taps+=(--tap "$key"); done
+    draw_here target/photo-step-0.ppm "${taps[@]}"
     for key in "${PHOTO_TAPS[@]}"; do
         step=$((step + 1))
         taps+=(--tap "$key")
-        draw_here "target/photo-step-$step.ppm" "${taps[@]}" --after 1000
+        draw_here "target/photo-step-$step.ppm" "${taps[@]}"
     done
+    draw_here target/photo-loading.ppm "${taps[@]}" --after 100
 }
 
 save_and_choose_photo() {
     local log=$1 touches=0 key step=0 above
     wait_for_phone "$log"
-    choose_passcode
+    choose_passcode target/photo-step-0.ppm
     for key in "${PHOTO_TAPS[@]}"; do
         step=$((step + 1))
         tap "$key"
@@ -814,6 +816,8 @@ photo_test() {
     draw_photo_steps
     ! cmp -s -i "$BYTES_ABOVE_APP" target/photo-step-4.ppm target/photo-step-6.ppm ||
         die 'the chosen photo did not open on this computer'
+    ! cmp -s -i "$BYTES_ABOVE_APP" target/photo-loading.ppm target/photo-step-9.ppm ||
+        die 'Photos did not show the photo on this computer'
     DELIVER=$POSTCARD run_phone "$log" save_and_choose_photo
     ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped' "$log" ||
         die "saving or choosing a photo went wrong, see $log and $INSTALL_PICTURE"

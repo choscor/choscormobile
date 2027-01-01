@@ -1,6 +1,7 @@
 --!strict
 local look = require("./shared/look")
 local say = require("./shared/words")
+local storage = require("./storage")
 local ui = require("@choscormobile/ui")
 
 type Name =
@@ -25,11 +26,14 @@ return function()
 	local now: ui.State<any> = ui.state(false)
 	local isRefused = ui.state(false)
 	local asking = ui.state(false)
+	local space: ui.State<any> = ui.state(false)
+	local path = ui.list({} :: { string })
 
 	local function refresh()
 		local found = ui.settings.read()
 		now.value = if found then table.freeze(found) else false
 		isRefused.value = found == nil
+		space.value = ui.settings.storage() or false
 	end
 
 	local function setting(name: Name): any
@@ -93,6 +97,18 @@ return function()
 					choices(ui.settings.screenTimes, length)
 				),
 			}),
+			ui.Section({}, {
+				ui.Button(
+					ui.Row({
+						ui.Text(say({ en = "Apps and storage", vi = "Ứng dụng và bộ nhớ" })):color("text"),
+						ui.Spacer(),
+						ui.Icon("forward"):font(16):color("tertiary"),
+					}),
+					function()
+						path:set({ "storage" })
+					end
+				):style(look.Line),
+			}):style(look.Rows),
 			ui.Section({
 				footer = say({
 					en = "The phone locks and asks for your passcode first. Settings never sees it.",
@@ -106,15 +122,27 @@ return function()
 		})
 	end
 
+	local function home(): ui.View
+		return ui.Screen(say({ en = "Settings", vi = "Cài đặt" }), {
+			if now.value
+				then form()
+				elseif isRefused.value
+				then ui.Notice(say({ en = "Settings can't be read", vi = "Không đọc được cài đặt" }), { icon = "settings" })
+				else ui.Spacer(),
+		})
+	end
+
+	local function details(): ui.View
+		return ui.Screen(say({ en = "Apps and storage", vi = "Ứng dụng và bộ nhớ" }), {
+			if space.value
+				then storage(space.value)
+				else ui.Notice(say({ en = "Storage can't be read", vi = "Không đọc được bộ nhớ" }), { icon = "settings" }),
+		})
+	end
+
 	return function()
 		return look.app(
-			ui.Screen(say({ en = "Settings", vi = "Cài đặt" }), {
-				if now.value
-					then form()
-					elseif isRefused.value
-					then ui.Notice(say({ en = "Settings can't be read", vi = "Không đọc được cài đặt" }), { icon = "settings" })
-					else ui.Spacer(),
-			})
+			ui.Navigation(path, home, details)
 				:task(function()
 					if ui.env.phase == "active" then
 						refresh()

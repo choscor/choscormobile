@@ -3078,6 +3078,40 @@ fn a_preview_shows_one_view_without_the_app() {
     assert!(Bundle::default().show_preview("card").is_err());
 }
 
+fn settles_when_it_opens(open: &str) {
+    let mut app = screen(&format!(
+        "local isOpen, isReady = ui.state(false), ui.state(false)
+            return function()
+                return ui.Column({{
+                    ui.Button('Open', function() {open} end),
+                    if isReady.value
+                        then ui.Rectangle():fill({{ hex = '#FF0000' }}):width(100):height(100)
+                        elseif isOpen.value
+                        then ui.Column({{ ui.Progress(), ui.Text('Wait'):onAppear(function() isReady.value = true end) }})
+                        else false,
+                }}):frame({{ maxWidth = math.huge, maxHeight = math.huge, align = 'top' }})
+            end"
+    ));
+    let button = find(&app, "Open").area.origin;
+    tap(&mut app, at(button.x + 5.0, button.y + 5.0));
+    assert!(!app.is_moving(), "{open} never ends");
+    let red = app.canvas().pixels().iter();
+    let red = red.filter(|pixel| **pixel == 0xFFFF_0000).count();
+    assert!(red > 199 * 199, "{open} leaves the view half shown");
+}
+
+#[test]
+fn what_replaces_a_progress_sign_settles() {
+    settles_when_it_opens("isOpen.value = true");
+}
+
+#[test]
+fn a_view_that_comes_with_an_endless_animation_comes_once() {
+    settles_when_it_opens(
+        "ui.animate({ curve = 'linear', duration = 1, repeats = math.huge, reverses = true }, function() isReady.value = true end)",
+    );
+}
+
 #[test]
 fn a_held_button_repeats_and_a_tapped_one_does_not() {
     let mut app = screen(
