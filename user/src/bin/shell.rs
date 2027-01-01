@@ -4,8 +4,8 @@
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_shell::{
     Alarms, AppId, Area, Attempt, CONTACTS, Edges, Effect, FILES, Guard, Light, MESSAGES, Outcome,
-    PHOTOS, Phase as Contact, Report, Request, Shell, Slot as AppSlot, Surface, Touch as Contacted,
-    is_passcode,
+    PHOTOS, Phase as Contact, Report, Request, Ringer, Shell, Slot as AppSlot, Surface,
+    Touch as Contacted, is_passcode,
 };
 use choscormobile_user::button::ButtonService;
 use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
@@ -21,6 +21,7 @@ use choscormobile_user::shell::{
     Passcode, READ_OFFERED, READ_PICKED, READ_PLACE, READY, REMOVE, REPORT, SET_ALARM, SILENCE,
     STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, TEXTS, Ticket, UNLOCK, outcome_from,
 };
+use choscormobile_user::sound::{SpeakerService, Tone};
 use choscormobile_user::touch::{Phase, TimedTouch, Touch, TouchService};
 use core::fmt::{self, Write as _};
 use core::mem::take;
@@ -33,6 +34,7 @@ const FIRST_SUPERVISED: u64 = FIRST_SURFACE + SURFACES as u64;
 const KEEPER_ENDPOINT: Slot = Slot(FIRST_SUPERVISED + SURFACES as u64);
 const KEEPER_PROCESS: Slot = Slot(KEEPER_ENDPOINT.0 + 1);
 const BUTTON: Slot = Slot(KEEPER_PROCESS.0 + 1);
+const SPEAKER: Slot = Slot(BUTTON.0 + 1);
 const BLANK: u32 = 0xFFFF_FFFF;
 const LONGEST_SLEEP: u32 = 60_000;
 const LONGEST_DARKNESS: u32 = 3_600_000;
@@ -108,6 +110,8 @@ struct System {
     offered: Picked,
     offered_by: Option<AppSlot>,
     alarms: Alarms<ALARMS>,
+    ringer: Ringer,
+    speaker_plays: bool,
     home_runs: bool,
     damage: Option<Area>,
     now: u64,
@@ -264,6 +268,8 @@ fn main(_: u64) {
         offered: Picked::EMPTY,
         offered_by: None,
         alarms: Alarms::NONE,
+        ringer: Ringer::Quiet,
+        speaker_plays: false,
         home_runs: true,
         damage: Some(edges.screen),
         now: milliseconds(),
@@ -357,6 +363,7 @@ impl System {
             self.notice_button();
             self.notice_stopped();
         }
+        self.sound();
         self.show();
     }
 
@@ -367,6 +374,7 @@ impl System {
             self.guard.next_change().filter(|_| is_on),
             self.light.next_change(),
             self.alarms.next_change(),
+            self.ringer.next_change(),
         ];
         let longest = if is_on {
             LONGEST_SLEEP
@@ -400,6 +408,7 @@ impl System {
         if elapsed > 0 {
             self.now = now;
             self.change(|shell, effects| shell.advance(elapsed, |effect| effects.push(effect)));
+            self.ringer.advance(elapsed);
             let has_rung = self.alarms.advance(elapsed);
             if self.guard.advance(elapsed) | has_rung {
                 self.apply(Effect::Report);
@@ -408,6 +417,7 @@ impl System {
                 self.darken();
             }
             if has_rung {
+                self.ringer.start();
                 self.wake();
             }
         }
@@ -430,10 +440,27 @@ impl System {
         if ButtonService(BUTTON).take_presses() == 0 {
             return;
         }
+        let was_loud = self.ringer.mute();
         if self.light == Light::Off {
             self.wake();
-        } else {
+        } else if !was_loud {
             self.darken();
+        }
+    }
+
+    fn sound(&mut self) {
+        if self.alarms.ringing().next().is_none() {
+            self.ringer.mute();
+        }
+        let is_loud = self.ringer.is_loud();
+        if is_loud == self.speaker_plays {
+            return;
+        }
+        self.speaker_plays = is_loud;
+        if is_loud {
+            SpeakerService(SPEAKER).play(Tone::Alarm);
+        } else {
+            SpeakerService(SPEAKER).silence();
         }
     }
 

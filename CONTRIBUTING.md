@@ -172,7 +172,8 @@ screen and who gets each touch:
   that one file, and the app that asked gets the copy. One photo can be picked at a time.
 - `ui.phone.setAlarm(seconds)` rings once, also when the app is closed by then or the phone is
   locked, and `setAlarm()` cancels it. It lights a dark screen. The home and lock screens show the app's name and a button
-  that stops it. Over another app the bar shows a bell. Nothing sounds yet. Each app has one alarm,
+  that stops it. Over another app the bar shows a bell. It sounds for
+  at most 10 minutes or until the power button mutes it, and stays on the screen. Each app has one alarm,
   up to 30 days ahead, and 16 apps can have one at a time. Only the app in front can set it, so an
   app that was silenced can't ring again until the person opens it. The phone forgets alarms when it
   restarts.
@@ -510,8 +511,8 @@ Drivers and services are ordinary processes, and so is the serial console.
 - A button process owns the simulator's power button, tells another process about each press,
   and counts the presses until they are collected.
 - The screen goes dark when the button is pressed, or after 30 seconds without a touch, even while
-  someone reads. That locks the phone if it has a passcode, and only the button lights the screen
-  again. Touches in the dark do nothing. The screen stays black until the home screen has drawn the
+  someone reads. That locks the phone if it has a passcode, and only the button or an alarm lights the
+  screen again. Touches in the dark do nothing. The screen stays black until the home screen has drawn the
   lock with the right time, so if the home screen can't start, the phone stays dark.
 - The display can go dark and refuses drawings until it is turned on again. In the simulator that
   only makes the picture black.
@@ -521,7 +522,7 @@ Drivers and services are ordinary processes, and so is the serial console.
 - A speaker process plays two built-in sounds on the simulator's sound device: an alarm that repeats
   until it is silenced, and a short one for messages. It makes them itself from a list of notes, and
   nobody can play anything else. The kernel chooses which memory the device may touch. The device is
-  off while nothing plays. Nothing on the phone uses it yet, so for now only the tests hear it.
+  off while nothing plays. Only the shell may ask it to play, and it plays the alarm.
 - A service can give a right to a process that asks it, in its answer. A request can't carry a
   right, so nobody can fill a service's table of rights.
 - A process can notify another without waiting for it, if it may send to it. A notice carries
@@ -600,7 +601,7 @@ tools:
 | Long use | `./sim.sh long`, for three hours every night | The whole phone in the emulator, used again and again: six apps open, a seventh stops at once, and the button turns the screen off and on. Every screen has to appear, the first app has to count every tap, and no part of the phone may keep more rights, get more than 10% slower, or take more than 10% and two pages more memory in the second half than in the first. A slower leak goes unnoticed. The kernel is built with a counter that prints this at each press of the button. It installs one app once, and doesn't restart the phone |
 | App test | `./sim.sh app`, and at the end of `./sim.sh test` | The home screen, the shell, the store and two apps as separate processes of the real kernel in the emulator: the first app keeps its state while the other is open and while the phone is locked. After a restart a wrong passcode opens nothing, and with the right one the app finds what it saved. After 5 wrong ones, a restart doesn't end the wait, so even the right passcode opens nothing. Below the clock the phone's screen has exactly the same pixels as the picture drawn on this computer |
 | Installing apps | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a delivered app is installed after the person agrees, keeps its data after a restart, and is removed. Installed again, it gets a new number and no old data. A damaged file is refused, and a package that was cut off after its first entries stops only its own app and can be removed. It doesn't cover a power cut while an app is installed or removed, and doesn't look at the disk to see that the files of a removed app are gone |
-| Alarms | `cargo test --release -p choscormobile-shell --test alarms --target <your computer>`, and `./sim.sh app` | Who can set and silence an alarm, and that it rings on time and once. On the real kernel in the emulator, a timer of one minute in Clock lights the dark phone, rings on the lock screen and is stopped there. It doesn't cover a wait of more than a minute on the kernel |
+| Alarms | `cargo test --release -p choscormobile-shell --test alarms --test ringer --target <your computer>`, and `./sim.sh app` | Who can set and silence an alarm, that it rings on time and once, and that its sound ends after 10 minutes. On the real kernel in the emulator, a timer of one minute in Clock lights the dark phone, sounds until the power button mutes it, stays on the lock screen and is stopped there. That test doesn't check that Stop ends a sound that wasn't muted. It doesn't cover a wait of more than a minute on the kernel |
 | Files and picking them | `cargo test --release -p choscormobile-apphost --test phone --target <your computer>` | On this computer: each app reaches only its own files, an app installed later finds none of a removed one, an app gets only the photo or file that the person picks, and a file is saved into Photos or Files only after a yes, without replacing another. On the kernel, `./sim.sh app` checks that the file of an installed app is there after a restart. Handing a picked or saved file over on the kernel has no test that runs by itself until Photos or Files is built |
 | Picking a contact | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a contact is typed in, Messages asks for one, and after a tap in Contacts both screens have exactly the pixels drawn on this computer. When the person asks again and leaves, Messages gets nothing. Cancelling and a Contacts that crashes are tested only on this computer |
 | Texting | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: two texts typed in Messages reach a number that answers, the second while the phone is locked. Both are delivered, Messages takes both answers, and after a restart the phone still knows what it sent. The network is simulated, so nothing here shows that a real modem works |
