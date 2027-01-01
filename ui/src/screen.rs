@@ -60,7 +60,7 @@ pub enum Press {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    Tap(Key, u8),
+    Tap(Key, u8, Point),
     Hold(Key),
     Refresh(Key),
     Measured(Key, Rect),
@@ -271,6 +271,10 @@ impl Screen {
         self.pictures.insert(name.into(), picture);
     }
 
+    pub fn remove_picture(&mut self, name: &str) {
+        self.pictures.remove(name);
+    }
+
     pub const fn canvas(&self) -> &Canvas {
         &self.canvas
     }
@@ -297,9 +301,14 @@ impl Screen {
 
     pub fn activate(&mut self, key: Key) -> Vec<Event> {
         let mut events = Vec::new();
-        match self.scene.target(key).map(|target| target.wants) {
+        let target = self.scene.target(key).copied();
+        match target.map(|target| target.wants) {
             Some(Use::Touch(uses)) if uses.includes(TouchUse::TAPS) => {
-                events.push(Event::Tap(key, 1));
+                let middle = target.map_or_else(Point::default, |target| Point {
+                    x: target.area.size.width / 2.0,
+                    y: target.area.size.height / 2.0,
+                });
+                events.push(Event::Tap(key, 1, middle));
             }
             Some(Use::Field) => {
                 let end = find_field(&mut self.view, key).map_or(0, |field| field.text.len());
@@ -1064,9 +1073,10 @@ impl Screen {
             }
             Use::Touch(uses) if uses.includes(TouchUse::TAPS) => {
                 let count = self.count_tap(target.key, point);
-                events.push(Event::Tap(target.key, count));
+                events.push(Event::Tap(target.key, count, target.inside(point)));
                 let others = self.scene.along(point, target.key);
-                events.extend(others.map(|key| Event::Tap(key, count)));
+                events
+                    .extend(others.map(|other| Event::Tap(other.key, count, other.inside(point))));
             }
             Use::Touch(_) | Use::Scroll { .. } => {}
         }

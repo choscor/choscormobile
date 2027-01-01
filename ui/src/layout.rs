@@ -17,7 +17,7 @@ use crate::path::Path;
 use crate::picture::Picture;
 use crate::scene::{Clip, Edges, Mark, Passage, Scene, Shape, Target, Use};
 use crate::spoken::{Speech, finish};
-use crate::text::{TextBlock, Typesetter, Typography, Words};
+use crate::text::{Span, TextBlock, Typesetter, Typography, Words};
 use crate::view::{
     Align, Aspect, Axis, Columns, Cut, Field, Fit, Font, Hand, Hit, Key, Kind, Layer, Letters,
     Limits, Material, Shadow, Shown, Spills, Stick, Style, TouchUse, View, Weight, Writing,
@@ -1866,11 +1866,26 @@ impl Layout<'_> {
                 ..inner
             };
             let is_redacted = run.inherited.writing.redacted == Some(true);
+            let spans = spans.get(start..start + count).unwrap_or_default();
+            start += count;
+            let marker = run.part.and_then(|part| part.style.background);
+            if let (Some(color), false) = (marker, is_redacted) {
+                for line in spans.chunk_by(|one, other| one.line == other.line) {
+                    let band = self.line_band(line, style, area);
+                    self.fill(
+                        Place {
+                            area: band,
+                            ..place
+                        },
+                        color,
+                        0.0,
+                        scene,
+                    );
+                }
+            }
             if !is_redacted {
                 self.write(words, place, run.inherited.color, scene);
             }
-            let spans = spans.get(start..start + count).unwrap_or_default();
-            start += count;
             if let (Some(part), Some(speech)) = (run.part, &mut scene.spoken)
                 && part.style.touch.includes(TouchUse::TAPS)
             {
@@ -1879,19 +1894,15 @@ impl Layout<'_> {
                 finish(part, shown, run.inherited.disabled, heard, speech);
             }
             for line in spans.chunk_by(|one, other| one.line == other.line) {
-                let from = line.first().map_or(0.0, |span| span.from);
-                let to = line.last().map_or(0.0, |span| span.to);
-                let top = self
-                    .type_setter
-                    .line_top(style, line.first().map_or(0, |span| span.line));
+                let whole = self.line_band(line, style, area);
                 let band = |y: f32, height: f32| Place {
                     area: Rect {
                         origin: Point {
-                            x: area.origin.x + from,
-                            y: area.origin.y + top + y,
+                            x: whole.origin.x,
+                            y: whole.origin.y + y,
                         },
                         size: Size {
-                            width: to - from,
+                            width: whole.size.width,
                             height,
                         },
                     },
@@ -1914,6 +1925,22 @@ impl Layout<'_> {
                     Self::add_target(part, &band(0.0, height), scene);
                 }
             }
+        }
+    }
+
+    fn line_band(&self, line: &[Span], style: Typography, area: Rect) -> Rect {
+        let from = line.first().map_or(0.0, |span| span.from);
+        let to = line.last().map_or(0.0, |span| span.to);
+        let number = line.first().map_or(0, |span| span.line);
+        Rect {
+            origin: Point {
+                x: area.origin.x + from,
+                y: area.origin.y + self.type_setter.line_top(style, number),
+            },
+            size: Size {
+                width: to - from,
+                height: self.type_setter.line_height(style),
+            },
         }
     }
 
@@ -2087,6 +2114,14 @@ fn own_slot(style: &Style, slot: usize) -> u64 {
 }
 
 fn let_out(style: &Style, place: Place, edges: &Edges) -> Place {
+    let mut place = place;
+    if let Some(Point { x, y }) = style.spot {
+        let Size { width, height } = place.area.size;
+        place.area.origin = Point {
+            x: place.origin.x + x - width / 2.0,
+            y: place.origin.y + y - height / 2.0,
+        };
+    }
     if style.spills == Spills(0) {
         return place;
     }
