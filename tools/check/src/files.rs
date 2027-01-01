@@ -39,6 +39,7 @@ const ROOT_DOCUMENTS: [&str; 6] = [
 const LICENCE_NAMES: [&str; 4] = ["LICENSE", "LICENCE", "COPYING", "NOTICE"];
 const FONT_LICENCE: &str = "OFL.txt";
 const ICON: &str = ".github/images/icon.svg";
+const CPP_HEADER: &str = "#pragma once\n";
 const CLAUDE_HARNESS: &str = ".claude/";
 const LUAU_ENGINE: &str = "third_party/luau";
 const LUAU_ENGINE_SOURCE: &str = "https://github.com/luau-lang/luau";
@@ -142,6 +143,7 @@ fn language(path: &str, text: &str) -> Result<Language, String> {
             Err(format!("{path}: picture not allowed. Only {ICON} is"))
         }
         None if text.lines().next().is_some_and(is_shell_shebang) => Ok(Language::Shell),
+        None if text.starts_with(CPP_HEADER) => Ok(Language::Cpp),
         _ => Err(format!(
             "{path}: unknown kind of file, so its comments cannot be checked. Teach tools/check/src/files.rs about it first"
         )),

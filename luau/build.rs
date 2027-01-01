@@ -35,7 +35,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("cargo::rerun-if-changed={ENGINE}/{part}");
     }
     let only_linting = env::var_os("CLIPPY_ARGS").is_some();
-    let has_floats = env::var("CARGO_CFG_TARGET_FEATURE")?
+    let has_floats = env::var("CARGO_CFG_TARGET_FEATURE")
+        .unwrap_or_default()
         .split(',')
         .any(|feature| feature == "neon");
     let is_phone = env::var("CARGO_CFG_TARGET_OS")? == "none";

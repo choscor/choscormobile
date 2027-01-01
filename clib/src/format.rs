@@ -21,11 +21,15 @@ impl Output {
     }
 
     fn put_all(&mut self, bytes: &[u8]) {
-        bytes.iter().for_each(|byte| self.put(*byte));
+        for byte in bytes {
+            self.put(*byte);
+        }
     }
 
     fn repeat(&mut self, byte: u8, count: usize) {
-        (0..count).for_each(|_| self.put(byte));
+        for _ in 0..count {
+            self.put(byte);
+        }
     }
 
     fn finish(self) -> c_int {
@@ -224,11 +228,11 @@ struct Reader {
 }
 
 impl Reader {
-    fn peek(&self) -> u8 {
+    const fn peek(&self) -> u8 {
         unsafe { *self.next }
     }
 
-    fn take(&mut self) -> u8 {
+    const fn take(&mut self) -> u8 {
         let byte = self.peek();
         if byte != 0 {
             self.next = unsafe { self.next.add(1) };
@@ -236,7 +240,7 @@ impl Reader {
         byte
     }
 
-    fn take_if(&mut self, byte: u8) -> bool {
+    const fn take_if(&mut self, byte: u8) -> bool {
         let is_next = self.peek() == byte;
         if is_next {
             self.take();
@@ -264,10 +268,9 @@ impl Reader {
             match self.peek() {
                 b'-' => fill = Fill::After,
                 b'0' if fill == Fill::Before => fill = Fill::Zeros,
-                b'0' => {}
                 b'+' => plus = b"+",
                 b' ' if plus.is_empty() => plus = b" ",
-                b' ' => {}
+                b'0' | b' ' => {}
                 b'#' => is_full = true,
                 _ => break,
             }

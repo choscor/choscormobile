@@ -35,7 +35,7 @@ const NUMBERS: [f64; 26] = [
     123_456_789_012_345.67,
     0.0001,
     0.000_012_345,
-    3.141_592_653_589_793,
+    2.345_678_912_345_678,
     1e100,
     1e-100,
     f64::MAX,
@@ -131,7 +131,7 @@ fn the_other_kinds_print() {
             c"two".as_ptr(),
             c"abc".as_ptr(),
             c"abc".as_ptr(),
-            1 as c_int,
+            1,
             c"xyz".as_ptr(),
             u64::MAX,
             i64::MIN,
@@ -140,8 +140,8 @@ fn the_other_kinds_print() {
             8_u32,
             8_u32,
             7_usize,
-            -4 as c_int,
-            12 as c_int,
+            -4,
+            12,
             core::ptr::without_provenance::<u8>(4096),
         )
     };
@@ -334,11 +334,11 @@ fn letters_are_sorted_into_kinds() {
         assert_eq!(test(200), 0);
     }
     assert_eq!(
-        [b'A', b'z', b'5'].map(|letter| text::tolower(letter.into())),
+        b"Az5".map(|letter| text::tolower(letter.into())),
         [97, 122, 53]
     );
     assert_eq!(
-        [b'A', b'z', b'5'].map(|letter| text::toupper(letter.into())),
+        b"Az5".map(|letter| text::toupper(letter.into())),
         [65, 90, 53]
     );
     assert_eq!([text::tolower(-1), text::toupper(300)], [-1, 300]);

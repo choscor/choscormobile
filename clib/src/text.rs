@@ -41,11 +41,11 @@ pub extern "C" fn toupper(letter: c_int) -> c_int {
     u8::try_from(letter).map_or(letter, |byte| byte.to_ascii_uppercase().into())
 }
 
-pub unsafe fn bytes<'a>(text: *const c_char) -> &'a [u8] {
+pub const unsafe fn bytes<'a>(text: *const c_char) -> &'a [u8] {
     unsafe { CStr::from_ptr(text) }.to_bytes()
 }
 
-pub unsafe fn at_most<'a>(text: *const c_char, size: usize) -> &'a [u8] {
+pub const unsafe fn at_most<'a>(text: *const c_char, size: usize) -> &'a [u8] {
     let mut length = 0;
     while length < size && unsafe { *text.add(length) } != 0 {
         length += 1;
@@ -143,7 +143,11 @@ pub unsafe extern "C" fn strcpy(to: *mut c_char, from: *const c_char) -> *mut c_
 }
 
 #[cfg_attr(target_os = "none", unsafe(no_mangle))]
-pub unsafe extern "C" fn strncpy(to: *mut c_char, from: *const c_char, size: usize) -> *mut c_char {
+pub const unsafe extern "C" fn strncpy(
+    to: *mut c_char,
+    from: *const c_char,
+    size: usize,
+) -> *mut c_char {
     let from = unsafe { at_most(from, size) };
     unsafe {
         ptr::copy_nonoverlapping(from.as_ptr(), to.cast(), from.len());

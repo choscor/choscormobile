@@ -4,9 +4,6 @@ extern crate alloc;
 
 mod ffi;
 
-#[cfg(target_os = "none")]
-use choscormobile_clib as _;
-
 use alloc::alloc::{alloc, dealloc, realloc};
 use alloc::borrow::ToOwned as _;
 use alloc::boxed::Box;
@@ -45,6 +42,8 @@ impl core::error::Error for Error {}
 
 impl Engine {
     pub fn new(limits: Limits) -> Result<Self, Error> {
+        #[cfg(target_os = "none")]
+        choscormobile_clib::run_constructors();
         let log = NonNull::from(Box::leak(Box::new(String::new())));
         let context = log.as_ptr().cast();
         let raw =
