@@ -30,6 +30,7 @@ jobs:
       planted: ${{ steps.decide.outputs.planted }}
       code: ${{ steps.decide.outputs.code }}
       tests: ${{ steps.decide.outputs.tests }}
+      core: ${{ steps.decide.outputs.core }}
       kernel: ${{ steps.decide.outputs.kernel }}
       phone: ${{ steps.decide.outputs.phone }}
       proofs: ${{ steps.decide.outputs.proofs }}
@@ -60,10 +61,11 @@ jobs:
           echo 'code=true' | tee -a "$GITHUB_OUTPUT"
           needs planted check.sh deny.toml tools rust-toolchain.toml .github
           needs tests "${built[@]}" ':!kernel' ':!sim.sh' ':!user'
+          needs core "${built[@]}" "${only_apps[@]}" ':!kernel' ':!shell' ':!sim.sh' ':!storebox' ':!user'
           needs kernel "${built[@]}" "${only_apps[@]}"
           needs phone "${built[@]}"
-          needs proofs disk kcore store store-api touch proofs prove.sh Cargo.lock rust-toolchain.toml .github
-          needs macos sim.sh rust-toolchain.toml .cargo .github
+          needs proofs disk kcore sms store store-api touch proofs prove.sh Cargo.lock rust-toolchain.toml .github
+          [ "$GITHUB_EVENT_NAME" = push ] || needs macos sim.sh rust-toolchain.toml .cargo .github
 
   code:
     needs: plan
@@ -89,7 +91,23 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
-      - run: cargo test --locked --workspace --exclude choscormobile-user --lib --tests --target host-tuple
+      - run: cargo test --locked --workspace --exclude choscormobile-user --exclude choscormobile-kcore --exclude choscormobile-store --lib --tests --target host-tuple
+
+  core:
+    needs: plan
+    if: needs.plan.outputs.core == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        part: [kcore, store]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: cargo test --locked --package "choscormobile-$PART" --lib --tests --target host-tuple
+        env:
+          PART: ${{ matrix.part }}
 
   kernel:
     needs: plan
@@ -167,7 +185,7 @@ jobs:
       - run: STORMS=40 ./sim.sh storm --yes
 
   gate:
-    needs: [plan, code, tests, kernel, phone, proofs, macos]
+    needs: [plan, code, tests, core, kernel, phone, proofs, macos]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -181,7 +199,7 @@ jobs:
               .plan.outputs as $planned
               | .plan.result == "success" and (
                   del(.plan) | to_entries
-                  | length == 6 and all(.value.result == (if $planned[.key] == "true" then "success" else "skipped" end))
+                  | length == 7 and all(.value.result == (if $planned[.key] == "true" then "success" else "skipped" end))
               )' <<<"$JOBS"
       - if: github.event_name == 'pull_request'
         run: echo "$TREE" >passed

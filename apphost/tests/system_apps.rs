@@ -491,6 +491,40 @@ fn a_running_timer_and_stopwatch_have_live_cards() {
     assert_eq!(count(&watching[0]), 0);
 }
 
+#[test]
+fn a_row_reacts_to_taps_up_to_its_edges() {
+    let reacts = |name, setup: &[&str], title: &str, words: &str, row: &str, opened: &str| {
+        for (right, down) in [(0.5, 0.05), (0.5, 0.95), (0.02, 0.5), (0.98, 0.5)] {
+            let mut person = Person::opens(name);
+            person.taps(setup[0]);
+            person.writes(title, words);
+            person.taps_all(&setup[1..]);
+            assert!(!person.sees(opened), "{name}: {:#?}", person.words());
+            let area = person.finds(row).area;
+            assert!(area.size.height >= 52.0, "{name}: {area:?}");
+            let point = Point {
+                x: area.origin.x + area.size.width * right,
+                y: area.origin.y + area.size.height * down,
+            };
+            person.app.touch(Touch::Down(point)).expect("down");
+            person.app.touch(Touch::Up(point)).expect("up");
+            person.waits(1000);
+            assert!(person.sees(opened), "{name} at {right}, {down}");
+        }
+    };
+    let contact = ["New contact", "Save", "Back"];
+    reacts("contacts", &contact, "Name", "Lan", "Lan", "Delete contact");
+    let event = ["New event", "Save"];
+    reacts(
+        "calendar",
+        &event,
+        "Title",
+        "Lunch",
+        "Lunch",
+        "Delete event",
+    );
+}
+
 fn starts_message(person: &mut Person, number: &str) {
     person.taps("New message");
     person.writes("Phone number", number);

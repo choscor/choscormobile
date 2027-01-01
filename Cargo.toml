@@ -12,6 +12,7 @@ members = [
     "luau",
     "package",
     "shell",
+    "sms",
     "store",
     "store-api",
     "storebox",
@@ -32,6 +33,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.choscormobile-shell]
+opt-level = 2
+
+[profile.dev.package.choscormobile-sms]
 opt-level = 2
 
 [profile.dev.package.choscormobile-store]
