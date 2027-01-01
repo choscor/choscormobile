@@ -205,6 +205,13 @@ impl Person {
         self.waits(0);
     }
 
+    fn asks_for_dark_bars(&self) -> bool {
+        let mut asked = self.asked.iter().rev();
+        asked
+            .find(|request| request.kind == "dark bars")
+            .is_some_and(|request| request.text == "1")
+    }
+
     fn words(&self) -> Vec<String> {
         let spoken = self.app.spoken().into_iter();
         spoken
@@ -699,6 +706,7 @@ fn answer(person: &mut Person) -> (String, String, Vec<u8>) {
 const RED: [u8; 3] = [200, 10, 20];
 const GREEN: [u8; 3] = [10, 200, 30];
 const BLUE: [u8; 3] = [20, 30, 200];
+const BLACK: [u8; 3] = [0, 0, 0];
 const LEFT: Point = Point { x: 60.0, y: 400.0 };
 const RIGHT: Point = Point { x: 300.0, y: 400.0 };
 
@@ -717,6 +725,9 @@ fn photos_are_shown_turned_and_deleted() {
     }
     person.taps("ant");
     assert!(area_of(&person, RED) > 90_000, "the whole photo");
+    let around = area_of(&person, BLACK);
+    assert!(around > 150_000, "black around the photo: {around}");
+    assert!(person.asks_for_dark_bars(), "{:#?}", person.asked);
     swipes(&mut person, RIGHT, LEFT);
     assert!(area_of(&person, GREEN) > 90_000, "the next photo");
     assert_eq!(area_of(&person, RED), 0);
@@ -731,6 +742,8 @@ fn photos_are_shown_turned_and_deleted() {
     assert!(!person.files.contains_key("ant.png"));
     assert_eq!(person.files.len(), 3);
     assert!(!person.sees("ant"), "{:#?}", person.words());
+    assert!(!person.asks_for_dark_bars(), "{:#?}", person.asked);
+    assert!(area_of(&person, BLACK) < 10_000, "the grid is not black");
     assert!(area_of(&person, GREEN) > 13_000);
     person.taps("damaged");
     assert!(person.sees("Can't show"), "{:#?}", person.words());

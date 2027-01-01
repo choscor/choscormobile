@@ -125,14 +125,15 @@ return function()
 	end
 
 	local function photo(name: string): ui.View
-		return ui.Screen(shownName(name), { Viewer({ whole = pictures.whole, label = shownName(name), turn = turn }) })
+		local viewer = Viewer({ whole = pictures.whole, label = shownName(name), turn = turn })
+		return look.onBlack(ui.Screen(shownName(name), { viewer })
 			:toolbar({
 				{
 					view = ui.Button(ui.Icon("delete"):font(22):padding(8), function()
 						deleting.value = true
 					end):describe({ label = say({ en = "Delete", vi = "Xóa" }) }),
 				},
-			})
+			}))
 	end
 
 	return function()
