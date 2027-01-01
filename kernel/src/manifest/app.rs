@@ -1,8 +1,8 @@
 use super::{
     CONSOLE_PROCESS, DISK_DATA, DISK_DESCRIPTORS, DISK_REQUESTS, DISK_RESULTS, DISPLAY_PROCESS,
     DRAWING, DRAWING_TO_WRITE, Entry, Region, SCREEN_PIXELS, SERVICES, TOUCH_DESCRIPTORS,
-    TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED, View, console, disk, display, receive_at, send_to,
-    service, touch,
+    TOUCH_EVENTS, TOUCH_PROCESS, TOUCH_RECYCLED, URGENCY_OF_APPS, View, console, disk, display,
+    receive_at, send_to, service, touch,
 };
 use crate::programs::APPBOX;
 use choscormobile_kcore::capability::Capability;
@@ -39,6 +39,7 @@ pub static MANIFEST: [Entry; PROCESSES] = [
     touch(),
     disk(),
     Entry {
+        urgency: URGENCY_OF_APPS,
         quota: APP_QUOTA,
         stack_pages: APP_STACK_PAGES,
         views: &VIEWS_OF_APP,

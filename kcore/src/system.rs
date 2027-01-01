@@ -3,10 +3,11 @@ use crate::capability::{Badge, Capability, EndpointId, ProcessId};
 use crate::messaging;
 #[cfg(verus_keep_ghost)]
 use crate::model::{
-    a_sender_finds_room, all_known, changes_only, detached, given_is_known, got, is_between,
-    is_known, is_partly_released, is_tidy, knows_only, name, only_the_dropped_receiver_orphans,
-    released_up_to, releasing_every_endpoint, releasing_one_more_is_partly_released,
-    releasing_the_next_endpoint, rights_of, with_endpoint_released, with_first_released,
+    a_sender_finds_room, all_known, changes_only, comes_first, detached, given_is_known, got,
+    is_between, is_known, is_partly_released, is_tidy, knows_only, name,
+    only_the_dropped_receiver_orphans, released_up_to, releasing_every_endpoint,
+    releasing_one_more_is_partly_released, releasing_the_next_endpoint, rights_of,
+    with_endpoint_released, with_first_released,
 };
 use crate::queue::WaitQueue;
 #[cfg(verus_keep_ghost)]
@@ -18,6 +19,10 @@ pub const MESSAGE_WORDS: usize = 4;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct Message(pub [u64; MESSAGE_WORDS]);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct Urgency(pub u8);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -551,14 +556,21 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
             self.is_well_formed(),
             previous.0 < PROCESSES,
         ensures
-            next matches Some(process) ==> process.0 < PROCESSES
-                && self@.processes[process.0 as nat].activity is Ready,
+            next matches Some(process) ==> {
+                &&& self.is_most_urgent(process.0 as int, urgencies@)
+                &&& comes_first(self.processes@, urgencies@, process.0 as int, previous.0 as int)
+            },
             next is None ==> forall|p: nat|
                 !((#[trigger] self@.processes[p]).activity is Ready),
     ))]
-    pub const fn next_ready_after(&self, previous: ProcessId) -> Option<ProcessId> {
+    pub const fn next_to_run_after(
+        &self,
+        previous: ProcessId,
+        urgencies: &[Urgency; PROCESSES],
+    ) -> Option<ProcessId> {
         let mut candidate = previous.0 as usize;
         let mut passed = 0;
+        let mut best: Option<ProcessId> = None;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
                 self.is_well_formed(),
@@ -569,8 +581,15 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
                 } else {
                     previous.0 + passed - PROCESSES
                 },
+                best matches Some(process) ==> {
+                    &&& process.0 < PROCESSES
+                    &&& self.processes@[process.0 as int].activity is Ready
+                    &&& is_between(process.0 as int, previous.0 as int, passed as int, PROCESSES as int)
+                    &&& comes_first(self.processes@, urgencies@, process.0 as int, previous.0 as int)
+                },
                 forall|p: int| is_between(p, previous.0 as int, passed as int, PROCESSES as int)
-                    ==> !((#[trigger] self.processes@[p]).activity is Ready),
+                    && (#[trigger] self.processes@[p]).activity is Ready
+                    ==> best is Some && urgencies@[p].0 <= urgencies@[best.unwrap().0 as int].0,
             decreases PROCESSES - passed,
         ))]
         while passed < PROCESSES {
@@ -578,20 +597,59 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
             if candidate == PROCESSES {
                 candidate = 0;
             }
-            if matches!(self.processes[candidate].activity, Activity::Ready) {
-                return Some(ProcessId::from_index(candidate));
+            let is_ready = matches!(self.processes[candidate].activity, Activity::Ready);
+            let is_more_urgent = match best {
+                Some(best) => urgencies[candidate].0 > urgencies[best.0 as usize].0,
+                None => true,
+            };
+            if is_ready && is_more_urgent {
+                best = Some(ProcessId::from_index(candidate));
             }
             passed += 1;
         }
         #[cfg(verus_keep_ghost)]
         proof! {
-            assert forall|p: nat| !((#[trigger] self@.processes[p]).activity is Ready) by {
-                if p < PROCESSES {
-                    assert(!(self.processes@[p as int].activity is Ready));
+            if best is None {
+                assert forall|p: nat| !((#[trigger] self@.processes[p]).activity is Ready) by {
+                    if p < PROCESSES {
+                        assert(!(self.processes@[p as int].activity is Ready));
+                    }
                 }
             }
         }
-        None
+        best
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(may_run =>
+        requires
+            self.is_well_formed(),
+            process.0 < PROCESSES,
+        ensures
+            may_run <==> self.is_most_urgent(process.0 as int, urgencies@),
+    ))]
+    pub const fn may_run(&self, process: ProcessId, urgencies: &[Urgency; PROCESSES]) -> bool {
+        if !matches!(self.processes[process.0 as usize].activity, Activity::Ready) {
+            return false;
+        }
+        let urgency = urgencies[process.0 as usize].0;
+        let mut other = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                other <= PROCESSES,
+                urgency == urgencies@[process.0 as int].0,
+                forall|p: int| 0 <= p < other && (#[trigger] self.processes@[p]).activity is Ready
+                    ==> urgencies@[p].0 <= urgency,
+            decreases PROCESSES - other,
+        ))]
+        while other < PROCESSES {
+            if urgencies[other].0 > urgency
+                && matches!(self.processes[other].activity, Activity::Ready)
+            {
+                return false;
+            }
+            other += 1;
+        }
+        true
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(

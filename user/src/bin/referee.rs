@@ -291,10 +291,12 @@ fn check_supervision(checks: &mut Checks) {
     unsafe { (SPARE_VIEW as *mut u64).write_volatile(SECRET) };
     let was_quiet = notice() == Status::DeadlinePassed;
     let is_busy = call(SPARE, Message([SPIN_FOREVER, 0, 0, 0])).status == Status::Completed;
+    let has_run = let_others_run();
     yield_now();
     checks.record(
         "a supervisor can stop a process that never pauses",
         is_busy
+            && has_run
             && stop(SPARE_SUPERVISION) == Status::Completed
             && is_stopped(SPARE_SUPERVISION)
             && call(SPARE, empty).status == Status::PeerStopped,
@@ -469,6 +471,11 @@ fn check_restart(checks: &mut Checks) {
     );
 }
 
+fn let_others_run() -> bool {
+    let long_enough = ticks() + ticks_per_second() / 50;
+    wait_for_notice(OWN_REQUESTS, long_enough) == Status::DeadlinePassed
+}
+
 fn check_deadline(checks: &mut Checks, name: &str, metric: &str) {
     let wait = ticks_per_second() / 50;
     let mut lateness = [0; DEADLINES];
@@ -529,9 +536,7 @@ fn check_attacks(checks: &mut Checks) {
         let attacker = Slot(FIRST_ATTACKER + attack as u64);
         let started = call(attacker, Message::default()).status == Status::Completed;
         let contained = if attack == Attack::NeverYield {
-            yield_now();
-            yield_now();
-            true
+            let_others_run() && let_others_run()
         } else {
             call(attacker, Message::default()).status == Status::PeerStopped
         };
