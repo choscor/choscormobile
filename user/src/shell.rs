@@ -33,6 +33,7 @@ pub const PICK: u64 = 18;
 pub const GIVE: u64 = 19;
 pub const END_PICK: u64 = 20;
 pub const READ_PICKED: u64 = 21;
+pub const MAKE_ROOM: u64 = 26;
 pub const LONGEST_PICKED: usize = 256;
 pub const PICKING: u64 = 1 << 32;
 pub const KEEPER: u64 = SURFACES as u64;

@@ -17,7 +17,7 @@ PREPARED_BLOCK=3
 WRITTEN_BLOCK=9
 TEST_DATE=2031-02-03T04:05:06
 TEST_DATE_UNIX_SECONDS=1927857906
-DIRTY_RAM_MIB=168
+DIRTY_RAM_MIB=232
 SECONDS_TO_RELEASE_BUTTON=0.3
 DELIVERY=target/delivery
 MOST_DELIVERED_BYTES_IN_TEST=4096
@@ -102,7 +102,7 @@ SECONDS_STILL_LIT=20
 BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
-PHONE_TESTS=(install_test dark_test app_test idle_test pick_test intruder_test)
+PHONE_TESTS=(install_test dark_test app_test idle_test pick_test intruder_test hoarder_test)
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
 KEEPS_DISK=0
@@ -851,6 +851,31 @@ intruder_test() {
     [ "$(grep -c 'stopped app .*data access' "$log")" = 5 ] || die 'the kernel did not stop every spy'
     [ "$(grep -c 'stopped app .*supervisor' "$log")" = 1 ] || die 'the shell did not stop the app that ignores it'
     say 'Intruder test passed: an app that only asks for more and 5 spies were stopped, and the home screen opened the next one each time'
+}
+
+meet_hoarders() {
+    local log=$1 touches=0 number
+    wait_for_phone "$log"
+    choose_passcode
+    wait_for_home "$APP_PICTURE"
+    for number in 1 2 3 4; do
+        tap "${INTRUDERS[number - 1]}"
+        wait_for_line "hoarder $number .* MiB\|PANIC" "$log"
+        tap "$HOME_STRIP"
+        sleep "$SECONDS_TO_SETTLE"
+    done
+    echo '{"execute":"quit"}'
+}
+
+hoarder_test() {
+    local log=target/hoarder-test.log
+    build_with_app hoarder
+    draw_expected
+    run_phone "$log" meet_hoarders
+    ! grep 'FAILED\|PANIC\|stopped [^a]' "$log" >/dev/null || die 'an app that takes much memory harmed another part of the phone'
+    [ "$(grep -c 'hoarder [1-4] holds 50 MiB' "$log")" = 4 ] || die 'an app in front did not get the memory it asked for'
+    [ "$(grep -c 'stopped app .*supervisor' "$log")" = 2 ] || die 'the shell did not close exactly the two oldest apps'
+    say 'Memory test passed: four apps one after another each got 50 MiB, and the shell closed the two oldest to make room'
 }
 
 app_test() {

@@ -72,6 +72,12 @@ test = false
 bench = false
 
 [[bin]]
+name = "choscormobile-hoarder"
+path = "src/bin/hoarder.rs"
+test = false
+bench = false
+
+[[bin]]
 name = "choscormobile-intruder"
 path = "src/bin/intruder.rs"
 test = false

@@ -5,7 +5,7 @@ use super::{
     TOUCH_RECYCLED, URGENCY_OF_APPS, View, ViewAccess, button, console, delivery_in, disk, display,
     endpoint_of, receive_at, send_to, service, touch,
 };
-use crate::programs::{APPBOX, INTRUDER, KEEPER, Program, SHELL_SERVICE, STOREBOX};
+use crate::programs::{APPBOX, HOARDER, INTRUDER, KEEPER, Program, SHELL_SERVICE, STOREBOX};
 use choscormobile_kcore::capability::{Badge, Capability, ProcessId};
 use choscormobile_kcore::paging::PAGE_SIZE;
 use choscormobile_kcore::system::Urgency;
@@ -17,7 +17,9 @@ const APPS: u64 = SURFACES as u64 - 1;
 const KEEPER_QUOTA: u16 = 768;
 const KEEPER_STACK_PAGES: usize = 32;
 const SHELL_PROCESS: usize = OWNER_PROCESS;
-const APP_QUOTA: u16 = 3500;
+const HOME_QUOTA: u16 = 3500;
+const GUARANTEED_TO_AN_APP: u16 = 2048;
+const APP_QUOTA: u16 = 16_384;
 const APP_STACK_PAGES: usize = 128;
 const URGENCY_OF_SHELL: Urgency = Urgency(1);
 const SHELL_QUOTA: u16 = 128;
@@ -44,6 +46,8 @@ const DELIVERY_REGION: Region = Region::after(WINDOWS, 1 + MOST_DELIVERED_PAGES)
 const MOST_DELIVERED_PAGES: u64 = 256;
 const APP_PROGRAM: &Program = if cfg!(feature = "intruder") {
     &INTRUDER
+} else if cfg!(feature = "hoarder") {
+    &HOARDER
 } else {
     &APPBOX
 };
@@ -269,7 +273,12 @@ const fn every_entry() -> [Entry; PROCESSES] {
             } else {
                 URGENCY_OF_APPS
             },
-            quota: APP_QUOTA,
+            guaranteed: if is_home {
+                HOME_QUOTA
+            } else {
+                GUARANTEED_TO_AN_APP
+            },
+            quota: if is_home { HOME_QUOTA } else { APP_QUOTA },
             stack_pages: APP_STACK_PAGES,
             views: if is_home {
                 &VIEWS_OF_HOME
@@ -293,6 +302,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[STORE_PROCESS] = Entry {
         urgency: URGENCY_OF_SHELL,
         argument: SURFACES as u64,
+        guaranteed: STORE_QUOTA,
         quota: STORE_QUOTA,
         stack_pages: STORE_STACK_PAGES,
         views: &VIEWS_OF_STORE,
@@ -300,6 +310,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     };
     entries[KEEPER_PROCESS] = Entry {
         urgency: URGENCY_OF_SHELL,
+        guaranteed: KEEPER_QUOTA,
         quota: KEEPER_QUOTA,
         stack_pages: KEEPER_STACK_PAGES,
         views: &VIEWS_OF_KEEPER,
@@ -308,6 +319,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     };
     entries[SHELL_PROCESS] = Entry {
         urgency: URGENCY_OF_SHELL,
+        guaranteed: SHELL_QUOTA,
         quota: SHELL_QUOTA,
         stack_pages: SHELL_STACK_PAGES,
         views: &VIEWS_OF_SHELL,
