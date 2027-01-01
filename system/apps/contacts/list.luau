@@ -10,7 +10,7 @@ return function(words: string, choose: (Entry) -> ()): ui.View
 	local function row(entry: Entry): ui.View
 		local person = entry.person
 		local name = people.shownName(person)
-		return ui.Row({
+		return look.row(ui.Row({
 			look.avatar(name, 40),
 			ui.Column({
 				ui.Text(name):lineLimit(1),
@@ -24,7 +24,7 @@ return function(words: string, choose: (Entry) -> ()): ui.View
 			if person.favorite then ui.Icon("star"):font(16):color("accent") else false,
 		})
 			:gap(12)
-			:frame({ maxWidth = math.huge, align = "leading" })
+			:frame({ maxWidth = math.huge, align = "leading" }))
 			:onTap(function()
 				choose(entry)
 			end)

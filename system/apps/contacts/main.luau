@@ -125,11 +125,11 @@ return function()
 							changed.favorite = not person.favorite
 							people.save(key, changed)
 						end
-					),
+					):style(look.Line),
 					ui.Button(say({ en = "Delete contact", vi = "Xóa liên hệ" }), function()
 						deleting.value = true
-					end, { role = "danger" }),
-				}),
+					end, { role = "danger" }):style(look.Line),
+				}):style(look.Rows),
 			}),
 		})
 			:toolbar({

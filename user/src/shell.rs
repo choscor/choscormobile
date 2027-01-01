@@ -37,6 +37,7 @@ pub const COPIED: u64 = 22;
 pub const SET_ALARM: u64 = 23;
 pub const CANCEL_ALARM: u64 = 24;
 pub const SILENCE: u64 = 25;
+pub const MAKE_ROOM: u64 = 26;
 pub const GIVEN: &[u8] = b"given";
 pub const TAKEN: &[u8] = b"taken";
 pub const LONGEST_PICKED: usize = 256;

@@ -52,6 +52,7 @@ pub enum Request {
     Dismiss,
     Pick(AppId),
     EndPick,
+    MakeRoom,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -246,6 +247,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
         match request {
             Request::Pick(app) => return self.pick(from, app, &mut effect),
             Request::EndPick => return self.end_pick(from, &mut effect),
+            Request::MakeRoom => return self.close_another(from, &mut effect),
             _ => {}
         }
         if self.is_locked || from != Surface::Home || self.in_front() != Surface::Home {
@@ -269,7 +271,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
                 effect(Effect::Report);
                 true
             }
-            Request::Pick(_) | Request::EndPick => false,
+            Request::Pick(_) | Request::EndPick | Request::MakeRoom => false,
         }
     }
 
@@ -496,10 +498,28 @@ impl<const SLOTS: usize> Shell<SLOTS> {
         if free.is_some() {
             return free;
         }
-        let mut oldest_first = self.recent.iter().rev().flatten().copied();
-        let oldest = oldest_first.find(|slot| Some(*slot) != kept)?;
+        let oldest = self.oldest_except([kept, None])?;
         self.close(oldest, effect);
         Some(oldest)
+    }
+
+    fn oldest_except(&self, kept: [Option<Slot>; 2]) -> Option<Slot> {
+        let mut oldest_first = self.recent.iter().rev().flatten().copied();
+        oldest_first.find(|slot| !kept.contains(&Some(*slot)))
+    }
+
+    fn close_another(&mut self, from: Surface, effect: &mut impl FnMut(Effect)) -> bool {
+        let Surface::App(asker) = from else {
+            return false;
+        };
+        if self.is_locked || self.in_front() != from {
+            return false;
+        }
+        let Some(oldest) = self.oldest_except([Some(asker), self.picks_for(asker)]) else {
+            return false;
+        };
+        self.close(oldest, effect);
+        true
     }
 
     fn close(&mut self, slot: Slot, effect: &mut impl FnMut(Effect)) {

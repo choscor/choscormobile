@@ -16,10 +16,10 @@ use choscormobile_user::layout::SURFACES_TO_READ;
 use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
 use choscormobile_user::shell::{
     APPS, BAR, CANCEL_ALARM, CANT_OPEN, CLOSE, COPIED, DECLINE, DISMISS, DREW, END_PICK, Event,
-    GIVE, GO_HOME, Grant, INSTALL, KEEPER, LAUNCH, LISTED, LOCK, LONGEST_PICKED, NEXT, NEXT_ORDER,
-    Order, PICK, PICKING, PLACE_BYTES_PER_MESSAGE, Passcode, READ_PICKED, READ_PLACE, READY,
-    REMOVE, REPORT, SET_ALARM, SILENCE, STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, Ticket,
-    UNLOCK, outcome_from,
+    GIVE, GO_HOME, Grant, INSTALL, KEEPER, LAUNCH, LISTED, LOCK, LONGEST_PICKED, MAKE_ROOM, NEXT,
+    NEXT_ORDER, Order, PICK, PICKING, PLACE_BYTES_PER_MESSAGE, Passcode, READ_PICKED, READ_PLACE,
+    READY, REMOVE, REPORT, SET_ALARM, SILENCE, STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES,
+    Ticket, UNLOCK, outcome_from,
 };
 use choscormobile_user::touch::{Phase, TimedTouch, Touch, TouchService};
 use core::fmt::{self, Write as _};
@@ -527,6 +527,7 @@ impl System {
                 .and_then(|wanted| PICKERS.get(wanted))
                 .filter(|_| matches!(self.orders.copy, HandOver::Nothing))
                 .map(|picker| Request::Pick(*picker)),
+            MAKE_ROOM => Some(Request::MakeRoom),
             LAUNCH => app.map(Request::Open),
             CLOSE => app.map(Request::Close),
             GO_HOME => Some(Request::GoHome),

@@ -10,6 +10,10 @@ local EDGE = 16
 
 local AVATARS = { "#B4472F", "#C98A12", "#3F8F6B", "#3A6EA5", "#7A5BA8", "#B5476F", "#5C6670", "#2F7F8C" }
 
+local ROW: ui.Insets = { top = 10, bottom = 10, leading = EDGE, trailing = EDGE }
+local LINE: ui.Insets = { top = 8, bottom = 8, leading = EDGE, trailing = EDGE }
+local NONE: ui.Insets = { top = 0, bottom = 0, leading = 0, trailing = 0 }
+
 local look = {}
 
 local function all(views: { ui.View }): { ui.Child }
@@ -140,7 +144,7 @@ local Rows = ui.ListStyle(function(parts)
 		if parts.first then false else inset(),
 		ui.Stack({ parts.content })
 			:frame({ maxWidth = math.huge, minHeight = 52, align = "leading" })
-			:padding(parts.insets or { top = 10, bottom = 10, leading = EDGE, trailing = EDGE }),
+			:padding(parts.insets or NONE),
 	})
 		:background("surface")
 		:corner(cardCorners(parts.first, parts.last))
@@ -148,31 +152,47 @@ local Rows = ui.ListStyle(function(parts)
 	return ui.Stack({ card }):frame(WIDE):padding({ leading = EDGE, trailing = EDGE })
 end)
 
-local Group = ui.SectionStyle(function(parts)
-	local lines: { ui.Child } = {}
-	for _, child in parts.children do
-		if child then
-			if #lines > 0 then
-				table.insert(lines, inset())
+local function group(insets: ui.Insets)
+	return ui.SectionStyle(function(parts)
+		local lines: { ui.Child } = {}
+		for _, child in parts.children do
+			if child then
+				if #lines > 0 then
+					table.insert(lines, inset())
+				end
+				table.insert(
+					lines,
+					ui.Row({ child })
+						:frame({ maxWidth = math.huge, minHeight = 52, align = "leading" })
+						:padding(insets)
+				)
 			end
-			table.insert(
-				lines,
-				ui.Row({ child })
-					:frame({ maxWidth = math.huge, minHeight = 52, align = "leading" })
-					:padding({ leading = EDGE, trailing = EDGE, top = 8, bottom = 8 })
-			)
 		end
-	end
-	return ui.Column({
-		if parts.title then parts.title:font("footnote"):color("secondary"):padding({ leading = EDGE }) else false,
-		ui.Column(lines):frame(WIDE):align("leading"):background("surface"):corner(CARD_CORNER),
-		if parts.footer
-			then parts.footer:font("footnote"):color("secondary"):padding({ leading = EDGE, trailing = EDGE })
-			else false,
-	})
-		:align("leading")
-		:gap(8)
-		:frame(WIDE)
+		return ui.Column({
+			if parts.title then parts.title:font("footnote"):color("secondary"):padding({ leading = EDGE }) else false,
+			ui.Column(lines):frame(WIDE):align("leading"):background("surface"):corner(CARD_CORNER),
+			if parts.footer
+				then parts.footer:font("footnote"):color("secondary"):padding({ leading = EDGE, trailing = EDGE })
+				else false,
+		})
+			:align("leading")
+			:gap(8)
+			:frame(WIDE)
+	end)
+end
+
+local Group = group(LINE)
+look.Rows = group(NONE)
+
+function look.row(content: ui.View, insets: ui.Insets?): ui.View
+	return ui.Stack({ content })
+		:frame({ maxWidth = math.huge, minHeight = 52, align = "leading" })
+		:padding(insets or ROW)
+end
+
+look.Line = ui.ButtonStyle(function(button)
+	local label = look.row(button.label:color(colorOf(button.role)), LINE)
+	return pressing(label, button.pressed, button.disabled)
 end)
 
 local Bar = ui.TabsStyle(function(parts)

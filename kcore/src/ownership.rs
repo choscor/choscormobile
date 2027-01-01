@@ -1,5 +1,5 @@
 use crate::capability::ProcessId;
-use crate::frames::{FrameIndex, FramePool, FrameRecord};
+use crate::frames::{FrameIndex, FramePool, FrameRecord, Holding};
 use vstd::prelude::*;
 
 verus! {
@@ -47,6 +47,26 @@ pub open spec fn is_list_of(
         }
 }
 
+impl Holding {
+    pub open spec fn still_promised(&self) -> nat {
+        if self.count < self.guaranteed {
+            (self.guaranteed - self.count) as nat
+        } else {
+            0
+        }
+    }
+}
+
+pub open spec fn all_still_promised(holdings: Seq<Holding>) -> nat
+    decreases holdings.len(),
+{
+    if holdings.len() == 0 {
+        0
+    } else {
+        all_still_promised(holdings.drop_last()) + holdings.last().still_promised()
+    }
+}
+
 pub open spec fn changes_only_frame(
     before: Seq<FrameRecord>,
     after: Seq<FrameRecord>,
@@ -69,6 +89,10 @@ impl<const FRAMES: usize, const OWNERS: usize> FramePool<FRAMES, OWNERS> {
         &&& lists.held.len() == OWNERS
         &&& is_list_of(self.records@, self.first_free, lists.free, None)
         &&& self.first_unused <= FRAMES
+        &&& self.claimed <= FRAMES
+        &&& lists.free.len() + FRAMES - self.first_unused == self.spare() + all_still_promised(
+            self.holdings@,
+        )
         &&& forall|position: int|
             0 <= position < lists.free.len() ==> #[trigger] lists.free[position]
                 < self.first_unused
@@ -105,7 +129,90 @@ impl<const FRAMES: usize, const OWNERS: usize> FramePool<FRAMES, OWNERS> {
                 == before.holdings@[other]
         &&& forall|other: int|
             0 <= other < OWNERS ==> #[trigger] self.holdings@[other].quota
-                == before.holdings@[other].quota
+                == before.holdings@[other].quota && self.holdings@[other].guaranteed
+                == before.holdings@[other].guaranteed
+    }
+
+    pub open spec fn spare(&self) -> int {
+        FRAMES - self.claimed
+    }
+
+    pub open spec fn promised_to(&self, owner: int) -> int {
+        self.spare() + self.holdings@[owner].still_promised()
+    }
+}
+
+pub proof fn one_promise_changes_the_sum(before: Seq<Holding>, after: Seq<Holding>, owner: int)
+    requires
+        before.len() == after.len(),
+        0 <= owner < before.len(),
+        forall|other: int|
+            0 <= other < before.len() && other != owner ==> #[trigger] after[other]
+                == before[other],
+    ensures
+        all_still_promised(before) + after[owner].still_promised() == all_still_promised(after)
+            + before[owner].still_promised(),
+        all_still_promised(before) >= before[owner].still_promised(),
+    decreases before.len(),
+{
+    let last = before.len() - 1;
+    if owner == last {
+        assert(before.drop_last() =~= after.drop_last());
+    } else {
+        assert(after[last] == before[last]);
+        one_promise_changes_the_sum(before.drop_last(), after.drop_last(), owner);
+    }
+}
+
+pub proof fn no_promises_add_up_to_nothing(holdings: Seq<Holding>)
+    requires
+        forall|owner: int|
+            0 <= owner < holdings.len() ==> (#[trigger] holdings[owner]).still_promised() == 0,
+    ensures
+        all_still_promised(holdings) == 0,
+    decreases holdings.len(),
+{
+    if holdings.len() > 0 {
+        assert(holdings.last() == holdings[holdings.len() - 1]);
+        no_promises_add_up_to_nothing(holdings.drop_last());
+    }
+}
+
+pub proof fn different_numbers_below_a_limit_are_few(list: Seq<nat>, limit: nat)
+    requires
+        list.no_duplicates(),
+        forall|position: int| 0 <= position < list.len() ==> #[trigger] list[position] < limit,
+    ensures
+        list.len() <= limit,
+    decreases limit,
+{
+    if limit == 0 {
+        if list.len() > 0 {
+            assert(list[0] < limit);
+        }
+    } else {
+        let largest = (limit - 1) as nat;
+        if list.contains(largest) {
+            let place = list.index_of(largest);
+            let rest = list.remove(place);
+            assert forall|position: int| 0 <= position < rest.len() implies #[trigger] rest[position]
+                < largest by {
+                let original = if position < place {
+                    position
+                } else {
+                    position + 1
+                };
+                assert(rest[position] == list[original]);
+                assert(list[original] != list[place]);
+            }
+            different_numbers_below_a_limit_are_few(rest, largest);
+        } else {
+            assert forall|position: int| 0 <= position < list.len() implies #[trigger] list[position]
+                < largest by {
+                assert(list.contains(list[position]));
+            }
+            different_numbers_below_a_limit_are_few(list, largest);
+        }
     }
 }
 
@@ -227,15 +334,22 @@ pub proof fn a_moved_frame_is_still_listed(from: Seq<nat>, to: Seq<nat>)
     }
 }
 
-pub proof fn a_quota_change_keeps_the_pool_well_formed<const FRAMES: usize, const OWNERS: usize>(
+pub proof fn a_promise_change_keeps_the_pool_well_formed<const FRAMES: usize, const OWNERS: usize>(
     before: FramePool<FRAMES, OWNERS>,
     after: FramePool<FRAMES, OWNERS>,
+    changed: int,
 )
     requires
         before.is_well_formed(),
         after.records == before.records,
         after.first_free == before.first_free,
         after.first_unused == before.first_unused,
+        0 <= changed < OWNERS,
+        after.promised_to(changed) == before.promised_to(changed),
+        after.claimed <= FRAMES,
+        forall|owner: int|
+            0 <= owner < OWNERS && owner != changed ==> #[trigger] after.holdings@[owner]
+                == before.holdings@[owner],
         forall|owner: int|
             0 <= owner < OWNERS ==> (#[trigger] after.holdings@[owner]).first
                 == before.holdings@[owner].first && after.holdings@[owner].count
@@ -245,6 +359,13 @@ pub proof fn a_quota_change_keeps_the_pool_well_formed<const FRAMES: usize, cons
 {
     reveal(FramePool::is_well_formed);
     let lists = choose|lists: Lists| before.is_described_by(lists);
+    one_promise_changes_the_sum(before.holdings@, after.holdings@, changed);
+    assert forall|owner: int| 0 <= owner < OWNERS implies after.holds_list(
+        #[trigger] lists.held[owner],
+        owner,
+    ) by {
+        assert(before.holds_list(lists.held[owner], owner));
+    }
     assert(after.is_described_by(lists));
 }
 
@@ -279,6 +400,8 @@ pub proof fn allocating_keeps_the_pool_well_formed<const FRAMES: usize, const OW
         after.first_free == before.records@[before.first_free.unwrap().0 as int].next,
         after.holdings@[owner].first == before.first_free,
         after.held(owner) == before.held(owner) + 1,
+        after.promised_to(owner) == before.promised_to(owner) - 1,
+        after.claimed <= FRAMES,
         after.nobody_else_changes(&before, owner),
     ensures
         after.is_well_formed(),
@@ -315,6 +438,7 @@ pub proof fn allocating_keeps_the_pool_well_formed<const FRAMES: usize, const OW
             assert(after.records@[frame] == before.records@[frame]);
         }
     }
+    one_promise_changes_the_sum(before.holdings@, after.holdings@, owner);
     assert(after.is_described_by(next));
 }
 
@@ -334,6 +458,8 @@ pub proof fn allocating_an_unused_frame_keeps_the_pool_well_formed<
         after.first_free is None,
         after.holdings@[owner].first == Some(FrameIndex(before.first_unused)),
         after.held(owner) == before.held(owner) + 1,
+        after.promised_to(owner) == before.promised_to(owner) - 1,
+        after.claimed <= FRAMES,
         after.nobody_else_changes(&before, owner),
     ensures
         after.is_well_formed(),
@@ -370,6 +496,7 @@ pub proof fn allocating_an_unused_frame_keeps_the_pool_well_formed<
             assert(after.records@[frame] == before.records@[frame]);
         }
     }
+    one_promise_changes_the_sum(before.holdings@, after.holdings@, owner);
     assert(after.is_described_by(next));
 }
 
@@ -394,6 +521,8 @@ pub proof fn releasing_keeps_the_pool_well_formed<const FRAMES: usize, const OWN
         after.first_unused == before.first_unused,
         after.first_free == before.holdings@[owner].first,
         after.held(owner) == before.held(owner) - 1,
+        after.promised_to(owner) == before.promised_to(owner) + 1,
+        after.claimed <= FRAMES,
         after.nobody_else_changes(&before, owner),
     ensures
         after.is_well_formed(),
@@ -430,6 +559,7 @@ pub proof fn releasing_keeps_the_pool_well_formed<const FRAMES: usize, const OWN
             assert(after.records@[frame] == before.records@[frame]);
         }
     }
+    one_promise_changes_the_sum(before.holdings@, after.holdings@, owner);
     assert(after.is_described_by(next));
 }
 
@@ -526,24 +656,47 @@ pub proof fn a_first_frame_is_really_held<const FRAMES: usize, const OWNERS: usi
     }
 }
 
-pub proof fn a_full_pool_has_no_free_frame<const FRAMES: usize, const OWNERS: usize>(
+pub proof fn a_promised_frame_is_free<const FRAMES: usize, const OWNERS: usize>(
     pool: FramePool<FRAMES, OWNERS>,
+    owner: int,
 )
     requires
         pool.is_well_formed(),
-        pool.first_free is None,
-        pool.first_unused >= FRAMES,
+        0 <= owner < OWNERS,
     ensures
-        forall|frame: int| 0 <= frame < FRAMES ==> #[trigger] pool.owner_at(frame) is Some,
+        pool.promised_to(owner) > 0 ==> pool.first_free is Some || pool.first_unused < FRAMES,
+        pool.promised_to(owner) <= FRAMES <= 65535,
+        pool.claimed <= FRAMES,
 {
     reveal(FramePool::is_well_formed);
     let lists = choose|lists: Lists| pool.is_described_by(lists);
-    assert(lists.free.len() == 0);
-    assert forall|frame: int| 0 <= frame < FRAMES implies #[trigger] pool.owner_at(
-        frame,
-    ) is Some by {
-        assert(pool.records@[frame].owner is None ==> lists.free.contains(frame as nat));
+    one_promise_changes_the_sum(pool.holdings@, pool.holdings@, owner);
+    different_numbers_below_a_limit_are_few(lists.free, pool.first_unused as nat);
+}
+
+pub proof fn a_held_frame_is_claimed<const FRAMES: usize, const OWNERS: usize>(
+    pool: FramePool<FRAMES, OWNERS>,
+    owner: int,
+)
+    requires
+        pool.is_well_formed(),
+        0 <= owner < OWNERS,
+        pool.holdings@[owner].first is Some,
+    ensures
+        0 < pool.claimed <= FRAMES,
+{
+    reveal(FramePool::is_well_formed);
+    let lists = choose|lists: Lists| pool.is_described_by(lists);
+    assert(pool.holds_list(lists.held[owner], owner));
+    let frame = lists.held[owner][0];
+    assert(pool.records@[frame as int].owner is Some);
+    assert(frame < pool.first_unused);
+    let more = lists.free.push(frame);
+    assert forall|position: int| 0 <= position < lists.free.len() implies #[trigger] lists.free[position]
+        != frame by {
+        assert(owner_named(pool.records@[lists.free[position] as int].owner) is None);
     }
+    different_numbers_below_a_limit_are_few(more, pool.first_unused as nat);
 }
 
 pub proof fn an_unknown_owner_holds_nothing<const FRAMES: usize, const OWNERS: usize>(
@@ -598,12 +751,13 @@ pub proof fn a_new_pool_is_well_formed<const FRAMES: usize, const OWNERS: usize>
         0 < FRAMES <= 65535,
         pool.first_free is None,
         pool.first_unused == 0,
+        pool.claimed == 0,
         forall|frame: int|
             0 <= frame < FRAMES ==> (#[trigger] pool.records@[frame]).owner is None
                 && pool.records@[frame].next is None,
         forall|owner: int|
             0 <= owner < OWNERS ==> (#[trigger] pool.holdings@[owner]).first is None
-                && pool.holdings@[owner].count == 0,
+                && pool.holdings@[owner].count == 0 && pool.holdings@[owner].guaranteed == 0,
     ensures
         pool.is_well_formed(),
 {
@@ -612,6 +766,7 @@ pub proof fn a_new_pool_is_well_formed<const FRAMES: usize, const OWNERS: usize>
         free: Seq::empty(),
         held: Seq::new(OWNERS as nat, |owner: int| Seq::empty()),
     };
+    no_promises_add_up_to_nothing(pool.holdings@);
     assert(pool.is_described_by(lists));
 }
 
