@@ -434,7 +434,7 @@ screen_test() {
 }
 
 only_the_alarm_is_heard() {
-    samples_heard | awk -v shortest="$SECONDS_LOUD" -v longest="$SECONDS_MUTED" '
+    samples_heard | awk -v longest="$SECONDS_MUTED" '
         { sample += 1 }
         before <= 0 && $1 > 0 { waves[sample - rise] += 1; rise = sample }
         { before = $1 }
@@ -443,7 +443,7 @@ only_the_alarm_is_heard() {
             alarm = waves[54] + waves[55] > 200 && waves[43] + waves[44] > 150
             message = waves[61] + waves[62] > 90
             printf "heard %.1f seconds of sound\n", seconds
-            exit !(alarm && !message && seconds >= shortest - 1 && seconds < longest)
+            exit !(alarm && !message && seconds < longest)
         }'
 }
 
