@@ -1,4 +1,4 @@
-use kcore::paging::UserAccess;
+use choscormobile_kcore::paging::UserAccess;
 
 pub struct Segment {
     pub address: u64,

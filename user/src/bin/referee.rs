@@ -1,15 +1,17 @@
 #![no_std]
 #![no_main]
 
+use choscormobile_kcore::system::{Message, Status};
+use choscormobile_user::attack::Attack;
+use choscormobile_user::clock::{ticks, ticks_to_ns};
+use choscormobile_user::kernel::{
+    Slot, call, enter_kernel, map_memory, power_off, receive, reply, yield_now,
+};
+use choscormobile_user::layout::{PAGE_SIZE, SCRATCH_PAGES, SECRET_PAGE};
+use choscormobile_user::registers::registers_survive_interruption;
+use choscormobile_user::text::Console;
+use choscormobile_user::thread::{set_thread_pointer, thread_pointer};
 use core::fmt::Write as _;
-use kcore::system::{Message, Status};
-use user::attack::Attack;
-use user::clock::{ticks, ticks_to_ns};
-use user::kernel::{Slot, call, enter_kernel, map_memory, power_off, receive, reply, yield_now};
-use user::layout::{PAGE_SIZE, SCRATCH_PAGES, SECRET_PAGE};
-use user::registers::registers_survive_interruption;
-use user::text::Console;
-use user::thread::{set_thread_pointer, thread_pointer};
 
 const CONSOLE: Slot = Slot(0);
 const POWER: Slot = Slot(1);
@@ -20,7 +22,7 @@ const SECRET: u64 = 0x5345_4352_4554_2121;
 const SAMPLES: usize = 200;
 const ROUND_TRIPS_PER_SAMPLE: u64 = 64;
 
-user::program!(main);
+choscormobile_user::program!(main);
 
 struct Checks {
     console: Console,

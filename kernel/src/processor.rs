@@ -1,6 +1,6 @@
+use choscormobile_kcore::capability::ProcessId;
+use choscormobile_kcore::paging::PhysicalPage;
 use core::arch::asm;
-use kcore::capability::ProcessId;
-use kcore::paging::PhysicalPage;
 
 const SCTLR_WRITABLE_MEANS_NEVER_EXECUTE: u64 = 1 << 19;
 const SCTLR_KEEP_USER_ACCESS_ON_ENTRY: u64 = 1 << 23;

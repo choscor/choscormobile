@@ -1,5 +1,5 @@
-use kcore::capability::{Badge, Capability, EndpointId, ProcessId};
-use kcore::system::{Activity, Message, Status, System};
+use choscormobile_kcore::capability::{Badge, Capability, EndpointId, ProcessId};
+use choscormobile_kcore::system::{Activity, Message, Status, System};
 use std::collections::{HashSet, VecDeque};
 
 const PROCESSES: usize = 3;

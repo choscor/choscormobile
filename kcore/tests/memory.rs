@@ -1,6 +1,6 @@
-use kcore::capability::ProcessId;
-use kcore::frames::{FrameError, FrameIndex, FramePool};
-use kcore::paging::{
+use choscormobile_kcore::capability::ProcessId;
+use choscormobile_kcore::frames::{FrameError, FrameIndex, FramePool};
+use choscormobile_kcore::paging::{
     Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelPage, MapError, PAGE_SIZE,
     PhysicalPage, TableMemory, USER_END, USER_START, UserAccess, UserPage, lookup, map_kernel,
     map_user,

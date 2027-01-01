@@ -1,10 +1,10 @@
 use crate::board::{DEVICE_PAGES, FRAME_POOL_END, FRAME_POOL_FRAMES, FRAME_POOL_START};
-use core::ptr::addr_of;
-use kcore::frames::FrameIndex;
-use kcore::paging::{
+use choscormobile_kcore::frames::FrameIndex;
+use choscormobile_kcore::paging::{
     Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelPage, PAGE_BYTES, PAGE_SIZE,
     PhysicalPage, TableMemory, map_kernel,
 };
+use core::ptr::addr_of;
 
 const KERNEL_TABLES: usize = 32;
 

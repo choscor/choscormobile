@@ -5,6 +5,8 @@ cd "$(git rev-parse --show-toplevel)"
 KANI_VERSION=0.69.0
 CORE=kcore
 HOST_CRATES='kcore luau ui apphost'
+
+package_in() { sed -n '/^name = /{s/^name = "\(.*\)"$/\1/p;q;}' "$1/Cargo.toml"; }
 LOGS=target/evidence
 failed=0
 
@@ -36,7 +38,7 @@ proofs() {
         return
     fi
     for name in "$@"; do filters+=(--harness "$name"); done
-    cargo kani -p "$CORE" --output-format terse -j "$(getconf _NPROCESSORS_ONLN)" \
+    cargo kani -p "$(package_in "$CORE")" --output-format terse -j "$(getconf _NPROCESSORS_ONLN)" \
         ${filters[@]+"${filters[@]}"} >"$log" 2>&1 || status=$?
     awk '
         { thread = "" }
@@ -65,7 +67,7 @@ proofs() {
 tests() {
     local log=$LOGS/tests.log crate packages=()
     for crate in $HOST_CRATES; do
-        if [ -f "$crate/Cargo.toml" ]; then packages+=(-p "$crate"); else line NONE "no $crate crate exists"; fi
+        if [ -f "$crate/Cargo.toml" ]; then packages+=(-p "$(package_in "$crate")"); else line NONE "no $crate crate exists"; fi
     done
     [ "${#packages[@]}" != 0 ] || return 0
     if cargo test --release --locked "${packages[@]}" --target host-tuple >"$log" 2>&1; then

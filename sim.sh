@@ -5,7 +5,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 KERNEL_SOURCES='kernel/src kcore/src'
 ONE_NS_PER_INSTRUCTION='shift=0,sleep=off'
 TARGET=aarch64-unknown-none-softfloat
-IMAGE=target/$TARGET/release/kernel
+IMAGE=target/$TARGET/release/choscormobile-kernel
 IMAGE_WITHOUT_ZERO_FILL=target/kernel-without-zero-fill
 DIRTY_RAM=target/dirty-ram
 DIRTY_RAM_MIB=64

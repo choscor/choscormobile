@@ -1,6 +1,6 @@
 use crate::kernel::{Slot, call};
+use choscormobile_kcore::system::{MESSAGE_WORDS, Message};
 use core::fmt;
-use kcore::system::{MESSAGE_WORDS, Message};
 
 const WORD_BYTES: usize = 8;
 const MESSAGE_BYTES: usize = MESSAGE_WORDS * WORD_BYTES;

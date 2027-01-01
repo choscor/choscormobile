@@ -1,8 +1,8 @@
 use crate::memory::kernel_register;
+use choscormobile_kcore::paging::{PAGE_SIZE, PhysicalPage};
 use core::arch::asm;
 use core::fmt;
 use core::sync::atomic::{AtomicBool, Ordering};
-use kcore::paging::{PAGE_SIZE, PhysicalPage};
 
 pub const SERIAL_PORT: PhysicalPage = device_page(0x0900_0000);
 pub const DEVICE_PAGES: [PhysicalPage; 3] = [

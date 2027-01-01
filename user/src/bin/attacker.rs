@@ -1,13 +1,13 @@
 #![no_std]
 #![no_main]
 
-use kcore::system::Message;
-use user::attack::Attack;
-use user::kernel::{Slot, receive, reply, reply_and_receive};
+use choscormobile_kcore::system::Message;
+use choscormobile_user::attack::Attack;
+use choscormobile_user::kernel::{Slot, receive, reply, reply_and_receive};
 
 const ORDERS: Slot = Slot(0);
 
-user::program!(main);
+choscormobile_user::program!(main);
 
 fn main(argument: u64) {
     let Some(attack) = Attack::from_number(argument) else {

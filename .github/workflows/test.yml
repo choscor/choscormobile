@@ -98,7 +98,7 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
-      - run: cargo test --release --locked -p kcore --target x86_64-unknown-linux-gnu
+      - run: cargo test --release --locked -p choscormobile-kcore --target x86_64-unknown-linux-gnu
 
   proofs:
     needs: checks
@@ -125,7 +125,7 @@ jobs:
           cargo +stable kani setup
       - name: Prove memory ownership and page tables
         shell: bash
-        run: cargo +stable kani -p kcore --output-format terse -j 4 | tee proofs.log
+        run: cargo +stable kani -p choscormobile-kcore --output-format terse -j 4 | tee proofs.log
       - name: Check that no proof is vacuous
         run: awk '/cover properties satisfied/ { for (i = 2; i < NF; i++) if ($i == "of") { seen++; if ($(i - 1) != $(i + 1)) bad = 1 } } END { exit bad || !seen }' proofs.log
 

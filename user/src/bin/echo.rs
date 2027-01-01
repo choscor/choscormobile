@@ -1,11 +1,11 @@
 #![no_std]
 #![no_main]
 
-use user::kernel::{Slot, receive, reply_and_receive};
+use choscormobile_user::kernel::{Slot, receive, reply_and_receive};
 
 const REQUESTS: Slot = Slot(0);
 
-user::program!(main);
+choscormobile_user::program!(main);
 
 fn main(_: u64) {
     let mut request = receive(REQUESTS);

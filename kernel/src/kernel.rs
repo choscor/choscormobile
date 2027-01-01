@@ -2,13 +2,15 @@ use crate::board::{self, FRAME_POOL_FRAMES, Interrupt, Serial};
 use crate::manifest::Entry;
 use crate::memory::{PhysicalMemory, clear_frame, fill_frame, frame_page, kernel_address};
 use crate::processor;
+use choscormobile_kcore::abi::KernelCall;
+use choscormobile_kcore::capability::{Capability, ProcessId};
+use choscormobile_kcore::frames::{FrameError, FramePool};
+use choscormobile_kcore::paging::{
+    MapError, PAGE_BYTES, PhysicalPage, UserAccess, UserPage, map_user,
+};
+use choscormobile_kcore::system::{Activity, Delivery, Message, Status, System};
 use core::fmt::{self, Write as _};
 use core::mem::size_of;
-use kcore::abi::KernelCall;
-use kcore::capability::{Capability, ProcessId};
-use kcore::frames::{FrameError, FramePool};
-use kcore::paging::{MapError, PAGE_BYTES, PhysicalPage, UserAccess, UserPage, map_user};
-use kcore::system::{Activity, Delivery, Message, Status, System};
 
 const PROCESSES: usize = 24;
 const ENDPOINTS: usize = 24;
@@ -197,7 +199,7 @@ impl Kernel {
             return Status::BadAddress;
         };
         let root = self.user_roots[process.index()].expect("a live process has page tables");
-        if kcore::paging::lookup(&PhysicalMemory, root, address).is_some() {
+        if choscormobile_kcore::paging::lookup(&PhysicalMemory, root, address).is_some() {
             return Status::AlreadyMapped;
         }
         let mapped = self
