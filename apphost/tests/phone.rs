@@ -13,6 +13,12 @@ const SIZE: Size = Size {
     width: 360.0,
     height: 800.0,
 };
+#[derive(Clone, Copy)]
+enum Edge {
+    Bar,
+    Strip,
+}
+
 const STRIP: Point = Point { x: 180.0, y: 790.0 };
 const MIDDLE: Point = Point { x: 180.0, y: 400.0 };
 const NEW_YEAR: u64 = 1_798_797_060_000;
@@ -875,6 +881,65 @@ return function()
 		}
 	end
 end"#;
+
+const CINEMA: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	local plays = ui.state(false)
+	return function()
+		return ui.Column { plays.value and ui.Text("The film"):systemBars("dark") or false }
+			:frame({ maxWidth = math.huge, maxHeight = math.huge })
+			:onTap(function() plays.value = not plays.value end)
+	end
+end"#;
+const DIMMER: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	return function()
+		return ui.Text("always dark"):systemBars("dark")
+	end
+end"#;
+
+fn corner(phone: &mut Phone, edge: Edge) -> [u8; 3] {
+    const WIDTH: usize = 720;
+    const HEIGHT: usize = 1600;
+    phone.take_damage();
+    let y = match edge {
+        Edge::Bar => 4,
+        Edge::Strip => HEIGHT - 4,
+    };
+    let [_, red, green, blue] = phone.canvas().pixels()[y * WIDTH + 4].to_be_bytes();
+    [red, green, blue]
+}
+
+#[test]
+fn an_app_darkens_the_bars_but_its_name_stays() {
+    let mut phone = phone(&[("Cinema", CINEMA), ("Dimmer", DIMMER), ("Honest", HONEST)]);
+    press(&mut phone, "Cinema");
+    assert_eq!(corner(&mut phone, Edge::Bar), [255; 3]);
+    tap(&mut phone, MIDDLE);
+    save(&mut phone, "dark-bars.png");
+    assert_eq!(corner(&mut phone, Edge::Bar), [0; 3]);
+    assert_eq!(corner(&mut phone, Edge::Strip), [0; 3]);
+    assert!(says(&phone, "Cinema"), "the bar still names the app");
+    tap(&mut phone, MIDDLE);
+    assert_eq!(corner(&mut phone, Edge::Bar), [255; 3]);
+    tap(&mut phone, STRIP);
+    press(&mut phone, "Dimmer");
+    assert_eq!(
+        corner(&mut phone, Edge::Bar),
+        [0; 3],
+        "from the first frame"
+    );
+    tap(&mut phone, STRIP);
+    assert_ne!(corner(&mut phone, Edge::Bar), [0; 3], "home keeps its own");
+    press(&mut phone, "Honest");
+    assert_eq!(
+        corner(&mut phone, Edge::Bar),
+        [255; 3],
+        "one app's bars only"
+    );
+}
 
 #[test]
 fn an_alarm_rings_while_the_app_is_closed_and_the_phone_is_locked() {

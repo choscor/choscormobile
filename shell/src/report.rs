@@ -40,6 +40,9 @@ impl<const SLOTS: usize, const ALARMS: usize> Display for Report<'_, SLOTS, ALAR
                 if let Some(app) = shell.app_in(slot) {
                     write!(formatter, " front={}", app.0)?;
                 }
+                if shell.has_dark_bars() {
+                    formatter.write_str(" dark=1")?;
+                }
                 let asker = shell.picks_for(slot).and_then(|asker| shell.app_in(asker));
                 if let Some(asker) = asker {
                     write!(formatter, " asker={}", asker.0)?;

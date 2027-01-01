@@ -1,8 +1,8 @@
 use super::{
     BUTTON_PROCESS, CONSOLE_PROCESS, DISK_DATA, DISK_PROCESS, DISPLAY_PROCESS, DRAWING_TO_WRITE,
     Entry, Region, SERVICES, SHARED_BY_SERVICES, SOUND_SAMPLES, SPEAKER_PROCESS, TOUCH_PROCESS,
-    URGENCY_OF_APPS, View, ViewAccess, button, console, delivery_in, disk, display, endpoint_of,
-    receive_at, send_to, service, speaker, touch, with_regions_of_services,
+    URGENCY_OF_APPS, URGENCY_OF_SERVICES, View, ViewAccess, button, console, delivery_in, disk,
+    display, endpoint_of, receive_at, send_to, service, speaker, touch, with_regions_of_services,
 };
 use crate::programs::{ATTACKER, ECHO, REFEREE};
 use choscormobile_kcore::capability::{Capability, ProcessId};
@@ -10,7 +10,8 @@ use choscormobile_kcore::system::Urgency;
 
 pub const PROCESSES: usize = FIRST_ATTACKER_PROCESS + ATTACKERS + 1;
 
-const ATTACKERS: usize = 18;
+const ATTACKERS: usize = 19;
+const KEEPS_EVERYONE_WAITING: usize = ATTACKERS - 1;
 const ECHO_PROCESS: usize = SERVICES;
 const SPARE_PROCESS: usize = SERVICES + 1;
 const FIRST_ATTACKER_PROCESS: usize = SERVICES + 2;
@@ -89,7 +90,11 @@ const fn every_entry() -> [Entry; PROCESSES] {
     while number < ATTACKERS {
         let process = FIRST_ATTACKER_PROCESS + number;
         entries[process].argument = number as u64;
-        entries[process].urgency = URGENCY_OF_APPS;
+        entries[process].urgency = if number == KEEPS_EVERYONE_WAITING {
+            URGENCY_OF_SERVICES
+        } else {
+            URGENCY_OF_APPS
+        };
         entries[process].views = &READ_ONLY_VIEW;
         entries[process].granted = &RECEIVE_RIGHTS[process];
         number += 1;

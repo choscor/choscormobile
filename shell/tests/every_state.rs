@@ -57,6 +57,13 @@ fn every_input() -> Vec<Input> {
             inputs.extend(PLACES.map(|place| touch(finger, phase, place)));
         }
     }
+    for (surface, are_dark) in [
+        (SURFACES[0], true),
+        (SURFACES[1], true),
+        (SURFACES[1], false),
+    ] {
+        inputs.push(Input::Request(surface, Request::DarkBars(are_dark)));
+    }
     for surface in SURFACES {
         for app in (0..INSTALLED).map(AppId) {
             inputs.push(Input::Request(surface, Request::Open(app)));
@@ -102,7 +109,19 @@ fn apply(shell: &mut Small, input: Input) -> Vec<Effect> {
                 let running = |shell: &Small| shell.recent().count();
                 assert_eq!(running(&before) - running(shell), usize::from(is_allowed));
             }
-            if before.is_locked() || !may_ask || before.in_front() != from {
+            if let Request::DarkBars(are_dark) = request {
+                let is_running =
+                    matches!(from, Surface::App(slot) if before.app_in(slot).is_some());
+                assert_eq!(is_allowed, is_running, "an app turns only its own bars");
+                let is_seen = is_allowed && before.in_front() == from;
+                let expected = if is_seen {
+                    are_dark
+                } else {
+                    before.has_dark_bars()
+                };
+                assert_eq!(shell.has_dark_bars(), expected);
+                assert_eq!(shell.view(), before.view());
+            } else if before.is_locked() || !may_ask || before.in_front() != from {
                 assert!(
                     !is_allowed,
                     "only what is in front on an unlocked phone may ask, and each for its own"

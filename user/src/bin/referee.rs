@@ -610,10 +610,16 @@ fn check_attacks(checks: &mut Checks) {
     for attack in Attack::ALL {
         let attacker = Slot(FIRST_ATTACKER + attack as u64);
         let started = call(attacker, Message::default()).status == Status::Completed;
-        let contained = if attack == Attack::NeverYield {
-            let_others_run() && let_others_run()
-        } else {
-            call(attacker, Message::default()).status == Status::PeerStopped
+        let contained = match attack {
+            Attack::NeverYield => let_others_run() && let_others_run(),
+            Attack::KeepEveryoneWaiting => {
+                let least_urgent_still_answers = (0..50).all(|_| {
+                    let_others_run() && call(ECHO, Message::default()).status == Status::Completed
+                });
+                stop(Slot(FIRST_SUPERVISED + attack as u64));
+                least_urgent_still_answers
+            }
+            _ => call(attacker, Message::default()).status == Status::PeerStopped,
         };
         checks.record(
             format_args!("attack contained: {attack:?}"),

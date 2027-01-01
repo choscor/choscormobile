@@ -21,6 +21,7 @@ pub const MESSAGE_WORDS: usize = 4;
 pub struct Message(pub [u64; MESSAGE_WORDS]);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct Urgency(pub u8);
 

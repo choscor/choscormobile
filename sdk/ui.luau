@@ -322,6 +322,7 @@ export type View = {
 	popover: (self: View, State<boolean>, () -> View) -> View,
 	onTap: (self: View, (at: Point) -> (), count: number?) -> View,
 	ignoreSafeArea: (self: View, ("top" | "bottom" | "leading" | "trailing")?) -> View,
+	systemBars: (self: View, ("dark" | "plain")?) -> View,
 	safeAreaInset: (self: View, "top" | "bottom", View) -> View,
 	contentMargins: (self: View, number | Insets) -> View,
 	touches: (self: View, "first" | "along" | "usual") -> View,

@@ -36,10 +36,11 @@ pub enum Attack {
     ReadUnsharedRegion,
     DirtyMemoryThenCrash,
     NeverYield,
+    KeepEveryoneWaiting,
 }
 
 impl Attack {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::ReadKernelCode,
         Self::WriteKernelMemory,
         Self::ReadAnotherProcess,
@@ -58,6 +59,7 @@ impl Attack {
         Self::ReadUnsharedRegion,
         Self::DirtyMemoryThenCrash,
         Self::NeverYield,
+        Self::KeepEveryoneWaiting,
     ];
 
     pub fn from_number(number: u64) -> Option<Self> {
@@ -91,7 +93,7 @@ impl Attack {
             Self::WriteReadOnlySharedMemory => write(SHARED_VIEW),
             Self::ReadUnsharedRegion => read(PRIVATE_VIEW),
             Self::DirtyMemoryThenCrash => dirty_memory_then_crash(),
-            Self::NeverYield => fill_registers_and_never_yield(),
+            Self::NeverYield | Self::KeepEveryoneWaiting => fill_registers_and_never_yield(),
         }
     }
 }

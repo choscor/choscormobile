@@ -198,6 +198,14 @@ function modifiers.safeAreaInset(self, edge, bar)
 	return self
 end
 
+function modifiers.systemBars(self, bars)
+	if bars ~= nil and bars ~= "dark" and bars ~= "plain" then
+		error("systemBars needs 'dark' or 'plain'", 2)
+	end
+	self.look.darkBars = bars == "dark" or nil
+	return self
+end
+
 function modifiers.contentMargins(self, margins)
 	self.look.margins = if type(margins) == "number" then { top = margins, bottom = margins, leading = margins, trailing = margins } else margins
 	return self

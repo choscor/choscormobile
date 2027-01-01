@@ -6,7 +6,7 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use choscormobile_catalog::{App, Catalog, Offer, Refusal, free_file_name};
+use choscormobile_catalog::{App, Catalog, Offer, Refusal, Shelf, Spot, Stopped, free_file_name};
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_package::{About, SIGNED_BYTES, split_sized};
 use choscormobile_shell::{AppId, MESSAGES, Outcome};
@@ -368,52 +368,44 @@ impl Keeper {
         }
         region.clear(PACKAGE_BYTES);
         let file = self.catalog.spot(app).ok_or(Answer::NotFound)?.file();
-        let length = self.with_package(app, |store| {
-            read(store, file.as_bytes(), |offset, part| {
-                if offset + part.len() <= MOST_PACKAGE_BYTES {
-                    region.store(PAGE_SIZE + offset, part);
-                }
-            })
+        let mut store = StoreShelf(&mut self.store).packages(app)?;
+        let length = read(&mut store, file.as_bytes(), |offset, part| {
+            if offset + part.len() <= MOST_PACKAGE_BYTES {
+                region.store(PAGE_SIZE + offset, part);
+            }
         })?;
         region.store(0, &length.to_le_bytes());
         Ok(())
-    }
-
-    fn with_package<T>(
-        &self,
-        app: u32,
-        work: impl FnOnce(&mut StoreService) -> Result<T, Answer>,
-    ) -> Result<T, Answer> {
-        let right = self.store.grant(app | AREA_OF_PACKAGES, WINDOW)?;
-        work(&mut StoreService::new(right, STORE_WINDOW))
     }
 
     fn install(&mut self, package: &[u8], offer: &Offer) -> Result<(), Refusal> {
         if !self.knows_installed {
             return Err(Refusal::Damaged);
         }
-        let mut catalog = self.catalog.clone();
-        let placed = catalog.install(offer.app.clone())?;
-        let app = placed.number;
+        if let Some(app) = self.catalog.check(&offer.app)? {
+            self.take_tickets(app);
+        }
+        let mut disk = StoreShelf(&mut self.store);
+        let app = offer.app.clone();
+        match self.catalog.install_on(&mut disk, app, package) {
+            Ok(None) => Ok(()),
+            Ok(Some(problem)) => {
+                note("an old package was not removed", problem);
+                Ok(())
+            }
+            Err(Stopped::Refused(refusal)) => Err(refusal),
+            Err(Stopped::Unsure(problem)) => {
+                note("an app was not installed", problem);
+                self.load_catalog();
+                Err(Refusal::NoSpace)
+            }
+        }
+    }
+
+    fn take_tickets(&mut self, app: u32) {
         for ticket in &mut self.tickets {
             ticket.take_if(|(_, owner)| *owner == app);
         }
-        self.with_package(app, |store| {
-            store.save(placed.spot.file().as_bytes(), package)
-        })
-        .and_then(|()| self.store.save(CATALOG, &catalog.pack()))
-        .map_err(|problem| {
-            note("an app was not installed", problem);
-            Refusal::NoSpace
-        })?;
-        self.catalog = catalog;
-        if placed.is_update {
-            let old = placed.spot.other().file().as_bytes();
-            if let Err(problem) = self.with_package(app, |store| store.remove(old)) {
-                note("an old package was not removed", problem);
-            }
-        }
-        Ok(())
     }
 
     fn copy(&self, from: u32, to: u32, is_offer: bool) -> Result<(), Answer> {
@@ -450,23 +442,56 @@ impl Keeper {
     }
 
     fn remove(&mut self, app: u32) -> Result<(), Answer> {
-        let mut catalog = self.catalog.clone();
-        if !catalog.remove(app) {
-            return Err(Answer::NotAllowed);
+        self.take_tickets(app);
+        let mut disk = StoreShelf(&mut self.store);
+        match self.catalog.remove_from(&mut disk, app) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(Answer::NotAllowed),
+            Err(problem) => {
+                self.load_catalog();
+                Err(problem)
+            }
         }
-        for ticket in &mut self.tickets {
-            ticket.take_if(|(_, owner)| *owner == app);
+    }
+}
+
+struct StoreShelf<'a>(&'a mut StoreService);
+
+impl StoreShelf<'_> {
+    fn packages(&self, app: u32) -> Result<StoreService, Answer> {
+        let right = self.0.grant(app | AREA_OF_PACKAGES, WINDOW)?;
+        Ok(StoreService::new(right, STORE_WINDOW))
+    }
+
+    fn remove_area(&self, area: u32) -> Result<(), Answer> {
+        match self.0.remove_app(area) {
+            Err(Answer::NotFound) => Ok(()),
+            answer => answer,
         }
-        for area in [area_of(app), Some(app | AREA_OF_PACKAGES)] {
-            let removed = self.store.remove_app(area.ok_or(Answer::BadRequest)?);
-            removed.or_else(|problem| match problem {
-                Answer::NotFound => Ok(()),
-                problem => Err(problem),
-            })?;
-        }
-        self.store.save(CATALOG, &catalog.pack())?;
-        self.catalog = catalog;
-        Ok(())
+    }
+}
+
+impl Shelf for StoreShelf<'_> {
+    type Problem = Answer;
+
+    fn save_package(&mut self, app: u32, spot: Spot, package: &[u8]) -> Result<(), Answer> {
+        self.packages(app)?.save(spot.file().as_bytes(), package)
+    }
+
+    fn remove_package(&mut self, app: u32, spot: Spot) -> Result<(), Answer> {
+        self.packages(app)?.remove(spot.file().as_bytes())
+    }
+
+    fn remove_data(&mut self, app: u32) -> Result<(), Answer> {
+        self.remove_area(area_of(app).ok_or(Answer::BadRequest)?)
+    }
+
+    fn remove_packages(&mut self, app: u32) -> Result<(), Answer> {
+        self.remove_area(app | AREA_OF_PACKAGES)
+    }
+
+    fn save_catalog(&mut self, catalog: &[u8]) -> Result<(), Answer> {
+        self.0.save(CATALOG, catalog)
     }
 }
 

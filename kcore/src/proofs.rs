@@ -1,3 +1,4 @@
+use crate::budgets::{Budgets, LEAST_URGENT, Limits};
 use crate::capability::ProcessId;
 use crate::frames::{FrameIndex, FramePool};
 use crate::paging::{
@@ -5,6 +6,7 @@ use crate::paging::{
     MapError, PhysicalPage, TableMemory, USER_END, UserAccess, UserPage, index_at, lookup,
     map_kernel, map_kernel_block, map_user,
 };
+use crate::system::Urgency;
 
 const FRAMES: usize = 4;
 const OWNERS: usize = 2;
@@ -417,4 +419,40 @@ fn mapping_a_page_into_any_tables_changes_no_other_page() {
     kani::cover!(mapped.is_ok() && !same_page && before.is_some());
     kani::cover!(mapped == Err(MapError::AlreadyMapped));
     kani::cover!(mapped == Err(MapError::NoTable(())) && used == 1);
+}
+
+#[kani::proof]
+#[kani::solver(cadical)]
+#[kani::unwind(5)]
+fn no_process_keeps_its_urgency_after_it_used_up_its_time() {
+    const PROCESSES: usize = 3;
+    let usual: [Urgency; PROCESSES] = kani::any();
+    let limits: Limits = kani::any();
+    let before: Budgets<PROCESSES> = kani::any();
+    let is_honest = |budgets: &Budgets<PROCESSES>| {
+        let all_spent = budgets.used_together >= limits.together;
+        (0..PROCESSES).all(|process| {
+            let now = budgets.urgencies[process];
+            let is_spent = all_spent || budgets.used[process] >= limits.alone;
+            now == LEAST_URGENT || now == usual[process] && !is_spent
+        })
+    };
+    kani::assume(limits.alone > 0 && limits.together > 0);
+    kani::assume(is_honest(&before));
+    let (process, ran_for, now) = (kani::any(), kani::any(), kani::any());
+    let mut after = before.clone();
+    after.charge(process, ran_for, now, limits, &usual);
+    assert!(is_honest(&after));
+    if now >= before.period_ends {
+        assert!(after.urgencies == usual);
+    } else {
+        assert!(after.period_ends == before.period_ends);
+        assert!(after.used_together >= before.used_together);
+        for other in 0..PROCESSES {
+            let was_urgent = before.urgencies[other] != LEAST_URGENT;
+            assert!(was_urgent || after.urgencies[other] == LEAST_URGENT);
+        }
+    }
+    kani::cover!(now < before.period_ends && after.urgencies != before.urgencies);
+    kani::cover!(now >= before.period_ends);
 }

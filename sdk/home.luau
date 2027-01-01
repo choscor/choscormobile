@@ -22,6 +22,7 @@ export type Place = {
 	key: number?,
 	renews: number?,
 	front: number?,
+	dark: number?,
 	asker: number?,
 	stopped: number?,
 	silent: number?,
