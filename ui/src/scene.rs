@@ -98,6 +98,24 @@ pub struct Scene {
     pub chosen: Option<Rect>,
     pub window: Option<(Rect, Axis)>,
     pub edges: Edges,
+    pub card: Option<Card>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Card {
+    pub area: Rect,
+    pub corner: f32,
+}
+
+impl Card {
+    pub fn inner_corner(&self, area: Rect) -> f32 {
+        let start = area.origin.minus(self.area.origin);
+        let right = self.area.size.width - area.size.width - start.x;
+        let bottom = self.area.size.height - area.size.height - start.y;
+        let gap = start.x.min(start.y).min(right).min(bottom);
+        let half = self.area.size.width.min(self.area.size.height) * 0.5;
+        self.corner.min(half) - gap.max(0.0)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -173,21 +191,46 @@ impl Mark {
             clip: None,
         }
     }
+
+    fn bent(&self) -> Option<PixelRect> {
+        (!self.area.is_empty()).then_some(self.visible)
+    }
+}
+
+fn frosts(marks: &[Mark]) -> Vec<PixelRect> {
+    let mut opened = Vec::new();
+    let mut frosts = Vec::new();
+    for mark in marks {
+        match mark.shape {
+            Shape::Open { .. } => opened.push(mark.bent().is_some()),
+            Shape::Close(_) => {
+                opened.pop();
+            }
+            Shape::Frost { blur, .. } if !opened.contains(&true) => {
+                frosts.push(mark.visible.shrink(-blur_reach(to_f32(blur))));
+            }
+            _ => {}
+        }
+    }
+    frosts
 }
 
 fn spread(marks: &[Mark], is_changed: impl Fn(usize) -> bool) -> PixelRect {
-    let mut reaches = Vec::new();
+    let mut opened: Vec<(i32, Option<PixelRect>)> = Vec::new();
     let mut changed = PixelRect::default();
     for (place, mark) in marks.iter().enumerate() {
         if let Shape::Open { reach } = mark.shape {
-            reaches.push(reach);
+            opened.push((reach, mark.bent()));
         }
         if is_changed(place) {
-            let reach: i32 = reaches.iter().sum();
-            changed = changed.union(mark.visible.shrink(-reach));
+            let inside = mark.visible;
+            let seen = opened.iter().rev().fold(inside, |seen, (reach, bent)| {
+                bent.unwrap_or_else(|| seen.shrink(-reach))
+            });
+            changed = changed.union(seen);
         }
         if matches!(mark.shape, Shape::Close(_)) {
-            reaches.pop();
+            opened.pop();
         }
     }
     changed
@@ -197,13 +240,10 @@ impl Scene {
     pub fn changed_area(&self, next: &Self) -> PixelRect {
         let is_changed = |place: usize| self.marks.get(place) != next.marks.get(place);
         let mut changed = spread(&self.marks, is_changed).union(spread(&next.marks, is_changed));
+        let frosts = frosts(&next.marks);
         loop {
             let before = changed;
-            for mark in &next.marks {
-                let Shape::Frost { blur, .. } = mark.shape else {
-                    continue;
-                };
-                let needed = mark.visible.shrink(-blur_reach(to_f32(blur)));
+            for &needed in &frosts {
                 if !needed.intersect(changed).is_empty() {
                     changed = changed.union(needed);
                 }

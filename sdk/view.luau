@@ -134,13 +134,23 @@ function modifiers.overlay(self, layer, align)
 	return addLayer(self, 2, layer, align)
 end
 
-function modifiers.corner(self, corner)
+function modifiers.corner(self, corner, least)
+	self.look.followsCorner = nil
+	if corner == "concentric" then
+		if least ~= nil and type(least) ~= "number" then
+			error("a concentric corner's least size is a number", 2)
+		end
+		self.look.followsCorner = least or 0
+		self.look.corner = nil
+		self.look.corners = nil
+		return self
+	end
 	if type(corner) == "table" then
 		self.look.corners = corner
 		self.look.corner = math.max(corner.topLeading or 0, corner.topTrailing or 0, corner.bottomLeading or 0, corner.bottomTrailing or 0)
 		return self
 	elseif type(corner) ~= "number" then
-		error(`corner needs a number or a table of corners, not a {type(corner)}`, 2)
+		error(`corner needs a number, a table of corners or 'concentric', not a {type(corner)}`, 2)
 	end
 	self.look.corner = corner
 	self.look.corners = nil
@@ -198,6 +208,30 @@ function modifiers.mask(self, layer, align)
 	return addLayer(self, 3, layer, align)
 end
 
+local PLACES = {
+	center = { 0.5, 0.5 },
+	top = { 0.5, 0 },
+	bottom = { 0.5, 1 },
+	leading = { 0, 0.5 },
+	trailing = { 1, 0.5 },
+	topLeading = { 0, 0 },
+	topTrailing = { 1, 0 },
+	bottomLeading = { 0, 1 },
+	bottomTrailing = { 1, 1 },
+}
+
+function view.place(name: any, usual: string): (number, number)
+	local chosen = name or usual
+	if type(chosen) == "table" then
+		return chosen.x, chosen.y
+	end
+	local found = (PLACES :: any)[chosen]
+	if not found then
+		error(`there is no place '{chosen}'`, 3)
+	end
+	return found[1], found[2]
+end
+
 local function setEffect(self: any, name: string, value: any)
 	local effects = table.clone(self.look.effects or {})
 	effects[name] = value
@@ -212,6 +246,46 @@ for _, name in { "blur", "brightness", "contrast", "saturation", "hueRotate" } d
 		end
 		return setEffect(self, name, value)
 	end
+end
+
+local AXES = { x = { 1, 0, 0 }, y = { 0, 1, 0 }, z = { 0, 0, 1 } }
+
+local function finite(name: string, value: any): number
+	if type(value) ~= "number" or value ~= value or math.abs(value) > 1e6 then
+		error(`{name} needs numbers up to a million`, 3)
+	end
+	return value
+end
+
+function modifiers.rotate3d(self, degrees, axis, options)
+	local along = if type(axis) == "table" then { axis.x or 0, axis.y or 0, axis.z or 0 } else (AXES :: any)[axis]
+	if not along then
+		error("rotate3d turns around x, y, z or a table of them", 2)
+	end
+	options = options or {}
+	local x, y = view.place(options.anchor, "center")
+	local tilt = { degrees, along[1], along[2], along[3], x, y, options.depth or 0, options.perspective or 1 }
+	for _, number in tilt do
+		finite("rotate3d", number)
+	end
+	if tilt[8] < 0 then
+		error("the perspective of rotate3d can't be below 0", 2)
+	end
+	return setEffect(self, "tilt", tilt)
+end
+
+function modifiers.transform(self, rows)
+	local cells = {}
+	for row = 1, 3 do
+		local cellsOfRow = if type(rows) == "table" then rows[row] or (row == 3 and { 0, 0, 1 }) else nil
+		if type(cellsOfRow) ~= "table" or #cellsOfRow ~= 3 then
+			error("transform needs two or three rows of three numbers", 2)
+		end
+		for _, number in cellsOfRow do
+			table.insert(cells, finite("transform", number))
+		end
+	end
+	return setEffect(self, "transform", cells)
 end
 
 function modifiers.invert(self, isInverted)

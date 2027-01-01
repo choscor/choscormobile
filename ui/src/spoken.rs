@@ -56,6 +56,16 @@ impl Speech {
         self.dropped + self.items.len()
     }
 
+    pub fn move_areas(&mut self, start: usize, place: impl Fn(Rect) -> Rect) {
+        for item in self
+            .items
+            .iter_mut()
+            .skip(start.saturating_sub(self.dropped))
+        {
+            item.area = place(item.area);
+        }
+    }
+
     pub fn into_items(self) -> Vec<Spoken> {
         let is_heard = |item: &Spoken| item.source == Source::Words;
         self.items.into_iter().filter(is_heard).collect()

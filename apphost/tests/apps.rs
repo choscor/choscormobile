@@ -3158,3 +3158,157 @@ fn a_wrong_or_late_answer_changes_nothing() {
             .contains("can't wait")
     );
 }
+
+#[test]
+fn inner_corners_follow_the_card_around_them() {
+    let app = screen(
+        "local function card(gap, inside)
+            return ui.Stack { inside:frame({ maxWidth = math.huge, maxHeight = math.huge }) }
+                :padding(gap):frame({ width = 300, height = 130 }):background('surface'):corner(40):border('text')
+        end
+        return function()
+            return ui.Column {
+                card(10, ui.Text('Ten'):background('accent'):corner('concentric')),
+                card(24, ui.Rectangle():fill('danger'):corner('concentric')),
+                card(60, ui.Text('Least'):background('accent'):corner('concentric', 6)),
+                card(8, ui.Stack {
+                    ui.Text('Two deep'):frame({ maxWidth = math.huge, maxHeight = math.huge })
+                        :background('accent'):corner('concentric'),
+                }:padding(16):background('separator'):corner('concentric')),
+                ui.Text('No card'):padding(12):background('accent'):corner('concentric', 4),
+            }:gap(12)
+        end",
+    );
+    looks_like(&app, "concentric", 0x8714_BD46_2DDD_8509);
+    let found = problem(
+        "return function() return function() return ui.Text('a'):corner('concentric', 'b') end end",
+    );
+    assert!(found.contains("least size is a number"), "{found}");
+}
+
+const BENT: &str = "local open = ui.state(false)
+    local taps = ui.state(0)
+    local function card(name)
+        return ui.Column {
+            ui.Text(name):font('title'),
+            ui.Text('Tilted words'),
+            ui.Rectangle():fill(ui.linearGradient({ 'accent', 'danger' })):height(20),
+        }:gap(8):padding(12):width(150):background('surface'):corner(16):border('accent', 2)
+    end
+    return function()
+        return ui.Column {
+            ui.Row {
+                card('Side'):rotate3d(50, 'y'),
+                card('Back'):rotate3d(180, 'y'),
+            }:gap(16),
+            ui.Row {
+                card('Lean'):transform({ { 1, 0.3, 0 }, { 0, 1, 0 } }),
+                card('Road'):transform({ { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0.006, 1 } }),
+            }:gap(16),
+            card('Both'):rotate3d(40, { x = 1, y = 1 }, { anchor = 'leading', perspective = 0.5 })
+                :opacity(0.6):blur(1):rotation(20),
+            ui.Stack { card('Cut'):rotate3d(60, 'x') }:corner(24):background('separator'):clip():height(90),
+            ui.Text(`Flip {taps.value}`):padding(24):background('accent'):corner(12)
+                :rotate3d(if open.value then 60 else 0, 'y', { anchor = 'leading' })
+                :onTap(function()
+                    taps.value += 1
+                    ui.animate('smooth', function() open.value = not open.value end)
+                end),
+        }:gap(28)
+    end";
+
+#[test]
+fn views_tilt_and_bend() {
+    let mut app = screen(BENT);
+    looks_like(&app, "bent", 0x6653_9191_15EB_A8A6);
+    let words = |app: &App| {
+        let spoken = app.spoken();
+        let flip = spoken.iter().find(|item| item.label.starts_with("Flip"));
+        flip.expect("flip").area
+    };
+    let flat = words(&app);
+    let end = Point {
+        x: flat.origin.x + flat.size.width - 8.0,
+        y: flat.origin.y + flat.size.height * 0.5,
+    };
+    app.touch(Touch::Down(end)).expect("down");
+    app.touch(Touch::Up(end)).expect("up");
+    app.advance(120).expect("frame");
+    let halfway = fingerprint(&app);
+    app.advance(5000).expect("settle");
+    looks_like(&app, "bent-open", 0x4E2E_C693_4C07_FD79);
+    assert_ne!(halfway, fingerprint(&app));
+    let partly = fingerprint(&app);
+    app.set_theme(Theme::Dark).expect("dark");
+    app.set_theme(Theme::Light).expect("light");
+    assert_eq!(partly, fingerprint(&app));
+    let tilted = words(&app);
+    assert!(tilted.size.width < flat.size.width * 0.7, "{tilted:?}");
+    tap(&mut app, end);
+    assert_eq!(words(&app), tilted);
+    tap(
+        &mut app,
+        Point {
+            x: flat.origin.x + 10.0,
+            ..end
+        },
+    );
+    assert!(words(&app).size.width > flat.size.width * 0.9);
+}
+
+#[test]
+fn a_change_inside_a_bent_view_is_painted_where_it_shows() {
+    let mut app = screen(
+        "local taps = ui.state(0)
+        return function()
+            return ui.Column {
+                ui.Text('Add'):padding(20):onTap(function() taps.value += 1 end),
+                ui.Stack { ui.Text(taps.value):font('title') }:frame({ width = 80, height = 50 }):background('surface'):transform({ { 1, 0, 90 }, { 0.4, 1, 200 } }):blur(2),
+            }
+        end",
+    );
+    let add = app.spoken()[0].area;
+    tap(
+        &mut app,
+        Point {
+            x: add.origin.x + 10.0,
+            y: add.origin.y + 10.0,
+        },
+    );
+    let partly = fingerprint(&app);
+    assert!(app.spoken().iter().any(|item| item.label == "1"));
+    app.set_theme(Theme::Dark).expect("dark");
+    app.set_theme(Theme::Light).expect("light");
+    assert_eq!(partly, fingerprint(&app));
+}
+
+#[test]
+fn views_seen_from_the_edge_or_behind_the_eye_are_not_drawn() {
+    let blank = screen("return function() return ui.Spacer() end");
+    for change in [
+        "rotate3d(90, 'y', { perspective = 0 })",
+        "transform({ { 0, 0, 0 }, { 0, 1, 0 } })",
+        "transform({ { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, -1 } })",
+        "transform({ { 1e6, 1e6, 1e6 }, { -1e6, 1e6, 1e6 }, { 1e6, 1e6, -1e6 } })",
+    ] {
+        let app = screen(&format!(
+            "return function() return ui.Text('Gone'):background('accent'):{change} end"
+        ));
+        assert_eq!(fingerprint(&app), fingerprint(&blank), "{change}");
+    }
+    for (body, expected) in [
+        ("rotate3d(0 / 0, 'y')", "needs numbers"),
+        ("rotate3d(10, 'up')", "turns around x, y, z"),
+        (
+            "rotate3d(10, 'x', { anchor = 'middle' })",
+            "no place 'middle'",
+        ),
+        ("rotate3d(10, 'x', { perspective = -1 })", "below 0"),
+        ("transform({ { 1, 0 } })", "rows of three numbers"),
+    ] {
+        let found = problem(&format!(
+            "return function() return function() return ui.Text('a'):{body} end end"
+        ));
+        assert!(found.contains(expected), "{found}");
+    }
+}

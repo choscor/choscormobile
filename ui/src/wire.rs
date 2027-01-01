@@ -4,6 +4,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
+use crate::bend::{Bend, Matrix, Tilt};
 use crate::color::{Color, Rgba, Theme};
 use crate::drawing::{Cap, Drawing, Join, Outline, Step, Stroke};
 use crate::effect::{Blending, Effects};
@@ -24,6 +25,7 @@ const MOST_VIEWS: usize = 20_000;
 const LARGEST_LENGTH: f32 = 10_000_000.0;
 const LARGEST_FONT: f32 = 300.0;
 const MOST_CONTRAST: f32 = 100.0;
+const MOST_PERSPECTIVE: f32 = 10.0;
 const LARGEST_BLUR: f32 = 200.0;
 const MOST_STEPS: usize = 20_000;
 const LARGEST_ZOOM: f32 = 10.0;
@@ -389,7 +391,7 @@ impl Reader<'_> {
             33 => style.turn = self.signed(property)?,
             34 => style.theme = Some(self.choice(property, &[Theme::Light, Theme::Dark])?),
             35 => style.tint = Some(self.color(property)?),
-            36..=43 => self.placing(property, style)?,
+            36..=43 | 69 => self.placing(property, style)?,
             52 => {
                 style.snap = self.choice(property, &[Snap::Free, Snap::Pages, Snap::Views])?;
             }
@@ -437,11 +439,43 @@ impl Reader<'_> {
             effects,
             multiply,
             blending: self.choice(property, &BLENDINGS)?,
+            bend: self.bend(property)?,
         })
+    }
+
+    fn bend(&mut self, property: u8) -> Result<Bend, WireError> {
+        let mut bend = Bend::NONE;
+        if self.choice(property, &[false, true])? {
+            bend.tilt = Tilt {
+                degrees: self.signed(property)?,
+                axis: self.three(property)?,
+                anchor: self.point(property)?,
+                depth: self.signed(property)?,
+                perspective: self.length(property)?.min(MOST_PERSPECTIVE),
+            };
+        }
+        if self.choice(property, &[false, true])? {
+            let rows = [
+                self.three(property)?,
+                self.three(property)?,
+                self.three(property)?,
+            ];
+            bend.matrix = Matrix(rows);
+        }
+        Ok(bend)
+    }
+
+    fn three(&mut self, property: u8) -> Result<[f32; 3], WireError> {
+        Ok([
+            self.signed(property)?,
+            self.signed(property)?,
+            self.signed(property)?,
+        ])
     }
 
     fn placing(&mut self, property: u8, style: &mut Style) -> Result<(), WireError> {
         match property {
+            69 => style.follows = Some(self.length(property)?),
             36 => style.hidden = self.choice(property, &[false, true])?,
             37 => {
                 let ratio = self.length(property)?;

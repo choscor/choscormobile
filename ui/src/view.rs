@@ -3,6 +3,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::Cell;
 
+use crate::bend::Bend;
 use crate::color::{Color, Theme};
 use crate::drawing::Drawing;
 use crate::effect::{Blending, Effects};
@@ -173,6 +174,7 @@ pub struct Style {
     pub border: Option<Border>,
     pub corner: f32,
     pub corners: Option<Box<[f32; 4]>>,
+    pub follows: Option<f32>,
     pub opacity: Option<f32>,
     pub font: Option<Font>,
     pub weight: Option<Weight>,
@@ -354,6 +356,7 @@ pub struct Look {
     pub effects: Effects,
     pub multiply: Option<Color>,
     pub blending: Blending,
+    pub bend: Bend,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -489,6 +492,7 @@ impl Style {
         border: None,
         corner: 0.0,
         corners: None,
+        follows: None,
         opacity: None,
         font: None,
         weight: None,

@@ -295,6 +295,7 @@ local writers: { [string]: (any) -> number? } = {
 	grow = measure(5),
 	background = paint(6),
 	corner = measure(7),
+	followsCorner = measure(69),
 	font = function(value)
 		writeByte(8)
 		if type(value) == "number" then
@@ -430,6 +431,14 @@ local writers: { [string]: (any) -> number? } = {
 			writeByte(0)
 		end
 		writeByte(BLENDINGS[value.blend or "normal"] or error(`there is no blending '{value.blend}'`, 0))
+		writeByte(if value.tilt then 1 else 0)
+		for _, number in value.tilt or {} do
+			writeLength(number)
+		end
+		writeByte(if value.transform then 1 else 0)
+		for _, number in value.transform or {} do
+			writeLength(number)
+		end
 		return 1
 	end,
 	material = choice(56, { thin = 0, regular = 1, thick = 2 }, "material"),
