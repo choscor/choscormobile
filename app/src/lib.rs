@@ -92,6 +92,7 @@ pub struct Program {
     pub saved: Saved,
     pub clock: Clock,
     pub seed: u32,
+    pub is_picking: bool,
 }
 
 const CODE: &str = "code:";
@@ -272,6 +273,9 @@ impl App {
         let saved = pack(&app.saved);
         app.run("restore", &saved)?;
         app.run("seed", &program.seed.to_le_bytes())?;
+        if program.is_picking {
+            app.run("pick", &[])?;
+        }
         app.surround()?;
         app.run("start", names.as_bytes())?;
         app.settle()?;

@@ -6,11 +6,13 @@ pub const ABOUT: &str = "about:";
 const COLOR: &str = "about:color";
 const ICON: &str = "about:icon";
 const NAME: &str = "about:name";
+const VIETNAMESE: &str = "about:name:vi";
 const LONGEST_NAME: usize = 24;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct About {
     name: String,
+    vietnamese: String,
     icon: String,
     color: String,
 }
@@ -21,23 +23,38 @@ impl About {
         let (color, rest) = field(package, COLOR)?;
         let (icon, rest) = field(rest, ICON)?;
         let (name, rest) = field(rest, NAME)?;
+        let about = Self::new(name, icon, color)?;
+        let (about, rest) = match field(rest, VIETNAMESE) {
+            Some((vietnamese, rest)) => (about.in_vietnamese(vietnamese)?, rest),
+            None => (about, rest),
+        };
         let (next, _) = split_sized(rest)?;
-        (!next.starts_with(ABOUT.as_bytes())).then_some(())?;
-        Self::new(name, icon, color)
+        (!next.starts_with(ABOUT.as_bytes())).then_some(about)
     }
 
     #[must_use]
     pub fn new(name: &str, icon: &str, color: &str) -> Option<Self> {
         let digits = color.strip_prefix('#')?;
         let is_color = digits.len() == 6 && digits.bytes().all(|digit| digit.is_ascii_hexdigit());
-        let is_name = (1..=LONGEST_NAME).contains(&name.chars().take(LONGEST_NAME + 1).count())
-            && !name.contains(char::is_control)
-            && name.trim() == name;
-        (is_color && is_name && ICONS.contains(&icon)).then(|| Self {
+        (is_color && is_name(name) && ICONS.contains(&icon)).then(|| Self {
             name: name.to_owned(),
+            vietnamese: String::new(),
             icon: icon.to_owned(),
             color: color.to_owned(),
         })
+    }
+
+    #[must_use]
+    pub fn in_vietnamese(self, name: &str) -> Option<Self> {
+        is_name(name).then(|| Self {
+            vietnamese: name.to_owned(),
+            ..self
+        })
+    }
+
+    #[must_use]
+    pub fn vietnamese(&self) -> &str {
+        &self.vietnamese
     }
 
     #[must_use]
@@ -59,7 +76,17 @@ impl About {
         for (field, text) in [(COLOR, &self.color), (ICON, &self.icon), (NAME, &self.name)] {
             parts.insert(field.to_owned(), text.clone().into_bytes());
         }
+        if !self.vietnamese.is_empty() {
+            let name = self.vietnamese.clone().into_bytes();
+            parts.insert(VIETNAMESE.to_owned(), name);
+        }
     }
+}
+
+fn is_name(name: &str) -> bool {
+    (1..=LONGEST_NAME).contains(&name.chars().take(LONGEST_NAME + 1).count())
+        && !name.contains(char::is_control)
+        && name.trim() == name
 }
 
 fn field<'a>(bytes: &'a [u8], wanted: &str) -> Option<(&'a str, &'a [u8])> {

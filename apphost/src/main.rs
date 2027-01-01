@@ -8,12 +8,12 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use choscormobile_apphost::app::{
-    About, App, AppError, Bundle, Clock, HOME_KIT, KIT, Package, Program, Request, Saved, build,
-    open, pack, package, unpack_all,
+    App, AppError, Bundle, Clock, HOME_KIT, KIT, Package, Program, Request, Saved, build, open,
+    pack, package, unpack_all,
 };
 use choscormobile_apphost::device::{Alone, Device};
 use choscormobile_apphost::folder;
-use choscormobile_apphost::phone::{Installed, Look, Phone, list};
+use choscormobile_apphost::phone::{Look, Phone};
 use choscormobile_apphost::png;
 use choscormobile_apphost::ppm;
 use choscormobile_apphost::server::Server;
@@ -30,13 +30,13 @@ const SIMULATED_SIZE: Size = Size {
 const SETTLED: u32 = 5000;
 const SCALE: f32 = 2.0;
 const HOME: &str = "system/home.luau";
-const INSTALLED: [(&str, &str, &str, &str); 6] = [
-    ("calculator", "Calculator", "calculator", "#A8572A"),
-    ("clock", "Clock", "clock", "#2F6F8C"),
-    ("notes", "Notes", "edit", "#C98A12"),
-    ("contacts", "Contacts", "people", "#3F8F6B"),
-    ("calendar", "Calendar", "calendar", "#B4472F"),
-    ("messages", "Messages", "message", "#3A6EA5"),
+const BUILT_IN: [&str; 6] = [
+    "calculator",
+    "clock",
+    "notes",
+    "contacts",
+    "calendar",
+    "messages",
 ];
 const HELP: &str = "Usage: ./app.sh APP [options]
        ./app.sh --phone [options]
@@ -54,6 +54,7 @@ running, and pull it sideways for the app before this one.
   --tap X,Y            tap here first; can be repeated
   --speak              print what a screen reader would read, and stop
   --preview NAME       show one view from the folder's previews.luau instead of the app
+  --deliver FILE       like --phone, and hand the phone this package to install
   --pack FILE          save the app in the form that the phone runs, and stop
   --give FILE          hand this file or picture to an app that asks; can be repeated
   --keep FILE          keep what the app saves in this file between runs
@@ -79,6 +80,7 @@ struct Options {
     speaks: bool,
     given: Vec<String>,
     pack: Option<String>,
+    deliver: Option<String>,
     preview: Option<String>,
     is_simulated: bool,
 }
@@ -110,7 +112,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     };
     if options.phone.is_some() {
         if let Some(file) = &options.pack {
-            return Ok(fs::write(file, pack_phone()?)?);
+            return pack_phone(Path::new(file));
         }
         return show(&mut phone(&options)?, &options);
     }
@@ -171,17 +173,11 @@ fn now() -> Result<Clock, Box<dyn Error>> {
     })
 }
 
-fn installed() -> io::Result<Vec<Installed>> {
+fn built_in() -> io::Result<Vec<Bundle>> {
     let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../system/apps");
-    INSTALLED
+    BUILT_IN
         .iter()
-        .map(|(file, name, icon, color)| {
-            Ok(Installed {
-                about: About::new(name, icon, color)
-                    .ok_or_else(|| io::Error::other(format!("{name} can't be listed")))?,
-                bundle: folder::read(&apps.join(file))?,
-            })
-        })
+        .map(|name| folder::read(&apps.join(name)))
         .collect()
 }
 
@@ -197,28 +193,27 @@ fn phone(options: &Options) -> Result<Phone, Box<dyn Error>> {
         theme: options.theme,
         language: options.language,
     };
-    let mut phone = Phone::start(&home()?, installed()?, look, now()?)?;
+    let mut phone = Phone::start(&home()?, &built_in()?, look, now()?)?;
     if options.phone == Some(Start::AtLock) {
         phone.use_passcode();
+    }
+    if let Some(file) = &options.deliver {
+        phone.deliver(&fs::read(file)?)?;
     }
     Ok(phone)
 }
 
-fn pack_phone() -> Result<Vec<u8>, Box<dyn Error>> {
-    let installed = installed()?;
+fn pack_phone(folder: &Path) -> Result<(), Box<dyn Error>> {
     let mut parts = Saved::new();
-    let list = list(installed.iter()).into_bytes();
-    parts.insert("list".to_owned(), list);
     parts.insert("kit".to_owned(), Program::system(&KIT)?.pack());
     parts.insert("home".to_owned(), build(&home()?, &[HOME_KIT])?.pack());
-    for (id, app) in installed.iter().enumerate() {
-        let package = Package {
-            about: Some(app.about.clone()),
-            ..package(&app.bundle)
-        };
-        parts.insert(id.to_string(), package.pack());
+    fs::write(folder.join("system.pack"), pack(&parts))?;
+    let mut parts = Saved::new();
+    for (id, app) in built_in()?.iter().enumerate() {
+        parts.insert(format!("{id:03}"), package(app).pack());
     }
-    Ok(pack(&parts))
+    fs::write(folder.join("apps.pack"), pack(&parts))?;
+    Ok(())
 }
 
 fn prepare(device: &mut impl Device, options: &Options) -> Result<(), Box<dyn Error>> {
@@ -328,6 +323,7 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
         speaks: false,
         given: Vec::new(),
         pack: None,
+        deliver: None,
         preview: None,
         is_simulated: false,
     };
@@ -349,6 +345,10 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
             "--give" => options.given.push(value()?),
             "--preview" => options.preview = Some(value()?),
             "--pack" => options.pack = Some(value()?),
+            "--deliver" => {
+                options.deliver = Some(value()?);
+                options.phone.get_or_insert(Start::AtHome);
+            }
             "--keep" => options.keep = Some(value()?),
             "--picture" => options.picture = Some(value()?),
             _ if word.starts_with('-') => return Err(format!("unknown option {word}").into()),

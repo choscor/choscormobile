@@ -7,7 +7,7 @@ use choscormobile_shell::{
 };
 
 const SLOTS: usize = 2;
-const INSTALLED: u8 = 3;
+const INSTALLED: u32 = 3;
 const FINGERS: u8 = 2;
 const EDGES: Edges = Edges::new(100, 200, 10, 10);
 const WINDOW: (i32, i32) = (50, 100);
@@ -56,10 +56,12 @@ fn every_input() -> Vec<Input> {
         }
     }
     for surface in SURFACES {
-        for app in (0..=INSTALLED).map(AppId) {
+        for app in (0..INSTALLED).map(AppId) {
             inputs.push(Input::Request(surface, Request::Open(app)));
             inputs.push(Input::Request(surface, Request::Close(app)));
         }
+        inputs.push(Input::Request(surface, Request::Pick(AppId(0))));
+        inputs.push(Input::Request(surface, Request::EndPick));
         inputs.push(Input::Request(surface, Request::GoHome));
         inputs.push(Input::Request(surface, Request::Dismiss));
         inputs.push(Input::Stopped(surface));
@@ -79,10 +81,16 @@ fn apply(shell: &mut Small, input: Input) -> Vec<Effect> {
         Input::Request(from, request) => {
             let before = shell.clone();
             let is_allowed = shell.request(from, request, &mut effect);
-            if before.is_locked() || from != Surface::Home || before.in_front() != Surface::Home {
+            let is_picker = matches!(from, Surface::App(slot) if before.picks_for(slot).is_some());
+            let may_ask = match request {
+                Request::Pick(_) => from != Surface::Home && !is_picker,
+                Request::EndPick => is_picker,
+                _ => from == Surface::Home,
+            };
+            if before.is_locked() || !may_ask || before.in_front() != from {
                 assert!(
                     !is_allowed,
-                    "only the visible and unlocked home screen may ask"
+                    "only what is in front on an unlocked phone may ask, and each for its own"
                 );
                 assert_eq!(*shell, before, "a refused request changes nothing");
             }
@@ -126,13 +134,28 @@ fn step(before: &World, input: Input) -> World {
             Effect::Start(slot, app) => {
                 let place = &mut after.live[usize::from(slot.0)];
                 assert_eq!(*place, None, "a slot is started only when empty");
-                assert!(app.0 < INSTALLED, "only installed apps start");
                 let was_asked = matches!(
                     input,
                     Input::Request(Surface::Home, Request::Open(wanted)) if wanted == app
                 );
                 assert!(was_asked, "only the home screen starts apps");
                 *place = Some(app);
+            }
+            Effect::StartPicker(slot, app) => {
+                let place = &mut after.live[usize::from(slot.0)];
+                assert_eq!(*place, None, "a slot is started only when empty");
+                let asker = after.shell.picks_for(slot).map(Surface::App);
+                assert_eq!(asker, Some(front), "only the app in front asks to pick");
+                assert!(matches!(input, Input::Request(from, Request::Pick(wanted))
+                    if from == front && wanted == app));
+                *place = Some(app);
+            }
+            Effect::PickEnded(asker) => {
+                let Surface::App(picker) = front else {
+                    panic!("a picker is in front until it ends");
+                };
+                assert_eq!(before.shell.picks_for(picker), Some(asker));
+                assert!(after.live[usize::from(asker.0)].is_some());
             }
             Effect::Stop(slot) => {
                 let stopped = after.live[usize::from(slot.0)].take();
@@ -197,17 +220,38 @@ fn check_valid(before: &World, after: &World, held: &Held, effects: &[Effect]) {
     );
     if let View::App(slot) = shell.view() {
         let latest = shell.recent().next().map(|(slot, _)| slot);
-        assert_eq!(latest, Some(slot), "the shown app runs and is the latest");
+        let expected = shell.picks_for(slot).unwrap_or(slot);
+        assert_eq!(
+            latest,
+            Some(expected),
+            "the shown app runs and is the latest"
+        );
     }
     if shell.is_locked() {
         assert_eq!(shell.view(), View::Home, "a locked phone shows no app");
         assert_eq!(shell.motion(), None, "a locked phone shows no app");
     }
-    let live = after.live.iter().flatten().count();
+    let picks = |place: &Slot| shell.picks_for(*place).is_some();
+    let pickers: Vec<Slot> = (0..).map(Slot).take(SLOTS).filter(picks).collect();
+    for picker in &pickers {
+        assert_eq!(front, Surface::App(*picker), "a picker lives only in front");
+    }
+    let asker = match before.shell.in_front() {
+        Surface::App(slot) => before.shell.picks_for(slot),
+        Surface::Home => None,
+    };
+    if let Some(asker) = asker.filter(|_| pickers.is_empty()) {
+        let is_told = effects.contains(&Effect::PickEnded(asker));
+        assert!(
+            is_told || after.live[usize::from(asker.0)].is_none(),
+            "an app that asked hears when picking ends"
+        );
+    }
+    let live = after.live.iter().flatten().count() - pickers.len();
     let recent: HashSet<_> = shell.recent().map(|(slot, _)| slot).collect();
     assert_eq!(recent.len(), live, "every running app is in the switcher");
     assert_eq!(shell.recent().count(), live, "no app is listed twice");
-    let apps: HashSet<_> = after.live.iter().flatten().collect();
+    let apps: HashSet<_> = shell.recent().map(|(_, app)| app).collect();
     assert_eq!(apps.len(), live, "no app runs twice");
     if shell.view() != before.shell.view() {
         assert!(effects.contains(&Effect::Report));
@@ -273,7 +317,7 @@ fn successors(worlds: &[World], inputs: &[Input], seen: &HashSet<World>) -> Hash
 fn every_reachable_state_is_safe_and_can_go_home() {
     let inputs = every_input();
     let start = World {
-        shell: Small::new(EDGES, INSTALLED),
+        shell: Small::new(EDGES),
         held: Vec::new(),
         live: [None; SLOTS],
         home_runs: true,
@@ -315,7 +359,7 @@ fn every_reachable_state_is_safe_and_can_go_home() {
 
 #[test]
 fn a_frozen_app_is_stopped_in_time_and_an_idle_one_stays() {
-    let mut shell = Small::new(EDGES, INSTALLED);
+    let mut shell = Small::new(EDGES);
     let app = Surface::App(Slot(0));
     let open = Input::Request(Surface::Home, Request::Open(AppId(1)));
     apply(&mut shell, open);

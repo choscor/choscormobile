@@ -11,11 +11,14 @@ use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{
     Slot, drop_right, random_words, receive, receive_until, unix_time_ns,
 };
-use choscormobile_user::layout::STORE_WINDOW;
+use choscormobile_user::layout::{
+    LIST_BYTES, MOST_PACKAGE_BYTES, PACKAGE, PAGE_SIZE, STORE_WINDOW,
+};
 use choscormobile_user::screen::{HEIGHT, Rectangle, SCALE_PERCENT, WIDTH};
+use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
-    BAR, CLOSE, DISMISS, Event, GO_HOME, LAUNCH, LOCK, NO_APP, STORE_CLOSED, STRIP, ShellService,
-    claim_store,
+    BAR, CLOSE, DECLINE, DISMISS, Event, GO_HOME, INSTALL, LAUNCH, LOCK, LONGEST_PICKED, NO_APP,
+    PICK, PICKING, REMOVE, STORE_CLOSED, STRIP, ShellService, claim_store,
 };
 use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
@@ -25,12 +28,11 @@ use core::mem::take;
 
 extern crate alloc;
 
-use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-static APPS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/app.pack"));
+static SYSTEM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/system.pack"));
 
 const CONSOLE: Slot = Slot(0);
 const SHELL: Slot = Slot(1);
@@ -60,11 +62,14 @@ struct Running {
     now: u64,
     is_paused: bool,
     unanswered: Vec<u32>,
+    picking: Option<u32>,
     store: Option<StoreService>,
     unsaved_since: Option<u64>,
 }
 
 fn main(argument: u64) {
+    let is_picking = argument & PICKING != 0;
+    let argument = argument & !PICKING;
     let mut console = Console(CONSOLE);
     let shell = ShellService(SHELL);
     let (store, saved, is_paused) = if argument == HOME {
@@ -72,9 +77,10 @@ fn main(argument: u64) {
     } else {
         open_store(&shell, &mut console)
     };
-    let problem = match open(argument, saved) {
+    let problem = match open(argument, is_picking, saved) {
         Ok((app, scale)) => {
-            let _ = writeln!(console, "app {argument} is open");
+            let purpose = if is_picking { " to pick" } else { "" };
+            let _ = writeln!(console, "app {argument} is open{purpose}");
             Running {
                 scale,
                 app,
@@ -84,7 +90,8 @@ fn main(argument: u64) {
                 now: milliseconds(),
                 is_paused,
                 unanswered: Vec::new(),
-                store,
+                picking: None,
+                store: store.filter(|_| !is_picking),
                 unsaved_since: None,
             }
             .run()
@@ -160,24 +167,32 @@ fn points(pixels: u64, scale: f32) -> f32 {
     f32::from(u16::try_from(pixels).unwrap_or(u16::MAX)) / scale
 }
 
-fn program(argument: u64) -> Result<(Program, String), AppError> {
-    let mut packed = unpack_all(APPS).unwrap_or_default();
+fn program(is_home: bool) -> Result<Program, AppError> {
+    let mut packed = unpack_all(SYSTEM).unwrap_or_default();
     let mut part = |name: &str| packed.remove(name).ok_or(AppError::DamagedPackage);
     let system = |packed: &[u8]| Program::unpack(packed).ok_or(AppError::DamagedPackage);
     let mut program = system(&part("kit")?)?;
-    if let Some(app) = argument.checked_sub(1) {
-        let package = Package::unpack(&part(&format!("{app}"))?);
-        program.add(&package.ok_or(AppError::DamagedPackage)?)?;
-    } else {
+    if is_home {
         let home = system(&part("home")?)?;
         program.modules.extend(home.modules);
         program.pictures = home.pictures;
+    } else {
+        let package = Package::unpack(&handed_over(MOST_PACKAGE_BYTES));
+        program.add(&package.ok_or(AppError::DamagedPackage)?)?;
     }
-    let list = String::from_utf8(part("list")?);
-    Ok((program, list.map_err(|_| AppError::DamagedPackage)?))
+    Ok(program)
 }
 
-fn open(argument: u64, saved: Saved) -> Result<(App, f32), AppError> {
+fn handed_over(most: usize) -> Vec<u8> {
+    let mut length = [0; size_of::<u64>()];
+    Shared::new(PACKAGE, length.len()).load(&mut length);
+    let length = usize::try_from(u64::from_le_bytes(length)).unwrap_or(0);
+    let mut bytes = vec![0; length.min(most)];
+    Shared::new(PACKAGE + PAGE_SIZE, most).load(&mut bytes);
+    bytes
+}
+
+fn open(argument: u64, is_picking: bool, saved: Saved) -> Result<(App, f32), AppError> {
     let is_home = argument == HOME;
     let scale = points(SCALE_PERCENT, 100.0);
     let height = if is_home {
@@ -189,10 +204,11 @@ fn open(argument: u64, saved: Saved) -> Result<(App, f32), AppError> {
         width: points(WIDTH as u64, scale),
         height: points(height as u64, scale),
     };
-    let (mut program, list) = program(argument)?;
+    let mut program = program(is_home)?;
     program.seed = random_words().map_or(0, |[word, ..]| (word >> 32) as u32);
     program.clock = clock();
     program.saved = saved;
+    program.is_picking = is_picking;
     let mut screen = Screen::new(size, scale, Theme::Light);
     if is_home {
         screen.set_insets(Insets {
@@ -201,11 +217,7 @@ fn open(argument: u64, saved: Saved) -> Result<(App, f32), AppError> {
             ..Insets::default()
         });
     }
-    let mut app = App::open(&program, screen)?;
-    if is_home {
-        app.tell("apps", &list)?;
-    }
-    Ok((app, scale))
+    Ok((App::open(&program, screen)?, scale))
 }
 
 impl Running {
@@ -234,6 +246,10 @@ impl Running {
         let log = self.app.take_log();
         let _ = self.console.write_str(&log);
         for request in self.app.take_requests() {
+            if request.kind == "pickContact" && self.shell.ask(PICK, NO_APP) {
+                self.picking = Some(request.number);
+                continue;
+            }
             self.pass_on(&request);
             if request.number != 0 {
                 self.unanswered.push(request.number);
@@ -283,12 +299,21 @@ impl Running {
             self.shell.unlock(request.text.as_bytes());
             return;
         }
+        if request.kind == "picked" {
+            let picked = request.text.as_bytes();
+            let fits = picked.len() <= LONGEST_PICKED;
+            self.shell.finish_picking(if fits { picked } else { &[] });
+            return;
+        }
         let kind = match request.kind.as_str() {
             "launch" => LAUNCH,
             "close" => CLOSE,
             "home" => GO_HOME,
             "dismiss" => DISMISS,
             "lock" => LOCK,
+            "install" => INSTALL,
+            "decline" => DECLINE,
+            "remove" => REMOVE,
             _ => return,
         };
         let app = request.text.parse().unwrap_or(NO_APP);
@@ -315,6 +340,23 @@ impl Running {
                 self.store =
                     claim_store(KEEPER, ticket).map(|right| StoreService::new(right, STORE_WINDOW));
                 Ok(())
+            }
+            Event::List => {
+                let list = handed_over(LIST_BYTES - PAGE_SIZE);
+                self.app.tell("apps", &String::from_utf8_lossy(&list))
+            }
+            Event::Picked => {
+                let mut picked = Vec::new();
+                self.shell
+                    .read_picked(|part| picked.extend_from_slice(part));
+                let parts: Vec<&[u8]> = picked
+                    .split(|byte| *byte == b'\n')
+                    .filter(|_| !picked.is_empty())
+                    .collect();
+                match self.picking.take() {
+                    Some(number) => self.app.answer(number, &parts),
+                    None => Ok(()),
+                }
             }
             Event::Place => {
                 let mut bytes = Vec::new();

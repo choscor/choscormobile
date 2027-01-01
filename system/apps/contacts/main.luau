@@ -4,6 +4,7 @@ local list = require("./list")
 local look = require("./shared/look")
 local numbers = require("./shared/numbers")
 local people = require("./people")
+local picking = require("./picking")
 local say = require("./shared/words")
 local ui = require("@choscormobile/ui")
 
@@ -12,6 +13,14 @@ type Person = people.Person
 local TINT: ui.Color = { light = "#2E7D5B", dark = "#7BD3AC" }
 
 return function()
+	if ui.phone.isPicking() then
+		local choose = picking(function(name, number)
+			ui.phone.finishPicking({ name = name, phone = number })
+		end, function() ui.phone.finishPicking() end)
+		return function()
+			return look.app(choose(), TINT)
+		end
+	end
 	local path = ui.list({} :: { number })
 	local words = ui.state("")
 	local editing = ui.state(false)

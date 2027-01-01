@@ -1341,6 +1341,11 @@ function runtime.seed(bytes: string): string
 	return answer("")
 end
 
+function runtime.pick(): string
+	system.startPicking()
+	return answer("")
+end
+
 function runtime.answer(answered: string): string
 	system.answer(answered)
 	return frame()

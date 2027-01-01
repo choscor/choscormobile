@@ -1,0 +1,375 @@
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+use alloc::vec;
+use alloc::vec::Vec;
+use choscormobile_catalog::{App, Catalog, Offer, Refusal};
+use choscormobile_kcore::system::{Message, Status};
+use choscormobile_package::{About, split_sized};
+use choscormobile_shell::Outcome;
+use choscormobile_user::heap::Heap;
+use choscormobile_user::kernel::{
+    Received, Slot, drop_right, is_stopped, receive, reply, reply_with_right, restart,
+};
+use choscormobile_user::layout::{
+    DELIVERED, DELIVERED_LENGTH, LIST_BYTES, MOST_PACKAGE_BYTES, PACKAGE_BYTES, PACKAGES,
+    PAGE_SIZE, STORE_WINDOW,
+};
+use choscormobile_user::shared::Shared;
+use choscormobile_user::shell::{APPS, Grant, KeeperService, Order, STORE_WINDOWS_IN_USE, Ticket};
+use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
+use choscormobile_user::text::Console;
+use core::fmt::Write as _;
+
+static BUILT_IN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/apps.pack"));
+
+const WAKES: Slot = Slot(0);
+const SHELL: Slot = Slot(1);
+const STORE: Slot = Slot(2);
+const STORE_SUPERVISION: Slot = Slot(3);
+const CONSOLE: Slot = Slot(4);
+const WINDOW: u8 = 6;
+const _: () = assert!(WINDOW as usize == APPS);
+const CATALOG: &[u8] = b"catalog";
+const PACKAGE: &[u8] = b"package";
+const AREA_OF_PACKAGES: u32 = 1 << 31;
+
+#[global_allocator]
+static HEAP: Heap = Heap::new();
+
+choscormobile_user::program!(main);
+
+struct Keeper {
+    shell: KeeperService,
+    store: StoreService,
+    built_in: Vec<&'static [u8]>,
+    catalog: Catalog,
+    knows_installed: bool,
+    delivered: Option<(Vec<u8>, Offer)>,
+    tickets: [Option<(Ticket, u32)>; APPS],
+}
+
+fn main(_: u64) {
+    let built_in = built_in_packages();
+    let mut keeper = Keeper {
+        shell: KeeperService(SHELL),
+        store: StoreService::new(STORE, STORE_WINDOW),
+        catalog: Catalog::new(about_every(&built_in)),
+        built_in,
+        knows_installed: false,
+        delivered: delivered(),
+        tickets: [None; APPS],
+    };
+    let _ = keeper.store.lock();
+    keeper.list();
+    keeper.report(keeper.state());
+    loop {
+        while let Some(order) = keeper.shell.next_order() {
+            keeper.carry_out(order);
+        }
+        let request = receive(WAKES);
+        match request.status {
+            Status::Completed => keeper.answer(&request),
+            Status::Denied => return,
+            _ => {}
+        }
+    }
+}
+
+fn outcome(problem: Answer) -> Outcome {
+    match problem {
+        Answer::NoStore => Outcome::Missing,
+        Answer::Locked | Answer::AlreadyExists => Outcome::Closed,
+        problem => {
+            note("the storage does not open", problem);
+            Outcome::Failed
+        }
+    }
+}
+
+fn note(what: &str, problem: Answer) {
+    let _ = writeln!(Console(CONSOLE), "{what}: {problem:?}");
+}
+
+fn built_in_packages() -> Vec<&'static [u8]> {
+    let mut rest = BUILT_IN;
+    let mut packages = Vec::new();
+    while let Some((_, after)) = split_sized(rest)
+        && let Some((package, after)) = split_sized(after)
+    {
+        packages.push(package);
+        rest = after;
+    }
+    packages
+}
+
+fn delivered() -> Option<(Vec<u8>, Offer)> {
+    let mut length = [0; 8];
+    Shared::new(DELIVERED_LENGTH, length.len()).load(&mut length);
+    let length = usize::try_from(u64::from_le_bytes(length)).ok()?;
+    if length == 0 || length > MOST_PACKAGE_BYTES {
+        return None;
+    }
+    let mut package = vec![0; length];
+    Shared::new(DELIVERED, length).load(&mut package);
+    let offer = Offer::read(&package);
+    Some((package, offer))
+}
+
+fn about_every(packages: &[&[u8]]) -> Vec<App> {
+    let about = |package: &&[u8]| About::read(package).as_ref().map(App::from);
+    packages
+        .iter()
+        .map(|package| about(package).unwrap_or_default())
+        .collect()
+}
+
+const fn area_of(app: u32) -> Option<u32> {
+    match app.checked_add(1) {
+        Some(area) if area < AREA_OF_PACKAGES => Some(area),
+        _ => None,
+    }
+}
+
+impl Keeper {
+    fn answer(&mut self, request: &Received) {
+        let right = self
+            .claimed(request)
+            .and_then(|(slot, app)| self.store.grant(area_of(app)?, slot).ok());
+        let Some(right) = right else {
+            reply(Message::default());
+            return;
+        };
+        reply_with_right(Message::default(), right);
+        drop_right(right);
+    }
+
+    fn claimed(&mut self, request: &Received) -> Option<(u8, u32)> {
+        let slot = u8::try_from(request.badge.checked_sub(1)?).ok()?;
+        let place = self.tickets.get_mut(usize::from(slot))?;
+        let (_, app) = place.take_if(|(ticket, _)| ticket.0 == request.message.0[0])?;
+        Some((slot, app))
+    }
+
+    fn carry_out(&mut self, order: Order) {
+        match order {
+            Order::Create(passcode) => {
+                let made = self.store.create(passcode.bytes());
+                self.open(made);
+            }
+            Order::Unlock(passcode) => {
+                let opened = self.store.unlock(passcode.bytes());
+                self.open(opened);
+            }
+            Order::Lock => {
+                let _ = self.store.lock();
+                self.forget_installed();
+            }
+            Order::Check => self.report(self.state()),
+            Order::Grant(grant) => self.grant(&grant),
+            Order::List => self.list(),
+            Order::Install => {
+                if let Some((package, mut offer)) = self.delivered.take()
+                    && let Err(refusal) = self.install(&package, &offer)
+                {
+                    offer.refusal = Some(refusal);
+                    self.delivered = Some((package, offer));
+                }
+                self.list();
+            }
+            Order::Decline => {
+                self.delivered = None;
+                self.list();
+            }
+            Order::Remove(app) => {
+                if let Err(problem) = self.remove(app) {
+                    note("an app was not removed", problem);
+                }
+                self.list();
+            }
+        }
+    }
+
+    fn open(&mut self, answer: Result<(), Answer>) {
+        let outcome = match answer {
+            Ok(()) => {
+                self.load_catalog();
+                self.list();
+                Outcome::Opened
+            }
+            Err(Answer::WrongPasscode) => Outcome::Wrong,
+            Err(problem) => outcome(problem),
+        };
+        self.report(outcome);
+    }
+
+    fn report(&self, outcome: Outcome) {
+        let wrong_tries = self
+            .store
+            .wrong_tries()
+            .map_or(u8::MAX, |wrong| u8::try_from(wrong).unwrap_or(u8::MAX));
+        self.shell.report(outcome, wrong_tries);
+    }
+
+    fn state(&self) -> Outcome {
+        let answer = match self.store.state() {
+            Err(Answer::NoReply) if is_stopped(STORE_SUPERVISION) => {
+                restart(STORE_SUPERVISION, STORE_WINDOWS_IN_USE);
+                self.store.state()
+            }
+            answer => answer,
+        };
+        answer.map_or_else(outcome, |()| Outcome::Opened)
+    }
+
+    fn forget_installed(&mut self) {
+        self.catalog = Catalog::new(about_every(&self.built_in));
+        self.knows_installed = false;
+    }
+
+    fn load_catalog(&mut self) {
+        self.forget_installed();
+        let mut bytes = Vec::new();
+        let found = read(&mut self.store, CATALOG, |_, part| {
+            bytes.extend_from_slice(part);
+        });
+        let catalog = match found {
+            Err(Answer::NotFound) => Some(Catalog::new(about_every(&self.built_in))),
+            Err(problem) => {
+                note("the list of apps can't be read", problem);
+                None
+            }
+            Ok(_) => Catalog::unpack(about_every(&self.built_in), &bytes),
+        };
+        if let Some(catalog) = catalog {
+            self.catalog = catalog;
+            self.knows_installed = true;
+        }
+    }
+
+    fn list(&mut self) {
+        let offer = self.delivered.as_mut().map(|(_, offer)| {
+            if offer.refusal.is_none() {
+                offer.refusal = self.catalog.check(&offer.app).err();
+            }
+            &*offer
+        });
+        let text = self.catalog.describe(offer);
+        hand_over(
+            Shared::new(PACKAGES, LIST_BYTES),
+            LIST_BYTES,
+            text.as_bytes(),
+        );
+        self.shell.listed();
+    }
+
+    fn grant(&mut self, grant: &Grant) {
+        let slot = usize::from(grant.slot);
+        let Some(place) = self.tickets.get_mut(slot) else {
+            return;
+        };
+        *place = None;
+        let is_known = self.catalog.apps().any(|(number, _)| number == grant.app);
+        if !is_known || grant.needs_package && self.place_package(slot, grant.app).is_err() {
+            self.shell.cant_open(grant.slot, grant.ticket);
+            return;
+        }
+        self.tickets[slot] = Some((grant.ticket, grant.app));
+        self.shell.is_ready(grant.slot, grant.ticket);
+    }
+
+    fn place_package(&mut self, slot: usize, app: u32) -> Result<(), Answer> {
+        let start = PACKAGES + LIST_BYTES + slot * PACKAGE_BYTES;
+        let mut region = Shared::new(start, PACKAGE_BYTES);
+        if let Some(package) = self.built_in.get(app as usize) {
+            hand_over(region, PACKAGE_BYTES, package);
+            return Ok(());
+        }
+        region.clear(PACKAGE_BYTES);
+        let length = self.with_package(app, |store| {
+            read(store, PACKAGE, |offset, part| {
+                if offset + part.len() <= MOST_PACKAGE_BYTES {
+                    region.store(PAGE_SIZE + offset, part);
+                }
+            })
+        })?;
+        region.store(0, &length.to_le_bytes());
+        Ok(())
+    }
+
+    fn with_package<T>(
+        &self,
+        app: u32,
+        work: impl FnOnce(&mut StoreService) -> Result<T, Answer>,
+    ) -> Result<T, Answer> {
+        let right = self.store.grant(app | AREA_OF_PACKAGES, WINDOW)?;
+        let result = work(&mut StoreService::new(right, STORE_WINDOW));
+        drop_right(right);
+        result
+    }
+
+    fn install(&mut self, package: &[u8], offer: &Offer) -> Result<(), Refusal> {
+        if !self.knows_installed {
+            return Err(Refusal::Damaged);
+        }
+        let mut catalog = self.catalog.clone();
+        let app = catalog.install(offer.app.clone())?;
+        self.with_package(app, |store| store.save(PACKAGE, package))
+            .and_then(|()| self.store.save(CATALOG, &catalog.pack()))
+            .map_err(|problem| {
+                note("an app was not installed", problem);
+                Refusal::NoSpace
+            })?;
+        self.catalog = catalog;
+        Ok(())
+    }
+
+    fn remove(&mut self, app: u32) -> Result<(), Answer> {
+        let mut catalog = self.catalog.clone();
+        if !catalog.remove(app) {
+            return Err(Answer::NotAllowed);
+        }
+        for ticket in &mut self.tickets {
+            ticket.take_if(|(_, owner)| *owner == app);
+        }
+        for area in [area_of(app), Some(app | AREA_OF_PACKAGES)] {
+            let removed = self.store.remove_app(area.ok_or(Answer::BadRequest)?);
+            removed.or_else(|problem| match problem {
+                Answer::NotFound => Ok(()),
+                problem => Err(problem),
+            })?;
+        }
+        self.store.save(CATALOG, &catalog.pack())?;
+        self.catalog = catalog;
+        Ok(())
+    }
+}
+
+fn hand_over(mut region: Shared, length: usize, contents: &[u8]) {
+    let contents = &contents[..contents.len().min(length - PAGE_SIZE)];
+    region.clear(length);
+    region.store(PAGE_SIZE, contents);
+    region.store(0, &(contents.len() as u64).to_le_bytes());
+}
+
+fn read(
+    store: &mut StoreService,
+    name: &[u8],
+    mut take: impl FnMut(usize, &[u8]),
+) -> Result<u64, Answer> {
+    let mut part = vec![0; WINDOW_BYTES];
+    let mut offset = 0;
+    loop {
+        let (length, copied) = store.read(name, offset as u64, &mut part)?;
+        take(offset, &part[..copied]);
+        offset += copied;
+        if offset as u64 >= length {
+            return Ok(length);
+        }
+        if copied == 0 {
+            return Err(Answer::Damaged);
+        }
+    }
+}

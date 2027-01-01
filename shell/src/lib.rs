@@ -11,5 +11,6 @@ pub use area::{Area, Edges};
 pub use guard::{Attempt, FREE_TRIES, Guard, Key, LONGEST_PASSCODE, Outcome, is_passcode};
 pub use report::Report;
 pub use shell::{
-    AppId, Effect, Phase, Request, Shell, Slot, Surface, Touch, Trouble, View, WAIT_FOR_ANSWER,
+    AppId, CONTACTS, Effect, Phase, Request, Shell, Slot, Surface, Touch, Trouble, View,
+    WAIT_FOR_ANSWER,
 };

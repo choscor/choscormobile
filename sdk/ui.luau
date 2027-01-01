@@ -141,6 +141,8 @@ export type Phone = {
 	read saveFile: (name: string, data: string) -> boolean,
 	read pickPhotos: (most: number?) -> { string },
 	read pickContact: () -> { name: string, phone: string?, email: string? }?,
+	read isPicking: () -> boolean,
+	read finishPicking: (picked: { name: string, phone: string }?) -> (),
 	read getPicture: (address: string) -> string?,
 	read forgetPicture: (name: string) -> (),
 }

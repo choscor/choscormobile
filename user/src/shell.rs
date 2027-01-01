@@ -24,6 +24,17 @@ pub const STORE_CLOSED: u64 = 9;
 pub const NEXT_ORDER: u64 = 10;
 pub const REPORT: u64 = 11;
 pub const READY: u64 = 12;
+pub const LISTED: u64 = 13;
+pub const CANT_OPEN: u64 = 14;
+pub const INSTALL: u64 = 15;
+pub const DECLINE: u64 = 16;
+pub const REMOVE: u64 = 17;
+pub const PICK: u64 = 18;
+pub const GIVE: u64 = 19;
+pub const END_PICK: u64 = 20;
+pub const READ_PICKED: u64 = 21;
+pub const LONGEST_PICKED: usize = 256;
+pub const PICKING: u64 = 1 << 32;
 pub const KEEPER: u64 = SURFACES as u64;
 pub const STORE_WINDOWS_IN_USE: u64 = SURFACES as u64;
 pub const NO_APP: u64 = u64::MAX;
@@ -33,11 +44,19 @@ const PAUSE: u64 = 5;
 const RESUME: u64 = 6;
 const PLACE: u64 = 7;
 const STORAGE: u64 = 8;
+const LIST: u64 = 9;
+const PICKED: u64 = 10;
+const GIVEN_WORDS: usize = MESSAGE_WORDS - 2;
 const ORDER_CREATE: u64 = 1;
 const ORDER_UNLOCK: u64 = 2;
 const ORDER_LOCK: u64 = 3;
 const ORDER_CHECK: u64 = 4;
 const ORDER_GRANT: u64 = 5;
+const ORDER_LIST: u64 = 6;
+const ORDER_INSTALL: u64 = 7;
+const ORDER_DECLINE: u64 = 8;
+const ORDER_REMOVE: u64 = 9;
+const NEEDS_PACKAGE: u64 = 1 << 32;
 const OUTCOMES: [Outcome; 5] = [
     Outcome::Missing,
     Outcome::Closed,
@@ -57,6 +76,8 @@ pub enum Event {
     Resume,
     Place,
     Storage(Ticket),
+    List,
+    Picked,
 }
 
 impl Event {
@@ -67,6 +88,8 @@ impl Event {
             Some(Self::Pause) => Message([PAUSE, 0, 0, 0]),
             Some(Self::Resume) => Message([RESUME, 0, 0, 0]),
             Some(Self::Place) => Message([PLACE, 0, 0, 0]),
+            Some(Self::List) => Message([LIST, 0, 0, 0]),
+            Some(Self::Picked) => Message([PICKED, 0, 0, 0]),
             Some(Self::Storage(Ticket(ticket))) => Message([STORAGE, ticket, 0, 0]),
         }
     }
@@ -76,6 +99,8 @@ impl Event {
             PAUSE => Some(Self::Pause),
             RESUME => Some(Self::Resume),
             PLACE => Some(Self::Place),
+            LIST => Some(Self::List),
+            PICKED => Some(Self::Picked),
             STORAGE => Some(Self::Storage(Ticket(message.0[1]))),
             _ => TimedTouch::from_message(message).map(Self::Touch),
         }
@@ -117,10 +142,31 @@ impl ShellService {
         answer.status == Status::Completed && answer.message.0[0] == 1
     }
 
-    pub fn read_place(&self, mut take: impl FnMut(&[u8])) {
+    pub fn finish_picking(&self, picked: &[u8]) {
+        for (place, part) in picked.chunks(GIVEN_WORDS * size_of::<u64>()).enumerate() {
+            let mut words = [GIVE, place as u64, 0, 0];
+            for (word, bytes) in words[2..].iter_mut().zip(part.chunks(size_of::<u64>())) {
+                let mut whole = [0; size_of::<u64>()];
+                whole[..bytes.len()].copy_from_slice(bytes);
+                *word = u64::from_le_bytes(whole);
+            }
+            call(self.0, Message(words));
+        }
+        self.ask(END_PICK, picked.len() as u64);
+    }
+
+    pub fn read_place(&self, take: impl FnMut(&[u8])) {
+        self.read(READ_PLACE, take);
+    }
+
+    pub fn read_picked(&self, take: impl FnMut(&[u8])) {
+        self.read(READ_PICKED, take);
+    }
+
+    fn read(&self, kind: u64, mut take: impl FnMut(&[u8])) {
         let mut offset = 0;
         loop {
-            let answer = call(self.0, Message([READ_PLACE, offset, 0, 0]));
+            let answer = call(self.0, Message([kind, offset, 0, 0]));
             let [length, words @ ..] = answer.message.0;
             if answer.status != Status::Completed || offset >= length {
                 return;
@@ -172,12 +218,24 @@ impl Passcode {
 }
 
 #[derive(Clone, Copy)]
+pub struct Grant {
+    pub slot: u8,
+    pub app: u32,
+    pub ticket: Ticket,
+    pub needs_package: bool,
+}
+
+#[derive(Clone, Copy)]
 pub enum Order {
     Create(Passcode),
     Unlock(Passcode),
     Lock,
     Check,
-    Grant { slot: u8, app: u8, ticket: Ticket },
+    Grant(Grant),
+    List,
+    Install,
+    Decline,
+    Remove(u32),
 }
 
 impl Order {
@@ -189,9 +247,19 @@ impl Order {
             Some(Self::Unlock(passcode)) => with(ORDER_UNLOCK, passcode.to_words()),
             Some(Self::Lock) => with(ORDER_LOCK, [0; 3]),
             Some(Self::Check) => with(ORDER_CHECK, [0; 3]),
-            Some(Self::Grant { slot, app, ticket }) => {
-                with(ORDER_GRANT, [slot.into(), app.into(), ticket.0])
+            Some(Self::Grant(grant)) => {
+                let needs_package = if grant.needs_package {
+                    NEEDS_PACKAGE
+                } else {
+                    0
+                };
+                let slot = u64::from(grant.slot) | needs_package;
+                with(ORDER_GRANT, [slot, grant.app.into(), grant.ticket.0])
             }
+            Some(Self::List) => with(ORDER_LIST, [0; 3]),
+            Some(Self::Install) => with(ORDER_INSTALL, [0; 3]),
+            Some(Self::Decline) => with(ORDER_DECLINE, [0; 3]),
+            Some(Self::Remove(app)) => with(ORDER_REMOVE, [app.into(), 0, 0]),
         }
     }
 
@@ -202,11 +270,16 @@ impl Order {
             ORDER_UNLOCK => passcode().map(Self::Unlock),
             ORDER_LOCK => Some(Self::Lock),
             ORDER_CHECK => Some(Self::Check),
-            ORDER_GRANT => Some(Self::Grant {
-                slot: u8::try_from(first).ok()?,
-                app: u8::try_from(second).ok()?,
+            ORDER_GRANT => Some(Self::Grant(Grant {
+                slot: u8::try_from(first & !NEEDS_PACKAGE).ok()?,
+                app: u32::try_from(second).ok()?,
                 ticket: Ticket(third),
-            }),
+                needs_package: first & NEEDS_PACKAGE != 0,
+            })),
+            ORDER_LIST => Some(Self::List),
+            ORDER_INSTALL => Some(Self::Install),
+            ORDER_DECLINE => Some(Self::Decline),
+            ORDER_REMOVE => u32::try_from(first).ok().map(Self::Remove),
             _ => None,
         }
     }
@@ -231,6 +304,14 @@ impl KeeperService {
 
     pub fn is_ready(&self, slot: u8, ticket: Ticket) {
         call(self.0, Message([READY, slot.into(), ticket.0, 0]));
+    }
+
+    pub fn cant_open(&self, slot: u8, ticket: Ticket) {
+        call(self.0, Message([CANT_OPEN, slot.into(), ticket.0, 0]));
+    }
+
+    pub fn listed(&self) {
+        call(self.0, Message([LISTED, 0, 0, 0]));
     }
 }
 

@@ -1,0 +1,17 @@
+[package]
+name = "choscormobile-catalog"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+choscormobile-package = { path = "../package" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lib]
+test = false
+doctest = false
+bench = false

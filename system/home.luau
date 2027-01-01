@@ -29,6 +29,18 @@ local WORDS = {
 		digits = "%d digits entered",
 		seconds = "%d seconds",
 		minutes = "%d minutes",
+		offer = "Install this app? It can only reach its own data.",
+		install = "Install",
+		later = "Not now",
+		name = "This app can't be installed, because its name isn't allowed.",
+		taken = "This app can't be installed, because its name looks like an app that you have.",
+		full = "This app can't be installed, because there are too many apps.",
+		picking = "%s for %s",
+		damaged = "This app can't be installed, because it is damaged.",
+		space = "There was not enough space to install this app.",
+		remove = "Remove",
+		cancel = "Cancel",
+		confirm = "Remove this app and everything it saved?",
 	},
 	vi = {
 		stopped = "%s đã dừng đột ngột. Bạn có thể mở lại.",
@@ -49,6 +61,18 @@ local WORDS = {
 		digits = "Đã nhập %d chữ số",
 		seconds = "%d giây",
 		minutes = "%d phút",
+		offer = "Cài ứng dụng này? Ứng dụng chỉ truy cập được dữ liệu của chính nó.",
+		install = "Cài đặt",
+		later = "Để sau",
+		name = "Không thể cài ứng dụng này vì tên không hợp lệ.",
+		taken = "Không thể cài ứng dụng này vì tên giống một ứng dụng bạn đã có.",
+		full = "Không thể cài ứng dụng này vì đã có quá nhiều ứng dụng.",
+		picking = "%s cho %s",
+		damaged = "Không thể cài ứng dụng này vì tệp bị hỏng.",
+		space = "Không đủ chỗ trống để cài ứng dụng này.",
+		remove = "Gỡ",
+		cancel = "Hủy",
+		confirm = "Gỡ ứng dụng này và mọi dữ liệu của nó?",
 	},
 }
 
@@ -66,6 +90,10 @@ local function appWith(id: number?): home.Installed?
 	return nil
 end
 
+local function nameOf(app: home.Installed): string
+	return if ui.env.locale == "vi" and app.vietnamese ~= "" then app.vietnamese else app.name
+end
+
 local function tile(app: home.Installed, size: number): ui.View
 	return ui.Stack { ui.Icon(app.icon):font(size * 0.5):color("white") }
 		:width(size)
@@ -78,16 +106,24 @@ local Launcher = ui.ButtonStyle(function(button)
 	return button.label:scale(if button.pressed then 0.92 else 1):animate("snappy", button.pressed)
 end)
 
+local leaving = ui.state(nil :: home.Installed?)
+
 local function launcher(app: home.Installed): ui.View
-	return ui.Button(
+	local button = ui.Button(
 		ui.Column {
 			tile(app, 60),
-			ui.Text(app.name):font(12):color(INK):lineLimit(1),
+			ui.Text(nameOf(app)):font(12):color(INK):lineLimit(1),
 		}
 			:gap(6)
 			:frame({ maxWidth = math.huge }),
 		function() home.open(app.id) end
-	):describe({ label = app.name })
+	):describe({ label = nameOf(app) })
+	if not app.canRemove then
+		return button
+	end
+	return button:contextMenu({
+		{ label = word("remove"), icon = "delete", role = "danger", run = function() leaving.value = app end },
+	})
 end
 
 local now = ui.state(ui.now())
@@ -127,7 +163,7 @@ local function troubled(place: home.Place): ui.View | false
 	if not app then
 		return false
 	end
-	local text = string.format(word(if place.stopped then "stopped" else "silent"), app.name)
+	local text = string.format(word(if place.stopped then "stopped" else "silent"), nameOf(app))
 	return ui.Row {
 		tile(app, 36),
 		ui.Text(text):font("footnote"):color("text"):frame({ maxWidth = math.huge, align = "leading" }),
@@ -138,6 +174,56 @@ local function troubled(place: home.Place): ui.View | false
 		:background("background")
 		:corner(18)
 		:transition("fade")
+end
+
+local function question(app: home.Installed, text: string, actions: { ui.Child }): ui.View
+	return ui.Column {
+		ui.Row {
+			tile(app, 44),
+			ui.Column {
+				ui.Text(nameOf(app)):bold():lineLimit(1),
+				ui.Text(text):font("footnote"),
+			}
+				:align("leading")
+				:gap(2)
+				:frame({ maxWidth = math.huge, align = "leading" }),
+		}:gap(12),
+		ui.Row(actions):gap(8):frame({ maxWidth = math.huge, align = "trailing" }),
+	}
+		:gap(8)
+		:color("text")
+		:padding(12)
+		:background("background")
+		:corner(18)
+		:transition("fade")
+end
+
+local function choice(label: string, run: () -> ()): ui.View
+	return ui.Button(
+		ui.Text(word(label)):bold():color(INK):padding({ top = 8, bottom = 8, leading = 12, trailing = 12 }),
+		run
+	)
+end
+
+local function asked(): ui.View | false
+	local app, offer = leaving.value, home.offer()
+	if app then
+		local function done()
+			leaving.value = nil
+		end
+		return question(app, word("confirm"), {
+			choice("cancel", done),
+			choice("remove", function()
+				home.remove(app.id)
+				done()
+			end),
+		})
+	elseif offer and offer.refusal ~= "" then
+		return question(offer.app, word(offer.refusal), { choice("ok", home.decline) })
+	elseif offer then
+		return question(offer.app, word("offer"), { choice("later", home.decline), choice("install", home.install) })
+	end
+	return false
 end
 
 local function today(): ui.View
@@ -198,7 +284,8 @@ local function launchers(place: home.Place): ui.View
 			:padding({ top = 28 }),
 		ui.Spacer(),
 		troubled(place),
-		ui.Grid(4, found):gap(20),
+		asked(),
+		if #found > 12 then ui.Scroll("vertical", { ui.Grid(4, found):gap(20) }):height(280) else ui.Grid(4, found):gap(20),
 	}
 		:gap(24)
 		:padding({
@@ -330,13 +417,13 @@ local function card(place: home.Card): ui.View
 	local width, height = place.width / scale, place.height / scale
 	local title = ui.Row {
 		ui.Button(
-			ui.Row { tile(app, 20), ui.Text(app.name):font(12):bold():lineLimit(1):shrinkText(0.8), ui.Spacer() }:gap(5),
+			ui.Row { tile(app, 20), ui.Text(nameOf(app)):font(12):bold():lineLimit(1):shrinkText(0.8), ui.Spacer() }:gap(5),
 			function() home.open(app.id) end
 		):grow(1),
 		ui.Button(
 			ui.Icon("close"):font(14):padding({ top = 9, bottom = 9, leading = 4, trailing = 4 }),
 			function() home.close(app.id) end
-		):describe({ label = string.format(word("close"), app.name) }),
+		):describe({ label = string.format(word("close"), nameOf(app)) }),
 	}
 		:color(INK)
 		:height(32)
@@ -362,6 +449,7 @@ return function()
 	return function()
 		local place = home.place()
 		local app = if place.view == "app" then appWith(place.front) else nil
+		local asker = appWith(place.asker)
 		local paper: any = if app
 			then "background"
 			else ui.linearGradient({ PAPER, PAPER_BELOW }, "top", "bottom")
@@ -372,7 +460,7 @@ return function()
 			if place.view == "switcher" then switcher(place) else false,
 			if place.view == "lock" then locked(place) else false,
 			ui.Column {
-				bar(if app then app.name elseif place.view == "switcher" then word("running") else nil),
+				bar(if app and asker then string.format(word("picking"), nameOf(app), nameOf(asker)) elseif app then nameOf(app) elseif place.view == "switcher" then word("running") else nil),
 				ui.Spacer(),
 				strip(),
 			}:color(if app then "text" else INK),

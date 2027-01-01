@@ -23,13 +23,15 @@ const SOURCES: [&str; 6] = [
     "touch/src",
 ];
 const STORM: [&str; 2] = ["watcher", "wild"];
-const SOURCES_OF_APP: [&str; 13] = [
+const SOURCES_OF_APP: [&str; 15] = [
     "app",
     "appbox",
     "apphost/src",
-    "apps",
+    "catalog/src",
     "clib",
+    "keeper",
     "luau",
+    "package/src",
     "sdk",
     "store",
     "storebox",
@@ -58,7 +60,11 @@ fn main() {
     println!("cargo:rerun-if-changed={}", layout.display());
     let runs_app = env::var_os("CARGO_FEATURE_APP").is_some();
     let (own, packages, sources): (&[&str], &[&str], &[&str]) = if runs_app {
-        (&APP, &["user", "appbox", "storebox"], &SOURCES_OF_APP)
+        (
+            &APP,
+            &["user", "appbox", "keeper", "storebox"],
+            &SOURCES_OF_APP,
+        )
     } else if env::var_os("CARGO_FEATURE_STORAGE").is_some() {
         (&STORAGE, &["user", "storebox"], &SOURCES_OF_STORAGE)
     } else if env::var_os("CARGO_FEATURE_STORM").is_some() {
@@ -78,8 +84,9 @@ fn main() {
     let programs = if only_linting {
         PathBuf::new()
     } else {
-        let packed = output.join("app.pack");
+        let packed = output.join("packed");
         if runs_app {
+            fs::create_dir_all(&packed).expect("the output folder is writable");
             pack_app(workspace, &packed);
         }
         build_programs(workspace, packages, &packed)
@@ -148,13 +155,13 @@ fn pack_app(workspace: &Path, packed: &Path) {
         .arg(packed)
         .status()
         .expect("cargo can start");
-    assert!(status.success(), "the app was not packed");
+    assert!(status.success(), "the apps were not packed");
 }
 
 fn build_programs(workspace: &Path, packages: &[&str], packed: &Path) -> PathBuf {
     let folder = reused_by_every_feature(workspace, "user");
     let status = cargo(workspace)
-        .env("CHOSCORMOBILE_PACKED_APP", packed)
+        .env("CHOSCORMOBILE_PACKED", packed)
         .args(["build", "--release", "--locked", "--bins"])
         .args(
             packages

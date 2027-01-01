@@ -4,7 +4,15 @@ local reactive = require("@choscormobile/reactive")
 local system = require("@choscormobile/system") :: any
 local view = require("@choscormobile/view") :: any
 
-export type Installed = { id: number, name: string, icon: string, color: string }
+export type Installed = {
+	id: number,
+	name: string,
+	vietnamese: string,
+	icon: string,
+	color: string,
+	canRemove: boolean,
+}
+export type Offer = { app: Installed, refusal: string }
 export type Card = { id: number, x: number, y: number, width: number, height: number }
 export type Place = {
 	view: "home" | "switcher" | "app" | "lock",
@@ -13,6 +21,7 @@ export type Place = {
 	rest: number?,
 	key: number?,
 	front: number?,
+	asker: number?,
 	stopped: number?,
 	silent: number?,
 	cards: { Card },
@@ -21,10 +30,27 @@ export type Place = {
 local home = {}
 
 local installed: reactive.State<{ Installed }> = reactive.state({} :: { Installed })
+local offered: reactive.State<Offer?> = reactive.state(nil :: Offer?)
 local place: reactive.State<Place> = reactive.state({ view = "home", cards = {} } :: Place)
 
 function home.apps(): { Installed }
 	return installed.value
+end
+
+function home.offer(): Offer?
+	return offered.value
+end
+
+function home.install()
+	system.ask("install", "")
+end
+
+function home.decline()
+	system.ask("decline", "")
+end
+
+function home.remove(id: number)
+	system.ask("remove", tostring(id))
 end
 
 function home.place(): Place
@@ -61,12 +87,26 @@ function home.dismiss()
 	system.ask("dismiss", "")
 end
 
-local function readApps(text: string): { Installed }
+local function readApps(text: string): ({ Installed }, Offer?)
 	local found = {}
-	for id, icon, color, name in string.gmatch(text, "(%d+)\t([^\t\n]*)\t([^\t\n]*)\t([^\n]*)") do
-		table.insert(found, { id = tonumber(id) or 0, icon = icon, color = color, name = name })
+	local offer: Offer? = nil
+	for line in string.gmatch(text, "[^\n]+") do
+		local kind, id, refusal, icon, color, name, vietnamese = table.unpack(string.split(line, "\t"))
+		local app = {
+			id = tonumber(id) or 0,
+			name = name or "",
+			vietnamese = vietnamese or "",
+			icon = icon or "",
+			color = color or "",
+			canRemove = kind == "installed",
+		}
+		if kind == "offer" then
+			offer = { app = app, refusal = refusal or "" }
+		else
+			table.insert(found, app)
+		end
 	end
-	return found
+	return found, offer
 end
 
 local function readPlace(text: string): Place
@@ -87,7 +127,7 @@ end
 
 function home.update(name: string, text: string)
 	if name == "apps" then
-		installed.value = readApps(text)
+		installed.value, offered.value = readApps(text)
 	elseif name == "place" then
 		place.value = readPlace(text)
 	end

@@ -1,11 +1,13 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
 
-use crate::app::Bundle;
+use crate::app::{About, Bundle};
 
 const MAIN: &str = "main";
 const SHARED: &str = "shared";
+const ABOUT: &str = "about.toml";
 const DEEPEST_FOLDER: u32 = 8;
 
 pub fn read(path: &Path) -> io::Result<Bundle> {
@@ -19,7 +21,29 @@ pub fn read(path: &Path) -> io::Result<Bundle> {
     let main = bundle.modules.iter().position(|(name, _)| name == MAIN);
     let main = main.ok_or_else(|| io::Error::other("the folder has no main.luau"))?;
     bundle.main = bundle.modules.swap_remove(main).1;
+    let about = path.join(ABOUT);
+    if about.exists() {
+        let found = read_about(&fs::read_to_string(&about)?);
+        let problem = "about.toml needs a name, an icon and a color that the phone allows";
+        bundle.about = Some(found.ok_or_else(|| io::Error::other(problem))?);
+    }
     Ok(bundle)
+}
+
+fn read_about(text: &str) -> Option<About> {
+    let mut fields = BTreeMap::new();
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let (field, value) = line.split_once('=')?;
+        let value = value.trim().strip_prefix('"')?.strip_suffix('"')?;
+        fields.insert(field.trim(), value);
+    }
+    let mut field = |name: &str| fields.remove(name);
+    let about = About::new(field("name")?, field("icon")?, field("color")?)?;
+    let about = match field("vietnamese") {
+        Some(name) => about.in_vietnamese(name)?,
+        None => about,
+    };
+    fields.is_empty().then_some(about)
 }
 
 fn add_shared(shared: &Path, bundle: &mut Bundle) -> io::Result<()> {

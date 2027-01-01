@@ -7,6 +7,7 @@ local task = require("@choscormobile/task")
 local asked: { string } = {}
 local waiting: { [number]: thread } = {}
 local asks = 0
+local isPicker = false
 
 local function ask(kind: string, text: any, data: string?)
 	if type(text) ~= "string" then
@@ -67,6 +68,21 @@ function phone.pickContact(): any
 	return found and { name = found[1], phone = found[2], email = found[3] }
 end
 
+function phone.isPicking(): boolean
+	return isPicker
+end
+
+function phone.finishPicking(picked: { name: string, phone: string }?)
+	if not picked then
+		ask("picked", "")
+		return
+	elseif type(picked) ~= "table" or type(picked.name) ~= "string" or type(picked.phone) ~= "string" then
+		error("finishPicking needs a name and a phone as text, or nothing", 2)
+	end
+	local name = string.gsub(picked.name, "%c", " ")
+	ask("picked", `{name}\n{picked.phone}`)
+end
+
 function phone.getPicture(address: string): string?
 	if type(address) ~= "string" then
 		error("getPicture needs an address", 2)
@@ -102,6 +118,10 @@ function system.buzz(kind: string?)
 end
 
 system.ask = ask
+
+function system.startPicking()
+	isPicker = true
+end
 
 function system.take(): string
 	local taken = table.concat(asked)
