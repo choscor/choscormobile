@@ -8,7 +8,7 @@ pub enum Purpose {
 }
 
 const APPROVED: [(&str, Purpose); 0] = [];
-const KERNEL_CRATES: [&str; 2] = ["kernel", "kcore"];
+const KERNEL_CRATES: [&str; 2] = ["choscormobile-kernel", "choscormobile-kcore"];
 
 #[derive(Debug, Default)]
 struct Package {
@@ -24,7 +24,9 @@ pub fn check(repository: &Repository) -> Result<(), String> {
     for directory in repository.directories_with("Cargo.lock") {
         let lock = format!("{directory}Cargo.lock");
         let packages = parse(&repository.read(&lock)?);
-        kernel_seen |= packages.iter().any(|package| package.name == "kernel");
+        kernel_seen |= packages
+            .iter()
+            .any(|package| package.name == "choscormobile-kernel");
         problems.extend(problems_in(&lock, &packages, &APPROVED));
     }
     if !kernel_seen {
@@ -124,7 +126,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "kernel"
+name = "choscormobile-kernel"
 version = "0.0.0"
 dependencies = [
  "helper",
@@ -141,7 +143,7 @@ dependencies = [
 
     #[test]
     fn outside_the_kernel_only_approved_crates_pass() {
-        let packages = parse(&LOCK.replace("\"kernel\"", "\"browser\""));
+        let packages = parse(&LOCK.replace("\"choscormobile-kernel\"", "\"browser\""));
         assert!(
             problems_in("Cargo.lock", &packages, &[])
                 .concat()

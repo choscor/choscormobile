@@ -1,17 +1,17 @@
 #![no_std]
 #![no_main]
 
-use kcore::system::Message;
-use user::kernel::{Slot, receive, reply_and_receive};
-use user::layout::CONSOLE_DEVICE;
-use user::text::bytes_of;
+use choscormobile_kcore::system::Message;
+use choscormobile_user::kernel::{Slot, receive, reply_and_receive};
+use choscormobile_user::layout::CONSOLE_DEVICE;
+use choscormobile_user::text::bytes_of;
 
 const REQUESTS: Slot = Slot(0);
 const DATA_REGISTER: *mut u32 = CONSOLE_DEVICE as *mut u32;
 const FLAG_REGISTER: *const u32 = (CONSOLE_DEVICE + 0x18) as *const u32;
 const TRANSMIT_QUEUE_FULL: u32 = 1 << 5;
 
-user::program!(main);
+choscormobile_user::program!(main);
 
 fn main(_: u64) {
     let mut request = receive(REQUESTS);

@@ -151,8 +151,8 @@ attacks such as Spectre.
 | Layer | Command | What it covers |
 |---|---|---|
 | Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, 15 attacks, quotas, and that no process sees another's registers or memory |
-| Every valid state | `cargo test --release -p kcore --target <your computer>` | Rights and messages: every step from all 6,887,984 valid states of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, gives nobody new rights, and delivers only to the process that the right names. Message contents are fixed |
-| Proofs | `cargo kani -p kcore` ([Kani](https://github.com/model-checking/kani) 0.69.0) | For every possible input: a new mapping makes exactly one page reachable, no page is both writable and executable, no process page runs as the kernel and no kernel page is open to processes. In a pool of 4 frames and 2 owners: an allocated frame was free, and releasing touches only its owner's frames |
+| Every valid state | `cargo test --release -p choscormobile-kcore --target <your computer>` | Rights and messages: every step from all 6,887,984 valid states of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, gives nobody new rights, and delivers only to the process that the right names. Message contents are fixed |
+| Proofs | `cargo kani -p choscormobile-kcore` ([Kani](https://github.com/model-checking/kani) 0.69.0) | For every possible input: a new mapping makes exactly one page reachable, no page is both writable and executable, no process page runs as the kernel and no kernel page is open to processes. In a pool of 4 frames and 2 owners: an allocated frame was free, and releasing touches only its owner's frames |
 
 `rustc -vV` prints the name of your computer's target on its `host` line.
 

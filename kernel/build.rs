@@ -32,7 +32,8 @@ fn main() {
     let programs = build_programs(workspace, &output);
     let mut source = String::new();
     for name in PROGRAMS {
-        let file = fs::read(programs.join(name)).expect("cargo built the program");
+        let file = fs::read(programs.join(format!("choscormobile-{name}")))
+            .expect("cargo built the program");
         describe_program(name, &file, &output, &mut source);
     }
     fs::write(output.join("programs.rs"), source).expect("the output folder is writable");
@@ -52,7 +53,7 @@ fn build_programs(workspace: &Path, output: &Path) -> PathBuf {
             "--release",
             "--locked",
             "--package",
-            "user",
+            "choscormobile-user",
             "--bins",
         ])
         .args(["--target", &target])

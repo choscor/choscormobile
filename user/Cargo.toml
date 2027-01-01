@@ -1,11 +1,11 @@
 [package]
-name = "user"
+name = "choscormobile-user"
 version = "0.0.0"
 edition = "2024"
 publish = false
 
 [dependencies]
-kcore = { path = "../kcore" }
+choscormobile-kcore = { path = "../kcore" }
 
 [lib]
 test = false
@@ -13,21 +13,25 @@ doctest = false
 bench = false
 
 [[bin]]
-name = "attacker"
+name = "choscormobile-attacker"
+path = "src/bin/attacker.rs"
 test = false
 bench = false
 
 [[bin]]
-name = "console"
+name = "choscormobile-console"
+path = "src/bin/console.rs"
 test = false
 bench = false
 
 [[bin]]
-name = "echo"
+name = "choscormobile-echo"
+path = "src/bin/echo.rs"
 test = false
 bench = false
 
 [[bin]]
-name = "referee"
+name = "choscormobile-referee"
+path = "src/bin/referee.rs"
 test = false
 bench = false

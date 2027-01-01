@@ -1,6 +1,6 @@
+use choscormobile_kcore::abi::KernelCall;
+use choscormobile_kcore::system::{Message, Status};
 use core::arch::asm;
-use kcore::abi::KernelCall;
-use kcore::system::{Message, Status};
 
 #[derive(Clone, Copy)]
 pub struct Slot(pub u64);

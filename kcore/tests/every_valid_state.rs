@@ -1,6 +1,6 @@
-use kcore::capability::{Badge, Capability, EndpointId, ProcessId};
-use kcore::queue::WaitQueue;
-use kcore::system::{Activity, Delivery, Message, Process, Status, System};
+use choscormobile_kcore::capability::{Badge, Capability, EndpointId, ProcessId};
+use choscormobile_kcore::queue::WaitQueue;
+use choscormobile_kcore::system::{Activity, Delivery, Message, Process, Status, System};
 
 const PROCESSES: usize = 3;
 const ENDPOINTS: usize = 2;

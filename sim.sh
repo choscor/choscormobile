@@ -5,7 +5,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 KERNEL_SOURCES='kernel/src kcore/src'
 ONE_NS_PER_INSTRUCTION='shift=0,sleep=off'
 TARGET=aarch64-unknown-none-softfloat
-IMAGE=target/$TARGET/release/kernel
+IMAGE=target/$TARGET/release/choscormobile-kernel
 RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
 BOOT_TIMEOUT_SECONDS=30

@@ -1,6 +1,6 @@
-use kcore::capability::{Badge, Capability, EndpointId, ProcessId};
-use kcore::invariants::Violation;
-use kcore::system::{Activity, Delivery, Message, SetupError, Status, System};
+use choscormobile_kcore::capability::{Badge, Capability, EndpointId, ProcessId};
+use choscormobile_kcore::invariants::Violation;
+use choscormobile_kcore::system::{Activity, Delivery, Message, SetupError, Status, System};
 
 type TestSystem = System<4, 2, 2>;
 const SERVICE: EndpointId = EndpointId(0);

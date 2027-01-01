@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "check"
+name = "choscormobile-check"
 version = "0.0.0"

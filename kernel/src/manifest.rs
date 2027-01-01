@@ -1,7 +1,7 @@
 use crate::board;
 use crate::programs::{ATTACKER, CONSOLE, ECHO, Program, REFEREE};
-use kcore::capability::{Badge, Capability, EndpointId};
-use kcore::paging::PhysicalPage;
+use choscormobile_kcore::capability::{Badge, Capability, EndpointId};
+use choscormobile_kcore::paging::PhysicalPage;
 
 const CONSOLE_ENDPOINT: EndpointId = EndpointId(0);
 const ECHO_ENDPOINT: EndpointId = EndpointId(1);
