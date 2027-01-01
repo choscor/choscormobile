@@ -1,4 +1,6 @@
-use choscormobile_shell::{Alarms, AppId, Edges, Guard, Report, Request, Shell, Slot, Surface};
+use choscormobile_shell::{
+    Alarms, AppId, Edges, Guard, NewTexts, Report, Request, Shell, Slot, Surface,
+};
 
 const EDGES: Edges = Edges::new(100, 200, 10, 10);
 const CLOCK: AppId = AppId(1);
@@ -96,7 +98,7 @@ fn a_ringing_alarm_is_reported_locked_or_not() {
     let mut alarms = Alarms::<2>::NONE;
     alarms.set(&shell, FIRST, Some(1));
     let report = |shell: &Shell<3>, alarms: &Alarms<2>| {
-        Report(shell, &Guard::WITHOUT_LOCK, alarms).to_string()
+        Report(shell, &Guard::WITHOUT_LOCK, alarms, &NewTexts::NONE).to_string()
     };
     assert!(!report(&shell, &alarms).contains("ring"));
     alarms.advance(1);

@@ -854,21 +854,43 @@ impl Layout<'_> {
             }
         }
         if !endless {
-            let shares: f32 = view
+            let mut growing: Vec<_> = view
                 .children
                 .iter()
-                .filter_map(|child| growth(child, axis))
-                .sum();
-            for (child, size) in view.children.iter().zip(&mut sizes) {
-                if let Some(share) = growth(child, axis) {
-                    let main = if shares > 0.0 {
-                        left * share / shares
+                .zip(&mut sizes)
+                .filter_map(|(child, size)| Some((child, size, growth(child, axis)?)))
+                .collect();
+            growing.sort_by(|(first, ..), (second, ..)| {
+                second.style.priority.total_cmp(&first.style.priority)
+            });
+            let least = growing
+                .last()
+                .map_or(0.0, |(child, ..)| child.style.priority);
+            for group in growing.chunk_by_mut(|(first, ..), (second, ..)| {
+                first
+                    .style
+                    .priority
+                    .total_cmp(&second.style.priority)
+                    .is_eq()
+            }) {
+                let shares: f32 = group.iter().map(|(.., share)| share).sum();
+                let mut used = 0.0;
+                for (child, size, share) in group {
+                    let most = if shares > 0.0 {
+                        left * *share / shares
                     } else {
                         0.0
                     };
-                    let natural = self.measure(child, axis.size(main, axis.cross(room)), inherited);
-                    *size = axis.size(main, axis.cross(natural));
+                    let natural = self.measure(child, axis.size(most, axis.cross(room)), inherited);
+                    let main = if child.style.priority > least {
+                        axis.main(natural).min(most)
+                    } else {
+                        most
+                    };
+                    used += main;
+                    **size = axis.size(main, axis.cross(natural));
                 }
+                left = (left - used).max(0.0);
             }
         }
         let main = gaps + sizes.iter().map(|&size| axis.main(size)).sum::<f32>();

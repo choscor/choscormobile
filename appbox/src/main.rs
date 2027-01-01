@@ -529,10 +529,8 @@ impl Running {
             Event::Storage(ticket) => {
                 self.store =
                     claim_store(KEEPER, ticket).map(|right| StoreService::new(right, STORE_WINDOW));
-                if let Some(texts) = TextService::claim(KEEPER, ticket.0)
-                    && let Some(old) = self.texts.replace(texts)
-                {
-                    old.let_go();
+                if let Some(texts) = TextService::claim(KEEPER, ticket.0) {
+                    self.texts = Some(texts);
                 }
                 Ok(())
             }

@@ -123,7 +123,10 @@ impl App {
             }
             "file picture" => {
                 let found: Vec<Vec<u8>> = files.read(text).into_iter().collect();
-                self.answer_with_pictures(*number, &found)
+                let side = str::from_utf8(&request.data)
+                    .ok()
+                    .and_then(|side| side.parse().ok());
+                self.answer_with_small_pictures(*number, &found, side.unwrap_or(usize::MAX))
             }
             "file read" => match files.read(text) {
                 Some(contents) => self.answer(*number, &[&contents]),

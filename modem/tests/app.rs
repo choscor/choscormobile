@@ -6,8 +6,10 @@ use choscormobile_sms::client::{
 };
 use choscormobile_sms::desk::Desk;
 use choscormobile_sms::journal::Files;
-use choscormobile_sms::line::{Arrival, Kept};
+use choscormobile_sms::line::{Arrival, Event, Kept, Line};
 use choscormobile_sms::outbox::{Answer, State};
+use choscormobile_sms::service::MOST_EVENTS_AT_ONCE;
+use choscormobile_sms::transfer::Encoded;
 use std::collections::BTreeMap;
 
 const START: i64 = 1_798_813_820;
@@ -112,7 +114,7 @@ impl Phone {
         for _ in 0..=seconds {
             self.network.set_time(self.now);
             for _ in 0..20 {
-                self.desk.work(self.now, &mut self.network, &mut self.store);
+                while self.desk.work(self.now, &mut self.network, &mut self.store) {}
             }
             self.now += 1;
         }
@@ -224,4 +226,40 @@ fn what_the_modem_says_survives_the_way() {
     }
     assert_eq!(News::from_words([1, 256, 0]), None);
     assert_eq!(News::from_words([5, 0, 0]), None);
+}
+
+struct Endless {
+    events: usize,
+    acknowledged: usize,
+}
+
+impl Line for Endless {
+    fn submit(&mut self, _: &Encoded) -> bool {
+        true
+    }
+
+    fn next_event(&mut self) -> Option<Event> {
+        self.events += 1;
+        Some(Event::Arrived(Arrival(7), Encoded::UNREADABLE))
+    }
+
+    fn acknowledge(&mut self, _: Arrival, _: Kept) {
+        self.acknowledged += 1;
+    }
+}
+
+#[test]
+fn a_modem_that_always_has_more_events_is_left_after_a_few() {
+    let mut store = Store::default();
+    let mut desk = Desk::default();
+    for is_open in [false, true] {
+        assert!(!is_open || desk.unlock(&mut store));
+        let mut line = Endless {
+            events: 0,
+            acknowledged: 0,
+        };
+        assert!(desk.work(START, &mut line, &mut store));
+        assert_eq!(line.events, MOST_EVENTS_AT_ONCE);
+        assert_eq!(line.acknowledged, MOST_EVENTS_AT_ONCE);
+    }
 }

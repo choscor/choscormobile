@@ -11,6 +11,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 pub const MOST_SENT: usize = 64;
+pub const MOST_EVENTS_AT_ONCE: usize = 16;
 const SECONDS_BEFORE_ANOTHER_TRY: i64 = 15;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -180,8 +181,13 @@ impl Service {
         self.wait_until
     }
 
-    pub fn work(&mut self, now: i64, line: &mut impl Line, records: &mut impl Records) {
-        while let Some(event) = line.next_event() {
+    #[must_use = "says whether the line may have more events, which need another call"]
+    pub fn work(&mut self, now: i64, line: &mut impl Line, records: &mut impl Records) -> bool {
+        let mut taken = 0;
+        while taken < MOST_EVENTS_AT_ONCE
+            && let Some(event) = line.next_event()
+        {
+            taken += 1;
             match event {
                 Event::Answered(answer) => self.answered(answer, now, records),
                 Event::Arrived(arrival, message) => {
@@ -190,11 +196,11 @@ impl Service {
                 }
             }
         }
-        if self.wait_until.is_some_and(|until| now < until) {
-            return;
+        if self.wait_until.is_none_or(|until| until <= now) {
+            self.wait_until = None;
+            self.ask_for_the_next(line, records);
         }
-        self.wait_until = None;
-        self.ask_for_the_next(line, records);
+        taken == MOST_EVENTS_AT_ONCE
     }
 
     pub fn lost_the_line(&mut self, records: &mut impl Records) {

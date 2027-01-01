@@ -25,13 +25,15 @@ impl TextService {
         })
     }
 
-    pub fn let_go(self) {
-        drop_right(self.right);
-    }
-
     fn ask(&self, request: Request) -> Option<[u64; 4]> {
         let answer = call(self.right, Message(request.to_words()));
         (answer.status == Status::Completed).then_some(answer.message.0)
+    }
+}
+
+impl Drop for TextService {
+    fn drop(&mut self) {
+        drop_right(self.right);
     }
 }
 

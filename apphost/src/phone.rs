@@ -5,8 +5,9 @@ use std::io;
 
 use choscormobile_catalog::{Catalog, Offer, free_file_name};
 use choscormobile_shell::{
-    Alarms, AppId, Area, Attempt, CONTACTS, Edges, Effect, FILES, Guard, MESSAGES, Outcome, PHOTOS,
-    Phase, Report, Request, Shell, Slot, Surface, Touch as FingerTouch, is_passcode,
+    Alarms, AppId, Area, Attempt, CONTACTS, Edges, Effect, FILES, Guard, MESSAGES, NewTexts,
+    Outcome, PHOTOS, Phase, Report, Request, Shell, Slot, Surface, Touch as FingerTouch,
+    is_passcode,
 };
 use choscormobile_ui::{
     Canvas, Insets, KeyPress, Language, PixelRect, Point, Screen, Size, Theme, Touch,
@@ -48,6 +49,7 @@ pub struct Phone {
     picked: (String, Option<Vec<u8>>),
     guard: Guard,
     alarms: Alarms<ALARMS>,
+    new_texts: NewTexts,
     texts: SimulatedTexts,
     passcode: Option<String>,
     canvas: Canvas,
@@ -140,6 +142,7 @@ impl Phone {
             picked: Default::default(),
             guard: Guard::WITHOUT_LOCK,
             alarms: Alarms::NONE,
+            new_texts: NewTexts::NONE,
             texts: SimulatedTexts::new(clock.milliseconds),
             passcode: None,
             canvas,
@@ -437,6 +440,7 @@ impl Phone {
             return Vec::new();
         }
         let outcome = host.app.answer_about_texts(request, &mut self.texts);
+        self.new_texts.count(self.texts.waiting());
         self.settle(surface, outcome)
     }
 
@@ -590,7 +594,9 @@ impl Phone {
             },
             Effect::Report => {
                 self.alarms.silence_seen(&self.shell);
-                let report = Report(&self.shell, &self.guard, &self.alarms).to_string();
+                self.new_texts.see(&self.shell);
+                let report =
+                    Report(&self.shell, &self.guard, &self.alarms, &self.new_texts).to_string();
                 self.ask(Surface::Home, |host| host.app.tell("place", &report))
             }
             Effect::Draw(area) => {
@@ -713,6 +719,8 @@ impl Device for Phone {
         };
         let mut effects = self.ask(Surface::Home, pass);
         if self.texts.pass_time(clock.milliseconds) {
+            self.new_texts.count(self.texts.waiting());
+            effects.push(Effect::Report);
             effects.extend(self.tell_about_texts());
         }
         if front != Surface::Home {
@@ -742,6 +750,7 @@ impl Device for Phone {
             .chain(self.shell.next_change())
             .chain(self.guard.next_change())
             .chain(self.alarms.next_change())
+            .chain(self.texts.next_change(self.clock.milliseconds))
             .min()
     }
 
