@@ -291,7 +291,10 @@ impl Inherited {
             disabled: self.disabled || style.disabled || style.touch.includes(TouchUse::UNTOUCHED),
             theme: style.theme.or(self.theme),
             tint: style.tint.or(self.tint),
-            text_scale: self.text_scale,
+            text_scale: match style.text_sizes {
+                Some((least, most)) => self.text_scale.max(least).min(most.max(least)),
+                None => self.text_scale,
+            },
             comfort: self.comfort,
             writing: style.writing.inside(self.writing),
         }

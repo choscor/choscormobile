@@ -8,6 +8,7 @@ use crate::app::{App, AppError};
 pub trait Device {
     fn touch(&mut self, touch: Touch) -> Result<(), AppError>;
     fn type_key(&mut self, key: &KeyPress) -> Result<(), AppError>;
+    fn press(&mut self, keys: &str) -> Result<(), AppError>;
     fn advance(&mut self, milliseconds: u32) -> Result<(), AppError>;
     fn next_change(&self) -> Option<u32>;
     fn take_damage(&mut self) -> PixelRect;
@@ -27,6 +28,10 @@ impl<After: FnMut(&mut App) -> io::Result<()>> Device for Alone<After> {
 
     fn type_key(&mut self, key: &KeyPress) -> Result<(), AppError> {
         self.app.type_key(key)
+    }
+
+    fn press(&mut self, keys: &str) -> Result<(), AppError> {
+        self.app.press(keys)
     }
 
     fn advance(&mut self, milliseconds: u32) -> Result<(), AppError> {

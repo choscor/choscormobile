@@ -280,6 +280,13 @@ function modifiers.baseline(self, up: number)
 	return stack({ self }):offset(0, -up)
 end
 
+local FIRST_REPEAT, NEXT_REPEAT = 0.4, 0.1
+local repeatKey = view.key("repeats", false)
+
+function modifiers.repeats(self, isOn)
+	return self:provide(repeatKey, isOn ~= false)
+end
+
 local buttonKey, ButtonStyle = styled("button", function(parts)
 	local label = parts.label:opacity(if parts.disabled or parts.pressed then FADED else 1)
 	local sized = if parts.size == "usual" then label else stack({ label }):font(SIZES[parts.size])
@@ -289,7 +296,16 @@ controls.ButtonStyle = ButtonStyle
 
 local Button = component(function(props)
 	local pressed = reactive.state(false)
+	local repeating: any = nil
+	local hasRepeated = false
+	local function stop()
+		if repeating then
+			repeating:cancel()
+			repeating = nil
+		end
+	end
 	return function()
+		local repeats = view.use(repeatKey)
 		local parts = {
 			label = asView(props.label),
 			size = view.use(sizeKey),
@@ -300,11 +316,29 @@ local Button = component(function(props)
 		}
 		return stack({ view.use(buttonKey)(parts) })
 			:onTap(function()
-				props.action()
+				if not hasRepeated then
+					props.action()
+				end
+				hasRepeated = false
 			end)
 			:onPress(function(on)
 				pressed.value = on
+				stop()
+				if on then
+					hasRepeated = false
+				end
+				if on and repeats then
+					repeating = task.start(function()
+						task.wait(FIRST_REPEAT)
+						while true do
+							hasRepeated = true
+							task.run(props.action)
+							task.wait(NEXT_REPEAT)
+						end
+					end)
+				end
 			end)
+			:onDisappear(stop)
 	end
 end)
 
@@ -1351,6 +1385,22 @@ local presentedKey = view.key("presented", false)
 function controls.isPresented(): boolean
 	return view.use(presentedKey)
 end
+
+controls.around = table.freeze(setmetatable({}, {
+	__index = function(_, name: string): any
+		if name == "enabled" then
+			return not view.use(view.disabledKey)
+		elseif name == "controlSize" then
+			return view.use(sizeKey)
+		elseif name == "presented" then
+			return view.use(presentedKey)
+		elseif name == "editing" then
+			local editing = view.use(editingKey)
+			return if editing then editing.value else false
+		end
+		error(`a view can't ask for '{name}' around it`, 2)
+	end,
+}))
 
 local Overlay = component(function(props)
 	local function forget()

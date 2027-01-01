@@ -54,6 +54,7 @@ running, and pull it sideways for the app before this one.
   --port NUMBER        use this port instead of a free one
   --tap X,Y            tap here first; can be repeated
   --speak              print what a screen reader would read, and stop
+  --preview NAME       show one view from the folder's previews.luau instead of the app
   --pack FILE          save the app in the form that the phone runs, and stop
   --give FILE          hand this file or picture to an app that asks; can be repeated
   --keep FILE          keep what the app saves in this file between runs
@@ -73,6 +74,7 @@ struct Options {
     speaks: bool,
     given: Vec<String>,
     pack: Option<String>,
+    preview: Option<String>,
     is_simulated: bool,
 }
 
@@ -109,6 +111,9 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     let mut bundle = folder::read(Path::new(&options.app))
         .map_err(|error| format!("{}: {error}", options.app))?;
+    if let Some(name) = &options.preview {
+        bundle.show_preview(name)?;
+    }
     if let Some(file) = &options.pack {
         fs::write(file, build(&bundle, &KIT)?.pack())?;
         return Ok(());
@@ -313,6 +318,7 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
         speaks: false,
         given: Vec::new(),
         pack: None,
+        preview: None,
         is_simulated: false,
     };
     while let Some(word) = words.next() {
@@ -328,6 +334,7 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
             "--after" => options.after = value()?.parse()?,
             "--speak" => options.speaks = true,
             "--give" => options.given.push(value()?),
+            "--preview" => options.preview = Some(value()?),
             "--pack" => options.pack = Some(value()?),
             "--keep" => options.keep = Some(value()?),
             "--picture" => options.picture = Some(value()?),

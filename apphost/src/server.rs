@@ -94,6 +94,11 @@ impl Server {
                 }
                 None => Response::refusal("400 Bad Request"),
             },
+            "POST /press HTTP/1.1" if is_shortcut(&request.body) => {
+                device.press(&request.body)?;
+                let damage = device.take_damage();
+                Response::pixels(device, damage)
+            }
             "POST /frame HTTP/1.1" => {
                 let damage = device.take_damage();
                 Response::pixels(device, damage)
@@ -151,6 +156,10 @@ impl Response {
             body,
         }
     }
+}
+
+fn is_shortcut(body: &str) -> bool {
+    !body.is_empty() && body.len() <= 64 && !body.contains(char::is_control)
 }
 
 fn parse_key(body: &str) -> Option<KeyPress> {

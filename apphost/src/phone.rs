@@ -429,6 +429,12 @@ impl Device for Phone {
         Ok(())
     }
 
+    fn press(&mut self, keys: &str) -> Result<(), AppError> {
+        let effects = self.ask(self.shell.in_front(), |host| host.app.press(keys));
+        self.carry_out(effects);
+        Ok(())
+    }
+
     fn advance(&mut self, milliseconds: u32) -> Result<(), AppError> {
         self.clock.milliseconds += u64::from(milliseconds);
         let front = self.shell.in_front();

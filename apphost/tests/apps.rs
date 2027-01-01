@@ -2939,3 +2939,222 @@ fn sizes_follow_the_container_and_guides_move_views() {
     );
     assert_eq!(area("moved").origin.x, area("half").origin.x - 30.0);
 }
+
+#[test]
+fn keys_reach_shortcuts_when_nobody_is_typing() {
+    let mut app = screen(
+        "local note, open = ui.state(''), ui.state(true)
+            return function()
+                return ui.Column {
+                    ui.TextField('Note', note),
+                    if open.value then ui.Text('inner'):shortcut('Shift + Ctrl + S', function(keys) print('save', keys) end) else false,
+                    ui.Button('Close', function() open.value = false end),
+                }:onKey(function(key) print('key', key) return key == 'a' end)
+            end",
+    );
+    app.press("ctrl+shift+s").expect("press");
+    app.type_key(&KeyPress::Text("a".into())).expect("key");
+    app.type_key(&KeyPress::Return).expect("key");
+    assert_eq!(app.take_log(), "save ctrl+shift+s\nkey a\nkey return\n");
+    press(&mut app, "Close");
+    app.press("ctrl+shift+s").expect("press");
+    assert_eq!(app.take_log(), "key ctrl+shift+s\n");
+    press(&mut app, "Note");
+    app.type_key(&KeyPress::Text("a".into())).expect("key");
+    assert_eq!(app.take_log(), "");
+    assert_eq!(find(&app, "Note").value, "a");
+}
+
+#[test]
+fn an_icon_bounces_once_and_pulses_for_ever() {
+    let mut app = screen(
+        "local count = ui.state(0)
+            return function()
+                return ui.Column {
+                    ui.Icon('add'):iconEffect('bounce', count.value),
+                    ui.Button('More', function() count.value += 1 end),
+                }
+            end",
+    );
+    app.advance(2000).expect("settle");
+    let still = fingerprint(&app);
+    app.activate(find(&app, "More").key.expect("key"))
+        .expect("more");
+    app.advance(60).expect("move");
+    assert_ne!(fingerprint(&app), still);
+    app.advance(5000).expect("settle");
+    assert_eq!(fingerprint(&app), still);
+    let mut app = screen("return function() return ui.Icon('add'):iconEffect('pulse') end");
+    app.advance(60_000).expect("wait");
+    let before = fingerprint(&app);
+    app.advance(300).expect("move");
+    assert_ne!(fingerprint(&app), before);
+}
+
+#[test]
+fn a_preview_shows_one_view_without_the_app() {
+    let previews = "local ui = require('@choscormobile/ui')
+        return {
+            card = function() return ui.Text('only the card') end,
+            ['dark card'] = function() return ui.Text('night'):theme('dark') end,
+        }";
+    let bundle = Bundle {
+        main: "error('the app ran')".into(),
+        modules: vec![("previews".into(), previews.into())],
+        ..Bundle::default()
+    };
+    let shown = |name: &str| {
+        let mut bundle = bundle.clone();
+        bundle.show_preview(name).expect(name);
+        open(&bundle, Screen::new(SIZE, 2.0, Theme::Light))
+    };
+    assert_eq!(labels(&shown("dark card").expect("a preview")), "night\n");
+    let error = shown("cart").err().expect("no preview").to_string();
+    assert!(error.contains("there are: card, dark card"), "{error}");
+    assert!(bundle.clone().show_preview("\"] or error(\"").is_err());
+    assert!(Bundle::default().show_preview("card").is_err());
+}
+
+#[test]
+fn a_held_button_repeats_and_a_tapped_one_does_not() {
+    let mut app = screen(
+        "local count = ui.state(0)
+            return function()
+                return ui.Button(count.value, function() count.value += 1 end):repeats():padding(40)
+            end",
+    );
+    let middle = |app: &App, label: &str| {
+        let area = find(app, label).area;
+        at(area.origin.x + 5.0, area.origin.y + 5.0)
+    };
+    let point = middle(&app, "0");
+    tap(&mut app, point);
+    assert_eq!(labels(&app), "1\n");
+    app.touch(Touch::Down(point)).expect("down");
+    app.advance(750).expect("hold");
+    app.touch(Touch::Up(point)).expect("up");
+    assert_eq!(labels(&app), "5\n");
+    app.advance(2000).expect("rest");
+    assert_eq!(labels(&app), "5\n");
+    tap(&mut app, point);
+    assert_eq!(labels(&app), "6\n");
+}
+
+#[test]
+fn views_know_what_is_around_them_and_where_they_are() {
+    let mut app = screen(
+        "local Inside = ui.component(function()
+                return function()
+                    local around = ui.around
+                    return ui.Text(`{around.enabled} {around.editing} {around.controlSize}`)
+                end
+            end)
+            return function()
+                local rows = { Inside {}:disabled():controlSize('small') }
+                for index = 1, 30 do
+                    rows[index + 1] = ui.Text(index):height(60):effect(function(view, place)
+                        if index == 9 then print(math.round(place.y)) end
+                        return view:opacity(math.clamp(place.y / 400, 0, 1))
+                    end)
+                end
+                return ui.Scroll('vertical', rows)
+            end",
+    );
+    assert!(
+        labels(&app).contains("false false small"),
+        "{}",
+        labels(&app)
+    );
+    let places =
+        |log: String| -> Vec<f32> { log.lines().filter_map(|line| line.parse().ok()).collect() };
+    app.advance(100).expect("settle");
+    let before = places(app.take_log());
+    flick(&mut app, at(180.0, 600.0), at(180.0, 400.0));
+    let after = places(app.take_log());
+    assert!(
+        after.last().expect("a place") < before.last().expect("a place"),
+        "{after:?}"
+    );
+}
+
+#[test]
+fn text_sizes_stay_within_the_limits_of_a_view() {
+    let mut app = screen(
+        "return function()
+                return ui.Column {
+                    ui.Text('free'),
+                    ui.Column { ui.Text('held') }:textSize({ max = 1.2 }),
+                    ui.Text('fixed'):textSize(1),
+                }
+            end",
+    );
+    let height = |app: &App, label: &str| find(app, label).area.size.height;
+    let usual = height(&app, "free");
+    app.set_text_scale(2.0).expect("text size");
+    assert!(2.0f32.mul_add(-usual, height(&app, "free")).abs() < 1.0);
+    assert!(1.2f32.mul_add(-usual, height(&app, "held")).abs() < 1.0);
+    assert!((height(&app, "fixed") - usual).abs() < 1.0);
+}
+
+#[test]
+fn an_app_cannot_pile_up_what_it_asks_for() {
+    let mut app = screen(
+        "local answers = 0
+            return function()
+                return ui.Button('Ask', function()
+                    for index = 1, 200 do
+                        ui.task(function()
+                            local file = ui.phone.pickFile()
+                            answers += 1
+                            if answers == 136 then print('refused', answers, file) end
+                        end)
+                    end
+                    local big = string.rep('x', 3_000_000)
+                    for index = 1, 3 do
+                        ui.task(function() print('saved', ui.phone.saveFile('a', big)) end)
+                    end
+                end)
+            end",
+    );
+    press(&mut app, "Ask");
+    assert_eq!(app.take_requests().len(), 64);
+    assert_eq!(
+        app.take_log(),
+        "refused 136 nil\nsaved false\nsaved false\nsaved false\n"
+    );
+    let mut app = screen(
+        "return function()
+                return ui.Button('Ask', function()
+                    local big = string.rep('x', 3_000_000)
+                    for index = 1, 3 do
+                        ui.task(function() print('saved', ui.phone.saveFile('a', big)) end)
+                    end
+                end)
+            end",
+    );
+    press(&mut app, "Ask");
+    assert_eq!(app.take_requests().len(), 1);
+    assert_eq!(app.take_log(), "saved false\nsaved false\n");
+}
+
+#[test]
+fn a_wrong_or_late_answer_changes_nothing() {
+    let mut app = screen(
+        "return function()
+                return ui.Button('Ask', function() print(ui.phone.clipboard()) end)
+            end",
+    );
+    app.answer(1, &[b"early"]).expect("early");
+    press(&mut app, "Ask");
+    let number = app.take_requests().pop().expect("a request").number;
+    app.answer(number + 1, &[b"wrong"]).expect("wrong");
+    assert_eq!(app.take_log(), "");
+    app.answer(number, &[b"right"]).expect("right");
+    app.answer(number, &[b"late"]).expect("late");
+    assert_eq!(app.take_log(), "right\n");
+    assert!(problem("ui.phone.saveFile('a', {})").contains("needs a name and the data"));
+    assert!(
+        problem("return function() return function() return ui.Text(ui.phone.clipboard()) end end")
+            .contains("can't wait")
+    );
+}

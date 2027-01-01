@@ -229,6 +229,10 @@ same app. With a screen reader, a double tap picks up and another one drops. `ui
 numbers into links. `:findBar(ui.finder())` finds words in every `ui.RichText` inside it.
 `:relativeFrame` gives a view a share of the nearest `:container()`, or of the screen.
 
+An app's folder can have a `previews.luau` that returns functions by name, each returning a view.
+`./app.sh APP --preview NAME` shows that view without the app. `:shortcut("ctrl+s", action)` and
+`:onKey` hear a keyboard when nobody is typing in a field.
+
 `ui.Pages` turns pages sideways, `:snaps` makes any scroll view stop at pages or views, and
 `:pinned` keeps a header at the top of one. A sheet follows the finger, closes when it is
 pulled down, and can rest at several `sizes`. `:keyboard`, `:submitLabel` and `:capitals` fit

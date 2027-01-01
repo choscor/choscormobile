@@ -29,10 +29,11 @@ const LONGEST_GAP: u32 = 10_000;
 const MOST_SAVED: usize = 1 << 20;
 const MOST_REQUESTS: usize = 64;
 const MOST_GIVEN: usize = 64;
+const MOST_REQUEST_BYTES: usize = 4 << 20;
 const MOST_ROUNDS: usize = 8;
 const RUNTIME: &str = "@choscormobile/runtime";
 pub const HOME_KIT: (&str, &str) = ("@choscormobile/home", include_str!("../../sdk/home.luau"));
-pub const KIT: [(&str, &str); 20] = [
+pub const KIT: [(&str, &str); 21] = [
     (
         "@choscormobile/motion",
         include_str!("../../sdk/motion.luau"),
@@ -60,6 +61,7 @@ pub const KIT: [(&str, &str); 20] = [
         include_str!("../../sdk/charts.luau"),
     ),
     ("@choscormobile/rich", include_str!("../../sdk/rich.luau")),
+    ("@choscormobile/keys", include_str!("../../sdk/keys.luau")),
     ("@choscormobile/drops", include_str!("../../sdk/drops.luau")),
     (
         "@choscormobile/controls",
@@ -181,6 +183,7 @@ pub struct App {
     saved: Saved,
     has_saved: bool,
     requests: Vec<Request>,
+    refused: Vec<u32>,
     given: BTreeSet<String>,
     gifts: u32,
 }
@@ -251,6 +254,7 @@ impl App {
             saved: program.saved.clone(),
             has_saved: false,
             requests: Vec::new(),
+            refused: Vec::new(),
             given: BTreeSet::new(),
             gifts: 0,
         };
@@ -387,12 +391,22 @@ impl App {
                 if self.given.remove(&request.text) {
                     self.screen.remove_picture(&request.text);
                 }
-            } else if self.requests.len() < MOST_REQUESTS {
+            } else if self.has_room(&request) {
                 self.requests.push(request);
+            } else if request.number != 0 {
+                self.refused.push(request.number);
             }
             asked = rest;
         }
         Ok(())
+    }
+
+    fn has_room(&self, request: &Request) -> bool {
+        let held = self.requests.iter().chain([request]);
+        let bytes: usize = held
+            .map(|request| request.kind.len() + request.text.len() + request.data.len())
+            .sum();
+        self.requests.len() < MOST_REQUESTS && bytes <= MOST_REQUEST_BYTES
     }
 
     fn keep(&mut self, mut changes: &[u8]) -> Result<(), AppError> {
@@ -445,8 +459,24 @@ impl App {
     }
 
     pub fn type_key(&mut self, key: &KeyPress) -> Result<(), AppError> {
+        if !self.screen.is_typing() {
+            let name = match key {
+                KeyPress::Text(text) if text == " " => "space",
+                KeyPress::Text(text) => text,
+                KeyPress::Delete => "delete",
+                KeyPress::Return => "return",
+                KeyPress::Left => "left",
+                KeyPress::Right => "right",
+            };
+            return self.press(name);
+        }
         let events = self.screen.type_key(key);
         self.deliver(&events)
+    }
+
+    pub fn press(&mut self, keys: &str) -> Result<(), AppError> {
+        self.run("press", keys.as_bytes())?;
+        self.settle()
     }
 
     pub fn advance(&mut self, milliseconds: u32) -> Result<(), AppError> {
@@ -552,8 +582,11 @@ impl App {
 
     fn settle(&mut self) -> Result<(), AppError> {
         for _ in 0..MOST_ROUNDS {
+            for number in core::mem::take(&mut self.refused) {
+                self.run("answer", &number.to_le_bytes())?;
+            }
             let reports = self.screen.take_reports();
-            if reports.is_empty() {
+            if reports.is_empty() && self.refused.is_empty() {
                 break;
             }
             for report in &reports {

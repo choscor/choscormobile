@@ -513,6 +513,16 @@ function modifiers.position(self, x, y)
 	return self
 end
 
+function modifiers.textSize(self, sizes)
+	local given: any = if type(sizes) == "number" then { min = sizes, max = sizes } else sizes
+	local least, most = given.min or 0.5, given.max or 4
+	if type(least) ~= "number" or type(most) ~= "number" or least > most or least < 0.5 or most > 4 then
+		error("textSize needs a number from 0.5 to 4, or a min and a max", 2)
+	end
+	self.look.textSizes = { min = least, max = most }
+	return self
+end
+
 local WEIGHTS: { [string]: boolean } = {
 	thin = false,
 	light = false,

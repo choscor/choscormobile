@@ -4,6 +4,7 @@ local reactive = require("@choscormobile/reactive")
 local env = require("@choscormobile/env")
 local motion = require("@choscormobile/motion")
 local saved = require("@choscormobile/saved")
+local keys = require("@choscormobile/keys")
 local system = require("@choscormobile/system")
 local task = require("@choscormobile/task")
 local view = require("@choscormobile/view")
@@ -379,6 +380,12 @@ local writers: { [string]: (any) -> number? } = {
 		end
 		writeByte(58)
 		writeWhole(flights[value])
+		return 1
+	end,
+	textSizes = function(value)
+		writeByte(68)
+		writeLength(value.min)
+		writeLength(value.max)
 		return 1
 	end,
 	spot = function(value)
@@ -1209,6 +1216,11 @@ end
 
 function runtime.answer(answered: string): string
 	system.answer(answered)
+	return frame()
+end
+
+function runtime.press(name: string): string
+	keys.pressed(name)
 	return frame()
 end
 
