@@ -29,6 +29,16 @@ local WORDS = {
 		renew = "Choose a new passcode with 6 or more digits",
 		now = "Enter your current passcode to choose a new one",
 		keep = "Keep the old passcode",
+		widgets = "Widgets",
+		apps = "Apps",
+		add = "Add",
+		done = "Done",
+		empty = "Put what your apps show here. Press Add to choose.",
+		none = "No app offers a widget yet. Open an app once and look again.",
+		gone = "This app no longer offers this widget",
+		small = "Small",
+		medium = "Medium",
+		large = "Large",
 		different = "The passcodes were different. Choose one again.",
 		enter = "Enter your passcode",
 		checking = "Checking…",
@@ -74,6 +84,16 @@ local WORDS = {
 		renew = "Chọn mật mã mới có ít nhất 6 chữ số",
 		now = "Nhập mật mã hiện tại để chọn mật mã mới",
 		keep = "Giữ mật mã cũ",
+		widgets = "Tiện ích",
+		apps = "Ứng dụng",
+		add = "Thêm",
+		done = "Xong",
+		empty = "Đặt thông tin từ ứng dụng ở đây. Bấm Thêm để chọn.",
+		none = "Chưa ứng dụng nào có tiện ích. Hãy mở một ứng dụng rồi xem lại.",
+		gone = "Ứng dụng không còn tiện ích này",
+		small = "Nhỏ",
+		medium = "Vừa",
+		large = "Lớn",
 		different = "Hai mật mã khác nhau. Hãy chọn lại.",
 		enter = "Nhập mật mã",
 		checking = "Đang kiểm tra…",
@@ -426,6 +446,131 @@ local function launchers(place: home.Place): ui.View
 		:style(Launcher)
 end
 
+local GAP = 16
+local adding = ui.state(false)
+
+local function widget(placed: home.Placed): ui.View
+	local whole = ui.env.width - 2 * GAP
+	local half = (whole - GAP) / 2
+	local app = appWith(placed.app)
+	return ui.Button(
+		ui.Stack {
+			if placed.index then home.Widget(tostring(placed.number)) else ui.Text(word("gone")):font("footnote"):textAlign("center"):padding(12),
+		}
+			:frame({
+				width = if placed.size == "small" then half else whole,
+				height = if placed.size == "large" then whole else half,
+			})
+			:background("surface")
+			:corner(22)
+			:clip(),
+		function() home.openWidget(placed) end
+	)
+		:describe({ group = if app then nameOf(app) else word("gone") })
+		:contextMenu({
+			{ label = word("remove"), icon = "delete", role = "danger", run = function() home.takeWidget(placed) end },
+		})
+end
+
+local function shelves(all: { home.Placed }): { ui.Child }
+	local rows: { { home.Placed } } = {}
+	local open: { home.Placed }? = nil
+	for _, placed in all do
+		if placed.size == "small" and open then
+			table.insert(open, placed)
+			open = nil
+		else
+			local row = { placed }
+			table.insert(rows, row)
+			if placed.size == "small" then
+				open = row
+			end
+		end
+	end
+	local found: { ui.Child } = {}
+	for _, row in rows do
+		local first, second = row[1], row[2]
+		table.insert(found, ui.Row { widget(first), if second then widget(second) else false, ui.Spacer() }:gap(GAP):id(first.number))
+	end
+	return found
+end
+
+local function offered(known: home.Known): ui.View | false
+	local app = appWith(known.app)
+	if not app then
+		return false
+	end
+	local sizes: { ui.Child } = {}
+	for _, size in known.sizes do
+		table.insert(sizes, choice(size, function()
+			home.placeWidget(known, size)
+			adding.value = false
+		end))
+	end
+	return ui.Row {
+		tile(app, 36),
+		ui.Column {
+			ui.Text(known.title):bold():lineLimit(1),
+			ui.Text(nameOf(app)):font("footnote"):lineLimit(1),
+			ui.Row(sizes):gap(4),
+		}
+			:align("leading")
+			:gap(4),
+		ui.Spacer(),
+	}
+		:gap(12)
+		:padding(12)
+		:background("surface")
+		:corner(16)
+		:id(`{known.app} {known.index}`)
+end
+
+local function board(): ui.View
+	local all = home.board()
+	local shown: { ui.Child } = {}
+	if adding.value then
+		for _, known in all.known do
+			table.insert(shown, offered(known))
+		end
+	else
+		shown = shelves(all.placed)
+	end
+	if #shown == 0 then
+		table.insert(shown, ui.Text(word(if adding.value then "none" else "empty")):font("footnote"):color(INK))
+	end
+	return ui.Column {
+		ui.Row {
+			ui.Text(word("widgets")):font("heading"):color(INK),
+			ui.Spacer(),
+			choice(if adding.value then "done" else "add", function() adding.value = not adding.value end),
+		},
+		ui.Scroll("vertical", { ui.Column(shown):gap(GAP):align("leading"):frame({ maxWidth = math.huge, align = "leading" }) }):grow(1),
+	}
+		:gap(12)
+		:padding({ top = ui.env.safeTop + 12, leading = GAP, trailing = GAP, bottom = ui.env.safeBottom + 20 })
+		:frame({ maxWidth = math.huge, maxHeight = math.huge })
+		:style(Launcher)
+end
+
+local page = ui.state(1)
+local Dots = ui.PagesStyle(function(parts)
+	local dots: { ui.Child } = {}
+	for index = 1, parts.count do
+		dots[index] = ui.Stack({}):width(6):height(6):corner(3):background(INK):opacity(if index == parts.current then 0.8 else 0.25)
+	end
+	return ui.Stack {
+		parts.content,
+		ui.Button(ui.Row(dots):gap(6):frame({ width = 48, height = 24 }), function() page.value = page.value % parts.count + 1 end)
+			:describe({ label = word(if page.value == 1 then "widgets" else "apps") })
+			:padding({ bottom = ui.env.safeBottom }),
+	}
+		:align("bottom")
+end)
+
+local function pages(place: home.Place): ui.View
+	return ui.Pages(page, { launchers(place), board() }):style(Dots)
+end
+
 local SHORTEST, LONGEST = 6, 23
 local entered, first = ui.state(""), ui.state(nil :: string?)
 local differed = ui.state(false)
@@ -595,7 +740,7 @@ return function()
 			else ui.linearGradient({ PAPER, PAPER_BELOW }, "top", "bottom")
 		return ui.Stack {
 			if place.view == "home"
-				then launchers(place)
+				then pages(place)
 				else false,
 			if place.view == "switcher" then switcher(place) else false,
 			if place.view == "lock" then locked(place) else false,

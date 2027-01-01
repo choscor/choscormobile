@@ -23,6 +23,7 @@ mod files;
 mod hand;
 mod preferences;
 mod program;
+mod shown;
 mod texts;
 
 pub use choscormobile_catalog::{LONGEST_FILE_NAME, is_file_name};
@@ -198,6 +199,7 @@ pub struct App {
     is_active: bool,
     settings: BTreeSet<Setting>,
     preferences: Option<Preferences>,
+    shown: Vec<shown::Shown>,
     clock: Clock,
     saved: Saved,
     has_saved: bool,
@@ -274,6 +276,7 @@ impl App {
             is_active: true,
             settings: BTreeSet::new(),
             preferences: None,
+            shown: Vec::new(),
             clock: program.clock,
             saved: program.saved.clone(),
             has_saved: false,
@@ -335,6 +338,7 @@ impl App {
     pub fn set_clock(&mut self, clock: Clock) -> Result<(), AppError> {
         self.clock = clock;
         self.follow_the_sun();
+        self.turn_widgets();
         self.surround()
     }
 
@@ -677,6 +681,7 @@ impl App {
         if self.follow_the_sun() {
             self.surround()?;
         }
+        self.turn_widgets();
         self.settle()
     }
 
@@ -708,7 +713,11 @@ impl App {
         if self.is_moving() {
             Some(0)
         } else {
-            self.sleeps.into_iter().chain(self.until_sun_moves()).min()
+            let others = [self.until_sun_moves(), self.until_widgets_turn()];
+            self.sleeps
+                .into_iter()
+                .chain(others.into_iter().flatten())
+                .min()
         }
     }
 

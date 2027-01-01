@@ -47,6 +47,10 @@ pub const CHANGE_PASSCODE: u64 = 31;
 pub const KEEP_PASSCODE: u64 = 32;
 pub const KNOWN_SETTINGS: u64 = 33;
 pub const ASK_TO_REMOVE: u64 = 35;
+pub const PLACE_WIDGET: u64 = 36;
+pub const TAKE_WIDGET: u64 = 37;
+pub const OPEN_WIDGET: u64 = 38;
+pub const WIDGETS: &[u8] = b"widgets";
 pub const GIVES_FILE: u64 = 1;
 pub const KEEPS_FILE: u64 = 2;
 pub const FILE: &[u8] = b"file/";
@@ -60,6 +64,7 @@ pub const STORE_WINDOWS_IN_USE: u64 = SURFACES as u64 + 1;
 pub const NO_APP: u64 = u64::MAX;
 
 const ABOUT_APPS: u64 = 2;
+const NEW_WIDGETS: u64 = 3;
 const NOTHING: u64 = 0;
 const PAUSE: u64 = 5;
 const RESUME: u64 = 6;
@@ -69,6 +74,7 @@ const LIST: u64 = 9;
 const PICKED: u64 = 10;
 const TEXTS_CHANGED: u64 = 11;
 const SETTINGS_CHANGED: u64 = 12;
+const WIDGET_OPENED: u64 = 13;
 const GIVEN_WORDS: usize = MESSAGE_WORDS - 2;
 const ORDER_CREATE: u64 = 1;
 const ORDER_UNLOCK: u64 = 2;
@@ -82,6 +88,8 @@ const ORDER_REMOVE: u64 = 9;
 const ORDER_COPY: u64 = 10;
 const ORDER_RENEW: u64 = 11;
 const ORDER_KEEP_SETTINGS: u64 = 12;
+const ORDER_PLACE_WIDGET: u64 = 13;
+const ORDER_TAKE_WIDGET: u64 = 14;
 const NEEDS_PACKAGE: u64 = 1 << 32;
 const OUTCOMES: [Outcome; 5] = [
     Outcome::Missing,
@@ -106,6 +114,7 @@ pub enum Event {
     Picked,
     Texts,
     Settings(Preferences),
+    Widget { index: u64, extent: u64 },
 }
 
 impl Event {
@@ -120,6 +129,7 @@ impl Event {
             Some(Self::Picked) => Message([PICKED, 0, 0, 0]),
             Some(Self::Texts) => Message([TEXTS_CHANGED, 0, 0, 0]),
             Some(Self::Settings(settings)) => Message([SETTINGS_CHANGED, settings.to_word(), 0, 0]),
+            Some(Self::Widget { index, extent }) => Message([WIDGET_OPENED, index, extent, 0]),
             Some(Self::Storage(Ticket(ticket))) => Message([STORAGE, ticket, 0, 0]),
         }
     }
@@ -133,6 +143,10 @@ impl Event {
             PICKED => Some(Self::Picked),
             TEXTS_CHANGED => Some(Self::Texts),
             SETTINGS_CHANGED => Preferences::from_word(message.0[1]).map(Self::Settings),
+            WIDGET_OPENED => Some(Self::Widget {
+                index: message.0[1],
+                extent: message.0[2],
+            }),
             STORAGE => Some(Self::Storage(Ticket(message.0[1]))),
             _ => TimedTouch::from_message(message).map(Self::Touch),
         }
@@ -163,6 +177,10 @@ impl ShellService {
     pub fn ask(&self, request: u64, app: u64) -> bool {
         let answer = call(self.0, Message([request, app, 0, 0]));
         answer.status == Status::Completed && answer.message.0[0] == 1
+    }
+
+    pub fn ask_about_widget(&self, request: u64, [app, index, extent]: [u64; 3]) {
+        call(self.0, Message([request, app, index, extent]));
     }
 
     pub fn settings(&self) -> Option<Preferences> {
@@ -300,6 +318,8 @@ pub enum Order {
     Install,
     Decline,
     Remove(u32),
+    PlaceWidget { app: u32, index: u64, extent: u64 },
+    TakeWidget(u32),
     Copy { from: u32, to: u32, is_offer: bool },
 }
 
@@ -327,6 +347,10 @@ impl Order {
             Some(Self::Install) => with(ORDER_INSTALL, [0; 3]),
             Some(Self::Decline) => with(ORDER_DECLINE, [0; 3]),
             Some(Self::Remove(app)) => with(ORDER_REMOVE, [app.into(), 0, 0]),
+            Some(Self::PlaceWidget { app, index, extent }) => {
+                with(ORDER_PLACE_WIDGET, [app.into(), index, extent])
+            }
+            Some(Self::TakeWidget(number)) => with(ORDER_TAKE_WIDGET, [number.into(), 0, 0]),
             Some(Self::Copy { from, to, is_offer }) => {
                 with(ORDER_COPY, [from.into(), to.into(), is_offer.into()])
             }
@@ -352,6 +376,12 @@ impl Order {
             ORDER_INSTALL => Some(Self::Install),
             ORDER_DECLINE => Some(Self::Decline),
             ORDER_REMOVE => u32::try_from(first).ok().map(Self::Remove),
+            ORDER_PLACE_WIDGET => Some(Self::PlaceWidget {
+                app: u32::try_from(first).ok()?,
+                index: second,
+                extent: third,
+            }),
+            ORDER_TAKE_WIDGET => u32::try_from(first).ok().map(Self::TakeWidget),
             ORDER_COPY => Some(Self::Copy {
                 from: u32::try_from(first).ok()?,
                 to: u32::try_from(second).ok()?,
@@ -406,6 +436,19 @@ impl KeeperService {
 
 pub fn read_about_apps(keeper: Slot, ticket: Ticket, take: impl FnMut(&[u8])) {
     read_with(keeper, |offset| [ticket.0, ABOUT_APPS, offset, 0], take);
+}
+
+pub fn tell_about_widgets(keeper: Slot, ticket: Ticket) {
+    call(keeper, Message([ticket.0, NEW_WIDGETS, 0, 0]));
+}
+
+pub const fn has_new_widgets(message: [u64; 4]) -> Option<Ticket> {
+    let [ticket, kind, ..] = message;
+    if kind == NEW_WIDGETS {
+        Some(Ticket(ticket))
+    } else {
+        None
+    }
 }
 
 pub const fn asked_about_apps(message: [u64; 4]) -> Option<(Ticket, u64)> {

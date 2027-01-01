@@ -6,7 +6,7 @@ use choscormobile_ui::{Language, Theme};
 use crate::{App, AppError, Clock, Request, Setting};
 
 const DONE: &[&[u8]] = &[b"done"];
-const MILLISECONDS_PER_MINUTE: u64 = 60_000;
+pub(crate) const MILLISECONDS_PER_MINUTE: u64 = 60_000;
 const MINUTES_PER_DAY: i64 = 24 * 60;
 
 impl Clock {

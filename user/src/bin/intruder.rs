@@ -9,8 +9,8 @@ use choscormobile_user::screen::{DESCRIBE, HEIGHT, Rectangle, WIDTH};
 use choscormobile_user::shell::{
     ASK_TO_REMOVE, CANT_OPEN, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE, COPIED, DECLINE, DISMISS,
     END_PICK, Event, GIVE, GO_HOME, INSTALL, KEEP_PASSCODE, KeeperService, LAUNCH, LISTED, LOCK,
-    NEXT_ORDER, READ_PICKED, READ_PLACE, REMOVE, SILENCE, SURFACE_SPACING, ShellService, Ticket,
-    claim_store, read_about_apps,
+    NEXT_ORDER, OPEN_WIDGET, PLACE_WIDGET, READ_PICKED, READ_PLACE, REMOVE, SILENCE,
+    SURFACE_SPACING, ShellService, TAKE_WIDGET, Ticket, claim_store, read_about_apps,
 };
 use choscormobile_user::text::Console;
 use choscormobile_user::texts::claim_texts;
@@ -140,6 +140,9 @@ fn ask_for_everything(shell: &mut ShellService, console: &mut Console) {
         CHANGE_PASSCODE,
         KEEP_PASSCODE,
         ASK_TO_REMOVE,
+        PLACE_WIDGET,
+        TAKE_WIDGET,
+        OPEN_WIDGET,
     ] {
         if shell.ask(request, 1) {
             let _ = writeln!(console, "FAILED the shell did what an app asked");

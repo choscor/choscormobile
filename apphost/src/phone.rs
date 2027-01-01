@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt::{Arguments, Write as _};
 use std::io;
 
-use choscormobile_catalog::{Catalog, Offer, Refusal, free_file_name};
+use choscormobile_catalog::{Board, Catalog, Offer, Refusal, free_file_name};
 use choscormobile_package::Signed;
 use choscormobile_shell::{
     Alarms, AppId, Area, Attempt, CONTACTS, Colors, Edges, Effect, FILES, Guard, MESSAGES,
@@ -15,7 +15,8 @@ use choscormobile_ui::{
 };
 
 use crate::app::{
-    App, AppError, Bundle, Clock, HOME_KIT, KIT, Package, Program, Request as Asked, build,
+    App, AppError, Bundle, Clock, Extent, HOME_KIT, KIT, Package, Program, Request as Asked,
+    Widget, build,
 };
 use crate::device::Device;
 use crate::texts::SimulatedTexts;
@@ -51,6 +52,9 @@ pub struct Phone {
     look: Look,
     preferences: Preferences,
     catalog: Catalog,
+    board: Board,
+    shows_board: bool,
+    widgets: BTreeMap<u32, Vec<u8>>,
     programs: BTreeMap<u32, Program>,
     files: BTreeMap<u32, BTreeMap<String, Vec<u8>>>,
     delivered: Option<(Program, Offer)>,
@@ -145,6 +149,9 @@ impl Phone {
             look,
             preferences: look.preferences(),
             catalog,
+            board: Board::default(),
+            shows_board: true,
+            widgets: BTreeMap::new(),
             programs,
             files: BTreeMap::new(),
             delivered: None,
@@ -212,6 +219,7 @@ impl Phone {
         });
         let mut app = App::open(&program, screen)?;
         app.tell("apps", &self.list())?;
+        self.show_board_on(&mut app)?;
         Ok(Host::new(app))
     }
 
@@ -242,6 +250,74 @@ impl Phone {
         self.carry_out(effects);
     }
 
+    fn show_board_on(&self, home: &mut App) -> Result<(), AppError> {
+        if self.shell.is_locked() {
+            home.show_widgets(&[]);
+            return home.tell("widgets", "");
+        }
+        let load = |app| Widget::read_all(self.widgets.get(&app)?);
+        home.show_widgets(&self.board.faces(load));
+        home.tell("widgets", &self.board.describe())
+    }
+
+    fn show_board(&mut self) -> Vec<Effect> {
+        let Some(mut host) = self.home.take() else {
+            return Vec::new();
+        };
+        let outcome = self.show_board_on(&mut host.app);
+        self.home = Some(host);
+        self.settle(Surface::Home, outcome)
+    }
+
+    fn learn_widgets(&mut self, surface: Surface, widgets: &[u8]) -> Vec<Effect> {
+        let Surface::App(slot) = surface else {
+            return Vec::new();
+        };
+        let app = self.shell.app_in(slot);
+        let Some(app) = app.filter(|_| self.shell.picks_for(slot).is_none()) else {
+            return Vec::new();
+        };
+        let read = Widget::read_all(widgets).unwrap_or_default();
+        self.widgets.insert(app.0, widgets.to_vec());
+        if self.board.learn(app.0, &read) | self.board.shows(app.0) {
+            self.show_board()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn change_board(&mut self, kind: &str, text: &str) -> Vec<Effect> {
+        if kind == "take widget" {
+            self.board.take_away(text.parse().unwrap_or(0));
+            return self.show_board();
+        }
+        let Some((app, index, extent)) = read_widget(text) else {
+            return Vec::new();
+        };
+        if kind == "place widget" {
+            self.board.place(app, index, extent);
+            return self.show_board();
+        }
+        let minute = u32::try_from(self.clock.milliseconds / 60_000).unwrap_or(u32::MAX);
+        let link = self.widgets.get(&app).and_then(|widgets| {
+            let widget = Widget::read_all(widgets)?.into_iter().nth(index)?;
+            let face = widget
+                .faces
+                .into_iter()
+                .find(|face| face.extent == extent)?;
+            Some(face.at(minute)?.link.clone())
+        });
+        let started = self.respond(Surface::Home, "launch", &app.to_string());
+        self.carry_out(started);
+        if let Surface::App(slot) = self.shell.in_front()
+            && self.shell.app_in(slot) == Some(AppId(app))
+            && let Some(link) = link.filter(|link| !link.is_empty())
+        {
+            return self.ask(Surface::App(slot), |host| host.app.open_link(&link));
+        }
+        Vec::new()
+    }
+
     fn change_apps(&mut self, kind: &str, app: Option<AppId>) -> Vec<Effect> {
         let mut effects = Vec::new();
         match (kind, app) {
@@ -267,6 +343,9 @@ impl Phone {
                     self.programs.remove(&app.0);
                     self.files.remove(&app.0);
                     self.alarms.forget(app);
+                    self.widgets.remove(&app.0);
+                    self.board.forget(app.0);
+                    effects.extend(self.show_board());
                 }
             }
             _ => {}
@@ -356,6 +435,7 @@ impl Phone {
             let more = match request.kind.as_str() {
                 _ if request.is_about_files() => self.use_files(surface, &request),
                 _ if request.is_about_texts() => self.use_texts(surface, &request),
+                "widgets" => self.learn_widgets(surface, &request.data),
                 _ if request.is_about_settings() => self.use_settings(surface, &request),
                 _ if request.picker().is_some() => self.pick(surface, request),
                 "picked" | "picked file" | "keep" => self.finish_picking(surface, &request),
@@ -400,6 +480,12 @@ impl Phone {
             && !self.shell.is_locked()
         {
             effects = self.change_apps(kind, app);
+        } else if matches!(kind, "place widget" | "take widget" | "open widget")
+            && surface == Surface::Home
+            && self.shell.in_front() == surface
+            && !self.shell.is_locked()
+        {
+            effects = self.change_board(kind, text);
         } else if surface == Surface::Home && matches!(kind, "lock" | "unlock" | "keep passcode") {
             let push = |effect| effects.push(effect);
             if kind == "lock" {
@@ -694,7 +780,12 @@ impl Phone {
                 self.new_texts.see(&self.shell);
                 let report =
                     Report(&self.shell, &self.guard, &self.alarms, &self.new_texts).to_string();
-                self.ask(Surface::Home, |host| host.app.tell("place", &report))
+                let mut effects = self.ask(Surface::Home, |host| host.app.tell("place", &report));
+                let shows_board = !self.shell.is_locked();
+                if core::mem::replace(&mut self.shows_board, shows_board) != shows_board {
+                    effects.extend(self.show_board());
+                }
+                effects
             }
             Effect::Draw(area) => {
                 self.damage = self.damage.union(&area);
@@ -892,4 +983,13 @@ fn pixels(length: f32, scale: f32) -> i32 {
     #[expect(clippy::cast_possible_truncation)]
     let pixels = (length * scale).round() as i32;
     pixels
+}
+
+fn read_widget(text: &str) -> Option<(u32, usize, Extent)> {
+    let mut parts = text.split(' ');
+    let (app, index, size) = (parts.next()?, parts.next()?, parts.next()?);
+    let extent = Extent::HOME
+        .into_iter()
+        .find(|extent| extent.name() == size)?;
+    Some((app.parse().ok()?, index.parse().ok()?, extent))
 }

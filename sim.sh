@@ -58,6 +58,13 @@ SECOND_APP=137,340
 BUTTON=138,353
 HOME_STRIP=180,630
 LOCK_BUTTON=316,85
+CALENDAR_APP=53,442
+OTHER_PAGE=180,607
+ADD_WIDGET=330,60
+SMALL_WIDGET=110,168
+FIRST_WIDGET=100,170
+OFFERED_WIDGET_PICTURE=target/widget-offered.ppm
+WIDGET_PICTURE=target/widget.ppm
 PASSCODE=('97,346' '180,420' '263,494' '97,494' '180,346' '180,568' '263,568')
 WRONG_PASSCODE=('97,346' '97,346' '97,346' '97,346' '97,346' '97,346' '263,568')
 APP_PICTURE_AFTER_RESTART=target/app-after-restart.ppm
@@ -146,7 +153,7 @@ SECONDS_STILL_LIT=20
 BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
-PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test intruder_test hoarder_test speaker_test)
+PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test intruder_test hoarder_test speaker_test)
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
 KEEPS_DISK=0
@@ -1024,6 +1031,66 @@ meet_intruders() {
     done
     wait_for_line 'stopped app .*supervisor\|PANIC' "$log"
     echo '{"execute":"quit"}'
+}
+
+place_widget() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    choose_passcode
+    tap "$CALENDAR_APP"
+    wait_for_line 'app 5 is open\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$HOME_STRIP"
+    shows "$HOME_PICTURE" "$BYTES_ABOVE_ICONS"
+    tap "$OTHER_PAGE"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$ADD_WIDGET"
+    shows "$OFFERED_WIDGET_PICTURE"
+    tap "$SMALL_WIDGET"
+    shows "$WIDGET_PICTURE"
+    echo '{"execute":"quit"}'
+}
+
+open_widget_after_restart() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_KEYS"
+    tap "$OTHER_PAGE"
+    tap "$FIRST_WIDGET"
+    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_KEYS"
+    enter "${PASSCODE[@]}"
+    shows "$HOME_PICTURE" "$BYTES_ABOVE_ICONS"
+    tap "$OTHER_PAGE"
+    shows "$WIDGET_PICTURE"
+    press_button
+    shows "$BLACK_PICTURE" "$BYTES_OF_HEADER"
+    press_button
+    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_RINGING"
+    ! grep 'app 5 is open' "$log" >/dev/null || echo 'never saw the widget wait for a touch' >>"$log"
+    enter "${PASSCODE[@]}"
+    shows "$WIDGET_PICTURE"
+    tap "$FIRST_WIDGET"
+    wait_for_line 'app 5 is open\|PANIC' "$log"
+    echo '{"execute":"quit"}'
+}
+
+widget_test() {
+    local log=target/widget-test.log second_log=target/widget-after-restart.log taps=() key
+    draw_expected
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}" "$CALENDAR_APP" "$HOME_STRIP" "$OTHER_PAGE" "$ADD_WIDGET"; do
+        taps+=(--tap "$key")
+    done
+    draw_here "$OFFERED_WIDGET_PICTURE" "${taps[@]}"
+    draw_here "$WIDGET_PICTURE" "${taps[@]}" --tap "$SMALL_WIDGET"
+    create_disk
+    KEEPS_DISK=1
+    run_phone "$log" place_widget
+    run_phone "$second_log" open_widget_after_restart
+    KEEPS_DISK=0
+    ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped' "$log" "$second_log" ||
+        die "a widget went wrong, see $log, $second_log and $INSTALL_PICTURE"
+    grep 'app 5 is open' "$second_log" >/dev/null || die "the widget did not open its app, see $second_log"
+    say 'Widget test passed: a widget of Calendar was placed, was there after a restart and did not show while the phone was locked, and a tap on it opened Calendar'
 }
 
 entries_into_kernel() { grep -ac '^Taking exception ' "$1" || true; }

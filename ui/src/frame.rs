@@ -25,9 +25,12 @@ struct Count {
 
 pub fn read_frame(bytes: &[u8]) -> Result<View, WireError> {
     if bytes.len() > MOST_BYTES {
-        return Err(WireError::TooManyViews);
+        return Err(WireError::TooMuchInFrame);
     }
-    let mut view = decode_few(bytes, MOST_VIEWS)?;
+    let mut view = decode_few(bytes, MOST_VIEWS).map_err(|error| match error {
+        WireError::TooManyViews => WireError::TooMuchInFrame,
+        other => other,
+    })?;
     Count::default().check(&mut view, 0)?;
     Ok(view)
 }
@@ -51,7 +54,7 @@ impl Count {
         self.costly += costs(view);
         self.quiet(&mut view.style);
         if self.text > MOST_TEXT || self.costly > MOST_COSTLY || self.steps > MOST_STEPS {
-            return Err(WireError::TooManyViews);
+            return Err(WireError::TooMuchInFrame);
         }
         let mut parts = view.parts_mut();
         parts.try_for_each(|part| self.check(part, depth + 1))

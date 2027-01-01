@@ -6,22 +6,26 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use choscormobile_catalog::{App, Catalog, Offer, Refusal, Shelf, Spot, Stopped, free_file_name};
+use choscormobile_catalog::{
+    App, Board, Catalog, Offer, Refusal, Shelf, Spot, Stopped, free_file_name,
+};
 use choscormobile_kcore::system::{Message, Status};
-use choscormobile_package::{About, SIGNED_BYTES, split_sized};
+use choscormobile_package::{
+    About, Extent, MOST_WIDGET_SET_BYTES, SIGNED_BYTES, Widget, split_sized,
+};
 use choscormobile_shell::{AppId, MESSAGES, Outcome, SETTINGS};
 use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{
     Received, Slot, drop_right, is_stopped, notify, receive, reply, reply_with_right, restart,
 };
 use choscormobile_user::layout::{
-    DELIVERED, DELIVERED_LENGTH, LIST_BYTES, MOST_PACKAGE_BYTES, PACKAGE_BYTES, PACKAGES,
-    PAGE_SIZE, STORE_WINDOW,
+    BOARD_BYTES, DELIVERED, DELIVERED_LENGTH, FACES_BYTES, FOR_HOME_BYTES, LIST_BYTES,
+    MOST_PACKAGE_BYTES, PACKAGE_BYTES, PACKAGES, PAGE_SIZE, STORE_WINDOW,
 };
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
     APPS, FILE, GIVEN, Grant, KeeperService, Order, STORE_WINDOWS_IN_USE, TAKEN,
-    TEXTS as TEXTS_BADGE, Ticket, asked_about_apps, part_of,
+    TEXTS as TEXTS_BADGE, Ticket, WIDGETS, asked_about_apps, has_new_widgets, part_of,
 };
 use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
@@ -43,6 +47,7 @@ const WINDOW_OF_TEXTS: u8 = WINDOW + 1;
 const WINDOW: u8 = 6;
 const _: () = assert!(WINDOW as usize == APPS);
 const CATALOG: &[u8] = b"catalog";
+const BOARD: &[u8] = b"board";
 const AREA_OF_PACKAGES: u32 = 1 << 31;
 const AREA_OF_TEXTS: u32 = AREA_OF_PACKAGES - 1;
 
@@ -60,7 +65,8 @@ struct Keeper {
     delivered: Option<(Vec<u8>, Offer)>,
     tickets: [Option<(Ticket, u32)>; APPS],
     texts_tickets: [Option<Ticket>; APPS],
-    settings_ticket: Option<(u8, Ticket)>,
+    owners: [Option<(Ticket, u32)>; APPS],
+    board: Board,
     about_apps: String,
     restarts_left: u8,
 }
@@ -76,7 +82,8 @@ fn main(_: u64) {
         delivered: delivered(),
         tickets: [None; APPS],
         texts_tickets: [None; APPS],
-        settings_ticket: None,
+        owners: [None; APPS],
+        board: Board::default(),
         about_apps: String::new(),
         restarts_left: MOST_RESTARTS,
     };
@@ -176,6 +183,13 @@ impl Keeper {
             self.answer_about_apps(request.badge, ticket, offset);
             return;
         }
+        if let Some(ticket) = has_new_widgets(request.message.0) {
+            reply(Message::default());
+            if let Some(app) = self.owner(request.badge, ticket) {
+                self.learn_widgets(app);
+            }
+            return;
+        }
         if request.badge == TEXTS_BADGE {
             reply_once(
                 self.store
@@ -204,10 +218,7 @@ impl Keeper {
     }
 
     fn answer_about_apps(&mut self, badge: u64, ticket: Ticket, offset: u64) {
-        let is_settings = self
-            .settings_ticket
-            .is_some_and(|(slot, known)| u64::from(slot) + 1 == badge && known == ticket);
-        if !is_settings {
+        if self.owner(badge, ticket).map(AppId) != Some(SETTINGS) {
             reply(Message::default());
             return;
         }
@@ -215,6 +226,12 @@ impl Keeper {
             self.about_apps = self.describe_space().unwrap_or_default();
         }
         reply(part_of(self.about_apps.as_bytes(), offset));
+    }
+
+    fn owner(&self, badge: u64, ticket: Ticket) -> Option<u32> {
+        let slot = usize::try_from(badge.checked_sub(1)?).ok()?;
+        let (known, app) = (*self.owners.get(slot)?)?;
+        (known == ticket).then_some(app)
     }
 
     fn describe_space(&self) -> Option<String> {
@@ -286,6 +303,22 @@ impl Keeper {
                 }
                 self.shell.copied(outcome.is_ok());
             }
+            Order::PlaceWidget { app, index, extent } => {
+                let places = (usize::try_from(index), usize::try_from(extent));
+                if let (Ok(index), Ok(extent)) = places
+                    && let Some(extent) = Extent::HOME.get(extent)
+                    && self.board.place(app, index, *extent)
+                {
+                    self.save_board();
+                    self.show_board();
+                }
+            }
+            Order::TakeWidget(number) => {
+                if self.board.take_away(number) {
+                    self.save_board();
+                    self.show_board();
+                }
+            }
             Order::Remove(app) => {
                 if let Err(problem) = self.remove(app) {
                     note("an app was not removed", problem);
@@ -298,6 +331,8 @@ impl Keeper {
     fn lock(&mut self) {
         let _ = self.store.lock();
         self.forget_installed();
+        self.board = Board::default();
+        self.show_board();
         notify(TEXTS);
     }
 
@@ -307,6 +342,8 @@ impl Keeper {
                 self.restarts_left = MOST_RESTARTS;
                 notify(TEXTS);
                 self.load_catalog();
+                self.load_board();
+                self.show_board();
                 self.list();
                 Outcome::Opened
             }
@@ -374,6 +411,65 @@ impl Keeper {
         self.shell.listed();
     }
 
+    fn learn_widgets(&mut self, app: u32) {
+        let widgets = self.load_widgets(app).unwrap_or_default();
+        let has_changed = self.knows_installed && self.board.learn(app, &widgets);
+        if has_changed {
+            self.save_board();
+        }
+        if has_changed || self.board.shows(app) {
+            self.show_board();
+        }
+    }
+
+    fn load_widgets(&self, app: u32) -> Option<Vec<Widget>> {
+        let right = self.store.grant(area_of(app)?, WINDOW).ok()?;
+        let mut store = StoreService::new(right, STORE_WINDOW);
+        let mut bytes = Vec::new();
+        let found = read(&mut store, WIDGETS, |_, part| {
+            if bytes.len() <= MOST_WIDGET_SET_BYTES {
+                bytes.extend_from_slice(part);
+            }
+        });
+        drop_right(right);
+        found.ok()?;
+        Widget::read_all(&bytes)
+    }
+
+    fn load_board(&mut self) {
+        let mut bytes = Vec::new();
+        let found = read(&mut self.store, BOARD, |_, part| {
+            bytes.extend_from_slice(part);
+        });
+        self.board = match found {
+            Ok(_) => Board::unpack(&bytes).unwrap_or_default(),
+            Err(_) => Board::default(),
+        };
+    }
+
+    fn save_board(&mut self) {
+        if let Err(problem) = self.store.save(BOARD, &self.board.pack()) {
+            note("the widgets were not saved", problem);
+        }
+    }
+
+    fn show_board(&self) {
+        let text = self.board.describe();
+        let faces = self.board.faces(|app| self.load_widgets(app));
+        let board = PACKAGES + LIST_BYTES;
+        hand_over(
+            Shared::new(board, BOARD_BYTES),
+            BOARD_BYTES,
+            whole_lines(&text, BOARD_BYTES - PAGE_SIZE),
+        );
+        hand_over(
+            Shared::new(board + BOARD_BYTES, FACES_BYTES),
+            FACES_BYTES,
+            &faces,
+        );
+        self.shell.listed();
+    }
+
     fn grant(&mut self, grant: &Grant) {
         let slot = usize::from(grant.slot);
         let Some(place) = self.tickets.get_mut(slot) else {
@@ -381,8 +477,7 @@ impl Keeper {
         };
         *place = None;
         self.texts_tickets[slot] = None;
-        self.settings_ticket
-            .take_if(|(owner, _)| *owner == grant.slot);
+        self.owners[slot] = None;
         let is_known = self.catalog.apps().any(|(number, _)| number == grant.app);
         if !is_known || grant.needs_package && self.place_package(slot, grant.app).is_err() {
             self.shell.cant_open(grant.slot, grant.ticket);
@@ -392,14 +487,12 @@ impl Keeper {
         if AppId(grant.app) == MESSAGES {
             self.texts_tickets[slot] = Some(grant.ticket);
         }
-        if AppId(grant.app) == SETTINGS {
-            self.settings_ticket = Some((grant.slot, grant.ticket));
-        }
+        self.owners[slot] = Some((grant.ticket, grant.app));
         self.shell.is_ready(grant.slot, grant.ticket);
     }
 
     fn place_package(&mut self, slot: usize, app: u32) -> Result<(), Answer> {
-        let start = PACKAGES + LIST_BYTES + slot * PACKAGE_BYTES;
+        let start = PACKAGES + FOR_HOME_BYTES + slot * PACKAGE_BYTES;
         let mut region = Shared::new(start, PACKAGE_BYTES);
         if let Some(package) = self.built_in.get(app as usize) {
             hand_over(region, PACKAGE_BYTES, package);
@@ -484,7 +577,13 @@ impl Keeper {
         self.take_tickets(app);
         let mut disk = StoreShelf(&mut self.store);
         match self.catalog.remove_from(&mut disk, app) {
-            Ok(true) => Ok(()),
+            Ok(true) => {
+                if self.board.forget(app) {
+                    self.save_board();
+                    self.show_board();
+                }
+                Ok(())
+            }
             Ok(false) => Err(Answer::NotAllowed),
             Err(problem) => {
                 self.load_catalog();
@@ -541,6 +640,15 @@ fn reply_once(right: Option<Slot>) {
     };
     reply_with_right(Message::default(), right);
     drop_right(right);
+}
+
+fn whole_lines(text: &str, most: usize) -> &[u8] {
+    let bytes = text.as_bytes();
+    let Some(cut) = bytes.get(..most) else {
+        return bytes;
+    };
+    let end = cut.iter().rposition(|byte| *byte == b'\n');
+    &cut[..end.map_or(0, |end| end + 1)]
 }
 
 fn hand_over(mut region: Shared, length: usize, contents: &[u8]) {

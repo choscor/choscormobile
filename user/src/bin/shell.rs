@@ -18,9 +18,10 @@ use choscormobile_user::shell::{
     APPS, ASK_TO_REMOVE, BAR, CANCEL_ALARM, CANT_OPEN, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE,
     COPIED, DARK_BARS, DECLINE, DISMISS, DREW, END_PICK, Event, GIVE, GIVES_FILE, GO_HOME, Grant,
     INSTALL, KEEP_PASSCODE, KEEPER, KEEPS_FILE, KNOWN_SETTINGS, LAUNCH, LISTED, LOCK,
-    LONGEST_PICKED, MAKE_ROOM, NEXT, NEXT_ORDER, Order, PICK, PICKING, Passcode, READ_OFFERED,
-    READ_PICKED, READ_PLACE, READ_SETTINGS, READY, REMOVE, REPORT, SET_ALARM, SILENCE,
-    STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, TEXTS, Ticket, UNLOCK, outcome_from, part_of,
+    LONGEST_PICKED, MAKE_ROOM, NEXT, NEXT_ORDER, OPEN_WIDGET, Order, PICK, PICKING, PLACE_WIDGET,
+    Passcode, READ_OFFERED, READ_PICKED, READ_PLACE, READ_SETTINGS, READY, REMOVE, REPORT,
+    SET_ALARM, SILENCE, STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, TAKE_WIDGET, TEXTS, Ticket,
+    UNLOCK, outcome_from, part_of,
 };
 use choscormobile_user::sound::{SpeakerService, Tone};
 use choscormobile_user::touch::{Phase, TimedTouch, Touch, TouchService};
@@ -527,6 +528,12 @@ impl System {
         };
         let [kind, first, second, third] = request.message.0;
         let app = u32::try_from(first).map(AppId).ok();
+        if from == Surface::Home
+            && let Some(is_done) = self.serve_home(kind, [first, second, third])
+        {
+            reply(Message([u64::from(is_done), 0, 0, 0]));
+            return;
+        }
         let wanted = match kind {
             NEXT => {
                 let event = self.waiting[number(from)].pop();
@@ -551,15 +558,6 @@ impl System {
                 reply(part_of(&self.place.bytes[..self.place.length], first));
                 return;
             }
-            UNLOCK | LOCK if from == Surface::Home => {
-                let is_done = if kind == LOCK {
-                    self.shell.in_front() == Surface::Home && self.lock()
-                } else {
-                    self.unlock([first, second, third])
-                };
-                reply(Message([u64::from(is_done), 0, 0, 0]));
-                return;
-            }
             READ_SETTINGS | CHANGE_SETTINGS | CHANGE_PASSCODE | KEEP_PASSCODE => {
                 let answer = self.use_settings(from, kind, first);
                 reply(Message([answer, 0, 0, 0]));
@@ -571,11 +569,6 @@ impl System {
                     self.orders.must_check = true;
                     notify(KEEPER_ENDPOINT);
                 }
-                return;
-            }
-            INSTALL | DECLINE | REMOVE if from == Surface::Home => {
-                let is_done = self.change_apps(kind, app);
-                reply(Message([u64::from(is_done), 0, 0, 0]));
                 return;
             }
             READ_PICKED => {
@@ -616,6 +609,18 @@ impl System {
                 .is_some_and(|wanted| shell.request(from, wanted, |effect| effects.push(effect)));
         });
         reply(Message([u64::from(is_allowed), 0, 0, 0]));
+    }
+
+    fn serve_home(&mut self, kind: u64, words: [u64; 3]) -> Option<bool> {
+        Some(match kind {
+            LOCK => self.shell.in_front() == Surface::Home && self.lock(),
+            UNLOCK => self.unlock(words),
+            INSTALL | DECLINE | REMOVE => {
+                self.change_apps(kind, u32::try_from(words[0]).map(AppId).ok())
+            }
+            PLACE_WIDGET | TAKE_WIDGET | OPEN_WIDGET => self.use_widgets(kind, words),
+            _ => return None,
+        })
     }
 
     fn respond_to_keeper(&mut self, request: &Received) {
@@ -820,6 +825,47 @@ impl System {
         };
         notify(KEEPER_ENDPOINT);
         true
+    }
+
+    fn use_widgets(&mut self, kind: u64, words: [u64; 3]) -> bool {
+        let [first, index, extent] = words;
+        let is_free = !self.shell.is_locked() && self.shell.in_front() == Surface::Home;
+        let Some(number) = u32::try_from(first).ok().filter(|_| is_free) else {
+            return false;
+        };
+        if kind == OPEN_WIDGET {
+            return self.open_widget(AppId(number), Event::Widget { index, extent });
+        }
+        if self.orders.change.is_some() {
+            return false;
+        }
+        self.orders.change = Some(if kind == PLACE_WIDGET {
+            Order::PlaceWidget {
+                app: number,
+                index,
+                extent,
+            }
+        } else {
+            Order::TakeWidget(number)
+        });
+        notify(KEEPER_ENDPOINT);
+        true
+    }
+
+    fn open_widget(&mut self, app: AppId, event: Event) -> bool {
+        self.change(|shell, effects| {
+            shell.request(Surface::Home, Request::Open(app), |effect| {
+                effects.push(effect);
+            });
+        });
+        let Surface::App(slot) = self.shell.in_front() else {
+            return false;
+        };
+        let is_open = self.shell.app_in(slot) == Some(app);
+        if is_open {
+            self.send(Surface::App(slot), event);
+        }
+        is_open
     }
 
     fn close(&mut self, app: AppId) {
