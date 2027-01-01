@@ -29,8 +29,15 @@ export type Frame = {
 }
 export type Role = "normal" | "danger" | "cancel"
 export type Action = { label: string, role: Role?, run: (() -> ())? }
-export type Drag = { start: Point, at: Point, moved: Point, size: Size }
+export type Drag = { start: Point, at: Point, moved: Point, size: Size, speed: Point }
+export type Pinch = { scale: number, rotation: number, center: Point }
+export type SwipeAction = { label: string, icon: string?, role: Role?, run: () -> () }
+export type Tab<T> = { value: T, label: string, icon: string, badge: (string | number)?, view: () -> View }
 export type ToolbarItem = { place: ("leading" | "trailing")?, view: View }
+
+export type CurveName = "default" | "linear" | "ease" | "easeIn" | "easeOut" | "easeInOut" | "spring" | "smooth" | "snappy" | "bouncy"
+export type Curve = CurveName | { curve: CurveName?, duration: number?, bounce: number? }
+export type Transition = "none" | "fade" | "leading" | "trailing" | "top" | "bottom" | "scale"
 
 export type Child = View | false
 export type Body = () -> View
@@ -45,7 +52,7 @@ export type View = {
 	frame: (self: View, Frame) -> View,
 	grow: (self: View, number?) -> View,
 	align: (self: View, Align) -> View,
-	background: (self: View, Color) -> View,
+	background: (self: View, Color | View, Align?) -> View,
 	color: (self: View, Color) -> View,
 	border: (self: View, Color, number?) -> View,
 	corner: (self: View, number) -> View,
@@ -61,9 +68,20 @@ export type View = {
 	apply: (self: View, (View) -> View) -> View,
 	id: (self: View, string | number) -> View,
 	provide: <T>(self: View, Key<T>, T) -> View,
-	onTap: (self: View, () -> ()) -> View,
+	offset: (self: View, x: number, y: number) -> View,
+	scale: (self: View, number) -> View,
+	animate: <T>(self: View, Curve?, T) -> View,
+	transition: (self: View, Transition, Curve?) -> View,
+	swipeActions: (self: View, { leading: { SwipeAction }?, trailing: { SwipeAction }?, full: boolean? }) -> View,
+	refreshable: (self: View, () -> ()) -> View,
+	task: <T>(self: View, () -> (), id: T?) -> View,
+	searchable: (self: View, State<string>, prompt: string?) -> View,
+	overlay: (self: View, View, Align?) -> View,
+	onTap: (self: View, () -> (), count: number?) -> View,
+	onLongPress: (self: View, () -> ()) -> View,
+	onPinch: (self: View, (Pinch, ended: boolean) -> ()) -> View,
 	onPress: (self: View, (pressed: boolean) -> ()) -> View,
-	onDrag: (self: View, (Drag, ended: boolean) -> ()) -> View,
+	onDrag: (self: View, (Drag, ended: boolean) -> (), ("horizontal" | "vertical")?) -> View,
 	onAppear: (self: View, () -> ()) -> View,
 	onDisappear: (self: View, () -> ()) -> View,
 	onChange: <T>(self: View, T, (T) -> ()) -> View,
@@ -84,7 +102,11 @@ export type Choice = { label: string, chosen: boolean, choose: () -> () }
 export type PickerParts = { label: View, current: string, choices: { Choice }, open: State<boolean> }
 export type ListParts = { content: View, first: boolean, last: boolean }
 export type SectionParts = { title: View?, footer: View?, children: { Child } }
-export type ScreenParts = { title: View, back: (() -> ())?, leading: { View }, trailing: { View }, content: View }
+export type ScreenParts = { title: View, back: (() -> ())?, leading: { View }, trailing: { View }, search: View?, content: View }
+export type SearchParts = { field: View, empty: boolean, clear: () -> () }
+export type SwipeActionParts = { label: View, icon: View | false, role: Role }
+export type TabParts = { label: View, icon: View, badge: (string | number | false), chosen: boolean, choose: () -> () }
+export type TabsParts = { tabs: { TabParts }, content: View }
 export type SheetParts = { content: View, close: () -> () }
 export type AlertParts = { title: View, message: View?, actions: { View } }
 
@@ -100,6 +122,9 @@ type Ui = {
 	key: <T>(name: string, default: T) -> Key<T>,
 	use: <T>(Key<T>) -> T,
 	dismiss: () -> (),
+	animate: (Curve, () -> (), done: (() -> ())?) -> (),
+	wait: (seconds: number) -> (),
+	task: (() -> ()) -> { cancel: () -> () },
 
 	Column: ({ Child }) -> View,
 	Row: ({ Child }) -> View,
@@ -109,6 +134,7 @@ type Ui = {
 	Divider: () -> View,
 	Scroll: ("vertical" | "horizontal", { Child }) -> View,
 	Each: <T>({ read T }, key: (T) -> string | number, (T) -> View) -> View,
+	Tabs: <T>(State<T>, { Tab<T> }) -> View,
 	List: <T>({ read T }, key: (T) -> string | number, row: (T) -> View) -> View,
 	Section: ({ title: string?, footer: string? }, { Child }) -> View,
 	Form: ({ Child }) -> View,
@@ -138,6 +164,9 @@ type Ui = {
 	ListStyle: ((ListParts) -> View) -> Style,
 	SectionStyle: ((SectionParts) -> View) -> Style,
 	ScreenStyle: ((ScreenParts) -> View) -> Style,
+	SearchStyle: ((SearchParts) -> View) -> Style,
+	SwipeActionStyle: ((SwipeActionParts) -> View) -> Style,
+	TabsStyle: ((TabsParts) -> View) -> Style,
 	SheetStyle: ((SheetParts) -> View) -> Style,
 	AlertStyle: ((AlertParts) -> View) -> Style,
 }

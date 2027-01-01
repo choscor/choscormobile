@@ -1,10 +1,12 @@
 --!strict
 
 local reactive = require("@choscormobile/reactive")
+local motion = require("@choscormobile/motion")
+local task = require("@choscormobile/task")
 local view = require("@choscormobile/view")
 
 type Environment = { key: any, value: any, parent: Environment? }
-type Entry = { id: number, visit: number, style: any, changing: any }
+type Entry = { id: number, visit: number, style: any, changing: any, moving: any, movedAt: number, thread: thread?, gone: boolean? }
 type Scope = reactive.Reader & {
 	setup: any,
 	body: () -> any,
@@ -54,11 +56,13 @@ local scopes = 0
 local names: { [string]: number } = {}
 local nameCount = 0
 local slot: number? = nil
+local order: number? = nil
 local nextName = 0
 local emitted = 0
 local visited: { Scope } = {}
 local afterwards: { () -> () } = {}
 local visit = 0
+local frames = 0
 local stale = true
 
 local function reserve(count: number): number
@@ -136,6 +140,21 @@ local function size(value: number): number
 	return math.min(value, LARGEST)
 end
 
+local function writeCurve(curve: any)
+	local points = curve.points
+	if points then
+		writeByte(0)
+		for _, point in points do
+			writeLength(point)
+		end
+		writeWhole(curve.milliseconds)
+	else
+		writeByte(1)
+		writeLength(curve.stiffness)
+		writeLength(curve.damping)
+	end
+end
+
 local writers: { [string]: (any) -> number? } = {
 	padding = function(value)
 		writeByte(1)
@@ -187,6 +206,24 @@ local writers: { [string]: (any) -> number? } = {
 		writeLength(value.width)
 		return 1
 	end,
+	transition = function(value)
+		writeByte(24)
+		writeByte(value.pose)
+		writeCurve(value.curve)
+		return 1
+	end,
+	offset = function(value)
+		writeByte(26)
+		writeLength(value.x)
+		writeLength(value.y)
+		return 1
+	end,
+	scale = measure(27),
+	layer = function(value)
+		writeByte(29)
+		writeByte(value)
+		return 1
+	end,
 	frame = function(value)
 		local count = 0
 		for index, name in { "minWidth", "maxWidth", "minHeight", "maxHeight" } do
@@ -200,11 +237,11 @@ local writers: { [string]: (any) -> number? } = {
 	end,
 }
 
-local HANDLERS = { "onTap", "onPress", "onDrag", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange" }
+local HANDLERS = { "onTap", "onPress", "onDrag", "onLongPress", "onPinch", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "onRefresh", "task", "animate" }
 
 local function call(action: ((...any) -> ())?, ...: any)
 	if action ~= nil then
-		action(...)
+		task.run(action, ...)
 	end
 end
 
@@ -221,24 +258,49 @@ local function handles(made: any): boolean
 end
 
 local function hasLook(made: any): boolean
+	if made.layers then
+		return true
+	end
 	for name in made.look do
-		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" then
+		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" or name == "onLongPress" or name == "onPinch" or name == "animate" then
 			return true
 		end
 	end
 	return false
 end
 
+local function startTask(entry: Entry)
+	local job = entry.style.task
+	if job then
+		table.insert(afterwards, function()
+			if entry.style.task and not entry.gone then
+				entry.thread = coroutine.running()
+				job.action()
+			end
+		end)
+	end
+end
+
+local function stopTask(entry: Entry)
+	local thread = entry.thread
+	entry.thread = nil
+	if thread then
+		task.cancel(thread)
+	end
+end
+
 local function track(made: any, scope: Scope, path: string): Entry
 	local entry = scope.entries[path]
 	local style = made.look
 	if not entry then
-		entry = { id = nextId, visit = visit, style = style, changing = style.onChange }
+		local fresh: Entry = { id = nextId, visit = visit, style = style, changing = style.onChange, moving = style.animate, movedAt = 0 }
+		entry = fresh
 		nextId += 1
-		scope.entries[path] = entry
+		scope.entries[path] = fresh
 		if style.onAppear then
 			table.insert(afterwards, style.onAppear)
 		end
+		startTask(fresh)
 	elseif entry.visit == visit then
 		error(`two views have the id '{made.name}'`, 0)
 	end
@@ -249,6 +311,17 @@ local function track(made: any, scope: Scope, path: string): Entry
 		end)
 	end
 	entry.changing = change
+	local running, job = entry.style.task, style.task
+	if entry.visit ~= visit and (running and running.id) ~= (job and job.id) then
+		stopTask(entry)
+		entry.style = style
+		startTask(entry)
+	end
+	local animate, moving = style.animate, entry.moving
+	if animate and moving and animate.value ~= moving.value then
+		entry.movedAt = frames
+	end
+	entry.moving = animate
 	entry.style = style
 	entry.visit = visit
 	entries[entry.id] = entry
@@ -257,26 +330,39 @@ end
 
 local function leave(entry: Entry)
 	entries[entry.id] = nil :: any
+	entry.gone = true
+	stopTask(entry)
 	if entry.style.onDisappear then
 		table.insert(afterwards, entry.style.onDisappear)
 	end
 end
 
+local DRAG_USES: { [string]: number } = { any = 4, horizontal = 64, vertical = 128 }
+
 local function writeEntry(entry: Entry): number
 	writeByte(11)
 	writeWhole(entry.id)
 	local style = entry.style
+	local count = 1
+	if style.animate and entry.movedAt == frames then
+		writeByte(25)
+		writeCurve(style.animate.curve)
+		count += 1
+	end
 	local uses = (if style.onTap then 1 else 0)
 		+ (if style.onPress then 2 else 0)
-		+ (if style.onDrag then 4 else 0)
 		+ (if style.blocks then 8 else 0)
 		+ (if style.onRows then 16 else 0)
+		+ (if style.onLongPress then 32 else 0)
+		+ (if style.onDrag then DRAG_USES[style.onDrag.along] else 0)
+		+ (if style.onPinch then 256 else 0)
+		+ (if style.onRefresh then 512 else 0)
 	if uses == 0 then
-		return 1
+		return count
 	end
 	writeByte(14)
-	writeByte(uses)
-	return 2
+	writeWhole(uses)
+	return count + 1
 end
 
 local function invalidate(scope: any)
@@ -474,11 +560,13 @@ local function writeChildren(made: any, scope: Scope, path: string): number
 				error(`{made.kind} can only hold views, not a {type(child)}`, 0)
 			end
 			local place = if child.name then `{path}/{type(child.name)}:{child.name}` else `{path}/{index}`
-			if child.name or index ~= emitted + 1 then
+			if child.name or made.kind == "Group" then
 				slot = nameFor(scope, place)
+			elseif index ~= emitted + 1 then
+				order = index
 			end
 			count += writeViews(child, scope, place)
-			slot = nil
+			slot, order = nil, nil
 		end
 	end
 	return count
@@ -499,9 +587,13 @@ local function writeStyle(made: any, entry: Entry?)
 	if slot then
 		writeByte(23)
 		writeWhole(slot)
-		slot = nil
+		count += 1
+	elseif order then
+		writeByte(28)
+		writeWhole(order)
 		count += 1
 	end
+	slot, order = nil, nil
 	buffer.writeu8(bytes, properties, count)
 end
 
@@ -552,6 +644,11 @@ local function writePlain(made: any, scope: Scope, path: string): number
 	local written = if kind == "Component"
 		then writeComponent(made, scope, path)
 		else writeChildren(made, scope, path)
+	if made.layers then
+		for index, layer in made.layers do
+			written += writeViews(layer, scope, `{path}/layer:{index}`)
+		end
+	end
 	emitted = outer + 1
 	buffer.writeu32(bytes, children, written)
 	return 1
@@ -565,8 +662,8 @@ function writeViews(made: any, scope: Scope, path: string): number
 		end
 	end
 	local count = writePlain(made, scope, path)
-	if made.overlays then
-		for index, overlay in made.overlays do
+	if made.presents then
+		for index, overlay in made.presents do
 			table.insert(overlays, {
 				view = overlay,
 				scope = scope,
@@ -579,16 +676,22 @@ function writeViews(made: any, scope: Scope, path: string): number
 	return count
 end
 
-local function writeAll(scope: Scope)
+local function writeAll(scope: Scope, curve: any)
 	visit += 1
 	length = 0
 	emitted = 0
-	slot = nil
+	slot, order = nil, nil
 	environment = nil
 	table.clear(overlays)
 	table.clear(visited)
 	writeByte(KINDS.Stack)
-	writeByte(0)
+	if curve then
+		writeByte(1)
+		writeByte(25)
+		writeCurve(curve)
+	else
+		writeByte(0)
+	end
 	local children = reserve(4)
 	local written = writeScope(scope)
 	for _, overlay in overlays do
@@ -603,21 +706,32 @@ end
 
 local runtime = {}
 
+local NEVER = 0xFFFFFFFF
+
+local function answer(drawing: string): string
+	local head = buffer.create(4)
+	buffer.writeu32(head, 0, math.min(task.nextWake() or NEVER, NEVER))
+	return buffer.tostring(head) .. drawing
+end
+
 local function frame(): string
 	local scope = root
 	if not stale or not scope then
-		return ""
+		return answer("")
 	end
+	frames += 1
+	local curve: any = motion.take()
 	for _ = 1, MOST_PASSES do
 		stale = false
-		writeAll(scope)
+		writeAll(scope, curve)
 		local work = afterwards
 		afterwards = {}
 		for _, run in work do
-			run()
+			task.run(run)
 		end
+		curve = motion.take() or curve
 		if not stale then
-			return buffer.readstring(bytes, 0, length)
+			return answer(buffer.readstring(bytes, 0, length))
 		end
 	end
 	error("the screen keeps changing itself; look for an onAppear or onChange that never settles", 0)
@@ -655,7 +769,27 @@ local function readDrag(id: number, event: buffer): (any, boolean)
 		at = at,
 		moved = { x = at.x - start.x, y = at.y - start.y },
 		size = { width = buffer.readf32(event, 14), height = buffer.readf32(event, 18) },
+		speed = { x = buffer.readf32(event, 22), y = buffer.readf32(event, 26) },
 	}, ended
+end
+
+local function readPinch(event: buffer): (any, boolean)
+	local places = {}
+	for index = 0, 7 do
+		places[index + 1] = buffer.readf32(event, 6 + index * 4)
+	end
+	local x1, y1, x2, y2 = places[3] - places[1], places[4] - places[2], places[7] - places[5], places[8] - places[6]
+	local before, now = math.max(math.sqrt(x1 * x1 + y1 * y1), 1), math.sqrt(x2 * x2 + y2 * y2)
+	return {
+		scale = now / before,
+		rotation = math.deg(math.atan2(x1 * y2 - y1 * x2, x1 * x2 + y1 * y2)),
+		center = { x = (places[5] + places[7]) / 2, y = (places[6] + places[8]) / 2 },
+	}, buffer.readu8(event, 5) >= 2
+end
+
+function runtime.wake(elapsed: string): string
+	task.wake(buffer.readu32(buffer.fromstring(elapsed), 0))
+	return frame()
 end
 
 function runtime.receive(message: string): string
@@ -665,11 +799,20 @@ function runtime.receive(message: string): string
 	local entry = entries[id]
 	local style = if entry then entry.style else {}
 	if kind == 1 then
-		call(style.onTap)
+		local tap = style.onTap
+		if tap and buffer.readu8(event, 5) % tap.count == 0 then
+			call(tap.action)
+		end
 	elseif kind == 2 then
 		call(style.onPress, buffer.readu8(event, 5) == 1)
 	elseif kind == 3 then
-		call(style.onDrag, readDrag(id, event))
+		call(style.onDrag and style.onDrag.action, readDrag(id, event))
+	elseif kind == 10 then
+		call(style.onRefresh)
+	elseif kind == 8 then
+		call(style.onLongPress)
+	elseif kind == 9 then
+		call(style.onPinch, readPinch(event))
 	elseif kind == 4 then
 		call(style.onText, string.sub(message, 6))
 	elseif kind == 5 then

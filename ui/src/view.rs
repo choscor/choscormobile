@@ -3,8 +3,9 @@ use alloc::vec::Vec;
 use core::cell::Cell;
 
 use crate::color::Color;
-use crate::geometry::{Insets, Size};
+use crate::geometry::{Insets, Point, Size};
 use crate::icon::Icon;
+use crate::motion::{Curve, Transition};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Key(pub u32);
@@ -49,7 +50,7 @@ pub enum Align {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TouchUse(u8);
+pub struct TouchUse(u16);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Keyboard {
@@ -113,8 +114,22 @@ pub struct Style {
     pub line_limit: Option<u32>,
     pub key: Option<Key>,
     pub name: Option<u32>,
+    pub order: Option<u32>,
+    pub layer: Layer,
+    pub shift: Point,
+    pub zoom: f32,
+    pub transition: Option<Transition>,
+    pub animate: Option<Curve>,
     pub touch: TouchUse,
     pub disabled: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Layer {
+    #[default]
+    Inside,
+    Behind,
+    Over,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,6 +143,7 @@ pub struct View {
     pub kind: Kind,
     pub style: Style,
     pub children: Vec<Self>,
+    pub layers: Vec<Self>,
     measured: Cell<[Option<Measured>; 2]>,
 }
 
@@ -141,6 +157,7 @@ impl View {
             kind,
             style,
             children,
+            layers: Vec::new(),
             measured: Cell::new([None; 2]),
         }
     }
@@ -159,9 +176,19 @@ impl View {
         self.measured.set([Some(Measured { offer, size }), latest]);
     }
 
+    pub fn parts(&self) -> impl Iterator<Item = &Self> {
+        self.children.iter().chain(&self.layers)
+    }
+
+    pub fn can_move(&self) -> bool {
+        self.style.animate.is_some()
+            || self.style.transition.is_some()
+            || self.parts().any(Self::can_move)
+    }
+
     pub fn forget_sizes(&self) {
         self.measured.set([None; 2]);
-        self.children.iter().for_each(Self::forget_sizes);
+        self.parts().for_each(Self::forget_sizes);
     }
 }
 
@@ -198,6 +225,12 @@ impl Style {
         line_limit: None,
         key: None,
         name: None,
+        order: None,
+        layer: Layer::Inside,
+        shift: Point { x: 0.0, y: 0.0 },
+        zoom: 1.0,
+        transition: None,
+        animate: None,
         touch: TouchUse::NONE,
         disabled: false,
     };
@@ -211,8 +244,18 @@ impl TouchUse {
     pub const BLOCKS: Self = Self(8);
     pub const REPORTS: Self = Self(16);
 
-    pub const fn from_bits(bits: u8) -> Option<Self> {
-        if bits < 32 { Some(Self(bits)) } else { None }
+    pub const DIRECT: Self = Self(1 | 2 | 4 | 8);
+    pub const HOLDS: Self = Self(32);
+    pub const SLIDES_ACROSS: Self = Self(64);
+    pub const SLIDES_DOWN: Self = Self(128);
+    pub const PINCHES: Self = Self(256);
+    pub const REFRESHES: Self = Self(512);
+
+    pub fn from_bits(bits: u32) -> Option<Self> {
+        u16::try_from(bits)
+            .ok()
+            .filter(|&bits| bits < 1024)
+            .map(Self)
     }
 
     #[must_use]

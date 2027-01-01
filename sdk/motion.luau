@@ -1,0 +1,72 @@
+--!strict
+
+local task = require("@choscormobile/task")
+
+export type Curve = string | { curve: string?, duration: number?, bounce: number? }
+type Sound = { points: { number }?, milliseconds: number, stiffness: number, damping: number }
+
+local motion = {}
+
+local BEZIERS = {
+	linear = { 0, 0, 1, 1 },
+	ease = { 0.25, 0.1, 0.25, 1 },
+	easeIn = { 0.42, 0, 1, 1 },
+	easeOut = { 0, 0, 0.58, 1 },
+	easeInOut = { 0.42, 0, 0.58, 1 },
+}
+
+local SPRINGS = {
+	default = { duration = 0.5, bounce = 0 },
+	spring = { duration = 0.5, bounce = 0 },
+	smooth = { duration = 0.5, bounce = 0 },
+	snappy = { duration = 0.4, bounce = 0.15 },
+	bouncy = { duration = 0.5, bounce = 0.3 },
+}
+
+local USUAL_DURATION = 0.35
+
+motion.pending = nil :: Sound?
+
+function motion.read(curve: any): Sound
+	local given: any = if type(curve) == "table" then curve else { curve = curve or "default" }
+	local name = given.curve or "default"
+	local points, spring = (BEZIERS :: any)[name], (SPRINGS :: any)[name]
+	if not points and not spring then
+		error(`there is no curve '{name}'`, 3)
+	end
+	local duration = given.duration or (if spring then spring.duration else USUAL_DURATION)
+	if type(duration) ~= "number" or duration < 0.05 or duration > 10 then
+		error("an animation lasts from 0.05 to 10 seconds", 3)
+	end
+	local bounce = math.clamp(given.bounce or (if spring then spring.bounce else 0), 0, 0.9)
+	local turn = 2 * math.pi / duration
+	return {
+		points = points,
+		milliseconds = math.round(duration * 1000),
+		stiffness = turn * turn,
+		damping = 2 * turn * (1 - bounce),
+	}
+end
+
+function motion.animate(curve: any, change: any, done: any)
+	if type(curve) == "function" then
+		curve, change, done = nil, curve, change
+	end
+	local sound = motion.read(curve)
+	motion.pending = sound
+	change()
+	if done then
+		task.start(function()
+			task.wait(sound.milliseconds / 1000)
+			done()
+		end)
+	end
+end
+
+function motion.take(): Sound?
+	local pending = motion.pending
+	motion.pending = nil
+	return pending
+end
+
+return motion

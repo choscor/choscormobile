@@ -6,7 +6,8 @@ use crate::canvas::Canvas;
 use crate::color::Theme;
 use crate::geometry::{PixelRect, Point, Rect, Size};
 use crate::keyboard::{Board, Press as Stroke};
-use crate::layout::{Focus, Layout};
+use crate::layout::{FURTHEST_PULL, Focus, Layout};
+use crate::motion::Motion;
 use crate::num::round;
 use crate::scene::{Scene, Target, Use};
 use crate::text::Typesetter;
@@ -14,6 +15,12 @@ use crate::view::{Axis, Field, Key, Kind, TouchUse, View};
 use crate::wire::FIRST_SYSTEM_KEY;
 
 const SLOP: f32 = 8.0;
+const HOLD_TIME: u32 = 500;
+const TAP_PAUSE: u32 = 300;
+const TAP_SPREAD: f32 = 30.0;
+const REFRESH_PULL: f32 = 60.0;
+const RETURN: f32 = 0.985;
+const LONGEST_RETURN: u32 = 1000;
 const SLOWDOWN: f32 = 0.997;
 const SLOWEST: f32 = 0.02;
 const LONGEST_STEP: u32 = 64;
@@ -26,6 +33,8 @@ pub enum Touch {
     Down(Point),
     Move(Point),
     Up(Point),
+    Second(Point),
+    SecondUp,
     Cancel,
 }
 
@@ -39,13 +48,22 @@ pub enum Press {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    Tap(Key),
+    Tap(Key, u8),
+    Hold(Key),
+    Refresh(Key),
     Press(Key, bool),
     Drag {
         key: Key,
         phase: Press,
         at: Point,
         size: Size,
+        speed: Point,
+    },
+    Pinch {
+        key: Key,
+        phase: Press,
+        from: [Point; 2],
+        to: [Point; 2],
     },
     Text(Key, String),
     Submit(Key),
@@ -64,7 +82,24 @@ struct Held {
     last: Point,
     target: Option<Target>,
     pressed: bool,
-    scroll: Option<(Key, Axis, f32)>,
+    drag: Option<Target>,
+    scroll: Option<Target>,
+    hold: Option<Key>,
+    pinch: Option<Pinch>,
+}
+
+#[derive(Clone, Copy)]
+struct Pinch {
+    target: Target,
+    from: [Point; 2],
+    to: [Point; 2],
+}
+
+struct Tapped {
+    key: Key,
+    at: Point,
+    count: u8,
+    age: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -90,6 +125,13 @@ pub struct Screen {
     board: Option<Board>,
     damage: PixelRect,
     reported: BTreeMap<Key, Report>,
+    motion: Motion,
+    has_shown: bool,
+    flick: Point,
+    held_for: u32,
+    tapped: Option<Tapped>,
+    waiting: Vec<Event>,
+    pulled: Option<Key>,
 }
 
 #[derive(PartialEq)]
@@ -133,6 +175,13 @@ impl Screen {
             board: None,
             damage: PixelRect::default(),
             reported: BTreeMap::new(),
+            motion: Motion::default(),
+            has_shown: false,
+            flick: Point::default(),
+            held_for: 0,
+            tapped: None,
+            waiting: Vec::new(),
+            pulled: None,
         };
         screen.refresh();
         screen
@@ -142,8 +191,11 @@ impl Screen {
         &self.canvas
     }
 
-    pub const fn is_moving(&self) -> bool {
+    pub fn is_moving(&self) -> bool {
         self.coast.is_some()
+            || self.pulled.is_some()
+            || !self.motion.is_idle()
+            || self.held.is_some_and(|held| held.hold.is_some())
     }
 
     pub const fn is_typing(&self) -> bool {
@@ -156,6 +208,13 @@ impl Screen {
 
     pub fn show(&mut self, view: View) {
         let anchors = self.anchors();
+        let moves =
+            self.has_shown && (view.can_move() || self.view.can_move() || !self.motion.is_idle());
+        self.has_shown = true;
+        let before = moves.then(|| {
+            self.layout()
+                .scene(&self.view, self.room(), self.size, true)
+        });
         self.view = view;
         let mut keys = BTreeSet::new();
         collect_keys(&self.view, &mut keys);
@@ -171,12 +230,31 @@ impl Screen {
                 self.board = None;
             }
         }
+        if let Some(Scene {
+            marks,
+            sight: Some(before),
+            ..
+        }) = before
+        {
+            let after = self
+                .layout()
+                .scene(&self.view, self.room(), self.size, true);
+            self.motion
+                .change(&before, &marks, &after.sight.unwrap_or_default());
+        }
         self.refresh();
     }
 
     pub fn advance(&mut self, milliseconds: u32) {
         self.since_move = self.since_move.saturating_add(milliseconds);
+        self.wait(milliseconds);
+        let animates = !self.motion.is_idle();
+        self.motion.advance(milliseconds);
+        let returns = self.spring_back(milliseconds);
         let Some(Coast { key, mut speed }) = self.coast else {
+            if animates || returns {
+                self.refresh();
+            }
             return;
         };
         let furthest = self.furthest(key);
@@ -192,6 +270,35 @@ impl Screen {
         self.refresh();
     }
 
+    fn spring_back(&mut self, milliseconds: u32) -> bool {
+        let Some(key) = self.pulled else { return false };
+        let offset = self.scrolled.entry(key).or_insert(0.0);
+        for _ in 0..milliseconds.min(LONGEST_RETURN) {
+            *offset *= RETURN;
+        }
+        if *offset > -0.5 {
+            *offset = offset.max(0.0);
+            self.pulled = None;
+        }
+        true
+    }
+
+    fn wait(&mut self, milliseconds: u32) {
+        if let Some(tapped) = &mut self.tapped {
+            tapped.age = tapped.age.saturating_add(milliseconds);
+        }
+        self.held_for = self.held_for.saturating_add(milliseconds);
+        if let Some(held) = &mut self.held
+            && self.held_for >= HOLD_TIME
+            && let Some(key) = held.hold.take()
+        {
+            release(held, Press::Cancelled, Point::default(), &mut self.waiting);
+            held.target = None;
+            held.drag = None;
+            self.waiting.push(Event::Hold(key));
+        }
+    }
+
     pub fn touch(&mut self, touch: Touch) -> Vec<Event> {
         let mut events = Vec::new();
         match touch {
@@ -201,11 +308,15 @@ impl Screen {
                 self.touch_move(point, &mut events);
                 self.touch_up(point, &mut events);
             }
-            Touch::Cancel => {
-                if let Some(held) = self.held.take() {
-                    release(&held, Press::Cancelled, &mut events);
+            Touch::Second(point) => self.touch_second(point, &mut events),
+            Touch::SecondUp => {
+                if let Some(held) = &mut self.held
+                    && let Some(pinch) = held.pinch.take()
+                {
+                    events.push(pinch.event(Press::Ended));
                 }
             }
+            Touch::Cancel => self.let_go(&mut events),
         }
         self.refresh();
         events
@@ -219,7 +330,7 @@ impl Screen {
     }
 
     pub fn take_reports(&mut self) -> Vec<Event> {
-        let mut events = Vec::new();
+        let mut events = core::mem::take(&mut self.waiting);
         for (key, axis, area) in self.reporting() {
             let layout = self.layout();
             let sizes = layout
@@ -255,11 +366,9 @@ impl Screen {
         let targets = self.scene.targets.iter();
         targets
             .filter_map(|target| match target.wants {
-                Use::Scroll {
-                    axis,
-                    reports: true,
-                    ..
-                } => Some((target.key, axis, target.area.size)),
+                Use::Scroll { axis, uses, .. } if uses.includes(TouchUse::REPORTS) => {
+                    Some((target.key, axis, target.area.size))
+                }
                 _ => None,
             })
             .collect()
@@ -302,81 +411,150 @@ impl Screen {
         }
     }
 
-    fn touch_down(&mut self, point: Point, events: &mut Vec<Event>) {
+    fn let_go(&mut self, events: &mut Vec<Event>) {
         if let Some(held) = self.held.take() {
-            release(&held, Press::Cancelled, events);
+            release(&held, Press::Cancelled, Point::default(), events);
+            let scrolled = held.scroll.map(|target| target.key);
+            self.pulled = scrolled.filter(|key| self.scrolled.get(key).is_some_and(|&at| at < 0.0));
         }
+    }
+
+    fn touch_down(&mut self, point: Point, events: &mut Vec<Event>) {
+        self.let_go(events);
         let was_moving = self.coast.take().is_some();
         self.speed = 0.0;
+        self.flick = Point::default();
         self.since_move = 0;
+        self.held_for = 0;
         let target = self.scene.touched(point).copied().filter(|_| !was_moving);
-        let held = Held {
+        let hold = self.scene.wanting(point, TouchUse::HOLDS);
+        let drag = target.filter(|target| target.takes(TouchUse::DRAGS));
+        if let Some(target) = target.filter(|target| target.takes(TouchUse::PRESSES)) {
+            events.push(Event::Press(target.key, true));
+        }
+        if let Some(target) = drag {
+            events.push(target.drag(Press::Began, point, Point::default()));
+        }
+        self.held = Some(Held {
             start: point,
             last: point,
             target,
             pressed: target.is_some(),
+            drag,
             scroll: None,
-        };
-        if let Some(Target {
-            key,
-            wants: Use::Touch(uses),
-            area,
-            ..
-        }) = target
-        {
-            if uses.includes(TouchUse::PRESSES) {
-                events.push(Event::Press(key, true));
-            }
-            if uses.includes(TouchUse::DRAGS) {
-                events.push(drag(key, Press::Began, point, area));
-            }
+            hold: hold.map(|target| target.key).filter(|_| !was_moving),
+            pinch: None,
+        });
+    }
+
+    fn touch_second(&mut self, point: Point, events: &mut Vec<Event>) {
+        let Some(mut held) = self.held else { return };
+        if let Some(pinch) = &mut held.pinch {
+            pinch.to = [held.last, point];
+            events.push(pinch.event(Press::Moved));
+        } else {
+            let wants = |point| self.scene.wanting(point, TouchUse::PINCHES).copied();
+            let Some(target) = wants(held.start).or_else(|| wants(point)) else {
+                return;
+            };
+            release(&held, Press::Cancelled, Point::default(), events);
+            let fingers = [held.last, point];
+            let pinch = Pinch {
+                target,
+                from: fingers,
+                to: fingers,
+            };
+            events.push(pinch.event(Press::Began));
+            held = Held {
+                target: None,
+                pressed: false,
+                drag: None,
+                scroll: None,
+                hold: None,
+                pinch: Some(pinch),
+                ..held
+            };
         }
         self.held = Some(held);
     }
 
+    fn start_moving(&self, held: &mut Held, axis: Axis, events: &mut Vec<Event>) {
+        held.hold = None;
+        if held.drag.is_some() {
+            return;
+        }
+        let Some(&mover) = self.scene.mover(held.start, axis) else {
+            return;
+        };
+        release(held, Press::Cancelled, Point::default(), events);
+        held.target = None;
+        held.pressed = false;
+        if matches!(mover.wants, Use::Scroll { .. }) {
+            held.scroll = Some(mover);
+        } else {
+            held.drag = Some(mover);
+            events.push(mover.drag(Press::Began, held.start, Point::default()));
+        }
+    }
+
     fn touch_move(&mut self, point: Point, events: &mut Vec<Event>) {
         let Some(mut held) = self.held else { return };
+        if let Some(pinch) = &mut held.pinch {
+            if point != held.last {
+                pinch.to[0] = point;
+                events.push(pinch.event(Press::Moved));
+                held.last = point;
+                self.held = Some(held);
+            }
+            return;
+        }
         let moved = Point {
             x: point.x - held.start.x,
             y: point.y - held.start.y,
         };
-        let drags = held.target.is_some_and(
-            |target| matches!(target.wants, Use::Touch(uses) if uses.includes(TouchUse::DRAGS)),
-        );
         let axis = if moved.x.abs() > moved.y.abs() {
             Axis::Across
         } else {
             Axis::Down
         };
-        if held.scroll.is_none() && !drags && axis.along(moved).abs() > SLOP {
-            held.scroll = self
-                .scene
-                .scrolls_at(held.start)
-                .find(|&(_, along, furthest)| along == axis && furthest > 0.0);
-            if held.scroll.is_some() {
-                release(&held, Press::Cancelled, events);
-                held.target = None;
-                held.pressed = false;
-            }
+        if held.scroll.is_none() && axis.along(moved).abs() > SLOP {
+            self.start_moving(&mut held, axis, events);
         }
-        if let Some((key, axis, furthest)) = held.scroll {
+        let elapsed = crate::num::to_f32(i32::try_from(self.since_move.max(1)).unwrap_or(1));
+        if let Some(Target {
+            key,
+            wants:
+                Use::Scroll {
+                    axis,
+                    furthest,
+                    uses,
+                },
+            ..
+        }) = held.scroll
+        {
             let step = axis.along(held.last) - axis.along(point);
             let offset = self.scrolled.entry(key).or_insert(0.0);
-            *offset = (*offset + step).clamp(0.0, furthest);
-            let elapsed = crate::num::to_f32(i32::try_from(self.since_move.max(1)).unwrap_or(1));
+            let refreshes = uses.includes(TouchUse::REFRESHES);
+            let lowest = if refreshes { -FURTHEST_PULL } else { 0.0 };
+            let eased = if *offset < 0.0 { step * 0.5 } else { step };
+            *offset = (*offset + eased).clamp(lowest, furthest);
             if step.abs() > 0.0 {
                 self.speed = f32::midpoint(self.speed, step / elapsed);
                 self.since_move = 0;
             }
-        } else if let Some(target) = held.target {
+        } else if let Some(target) = held.drag.filter(|_| point != held.last) {
+            let pace = |from: f32, to: f32| (to - from) * 1000.0 / elapsed;
+            self.flick = Point {
+                x: f32::midpoint(self.flick.x, pace(held.last.x, point.x)),
+                y: f32::midpoint(self.flick.y, pace(held.last.y, point.y)),
+            };
+            self.since_move = 0;
+            events.push(target.drag(Press::Moved, point, self.flick));
+        }
+        if let Some(target) = held.target {
             let inside = target.area.contains(point);
-            if let Use::Touch(uses) = target.wants {
-                if uses.includes(TouchUse::PRESSES) && inside != held.pressed {
-                    events.push(Event::Press(target.key, inside));
-                }
-                if uses.includes(TouchUse::DRAGS) && point != held.last {
-                    events.push(drag(target.key, Press::Moved, point, target.area));
-                }
+            if target.takes(TouchUse::PRESSES) && inside != held.pressed {
+                events.push(Event::Press(target.key, inside));
             }
             held.pressed = inside;
         }
@@ -384,10 +562,40 @@ impl Screen {
         self.held = Some(held);
     }
 
+    fn count_tap(&mut self, key: Key, at: Point) -> u8 {
+        let near = |before: Point| {
+            (before.x - at.x).abs() < TAP_SPREAD && (before.y - at.y).abs() < TAP_SPREAD
+        };
+        let count = self
+            .tapped
+            .take()
+            .filter(|last| last.key == key && last.age <= TAP_PAUSE && near(last.at))
+            .map_or(1, |last| last.count.saturating_add(1));
+        self.tapped = Some(Tapped {
+            key,
+            at,
+            count,
+            age: 0,
+        });
+        count
+    }
+
     fn touch_up(&mut self, point: Point, events: &mut Vec<Event>) {
         let Some(held) = self.held.take() else { return };
-        if let Some((key, ..)) = held.scroll {
-            if self.since_move < STALE_MOVE && self.speed.abs() > SLOWEST {
+        if let Some(pinch) = held.pinch {
+            events.push(pinch.event(Press::Ended));
+            return;
+        }
+        let is_recent = self.since_move < STALE_MOVE;
+        if let Some(Target { key, .. }) = held.scroll {
+            if let Some(&pull) = self.scrolled.get(&key)
+                && pull < 0.0
+            {
+                self.pulled = Some(key);
+                if pull <= -REFRESH_PULL {
+                    events.push(Event::Refresh(key));
+                }
+            } else if is_recent && self.speed.abs() > SLOWEST {
                 self.coast = Some(Coast {
                     key,
                     speed: self.speed,
@@ -395,9 +603,16 @@ impl Screen {
             }
             return;
         }
-        release(&held, Press::Ended, events);
+        let flick = if is_recent {
+            self.flick
+        } else {
+            Point::default()
+        };
+        release(&held, Press::Ended, flick, events);
         let Some(target) = held.target else {
-            self.blur(events);
+            if held.drag.is_none() {
+                self.blur(events);
+            }
             return;
         };
         if !held.pressed {
@@ -415,7 +630,8 @@ impl Screen {
                 }
             }
             Use::Touch(uses) if uses.includes(TouchUse::TAPS) => {
-                events.push(Event::Tap(target.key));
+                let count = self.count_tap(target.key, point);
+                events.push(Event::Tap(target.key, count));
             }
             Use::Touch(_) | Use::Scroll { .. } => {}
         }
@@ -447,10 +663,10 @@ impl Screen {
         };
         let scroll = self
             .scene
-            .scrolls_at(middle)
-            .find(|&(_, axis, _)| axis == Axis::Down);
-        if let (Some((key, ..)), true) = (scroll, hidden > 0.0) {
-            *self.scrolled.entry(key).or_insert(0.0) += hidden;
+            .mover(middle, Axis::Down)
+            .filter(|target| matches!(target.wants, Use::Scroll { .. }));
+        if let (Some(target), true) = (scroll, hidden > 0.0) {
+            *self.scrolled.entry(target.key).or_insert(0.0) += hidden;
         }
     }
 
@@ -533,16 +749,33 @@ impl Screen {
             scale: self.scale,
             scrolled: &self.scrolled,
             focus: self.focus,
+            motion: &self.motion,
+        }
+    }
+
+    fn room(&self) -> Size {
+        let board = if self.board.is_some() {
+            Board::HEIGHT
+        } else {
+            0.0
+        };
+        Size {
+            height: (self.size.height - board).max(0.0),
+            ..self.size
         }
     }
 
     fn refresh(&mut self) {
-        let mut room = self.size;
-        if self.board.is_some() {
-            room.height = (room.height - Board::HEIGHT).max(0.0);
-        }
+        let room = self.room();
         let layout = self.layout();
-        let mut scene = layout.scene(&self.view, room, self.size);
+        let mut scene = layout.scene(&self.view, room, self.size, false);
+        if !self.motion.is_idle() {
+            let below = self.motion.ghost_marks(true, self.scale);
+            scene.marks.splice(1..1, below);
+            scene
+                .marks
+                .extend(self.motion.ghost_marks(false, self.scale));
+        }
         if let Some(board) = self.board {
             let origin = Point {
                 x: 0.0,
@@ -562,7 +795,7 @@ impl Screen {
             if let (Use::Scroll { furthest, .. }, Some(offset)) =
                 (target.wants, self.scrolled.get_mut(&target.key))
             {
-                *offset = offset.clamp(0.0, furthest);
+                *offset = offset.clamp(-FURTHEST_PULL, furthest);
             }
         }
         self.scene = scene;
@@ -572,40 +805,58 @@ impl Screen {
     }
 }
 
-const fn drag(key: Key, phase: Press, point: Point, area: Rect) -> Event {
-    let at = Point {
-        x: point.x - area.origin.x,
-        y: point.y - area.origin.y,
-    };
-    Event::Drag {
-        key,
-        phase,
-        at,
-        size: area.size,
+impl Target {
+    const fn takes(&self, wanted: TouchUse) -> bool {
+        matches!(self.wants, Use::Touch(uses) if uses.includes(wanted))
+    }
+
+    const fn drag(&self, phase: Press, point: Point, speed: Point) -> Event {
+        Event::Drag {
+            key: self.key,
+            phase,
+            at: self.inside(point),
+            size: self.area.size,
+            speed,
+        }
+    }
+
+    const fn inside(&self, point: Point) -> Point {
+        Point {
+            x: point.x - self.area.origin.x,
+            y: point.y - self.area.origin.y,
+        }
     }
 }
 
-fn release(held: &Held, phase: Press, events: &mut Vec<Event>) {
-    let Some(Target {
-        key,
-        wants: Use::Touch(uses),
-        area,
-        ..
-    }) = held.target
-    else {
-        return;
-    };
-    if uses.includes(TouchUse::DRAGS) {
-        events.push(drag(key, phase, held.last, area));
+impl Pinch {
+    fn event(&self, phase: Press) -> Event {
+        Event::Pinch {
+            key: self.target.key,
+            phase,
+            from: self.from.map(|point| self.target.inside(point)),
+            to: self.to.map(|point| self.target.inside(point)),
+        }
     }
-    if uses.includes(TouchUse::PRESSES) && held.pressed {
-        events.push(Event::Press(key, false));
+}
+
+fn release(held: &Held, phase: Press, speed: Point, events: &mut Vec<Event>) {
+    if let Some(pinch) = held.pinch {
+        events.push(pinch.event(phase));
+    }
+    if let Some(target) = held.drag {
+        events.push(target.drag(phase, held.last, speed));
+    }
+    if let Some(target) = held.target
+        && held.pressed
+        && target.takes(TouchUse::PRESSES)
+    {
+        events.push(Event::Press(target.key, false));
     }
 }
 
 fn collect_keys(view: &View, keys: &mut BTreeSet<Key>) {
     keys.extend(view.style.key);
-    for child in &view.children {
+    for child in view.parts() {
         collect_keys(child, keys);
     }
 }
@@ -617,6 +868,7 @@ fn find_field(view: &mut View, key: Key) -> Option<&mut Field> {
         _ => view
             .children
             .iter_mut()
+            .chain(&mut view.layers)
             .find_map(|child| find_field(child, key)),
     }
 }

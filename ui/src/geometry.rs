@@ -135,6 +135,16 @@ impl PixelRect {
     }
 
     #[must_use]
+    pub const fn translate(self, across: i32, down: i32) -> Self {
+        Self {
+            left: self.left.saturating_add(across),
+            top: self.top.saturating_add(down),
+            right: self.right.saturating_add(across),
+            bottom: self.bottom.saturating_add(down),
+        }
+    }
+
+    #[must_use]
     pub const fn shrink(self, by: i32) -> Self {
         Self {
             left: self.left.saturating_add(by),

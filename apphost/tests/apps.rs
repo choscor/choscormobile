@@ -23,6 +23,7 @@ fn launch(source: &str, theme: Theme) -> Result<App, String> {
 fn tap(app: &mut App, point: Point) {
     app.touch(Touch::Down(point)).expect("down");
     app.touch(Touch::Up(point)).expect("up");
+    app.advance(5000).expect("settle");
 }
 
 fn app(body: &str) -> String {
@@ -495,4 +496,316 @@ fn long_lists_only_build_what_is_near() {
         app.touch(Touch::Cancel).expect("cancel");
     }
     assert_eq!(fingerprint(&app), before);
+}
+
+#[test]
+fn changes_inside_animate_take_time() {
+    let mut app = screen(
+        "local open = ui.state(false)
+            return function()
+                return ui.Column {
+                    ui.Button('Go', function()
+                        ui.animate('snappy', function() open.value = not open.value end)
+                    end),
+                    open.value and ui.Text('Hello'),
+                }
+            end",
+    );
+    let before = fingerprint(&app);
+    let middle = Point { x: 180.0, y: 400.0 };
+    app.touch(Touch::Down(middle)).expect("down");
+    app.touch(Touch::Up(middle)).expect("up");
+    assert!(app.is_moving());
+    let early = fingerprint(&app);
+    app.advance(5000).expect("settle");
+    assert!(!app.is_moving());
+    let open = fingerprint(&app);
+    assert_ne!(early, open);
+    tap(&mut app, Point { x: 180.0, y: 390.0 });
+    assert_eq!(fingerprint(&app), before);
+}
+
+#[test]
+fn views_after_a_removed_one_glide_up() {
+    let mut app = screen(
+        "local open = ui.state(true)
+            return function()
+                return ui.Column {
+                    open.value and ui.Spacer():height(100),
+                    ui.Column {}:frame({ width = 100, height = 100 }):background('danger'),
+                    ui.Column {}:frame({ width = 100, height = 600 }):onTap(function()
+                        ui.animate({ curve = 'linear', duration = 1 }, function() open.value = false end)
+                    end),
+                }
+            end",
+    );
+    let point = Point { x: 180.0, y: 500.0 };
+    let top = |app: &App| {
+        let pixels = app.canvas().pixels();
+        let first = pixels.first().copied();
+        pixels
+            .chunks(720)
+            .position(|line| line.get(360).copied() != first)
+    };
+    assert_eq!(top(&app), Some(200));
+    app.touch(Touch::Down(point)).expect("down");
+    app.touch(Touch::Up(point)).expect("up");
+    assert_eq!(top(&app), Some(200));
+    app.advance(500).expect("halfway");
+    assert_eq!(top(&app), Some(150));
+    app.advance(500).expect("end");
+    assert_eq!(top(&app), Some(100));
+}
+
+#[test]
+fn only_a_changed_value_starts_an_animation() {
+    let mut app = screen(
+        "local wide, other = ui.state(false), ui.state(0)
+            return function()
+                return ui.Column {
+                    ui.Text(`{other.value}`):frame({ width = 200, height = 400 }):onTap(function() other.value += 1 end),
+                    ui.Text('wide'):frame({ width = if wide.value then 300 else 100, height = 400 })
+                        :background('accent')
+                        :onTap(function() wide.value = not wide.value end)
+                        :animate('linear', wide.value),
+                }
+            end",
+    );
+    for (y, moves) in [(200.0, false), (600.0, true)] {
+        let point = Point { x: 180.0, y };
+        app.touch(Touch::Down(point)).expect("down");
+        app.touch(Touch::Up(point)).expect("up");
+        assert_eq!(app.is_moving(), moves);
+        app.advance(5000).expect("settle");
+    }
+}
+
+#[test]
+fn wrong_animations_are_explained() {
+    for (body, expected) in [
+        (
+            "return function() return ui.Text('a'):transition('sideways') end",
+            "no transition 'sideways'",
+        ),
+        (
+            "return function() return ui.Text('a'):animate('wobbly', 1) end",
+            "no curve 'wobbly'",
+        ),
+        (
+            "return function() return ui.Text('a'):animate({ duration = 99 }, 1) end",
+            "from 0.05 to 10 seconds",
+        ),
+    ] {
+        let found = problem(body);
+        assert!(found.contains(expected), "{found}");
+    }
+}
+
+fn slide(app: &mut App, from: Point, to: Point) {
+    app.touch(Touch::Down(from)).expect("down");
+    app.advance(50).expect("wait");
+    app.touch(Touch::Move(to)).expect("move");
+    app.advance(200).expect("wait");
+    app.touch(Touch::Up(to)).expect("up");
+    app.advance(5000).expect("settle");
+}
+
+#[test]
+fn inbox_swipes_searches_and_zooms() {
+    let mut app = start(include_str!("../../apps/inbox.luau"));
+    looks_like(&app, "inbox", 0x6F6F_8611_ABDD_2244);
+    let whole = fingerprint(&app);
+    let row = Point { x: 300.0, y: 130.0 };
+    slide(&mut app, row, Point { x: 240.0, y: 132.0 });
+    looks_like(&app, "inbox-swiped", 0xA80E_E47B_83E9_4314);
+    tap(&mut app, Point { x: 100.0, y: 130.0 });
+    assert_eq!(fingerprint(&app), whole);
+    slide(&mut app, row, Point { x: 240.0, y: 132.0 });
+    tap(&mut app, Point { x: 320.0, y: 130.0 });
+    looks_like(&app, "inbox-deleted", 0xAF0C_3AC3_8975_CBA8);
+    slide(&mut app, row, Point { x: 10.0, y: 132.0 });
+    looks_like(&app, "inbox-deleted-again", 0x1CE7_60FD_3860_CFF0);
+
+    let left = Point { x: 60.0, y: 130.0 };
+    slide(&mut app, left, Point { x: 350.0, y: 132.0 });
+    looks_like(&app, "inbox-badge", 0xC25B_0DF8_548B_7B10);
+    app.touch(Touch::Down(left)).expect("down");
+    app.advance(600).expect("hold");
+    app.touch(Touch::Up(left)).expect("up");
+    app.advance(5000).expect("settle");
+    looks_like(&app, "inbox-held", 0xC317_80E7_0B7C_C041);
+    tap(&mut app, Point { x: 180.0, y: 430.0 });
+    tap(&mut app, Point { x: 180.0, y: 68.0 });
+    for letter in ["z", "z"] {
+        app.type_key(&KeyPress::Text(letter.into())).expect("key");
+    }
+    looks_like(&app, "inbox-searched", 0x9544_A23B_1C94_081F);
+}
+
+#[test]
+fn pictures_zoom_with_two_taps_or_two_fingers() {
+    let mut app = start(include_str!("../../apps/inbox.luau"));
+    tap(&mut app, Point { x: 270.0, y: 770.0 });
+    let plain = fingerprint(&app);
+    let middle = Point { x: 180.0, y: 400.0 };
+    for _ in 0..2 {
+        app.touch(Touch::Down(middle)).expect("down");
+        app.touch(Touch::Up(middle)).expect("up");
+    }
+    app.advance(5000).expect("settle");
+    looks_like(&app, "picture-zoomed", 0x626E_22EA_E872_72C6);
+    for _ in 0..2 {
+        app.touch(Touch::Down(middle)).expect("down");
+        app.touch(Touch::Up(middle)).expect("up");
+    }
+    app.advance(5000).expect("settle");
+    assert_eq!(fingerprint(&app), plain);
+    app.touch(Touch::Down(middle)).expect("down");
+    for x in [200.0, 220.0] {
+        app.touch(Touch::Second(Point { x, y: 400.0 }))
+            .expect("second");
+    }
+    looks_like(&app, "picture-zoomed", 0x626E_22EA_E872_72C6);
+    app.touch(Touch::SecondUp).expect("second up");
+    app.advance(5000).expect("settle");
+    assert_eq!(fingerprint(&app), plain);
+}
+
+#[test]
+fn layers_take_the_size_of_their_view() {
+    let app = screen(
+        "return function() return ui.Column {}:frame({ width = 100, height = 100 })
+            :background(ui.Column {}:frame({ maxWidth = math.huge, maxHeight = math.huge }):background('danger'))
+            :overlay(ui.Column {}:frame({ width = 20, height = 20 }):background('accent'), 'topTrailing') end",
+    );
+    let pixels = app.canvas().pixels();
+    let at = |x: usize, y: usize| pixels[y * 2 * 720 + x * 2];
+    let (blank, behind, over) = (at(10, 10), at(135, 355), at(225, 355));
+    assert!(blank != behind && behind != over && over != blank);
+    for (x, y, expected) in [
+        (129, 400, blank),
+        (131, 448, behind),
+        (209, 355, behind),
+        (211, 369, over),
+        (211, 371, behind),
+        (231, 400, blank),
+    ] {
+        assert_eq!(at(x, y), expected, "{x} {y}");
+    }
+}
+
+#[test]
+fn actions_can_wait() {
+    let mut app = screen(
+        "local words = ui.state('a')
+            return function()
+                return ui.Text(words.value):frame({ maxWidth = math.huge, maxHeight = math.huge }):onTap(function()
+                    words.value = 'b'
+                    ui.wait(1)
+                    words.value = 'c'
+                    print('first')
+                    ui.wait(0.5)
+                    print('second')
+                end)
+            end",
+    );
+    assert_eq!(app.next_change(), None);
+    app.advance(700).expect("idle");
+    app.touch(Touch::Down(TAP)).expect("down");
+    app.touch(Touch::Up(TAP)).expect("up");
+    assert_eq!(app.next_change(), Some(1000));
+    let before = fingerprint(&app);
+    app.advance(999).expect("almost");
+    assert_eq!((app.take_log().as_str(), fingerprint(&app)), ("", before));
+    app.advance(1).expect("one second");
+    assert_eq!(app.take_log(), "first\n");
+    assert_ne!(fingerprint(&app), before);
+    app.advance(10_000).expect("long");
+    assert_eq!(app.take_log(), "second\n");
+    assert_eq!(app.next_change(), None);
+}
+
+#[test]
+fn a_task_lives_as_long_as_its_view() {
+    let mut app = screen(
+        "local shown, id = ui.state(true), ui.state(1)
+            return function()
+                return ui.Column {
+                    ui.Column {}:frame({ width = 300, height = 100 }):onTap(function() shown.value = false end),
+                    ui.Column {}:frame({ width = 300, height = 100 }):onTap(function() id.value += 1 end),
+                    shown.value and ui.Text('ticking'):task(function()
+                        while true do
+                            print(`tick {id.value}`)
+                            ui.wait(1)
+                        end
+                    end, id.value),
+                }:frame({ maxHeight = math.huge, align = 'top' })
+            end",
+    );
+    assert_eq!(app.take_log(), "tick 1\n");
+    app.advance(2500).expect("ticks");
+    assert_eq!(app.take_log(), "tick 1\ntick 1\n");
+    app.touch(Touch::Down(Point { x: 180.0, y: 150.0 }))
+        .expect("down");
+    app.touch(Touch::Up(Point { x: 180.0, y: 150.0 }))
+        .expect("up");
+    assert_eq!(app.take_log(), "tick 2\n");
+    app.advance(1000).expect("tick");
+    assert_eq!(app.take_log(), "tick 2\n");
+    app.touch(Touch::Down(Point { x: 180.0, y: 50.0 }))
+        .expect("down");
+    app.touch(Touch::Up(Point { x: 180.0, y: 50.0 }))
+        .expect("up");
+    assert_eq!(app.next_change(), None);
+    app.advance(5000).expect("quiet");
+    assert_eq!(app.take_log(), "");
+}
+
+#[test]
+fn pulling_a_list_refreshes_it() {
+    let mut app = screen(
+        "local items = ui.list({ 1 })
+            return function()
+                return ui.List(items.items, function(item) return item end, function(item) return ui.Text(item) end)
+                    :refreshable(function()
+                        print('asking')
+                        ui.wait(1)
+                        items:add(#items.items + 1)
+                    end)
+            end",
+    );
+    let before = fingerprint(&app);
+    let top = Point { x: 180.0, y: 100.0 };
+    let pull = |app: &mut App, to: f32| {
+        app.touch(Touch::Down(top)).expect("down");
+        app.touch(Touch::Move(Point { x: 180.0, y: to }))
+            .expect("move");
+        app.touch(Touch::Up(Point { x: 180.0, y: to })).expect("up");
+        app.advance(900).expect("wait");
+    };
+    pull(&mut app, 130.0);
+    assert_eq!((app.take_log().as_str(), fingerprint(&app)), ("", before));
+    pull(&mut app, 250.0);
+    assert_eq!(app.take_log(), "asking\n");
+    assert_ne!(fingerprint(&app), before);
+    app.advance(5000).expect("finish");
+    assert_eq!(app.next_change(), None);
+    looks_like(&app, "refreshed", 0x7355_905C_AB62_84FB);
+}
+
+#[test]
+fn waiting_in_the_wrong_place_is_explained() {
+    assert!(
+        problem("return function() return function() ui.wait(1) return ui.Text('a') end end")
+            .contains("can't wait while it is being described")
+    );
+    assert!(
+        problem("return function() return function() return ui.Text('a'):onAppear(coroutine.yield) end end")
+            .contains("can only pause with ui.wait")
+    );
+    let mut app = screen(
+        "return function() return ui.Text('a'):task(function() ui.wait(1) error('late') end) end",
+    );
+    let late = app.advance(1000).expect_err("the error should arrive");
+    assert!(late.to_string().contains("late"));
 }
