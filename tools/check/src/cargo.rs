@@ -4,6 +4,7 @@ use crate::{fail_with, lints};
 use std::process::Command;
 
 const BARE_METAL: &str = "aarch64-unknown-none-softfloat";
+const STORAGE: &str = "choscormobile-kernel/storage";
 const HOST: &str = "host-tuple";
 const OWN_MANIFEST: &str = "tools/check/Cargo.toml";
 
@@ -108,6 +109,11 @@ pub fn lints(repository: &Repository) -> Result<(), String> {
         clippy(
             |member| member.bare_metal,
             &["--target", BARE_METAL, "--all-features"],
+            &lints::BARE_METAL,
+        )?;
+        clippy(
+            |member| member.bare_metal,
+            &["--target", BARE_METAL, "--features", STORAGE],
             &lints::BARE_METAL,
         )?;
         clippy(

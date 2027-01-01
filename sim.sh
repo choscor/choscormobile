@@ -34,6 +34,10 @@ SECONDS_BETWEEN_TAPS=0.1
 SECONDS_TO_SETTLE=1
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
+KEEPS_DISK=0
+STORE_KILLS=5
+MOST_SAVES_BEFORE_KILL=150
+SAVED_TEXT='written before the power went off'
 
 usage() {
     cat <<'EOF'
@@ -42,6 +46,7 @@ Usage: ./sim.sh [command] [--yes]
   run     Install what is missing, build, and boot in the emulator (default)
   test    The same, but fail unless the system reports a good boot
   app     Boot with an app on the screen, tap it, and check the picture
+  storage Boot with encrypted storage, and kill the emulator while it saves
   measure Report the kernel's size and boot speed
   setup   Only install what is missing
 
@@ -153,6 +158,13 @@ build_with_app() {
     rustup run "$RUST_VERSION" cargo build --quiet --locked --target host-tuple --package choscormobile-apphost
 }
 
+build_with_storage() {
+    say 'Building with encrypted storage'
+    rustup run "$RUST_VERSION" cargo build --release --locked --features storage
+    remove_zero_fill_from_image
+    create_dirty_ram
+}
+
 remove_zero_fill_from_image() {
     local elf64_header=64 program_header=56 file_size=32 memory_size=40
     local count i start
@@ -189,7 +201,7 @@ disk_kept_what_was_written() {
 }
 
 emulate() {
-    create_disk
+    [ "$KEEPS_DISK" = 1 ] || create_disk
     exec qemu-system-aarch64 -global virtio-mmio.force-legacy=false \
         -machine virt,memory-backend=ram -cpu cortex-a76 -smp 1 -m "${RAM_MIB}M" \
         -object "memory-backend-file,id=ram,size=${RAM_MIB}M,mem-path=$DIRTY_RAM,share=off" \
@@ -317,6 +329,57 @@ app_test() {
     cmp "$APP_PICTURE" "$EXPECTED_APP_PICTURE" ||
         die "the phone and this computer draw the app differently, see $APP_PICTURE and $EXPECTED_APP_PICTURE"
     say "App test passed: after $APP_TAPS taps, the screen matches the picture drawn on this computer"
+}
+
+last_save() {
+    tr -d '\r' <"$1" | sed -n "s/^$2 save \([0-9]*\)$/\1/p" | tail -n 1
+}
+
+kill_while_saving() {
+    local log=$1 saves=$2 pid
+    : >"$log"
+    (emulate -monitor none -serial stdio) >"$log" 2>&1 </dev/null &
+    pid=$!
+    for _ in $(seq $((BOOT_TIMEOUT_SECONDS * 50))); do
+        [ "$(grep -c 'finished save' "$log")" -lt "$saves" ] || break
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.02
+    done
+    kill -9 "$pid" 2>/dev/null || die "the emulator stopped before it was killed, see $log"
+    wait "$pid" 2>/dev/null || true
+    [ "$(grep -c 'finished save' "$log")" -ge "$saves" ] || { cat "$log"; die 'nothing was being saved'; }
+    ! grep 'FAILED' "$log" || die "a storage check failed, see $log"
+}
+
+found_every_finished_save() {
+    local finished found
+    finished=$(last_save "$1" finished)
+    found=$(last_save "$2" found)
+    [ "$found" = "$finished" ] || [ "$found" = $((finished + 1)) ] ||
+        die "save $finished had finished, but after the restart the last one is $found"
+}
+
+storage_test() {
+    local before=target/storage-0.log log number saves
+    create_disk
+    KEEPS_DISK=1
+    boot_logged "$before"
+    grep -v 'finished save' "$before"
+    for number in $(seq "$STORE_KILLS"); do
+        log=target/storage-$number.log
+        saves=$((RANDOM % MOST_SAVES_BEFORE_KILL + 1))
+        say "Starting again and killing the emulator after $saves saves"
+        kill_while_saving "$log" "$saves"
+        found_every_finished_save "$before" "$log"
+        before=$log
+    done
+    log=target/storage-last.log
+    boot_logged "$log"
+    grep -v 'finished save' "$log"
+    found_every_finished_save "$before" "$log"
+    ! grep -a "$SAVED_TEXT" "$DISK" >/dev/null || die 'saved text is readable on the disk'
+    KEEPS_DISK=0
+    say "Storage test passed: $STORE_KILLS kills while saving lost no finished save"
 }
 
 random_sample() { grep -a 'random sample' "$1" || die "no random sample in $1"; }
@@ -495,7 +558,7 @@ for arg in "$@"; do
     case $arg in
         --yes) ASSUME_YES=1 ;;
         -h | --help | help) usage; exit ;;
-        run | test | app | measure | setup) [ -z "$COMMAND" ] || die 'give one command'; COMMAND=$arg ;;
+        run | test | app | storage | measure | setup) [ -z "$COMMAND" ] || die 'give one command'; COMMAND=$arg ;;
         *) usage >&2; exit 2 ;;
     esac
 done
@@ -503,8 +566,9 @@ done
 setup
 case ${COMMAND:-run} in
     setup) say 'Everything is installed. Start with ./sim.sh' ;;
-    test) build; boot_test; build_with_app; app_test ;;
+    test) build; boot_test; build_with_storage; storage_test; build_with_app; app_test ;;
     app) build_with_app; app_test ;;
+    storage) build_with_storage; storage_test ;;
     measure) build; measure ;;
     run) build; say 'Booting (Ctrl-C stops it)'; emulate -monitor none -serial stdio ;;
 esac
