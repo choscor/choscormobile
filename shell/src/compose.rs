@@ -2,7 +2,7 @@ use crate::area::Area;
 use crate::motion::OPAQUE;
 use crate::shell::{Shell, Slot, Surface, View};
 
-const CARD_CORNERS: i32 = 16;
+const WIDTHS_PER_CORNER: i32 = 48;
 const FINE: i32 = 4;
 
 struct Layer {
@@ -21,9 +21,15 @@ impl<const SLOTS: usize> Shell<SLOTS> {
         mut paint: impl FnMut(i32, i32, u32),
     ) {
         let area = area.intersect(&self.edges().screen);
+        let covered = match self.view() {
+            View::App(_) if self.motion().is_none() => self.edges().window,
+            _ => Area::default(),
+        };
         for y in area.top..area.bottom {
             for x in area.left..area.right {
-                paint(x, y, source(Surface::Home, x, y));
+                if !covered.contains(x, y) {
+                    paint(x, y, source(Surface::Home, x, y));
+                }
             }
         }
         if self.view() == View::Switcher {
@@ -55,7 +61,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
             slot,
             area,
             opacity,
-            corner: (shrunk * CARD_CORNERS * 2 / window.width()).min(area.width() / 2),
+            corner: (shrunk * 2 / WIDTHS_PER_CORNER).min(area.width() / 2),
         }
     }
 

@@ -48,8 +48,8 @@ BOOT OK
 ```
 
 `./sim.sh test` does the same but fails unless the system reports a good boot, so it can be
-used in automation. `./sim.sh app` boots with the counter app on the screen instead, taps its
-button and saves the picture in `target/app.ppm`. `./sim.sh --help` lists the rest.
+used in automation. `./sim.sh app` boots the whole phone instead, with the home screen,
+uses two apps and saves the picture in `target/app.ppm`. `./sim.sh --help` lists the rest.
 
 ### Supported computers
 
@@ -151,8 +151,9 @@ screen and who gets each touch:
   phone has no permissions yet. `--give` works only for an app that runs alone.
 
 `shell/tests/every_state.rs` checks these rules in every state that 2 app slots, 3 apps and 2
-fingers can reach. That is a test at a small size, not a proof for all sizes. The phone mode runs all apps in one
-process on this computer, so it shows the behavior and not the isolation between processes.
+fingers can reach. That is a test at a small size, not a proof for all sizes. On this
+computer all apps run in one process, which shows the behavior and not the isolation. `./sim.sh app`
+runs the same shell and home screen on the kernel, with every app in its own process.
 
 ### Move and touch
 
@@ -354,7 +355,7 @@ tools:
 | Layer | Command | What it covers |
 |---|---|---|
 | Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, attacks, quotas, passing rights, shared memory, a picture on the screen, two fingers on the touch screen, a disk, stopping a busy process, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
-| App test | `./sim.sh app`, and at the end of `./sim.sh test` | The counter app as a process of the real kernel in the emulator: it opens, feels three taps, and the phone's screen has exactly the same pixels as the app drawn on this computer |
+| App test | `./sim.sh app`, and at the end of `./sim.sh test` | The home screen, the shell and two apps as separate processes of the real kernel in the emulator: the first app keeps its state while the other is open, and below the clock the phone's screen has exactly the same pixels as the picture drawn on this computer |
 | Every valid state | `cargo test --release -p choscormobile-kcore --target <your computer>` | Rights and messages: every step from every valid state of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, delivers only to the process that the right names, and gives a process a new right only if the sender held it, the process created it for its own endpoint, or a supervisor restarted it. Message contents are fixed, and a waiting message carries one of 3 rights |
 | Proofs of the design | `./prove.sh` ([Verus](https://github.com/verus-lang/verus)) | Rights and messages, for any number of processes, endpoints and rights: each step keeps the system valid, calls, replies and received messages give away only the right that was attached, and nobody keeps waiting for a stopped process |
 | Proofs of the messaging code | `./prove.sh` (Verus) | The code in `kcore/src/system.rs` and `queue.rs` does what that design says in every case, for up to 256 processes, endpoints and rights per process. It can't crash, read outside an array or loop forever. Messages arrive unchanged with the sender's badge, and a call, reply or receive changes no process that isn't part of it |
@@ -396,7 +397,7 @@ What this leaves open:
 | `check.sh`, `deny.toml`, `tools/check` | The code checks and their rules |
 | `kcore/` | The kernel's decisions, without unsafe code or hardware access: rights, messages, memory ownership, page tables |
 | `kernel/src/kernel.rs` | Carries out kernel calls and switches between processes |
-| `kernel/src/manifest.rs`, `manifest/` | The fixed lists of processes, and what each may do: `checks.rs` with the referee and the attackers, and `app.rs` with an app |
+| `kernel/src/manifest.rs`, `manifest/` | The fixed lists of processes, and what each may do: `checks.rs` with the referee and the attackers, and `app.rs` with the shell, the home screen and 6 places for apps |
 | `kernel/src/memory.rs`, `processor.rs` | Access to physical memory and processor registers |
 | `kernel/src/board.rs` | Everything specific to the simulated board |
 | `kernel/src/boot.s`, `exceptions.s`, `copy.s` | All the handwritten assembly files: startup, entering and leaving the kernel, and copying memory. Jumping out of an error in the app engine takes a few more lines, in `clib/src/jump.rs` |

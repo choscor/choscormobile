@@ -152,7 +152,7 @@ local function watchdog(): ui.View
 		part(nose):fill(PAPER_BELOW),
 		part(eyes):stroke(PAPER_BELOW, 10),
 	}
-		:offset(70, 210)
+		:offset(70, math.min(210, ui.env.height * 0.24))
 		:describe(HIDDEN)
 end
 

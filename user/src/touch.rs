@@ -27,7 +27,7 @@ impl TimedTouch {
         ])
     }
 
-    fn from_message(message: Message) -> Option<Self> {
+    pub(crate) fn from_message(message: Message) -> Option<Self> {
         let [phase, finger, position, milliseconds] = message.0;
         let phase = [Phase::Down, Phase::Move, Phase::Up, Phase::Cancel]
             .into_iter()

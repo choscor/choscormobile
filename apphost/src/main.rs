@@ -8,14 +8,16 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use choscormobile_apphost::app::{
-    App, AppError, Clock, KIT, Request, build, open, pack, unpack_all,
+    App, AppError, Bundle, Clock, HOME_KIT, KIT, Program, Request, Saved, build, open, pack,
+    unpack_all,
 };
 use choscormobile_apphost::device::{Alone, Device};
 use choscormobile_apphost::folder;
-use choscormobile_apphost::phone::{Installed, Look, Phone};
+use choscormobile_apphost::phone::{Installed, Look, Phone, list};
 use choscormobile_apphost::png;
 use choscormobile_apphost::ppm;
 use choscormobile_apphost::server::Server;
+use choscormobile_luau::compile;
 use choscormobile_ui::{Language, Point, Role, Screen, Size, Spoken, Theme, Touch};
 
 const SIZE: Size = Size {
@@ -100,6 +102,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         return Ok(());
     };
     if options.is_phone {
+        if let Some(file) = &options.pack {
+            return Ok(fs::write(file, pack_phone()?)?);
+        }
         return show(&mut phone(&options)?, &options);
     }
     let mut bundle = folder::read(Path::new(&options.app))
@@ -150,19 +155,26 @@ fn now() -> Result<Clock, Box<dyn Error>> {
     })
 }
 
-fn phone(options: &Options) -> Result<Phone, Box<dyn Error>> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let installed = INSTALLED
+fn installed() -> io::Result<Vec<Installed>> {
+    let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps");
+    INSTALLED
         .iter()
         .map(|(file, name, icon, color)| {
             Ok(Installed {
                 name: (*name).to_owned(),
                 icon: (*icon).to_owned(),
                 color: (*color).to_owned(),
-                bundle: folder::read(&root.join("apps").join(format!("{file}.luau")))?,
+                bundle: folder::read(&apps.join(format!("{file}.luau")))?,
             })
         })
-        .collect::<io::Result<_>>()?;
+        .collect()
+}
+
+fn home() -> io::Result<Bundle> {
+    folder::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(HOME))
+}
+
+fn phone(options: &Options) -> Result<Phone, Box<dyn Error>> {
     let (size, scale) = options.size_and_scale();
     let look = Look {
         size,
@@ -170,8 +182,28 @@ fn phone(options: &Options) -> Result<Phone, Box<dyn Error>> {
         theme: options.theme,
         language: options.language,
     };
-    let home = folder::read(&root.join(HOME))?;
-    Ok(Phone::start(&home, installed, look, now()?)?)
+    Ok(Phone::start(&home()?, installed()?, look, now()?)?)
+}
+
+fn pack_phone() -> Result<Vec<u8>, Box<dyn Error>> {
+    let installed = installed()?;
+    let mut parts = Saved::new();
+    let list = list(installed.iter()).into_bytes();
+    parts.insert("list".to_owned(), list);
+    let kit: Vec<_> = KIT
+        .iter()
+        .map(|&(name, source)| Ok((name.to_owned(), compile(source)?)))
+        .collect::<Result<_, Box<dyn Error>>>()?;
+    let kit = Program {
+        modules: kit,
+        ..Program::default()
+    };
+    parts.insert("kit".to_owned(), kit.pack());
+    parts.insert("home".to_owned(), build(&home()?, &[HOME_KIT])?.pack());
+    for (id, app) in installed.iter().enumerate() {
+        parts.insert(id.to_string(), build(&app.bundle, &[])?.pack());
+    }
+    Ok(pack(&parts))
 }
 
 fn prepare(device: &mut impl Device, options: &Options) -> Result<(), Box<dyn Error>> {

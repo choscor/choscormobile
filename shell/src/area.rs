@@ -104,6 +104,22 @@ impl Area {
     }
 
     #[must_use]
+    pub fn union(&self, other: &Self) -> Self {
+        if self.is_empty() {
+            return *other;
+        }
+        if other.is_empty() {
+            return *self;
+        }
+        Self {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+
+    #[must_use]
     pub(crate) const fn toward(&self, x: i32, y: i32, percent: i32) -> Self {
         Self {
             left: x + (self.left - x) * percent / 100,

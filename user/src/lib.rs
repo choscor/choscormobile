@@ -8,6 +8,7 @@ pub mod kernel;
 pub mod layout;
 pub mod registers;
 pub mod screen;
+pub mod shell;
 pub mod text;
 pub mod thread;
 pub mod touch;

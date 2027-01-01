@@ -169,15 +169,7 @@ impl Phone {
         });
         let mut app = App::open(&program, screen)?;
         app.set_language(self.look.language)?;
-        let clean = |text: &str| text.replace(char::is_control, " ");
-        let list: Vec<String> = (0_u8..)
-            .zip(&self.installed)
-            .map(|(id, (app, _))| {
-                let (icon, color, name) = (clean(&app.icon), clean(&app.color), clean(&app.name));
-                format!("{id}\t{icon}\t{color}\t{name}")
-            })
-            .collect();
-        app.tell("apps", &list.join("\n"))?;
+        app.tell("apps", &list(self.installed.iter().map(|(app, _)| app)))?;
         Ok(Host::new(app))
     }
 
@@ -343,7 +335,7 @@ impl Phone {
                 self.ask(Surface::Home, |host| host.app.tell("place", &report))
             }
             Effect::Draw(area) => {
-                self.damage = joined(self.damage, area);
+                self.damage = self.damage.union(&area);
                 Vec::new()
             }
         }
@@ -522,17 +514,14 @@ fn pixels(length: f32, scale: f32) -> i32 {
     pixels
 }
 
-fn joined(one: Area, other: Area) -> Area {
-    if one.is_empty() {
-        return other;
-    }
-    if other.is_empty() {
-        return one;
-    }
-    Area {
-        left: one.left.min(other.left),
-        top: one.top.min(other.top),
-        right: one.right.max(other.right),
-        bottom: one.bottom.max(other.bottom),
-    }
+pub fn list<'a>(installed: impl Iterator<Item = &'a Installed>) -> String {
+    let clean = |text: &str| text.replace(char::is_control, " ");
+    let lines: Vec<String> = installed
+        .enumerate()
+        .map(|(id, app)| {
+            let (icon, color, name) = (clean(&app.icon), clean(&app.color), clean(&app.name));
+            format!("{id}\t{icon}\t{color}\t{name}")
+        })
+        .collect();
+    lines.join("\n")
 }
