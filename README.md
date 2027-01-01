@@ -135,6 +135,7 @@ The boot test is a test, not a proof. Nothing is formally verified yet.
 | `third_party/luau/` | The Luau engine itself, the only C++ in the system |
 | `apphost/` | Runs an app in a browser page on a computer |
 | `sim.sh` | Installs, builds, boots, tests and measures |
+| `.claude/skills/` | How Claude proves, tests and measures each part, and reports what is not proved |
 | `check.sh`, `deny.toml`, `tools/check` | The code checks and their rules |
 | `kernel/src/boot.s` | All the handwritten startup assembly: note the time, set the stack, clear memory, enter Rust |
 | `kernel/src/main.rs` | The boot message and memory check |
