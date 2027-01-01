@@ -33,6 +33,7 @@ const CONSOLE: Slot = Slot(4);
 const LONGEST_SLEEP: i64 = 24 * 60 * 60;
 const SECONDS_BEFORE_ANOTHER_TRY: i64 = 15;
 const NANOSECONDS_PER_SECOND: u64 = 1_000_000_000;
+const SECONDS_OF_REST: u64 = 1;
 const LONGEST_NAME: usize = 64;
 
 #[global_allocator]
@@ -159,6 +160,7 @@ fn main(_: u64) {
     let mut desk = Desk::default();
     let mut counter = Counter::default();
     let mut told = None;
+    let mut rests_until: Option<u64> = None;
     loop {
         if store.is_none() {
             store = claim_texts_store(KEEPER)
@@ -169,10 +171,13 @@ fn main(_: u64) {
             if !follows_the_lock(&mut desk, store) {
                 wakes_at = now() + SECONDS_BEFORE_ANOTHER_TRY;
             }
-            desk.work(now(), &mut modem, store);
-            if core::mem::take(&mut modem.lost_it) {
-                desk.lost_the_line(store);
-                desk.work(now(), &mut modem, store);
+            if rests_until.is_none_or(|until| until <= ticks()) {
+                let mut has_more = desk.work(now(), &mut modem, store);
+                if core::mem::take(&mut modem.lost_it) {
+                    desk.lost_the_line(store);
+                    has_more = desk.work(now(), &mut modem, store);
+                }
+                rests_until = has_more.then(|| ticks() + SECONDS_OF_REST * ticks_per_second());
             }
             if let Some(tries_at) = desk.wakes_at() {
                 wakes_at = wakes_at.min(tries_at);
@@ -196,7 +201,7 @@ fn main(_: u64) {
             );
             told = Some(news);
         }
-        let request = receive_until(REQUESTS, ticks_at(wakes_at));
+        let request = receive_until(REQUESTS, rests_until.unwrap_or_else(|| ticks_at(wakes_at)));
         if request.status == Status::Completed {
             reply(Message(answer(
                 &request,

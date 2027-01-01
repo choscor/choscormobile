@@ -3,7 +3,7 @@ use crate::journal::{Files, Journal};
 use crate::line::{Event, Kept, Line};
 use crate::outbox::State;
 use crate::pile::Text;
-use crate::service::{NotSent, Service};
+use crate::service::{MOST_EVENTS_AT_ONCE, NotSent, Service};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Desk {
@@ -36,17 +36,22 @@ impl Desk {
         true
     }
 
-    pub fn work(&mut self, now: i64, line: &mut impl Line, files: &mut impl Files) {
+    #[must_use = "says whether the line may have more events, which need another call"]
+    pub fn work(&mut self, now: i64, line: &mut impl Line, files: &mut impl Files) -> bool {
         let is_locked = self.is_locked();
         if let Some(service) = &mut self.service {
-            service.work(now, line, &mut Journal::new(files, is_locked));
-            return;
+            return service.work(now, line, &mut Journal::new(files, is_locked));
         }
-        while let Some(event) = line.next_event() {
+        let mut taken = 0;
+        while taken < MOST_EVENTS_AT_ONCE
+            && let Some(event) = line.next_event()
+        {
+            taken += 1;
             if let Event::Arrived(arrival, _) = event {
                 line.acknowledge(arrival, Kept::NoRoom);
             }
         }
+        taken == MOST_EVENTS_AT_ONCE
     }
 
     pub fn lost_the_line(&mut self, files: &mut impl Files) {

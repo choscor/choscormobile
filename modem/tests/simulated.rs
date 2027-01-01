@@ -66,8 +66,10 @@ impl Phone {
 
     fn work(&mut self) {
         self.network.set_time(self.now);
-        self.service
-            .work(self.now, &mut self.network, &mut self.records);
+        while self
+            .service
+            .work(self.now, &mut self.network, &mut self.records)
+        {}
     }
 
     fn wait(&mut self, seconds: i64) {
