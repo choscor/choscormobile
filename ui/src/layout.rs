@@ -47,6 +47,7 @@ struct Inherited {
     text_align: Align,
     line_limit: Option<u32>,
     opacity: f32,
+    full: f32,
     disabled: bool,
     theme: Option<Theme>,
     tint: Option<Color>,
@@ -264,6 +265,7 @@ impl Inherited {
         text_align: Align::Leading,
         line_limit: None,
         opacity: 1.0,
+        full: 1.0,
         disabled: false,
         theme: None,
         tint: None,
@@ -279,6 +281,7 @@ impl Inherited {
             text_align: style.text_align.unwrap_or(self.text_align),
             line_limit: style.line_limit.or(self.line_limit),
             opacity: self.opacity * style.opacity.unwrap_or(1.0),
+            full: self.full * style.opacity.unwrap_or(1.0),
             disabled: self.disabled || style.disabled || style.touch.includes(TouchUse::UNTOUCHED),
             theme: style.theme.or(self.theme),
             tint: style.tint.or(self.tint),
@@ -941,8 +944,8 @@ impl Layout<'_> {
         );
     }
 
-    fn clipped(&self, place: Place, corner: f32) -> Place {
-        let area = place.map.rect(place.area);
+    fn clipped(&self, place: Place, within: Rect, corner: f32) -> Place {
+        let area = place.map.rect(within);
         let corner = self.pixels(corner, place.map);
         let clip = Clip {
             area: area.to_pixels(self.scale),
@@ -1203,18 +1206,50 @@ impl Layout<'_> {
         }
     }
 
+    fn freed(&self, place: Place, id: u64) -> Place {
+        if !self.motion.flies(id) {
+            return place;
+        }
+        Place {
+            map: place.rest,
+            inherited: Inherited {
+                opacity: place.inherited.full,
+                ..place.inherited
+            },
+            ..place
+        }
+    }
+
+    fn place_border(&self, view: &View, place: Place, shown: &Look, scene: &mut Scene) {
+        if shown.border.alpha == 0 {
+            return;
+        }
+        let width = view.style.border.map_or(1.0, |border| border.width) * place.map.zoom;
+        let shape = Shape::Border {
+            corner: self.pixels(shown.corner, place.map),
+            width: round(width * self.scale).max(1),
+        };
+        self.mark(shape, place, Color::Exact(shown.border), None, scene);
+    }
+
     fn place(&self, view: &View, slot: usize, place: Place, scene: &mut Scene) {
         let style = &view.style;
         let id = child_id(place.id, own_slot(style, slot));
         let mut inherited = place.inherited.with(style);
         let target = self.look(style, &place, &inherited);
         let shown = self.motion.shown(id, target);
+        let place = self.freed(place, id);
         if shown.color != target.color {
             inherited.color = Color::Exact(shown.color);
         }
         let opacity = place.inherited.opacity * shown.opacity;
         let is_group = has_mask(view) || style.effects.is_some() || shown.effects != Effects::NONE;
         inherited.opacity = if is_group { 1.0 } else { opacity };
+        inherited.full = if is_group {
+            1.0
+        } else {
+            place.inherited.full * target.opacity
+        };
         let drift = Point {
             x: shown.origin.x - target.origin.x,
             y: shown.origin.y - target.origin.y,
@@ -1228,6 +1263,8 @@ impl Layout<'_> {
                     kind: core::mem::discriminant(&view.kind),
                     shown,
                     target,
+                    area: place.map.rect(place.area),
+                    shared: style.shared,
                     transition: style.transition,
                     animate,
                     marks: scene.marks.len()..scene.marks.len(),
@@ -1261,12 +1298,7 @@ impl Layout<'_> {
         self.place_backing(view, body, &shown, scene);
         let outer = place;
         let place = if style.clip {
-            let clipped = self.clipped(body, shown.corner);
-            Place {
-                area: place.area,
-                reach: place.reach.intersect(place.rest.rect(place.area)),
-                ..clipped
-            }
+            self.clipped(place, body.area, shown.corner)
         } else {
             place
         };
@@ -1287,18 +1319,11 @@ impl Layout<'_> {
             let area = place.rest.rect(place.area);
             finish(view, area, inherited.disabled, heard, spoken);
         }
-        if shown.border.alpha > 0 {
-            let width = style.border.map_or(1.0, |border| border.width) * place.map.zoom;
-            let shape = Shape::Border {
-                corner: self.pixels(shown.corner, place.map),
-                width: round(width * self.scale).max(1),
-            };
-            let body = Place {
-                area: body.area,
-                ..outer
-            };
-            self.mark(shape, body, Color::Exact(shown.border), None, scene);
-        }
+        let edge = Place {
+            area: body.area,
+            ..outer
+        };
+        self.place_border(view, edge, &shown, scene);
         if is_group {
             self.close_group(view, outer, &shown, (opened, opacity), scene);
         }

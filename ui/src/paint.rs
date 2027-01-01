@@ -40,20 +40,13 @@ impl Pattern {
     }
 
     #[must_use]
-    pub fn moved(&self, across: f32, down: f32) -> Self {
+    pub fn map(&self, place: impl Fn(Point) -> Point, zoom: f32) -> Self {
         match self {
             Self::Blend(blend) => Self::Blend(Blend {
-                spread: blend.spread.map(
-                    |point| Point {
-                        x: point.x + across,
-                        y: point.y + down,
-                    },
-                    1.0,
-                    0.0,
-                ),
+                spread: blend.spread.map(place, zoom, 0.0),
                 stops: blend.stops.clone(),
             }),
-            Self::Picture(sampler) => Self::Picture(sampler.moved(across, down)),
+            Self::Picture(sampler) => Self::Picture(sampler.map(place, zoom)),
         }
     }
 }

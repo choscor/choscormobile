@@ -351,12 +351,15 @@ fn mix_pixels(from: [u8; 4], to: [u8; 4], amount: f32) -> [u8; 4] {
 
 impl Sampler {
     #[must_use]
-    pub fn moved(&self, across: f32, down: f32) -> Self {
+    pub fn map(&self, place: impl Fn(Point) -> Point, zoom: f32) -> Self {
+        let longer = |side: Point| Point {
+            x: side.x * zoom,
+            y: side.y * zoom,
+        };
         Self {
-            origin: Point {
-                x: self.origin.x + across,
-                y: self.origin.y + down,
-            },
+            origin: place(self.origin),
+            across: longer(self.across),
+            down: longer(self.down),
             ..self.clone()
         }
     }

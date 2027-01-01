@@ -31,6 +31,22 @@ pub struct Glyph {
     pub origin: Point,
 }
 
+impl Glyph {
+    #[must_use]
+    pub fn zoomed(&self, zoom: f32) -> Self {
+        Self {
+            key: GlyphKey {
+                pixels_per_em: round(to_f32(self.key.pixels_per_em) * zoom),
+                ..self.key
+            },
+            origin: Point {
+                x: self.origin.x * zoom,
+                y: self.origin.y * zoom,
+            },
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Typography {
     pub points: f32,

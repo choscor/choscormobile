@@ -342,6 +342,7 @@ impl Reader<'_> {
             20 => style.across.largest = Some(self.length(property)?),
             21 => style.down.smallest = self.length(property)?,
             23 => style.name = Some(self.whole()?),
+            58 => style.shared = Some(self.whole()?),
             29 => {
                 style.layer = self.choice(property, &LAYERS)?;
             }
@@ -367,9 +368,9 @@ impl Reader<'_> {
             44..=51 | 54 | 57 => self.writing(property, &mut style.writing)?,
             28 => style.order = Some(self.whole()?),
             24 => {
-                let pose = self.choice(property, &POSES)?;
                 style.transition = Some(Transition {
-                    pose,
+                    enter: self.pose(property)?,
+                    leave: self.pose(property)?,
                     timing: self.timing(property)?,
                 });
             }
@@ -525,6 +526,16 @@ impl Reader<'_> {
         }
     }
 
+    fn pose(&mut self, property: u8) -> Result<Pose, WireError> {
+        Ok(Pose {
+            share: self.point(property)?,
+            shift: self.point(property)?,
+            zoom: self.length(property)?.min(LARGEST_ZOOM),
+            opacity: self.length(property)?.min(1.0),
+            blur: self.length(property)?.min(LARGEST_BLUR),
+        })
+    }
+
     fn point(&mut self, property: u8) -> Result<Point, WireError> {
         Ok(Point {
             x: self.signed(property)?,
@@ -659,16 +670,6 @@ const BLENDINGS: [Blending; 21] = [
     Blending::Darker,
     Blending::Lighter,
 ];
-const POSES: [Pose; 7] = [
-    Pose::Still,
-    Pose::Faded,
-    Pose::Leading,
-    Pose::Trailing,
-    Pose::Top,
-    Pose::Bottom,
-    Pose::Small,
-];
-
 const FONTS: [Font; 7] = [
     Font::LargeTitle,
     Font::Title,

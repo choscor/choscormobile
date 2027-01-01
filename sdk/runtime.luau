@@ -197,6 +197,15 @@ local function writePoint(point: any)
 	writeLength(point.y)
 end
 
+local function writePose(pose: any)
+	for _, value in { pose.acrossShare, pose.downShare, pose.x, pose.y, pose.scale, pose.opacity, pose.blur } do
+		writeLength(value)
+	end
+end
+
+local flights: { [any]: number } = {}
+local flown = 0
+
 local function writeGradient(gradient: any)
 	writeByte(gradient.spread)
 	for _, place in gradient.places do
@@ -295,8 +304,21 @@ local writers: { [string]: (any) -> number? } = {
 	end,
 	transition = function(value)
 		writeByte(24)
-		writeByte(value.pose)
+		writePose(value.enter)
+		writePose(value.leave)
 		writeCurve(value.curve)
+		return 1
+	end,
+	shared = function(value)
+		if not flights[value] then
+			flown += 1
+			if flown % MOST_NAMES == 0 then
+				table.clear(flights)
+			end
+			flights[value] = flown
+		end
+		writeByte(58)
+		writeWhole(flights[value])
 		return 1
 	end,
 	offset = function(value)

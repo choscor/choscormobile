@@ -81,7 +81,11 @@ export type Pen = {
 	arc: (self: Pen, x: number, y: number, radius: number, from: number, to: number) -> Pen,
 	close: (self: Pen) -> Pen,
 }
-export type Transition = "none" | "fade" | "leading" | "trailing" | "top" | "bottom" | "scale"
+export type Edge = "leading" | "trailing" | "top" | "bottom"
+export type Pose = "none" | "fade" | "scale" | "blur" | Edge
+	| { edge: Edge?, x: number?, y: number?, scale: number?, opacity: number?, blur: number? }
+	| { Pose }
+export type Transition = Pose | "slide" | "push" | { enter: Pose?, leave: Pose? }
 
 export type Child = View | false
 export type Body = () -> View
@@ -146,6 +150,7 @@ export type View = {
 	scale: (self: View, number) -> View,
 	animate: <T>(self: View, Curve?, T) -> View,
 	transition: (self: View, Transition, Curve?) -> View,
+	shared: (self: View, name: string | number) -> View,
 	swipeActions: (self: View, { leading: { SwipeAction }?, trailing: { SwipeAction }?, full: boolean? }) -> View,
 	refreshable: (self: View, () -> ()) -> View,
 	task: <T>(self: View, () -> (), id: T?) -> View,

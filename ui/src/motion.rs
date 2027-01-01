@@ -4,8 +4,8 @@ use core::mem::Discriminant;
 use core::ops::Range;
 
 use crate::color::Rgba;
-use crate::effect::Effects;
-use crate::geometry::{Point, Size};
+use crate::effect::{Blending, Effects, Finish, blur_reach};
+use crate::geometry::{PixelRect, Point, Rect, Size};
 use crate::num::{ceil, round, to_f32};
 use crate::scene::{Clip, Mark, Shape};
 use crate::view::Kind;
@@ -13,7 +13,6 @@ use crate::view::Kind;
 const LONGEST: u32 = 10_000;
 const CLOSE: f32 = 0.0005;
 const BEZIER_STEPS: u32 = 16;
-const SMALL: f32 = 0.85;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Curve {
@@ -21,15 +20,13 @@ pub enum Curve {
     Spring { stiffness: f32, damping: f32 },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pose {
-    Still,
-    Faded,
-    Leading,
-    Trailing,
-    Top,
-    Bottom,
-    Small,
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pose {
+    pub share: Point,
+    pub shift: Point,
+    pub zoom: f32,
+    pub opacity: f32,
+    pub blur: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,7 +39,8 @@ pub struct Timing {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Transition {
-    pub pose: Pose,
+    pub enter: Pose,
+    pub leave: Pose,
     pub timing: Timing,
 }
 
@@ -67,6 +65,8 @@ pub struct Seen {
     pub kind: Discriminant<Kind>,
     pub shown: Look,
     pub target: Look,
+    pub area: Rect,
+    pub shared: Option<u32>,
     pub transition: Option<Transition>,
     pub animate: Option<Timing>,
     pub marks: Range<usize>,
@@ -75,9 +75,12 @@ pub struct Seen {
 
 pub type Sight = BTreeMap<u64, Seen>;
 
+type Started = Vec<(Timing, u32)>;
+
 struct Track {
     from: Look,
     group: u32,
+    flies: bool,
 }
 
 struct Group {
@@ -93,7 +96,7 @@ struct Group {
 struct Ghost {
     marks: Vec<Mark>,
     pose: Pose,
-    size: Size,
+    area: Rect,
     below: bool,
     group: u32,
 }
@@ -181,43 +184,35 @@ impl Look {
     }
 
     fn posed(mut self, pose: Pose) -> Self {
-        let away = pose.away(self.size);
+        let away = pose.away(self.size, 1.0);
         self.shift = Point {
             x: self.shift.x + away.x,
             y: self.shift.y + away.y,
         };
-        match pose {
-            Pose::Faded => self.opacity = 0.0,
-            Pose::Small => {
-                self.opacity = 0.0;
-                self.zoom *= SMALL;
-            }
-            Pose::Still | Pose::Leading | Pose::Trailing | Pose::Top | Pose::Bottom => {}
-        }
+        self.opacity *= pose.opacity;
+        self.zoom *= pose.zoom;
+        self.effects.blur += pose.blur;
         self
     }
 }
 
 impl Pose {
-    const fn away(self, size: Size) -> Point {
-        match self {
-            Self::Leading => Point {
-                x: -size.width,
-                y: 0.0,
-            },
-            Self::Trailing => Point {
-                x: size.width,
-                y: 0.0,
-            },
-            Self::Top => Point {
-                x: 0.0,
-                y: -size.height,
-            },
-            Self::Bottom => Point {
-                x: 0.0,
-                y: size.height,
-            },
-            Self::Still | Self::Faded | Self::Small => Point { x: 0.0, y: 0.0 },
+    pub const STILL: Self = Self {
+        share: Point { x: 0.0, y: 0.0 },
+        shift: Point { x: 0.0, y: 0.0 },
+        zoom: 1.0,
+        opacity: 1.0,
+        blur: 0.0,
+    };
+    pub const FADED: Self = Self {
+        opacity: 0.0,
+        ..Self::STILL
+    };
+
+    fn away(&self, size: Size, amount: f32) -> Point {
+        Point {
+            x: (self.share.x * size.width + self.shift.x) * amount,
+            y: (self.share.y * size.height + self.shift.y) * amount,
         }
     }
 }
@@ -345,9 +340,34 @@ impl Group {
     }
 }
 
+fn partners(before: &Sight, after: &Sight) -> Vec<(u64, u64)> {
+    let same = |known: &Seen, seen: &Seen| known.shared == seen.shared && !known.offstage;
+    let stays = |sight: &Sight, id: &u64, seen: &Seen| {
+        sight
+            .get(id)
+            .is_some_and(|known| known.kind == seen.kind && same(known, seen))
+    };
+    let partner = |(&id, seen): (&u64, &Seen)| {
+        if stays(before, &id, seen) {
+            return Some((id, id));
+        }
+        let leaving = |(old, known): &(&u64, &Seen)| same(known, seen) && !stays(after, old, known);
+        before.iter().find(leaving).map(|(&old, _)| (id, old))
+    };
+    after
+        .iter()
+        .filter(|(_, seen)| seen.shared.is_some() && !seen.offstage)
+        .filter_map(partner)
+        .collect()
+}
+
 impl Motion {
     pub fn is_idle(&self) -> bool {
         self.groups.is_empty()
+    }
+
+    pub fn flies(&self, id: u64) -> bool {
+        self.tracks.get(&id).is_some_and(|track| track.flies)
     }
 
     pub fn shown(&self, id: u64, target: Look) -> Look {
@@ -373,8 +393,25 @@ impl Motion {
     pub fn change(&mut self, before: &Sight, marks: &[Mark], after: &Sight) {
         let mut started = Vec::new();
         let mut tracks = BTreeMap::new();
+        let partners = partners(before, after);
         for (&id, seen) in after.iter().filter(|(_, seen)| !seen.offstage) {
             let old = before.get(&id);
+            let partner = partners.iter().find(|(new, _)| *new == id);
+            if let Some((other, partner)) =
+                partner.and_then(|(_, other)| before.get_key_value(other))
+            {
+                let track = if *other == id && partner.target == seen.target {
+                    self.tracks.remove(&id)
+                } else {
+                    seen.animate.map(|curve| Track {
+                        from: partner.shown,
+                        group: self.start(curve, &mut started),
+                        flies: true,
+                    })
+                };
+                tracks.extend(track.map(|track| (id, track)));
+                continue;
+            }
             if old.is_some_and(|old| old.offstage) {
                 continue;
             }
@@ -388,22 +425,23 @@ impl Motion {
                 Some(old) => (old.shown, seen.animate),
                 None => match seen.transition {
                     Some(transition) => {
-                        (seen.target.posed(transition.pose), Some(transition.timing))
+                        (seen.target.posed(transition.enter), Some(transition.timing))
                     }
                     None if before.contains_key(&seen.parent) => {
-                        (seen.target.posed(Pose::Faded), seen.animate)
+                        (seen.target.posed(Pose::FADED), seen.animate)
                     }
                     None => continue,
                 },
             };
             if let Some(curve) = curve.filter(|_| old.is_none() || from != seen.target) {
                 let group = self.start(curve, &mut started);
-                tracks.insert(id, Track { from, group });
+                let flies = false;
+                tracks.insert(id, Track { from, group, flies });
             }
         }
         self.tracks = tracks;
         self.hold_in_place(before, after);
-        self.leave_ghosts(before, marks, after, &mut started);
+        self.leave_ghosts(before, marks, after, (&partners, &mut started));
         let used = |id: &u32| {
             self.tracks.values().any(|track| track.group == *id)
                 || self.ghosts.iter().any(|ghost| ghost.group == *id)
@@ -439,8 +477,9 @@ impl Motion {
         before: &Sight,
         marks: &[Mark],
         after: &Sight,
-        started: &mut Vec<(Timing, u32)>,
+        (partners, started): (&[(u64, u64)], &mut Started),
     ) {
+        let flies = |id: u64| partners.iter().any(|(_, old)| *old == id);
         let gone = |id: &u64, seen: &Seen| {
             !seen.offstage
                 && after
@@ -449,23 +488,26 @@ impl Motion {
         };
         let removed: Vec<(&u64, &Seen)> =
             before.iter().filter(|(id, seen)| gone(id, seen)).collect();
+        let flying = partners.iter().filter_map(|(_, old)| before.get(old));
         let own: Vec<&Range<usize>> = removed
             .iter()
             .filter(|(_, seen)| seen.transition.is_some())
-            .map(|(_, seen)| &seen.marks)
+            .map(|(_, seen)| *seen)
+            .chain(flying)
+            .map(|seen| &seen.marks)
             .collect();
-        for (id, seen) in removed {
+        for (id, seen) in removed.into_iter().filter(|(id, _)| !flies(**id)) {
             let covered = after.get(id).is_some_and(|new| new.offstage);
             let highest = after.get(&seen.parent).filter(|parent| !parent.offstage);
             let (pose, group) = if covered {
                 let Some(&(_, group)) = started.last().filter(|_| highest.is_some()) else {
                     continue;
                 };
-                (Pose::Still, group)
+                (Pose::STILL, group)
             } else if let Some(transition) = seen.transition {
-                (transition.pose, self.start(transition.timing, started))
+                (transition.leave, self.start(transition.timing, started))
             } else if let Some(curve) = highest.and_then(|parent| parent.animate) {
-                (Pose::Faded, self.start(curve, started))
+                (Pose::FADED, self.start(curve, started))
             } else {
                 continue;
             };
@@ -481,14 +523,14 @@ impl Motion {
             self.ghosts.push(Ghost {
                 marks: kept.filter_map(|place| marks.get(place)).cloned().collect(),
                 pose,
-                size: seen.target.size,
+                area: seen.area,
                 below: covered,
                 group,
             });
         }
     }
 
-    fn start(&mut self, timing: Timing, started: &mut Vec<(Timing, u32)>) -> u32 {
+    fn start(&mut self, timing: Timing, started: &mut Started) -> u32 {
         if let Some(&(_, group)) = started.iter().find(|(known, _)| *known == timing) {
             return group;
         }
@@ -504,64 +546,175 @@ impl Motion {
         ghosts
             .flat_map(|ghost| {
                 let progress = self.groups.get(&ghost.group).map_or(1.0, Group::amount);
-                let away = ghost.pose.away(ghost.size);
-                let shift = Point {
-                    x: away.x * progress,
-                    y: away.y * progress,
-                };
-                let fades = matches!(ghost.pose, Pose::Faded | Pose::Small);
-                let opacity = if fades {
-                    (1.0 - progress).clamp(0.0, 1.0)
-                } else {
-                    1.0
-                };
-                ghost
-                    .marks
-                    .iter()
-                    .map(move |mark| moved(mark, shift, opacity, scale))
+                ghost.marks(progress, scale)
             })
             .collect()
     }
 }
 
-fn moved(mark: &Mark, by: Point, opacity: f32, scale: f32) -> Mark {
-    let (across, down) = (round(by.x * scale), round(by.y * scale));
-    let slide = |point: Point| Point {
-        x: point.x + to_f32(across),
-        y: point.y + to_f32(down),
+impl Ghost {
+    fn marks(&self, progress: f32, scale: f32) -> Vec<Mark> {
+        let pose = &self.pose;
+        let away = pose.away(self.area.size, progress);
+        let middle = Point {
+            x: (self.area.origin.x + self.area.size.width / 2.0) * scale,
+            y: (self.area.origin.y + self.area.size.height / 2.0) * scale,
+        };
+        let change = Change {
+            zoom: between(1.0, pose.zoom, progress).max(0.0),
+            middle,
+            across: round(away.x * scale),
+            down: round(away.y * scale),
+            scale,
+        };
+        let opacity = between(1.0, pose.opacity, progress).clamp(0.0, 1.0);
+        let blur = (pose.blur * progress).max(0.0) * scale;
+        let share = if blur > 0.0 { 1.0 } else { opacity };
+        let marks = self.marks.iter().map(|mark| change.mark(mark, share));
+        if blur > 0.0 {
+            let effects = Effects {
+                blur,
+                ..Effects::NONE
+            };
+            return softened(marks.collect(), effects, opacity);
+        }
+        marks.collect()
+    }
+}
+
+fn softened(marks: Vec<Mark>, effects: Effects, opacity: f32) -> Vec<Mark> {
+    let reach = blur_reach(effects.blur);
+    let covered = marks
+        .iter()
+        .fold(PixelRect::default(), |all, mark| all.union(mark.visible));
+    let visible = covered.shrink(-reach);
+    let finish = Finish {
+        effects,
+        blending: Blending::Normal,
     };
-    let shape = match &mark.shape {
-        Shape::Glyphs { origin, glyphs } => Shape::Glyphs {
-            origin: Point {
-                x: origin.x + to_f32(across) / scale,
-                y: origin.y + to_f32(down) / scale,
+    let open = Mark {
+        visible,
+        ..Mark::bare(Shape::Open { reach })
+    };
+    let white = Rgba::from_hex(0xFFFF_FFFF);
+    let close = Mark {
+        visible,
+        color: faded(white, opacity),
+        ..Mark::bare(Shape::Close(finish))
+    };
+    let mut all = Vec::with_capacity(marks.len() + 2);
+    all.push(open);
+    all.extend(marks);
+    all.push(close);
+    all
+}
+
+fn faded(color: Rgba, opacity: f32) -> Rgba {
+    let alpha = ceil(f32::from(color.alpha) * opacity);
+    Rgba {
+        alpha: u8::try_from(alpha).unwrap_or(u8::MAX),
+        ..color
+    }
+}
+
+struct Change {
+    zoom: f32,
+    middle: Point,
+    across: i32,
+    down: i32,
+    scale: f32,
+}
+
+impl Change {
+    fn point(&self, point: Point) -> Point {
+        Point {
+            x: self.middle.x + (point.x - self.middle.x) * self.zoom + to_f32(self.across),
+            y: self.middle.y + (point.y - self.middle.y) * self.zoom + to_f32(self.down),
+        }
+    }
+
+    fn area(&self, area: PixelRect) -> PixelRect {
+        if (self.zoom - 1.0).abs() < f32::EPSILON {
+            return area.translate(self.across, self.down);
+        }
+        let corner = |x: i32, y: i32| {
+            let point = self.point(Point {
+                x: to_f32(x),
+                y: to_f32(y),
+            });
+            (round(point.x), round(point.y))
+        };
+        let (left, top) = corner(area.left, area.top);
+        let (right, bottom) = corner(area.right, area.bottom);
+        PixelRect {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    fn length(&self, length: i32) -> i32 {
+        round(to_f32(length) * self.zoom)
+    }
+
+    fn shape(&self, shape: &Shape) -> Shape {
+        match shape {
+            Shape::Fill { corner } => Shape::Fill {
+                corner: self.length(*corner),
             },
-            glyphs: glyphs.clone(),
-        },
-        Shape::Path(path) => Shape::Path(path.map(slide)),
-        shape => shape.clone(),
-    };
-    let opacity = if matches!(mark.shape, Shape::Close(_)) {
-        1.0
-    } else {
-        opacity
-    };
-    let alpha = ceil(f32::from(mark.color.alpha) * opacity);
-    Mark {
-        shape,
-        area: mark.area.translate(across, down),
-        visible: mark.visible.translate(across, down),
-        color: Rgba {
-            alpha: u8::try_from(alpha).unwrap_or(u8::MAX),
-            ..mark.color
-        },
-        pattern: mark
-            .pattern
-            .as_ref()
-            .map(|pattern| pattern.moved(to_f32(across), to_f32(down))),
-        clip: mark.clip.map(|clip| Clip {
-            area: clip.area.translate(across, down),
-            ..clip
-        }),
+            Shape::Border { corner, width } => Shape::Border {
+                corner: self.length(*corner),
+                width: self.length(*width).max(1),
+            },
+            Shape::Shadow { corner, blur } => Shape::Shadow {
+                corner: self.length(*corner),
+                blur: self.length(*blur),
+            },
+            Shape::Frost { corner, blur } => Shape::Frost {
+                corner: self.length(*corner),
+                blur: self.length(*blur),
+            },
+            Shape::Glyphs { origin, glyphs } => {
+                let moved = self.point(Point {
+                    x: origin.x * self.scale,
+                    y: origin.y * self.scale,
+                });
+                Shape::Glyphs {
+                    origin: Point {
+                        x: moved.x / self.scale,
+                        y: moved.y / self.scale,
+                    },
+                    glyphs: glyphs.iter().map(|glyph| glyph.zoomed(self.zoom)).collect(),
+                }
+            }
+            Shape::Path(path) => Shape::Path(path.map(|point| self.point(point))),
+            Shape::Open { .. } | Shape::Cut | Shape::Close(_) => shape.clone(),
+        }
+    }
+
+    fn mark(&self, mark: &Mark, opacity: f32) -> Mark {
+        let color = if matches!(
+            mark.shape,
+            Shape::Open { .. } | Shape::Cut | Shape::Close(_)
+        ) {
+            mark.color
+        } else {
+            faded(mark.color, opacity)
+        };
+        Mark {
+            shape: self.shape(&mark.shape),
+            area: self.area(mark.area),
+            visible: self.area(mark.visible),
+            color,
+            pattern: mark
+                .pattern
+                .as_ref()
+                .map(|pattern| pattern.map(|point| self.point(point), self.zoom)),
+            clip: mark.clip.map(|clip| Clip {
+                area: self.area(clip.area),
+                corner: self.length(clip.corner),
+            }),
+        }
     }
 }

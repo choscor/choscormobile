@@ -341,14 +341,63 @@ function modifiers.onDrag(self, action, along)
 	return self
 end
 
-local POSES = { none = 0, fade = 1, leading = 2, trailing = 3, top = 4, bottom = 5, scale = 6 }
+type Pose = { acrossShare: number, downShare: number, x: number, y: number, scale: number, opacity: number, blur: number }
 
-function modifiers.transition(self, name, curve)
-	local pose = (POSES :: any)[name]
-	if not pose then
-		error(`there is no transition '{name}'`, 2)
+local EDGES: { [string]: { number } } = { leading = { -1, 0 }, trailing = { 1, 0 }, top = { 0, -1 }, bottom = { 0, 1 } }
+local POSES: { [string]: any } = {
+	none = {},
+	fade = { opacity = 0 },
+	leading = { edge = "leading" },
+	trailing = { edge = "trailing" },
+	top = { edge = "top" },
+	bottom = { edge = "bottom" },
+	scale = { scale = 0.85, opacity = 0 },
+	blur = { blur = 8, scale = 0.95, opacity = 0 },
+}
+local PAIRS: { [string]: any } = {
+	slide = { enter = "leading", leave = "trailing" },
+	push = { enter = "trailing", leave = "leading" },
+}
+
+local function readPose(pose: any): Pose
+	local given = if type(pose) == "string" then POSES[pose] else pose
+	if type(given) ~= "table" then
+		error(`there is no transition '{pose}'`, 3)
 	end
-	self.look.transition = { pose = pose, curve = motion.read(curve) }
+	local all: Pose = { acrossShare = 0, downShare = 0, x = given.x or 0, y = given.y or 0, scale = given.scale or 1, opacity = given.opacity or 1, blur = given.blur or 0 }
+	if given.edge then
+		local share = EDGES[given.edge] or error(`there is no edge '{given.edge}'`, 3)
+		all.acrossShare, all.downShare = share[1], share[2]
+	end
+	for _, part in ipairs(given) do
+		local other = readPose(part)
+		all.acrossShare += other.acrossShare
+		all.downShare += other.downShare
+		all.x += other.x
+		all.y += other.y
+		all.scale *= other.scale
+		all.opacity *= other.opacity
+		all.blur += other.blur
+	end
+	return all
+end
+
+function modifiers.transition(self, pose, curve)
+	local given: any = if type(pose) == "string" then PAIRS[pose] or pose else pose
+	local both = if type(given) == "table" and (given.enter or given.leave) then given else { enter = given, leave = given }
+	self.look.transition = {
+		enter = readPose(both.enter or "none"),
+		leave = readPose(both.leave or "none"),
+		curve = motion.read(curve),
+	}
+	return self
+end
+
+function modifiers.shared(self, name)
+	if type(name) ~= "string" and type(name) ~= "number" then
+		error("shared needs a name that only one view on the screen has", 2)
+	end
+	self.look.shared = name
 	return self
 end
 

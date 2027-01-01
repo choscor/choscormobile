@@ -212,7 +212,13 @@ fn damaged_messages_never_crash() {
         3, 6, 11, 3, 0, 0, 0, 14, 103, 1, 0, 0, 18, 0, 0, 0, 0, 128, 63,
     ]);
     message.extend([26, 0, 0, 128, 64, 0, 0, 0, 192, 27, 0, 0, 0, 64]);
-    message.extend([24, 2, 1, 0, 0, 30, 67, 0, 0, 200, 65]);
+    message.push(24);
+    for value in [
+        0.0, 1.0, 4.0, -4.0, 0.5, 0.0, 8.0, -1.0, 0.0, 0.0, 9.0, 2.0, 0.5, 0.0_f32,
+    ] {
+        message.extend(value.to_le_bytes());
+    }
+    message.extend([1, 0, 0, 30, 67, 0, 0, 200, 65]);
     message.extend([10, 0, 0, 0, 255, 255, 255, 255, 1, 2, 0, 0, 0]);
     message.extend([10, 4, 0, 0, 200, 66, 0, 0, 200, 66, 3, 0, 0, 0]);
     message.extend([0, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -345,12 +351,18 @@ fn changes_without_a_curve_are_immediate() {
     assert_eq!(area_of(&screen, Color::Accent), rect(60, 45, 70, 55));
 }
 
+const BELOW: Pose = Pose {
+    share: Point { x: 0.0, y: 1.0 },
+    ..Pose::STILL
+};
+
 fn drawer(open: bool) -> View {
     let mut children = vec![block(100.0, 100.0, Color::Danger)];
     if open {
         let mut panel = block(100.0, 40.0, Color::Accent);
         panel.style.transition = Some(Transition {
-            pose: Pose::Bottom,
+            enter: BELOW,
+            leave: BELOW,
             timing: STEADY.into(),
         });
         children.push(panel);
@@ -432,7 +444,8 @@ fn added_views_appear_where_they_will_stay() {
         if wide {
             let mut added = block(80.0, 10.0, Color::Danger);
             added.style.transition = Some(Transition {
-                pose: Pose::Still,
+                enter: Pose::STILL,
+                leave: Pose::STILL,
                 timing: STEADY.into(),
             });
             children.push(added);

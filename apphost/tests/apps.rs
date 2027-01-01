@@ -1941,3 +1941,61 @@ fn keyframes_move_each_value_on_its_own_track() {
     app.advance(16).expect("still");
     looks_like(&app, "keyframes-rest", 0xF7F3_B0AB_2063_4F5A);
 }
+
+#[test]
+fn views_enter_and_leave_in_their_own_ways() {
+    let mut app = screen(
+        "local shown = ui.state(false)
+            local curve = { curve = 'linear', duration = 0.4 }
+            local function card(title, move)
+                return ui.Text(title):padding(12):frame({ width = 200 }):background('surface'):transition(move, curve)
+            end
+            return function()
+                return ui.Column {
+                    ui.Button('Switch', function() shown.value = not shown.value end),
+                    shown.value and card('Blur', 'blur'),
+                    shown.value and card('Push', 'push'),
+                    shown.value and card('Up and fading', { { y = 40 }, 'fade' }),
+                    shown.value and card('Grows, then drops', { enter = { scale = 0.2 }, leave = { { edge = 'bottom', opacity = 0 } } }),
+                    shown.value and card('Shrinks', { scale = 0.2 }),
+                }:gap(12):padding({ top = 60 }):frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+            end",
+    );
+    let button = find(&app, "Switch").key.expect("key");
+    app.activate(button).expect("activate");
+    app.advance(200).expect("half in");
+    looks_like(&app, "transitions-in", 0xA958_6715_1E0A_3C79);
+    app.advance(400).expect("in");
+    app.activate(button).expect("activate");
+    app.advance(200).expect("half out");
+    looks_like(&app, "transitions-out", 0x22EA_BF85_7C1F_F5BE);
+    app.advance(400).expect("out");
+    assert!(!app.is_moving());
+}
+
+#[test]
+fn a_shared_view_flies_to_its_new_place() {
+    let mut app = screen(
+        "local open = ui.state(false)
+            local function toggle() ui.animate({ curve = 'linear', duration = 0.4 }, function() open.value = not open.value end) end
+            return function()
+                local cover = ui.Rectangle():fill('accent'):shared('cover')
+                return if open.value
+                    then ui.Column { cover:frame({ width = 320, height = 320 }), ui.Text('Sunrise'):font('title'):shared('name'), ui.Button('Close', toggle) }
+                        :gap(20):padding(20):frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+                    else ui.Row { ui.Spacer(), ui.Text('Sunrise'):shared('name'), cover:frame({ width = 60, height = 60 }), ui.Button('Open', toggle) }
+                        :gap(12):padding(20):frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'bottom' })
+            end",
+    );
+    looks_like(&app, "shared-small", 0x67FD_DDAD_DCFD_5717);
+    let button = find(&app, "Open").key.expect("key");
+    app.activate(button).expect("activate");
+    app.advance(200).expect("half");
+    looks_like(&app, "shared-half", 0x3452_9B2B_3327_B046);
+    app.advance(400).expect("open");
+    looks_like(&app, "shared-large", 0x8D3C_EEA0_A49A_9B97);
+    let button = find(&app, "Close").key.expect("key");
+    app.activate(button).expect("activate");
+    app.advance(600).expect("closed");
+    looks_like(&app, "shared-small", 0x67FD_DDAD_DCFD_5717);
+}
