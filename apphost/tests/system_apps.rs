@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use choscormobile_apphost::app::{App, Bundle, Clock, KIT, Request, Saved, Widget, build, open};
 use choscormobile_apphost::texts::SimulatedTexts;
 use choscormobile_apphost::{folder, png};
+use choscormobile_shell::Preferences;
 use choscormobile_ui::{KeyPress, Language, Point, Screen, Size, Spoken, Theme, Touch};
 
 const SIZE: Size = Size {
@@ -18,7 +19,7 @@ const SMALL: Size = Size {
 const NEW_YEAR: u64 = 1_798_794_000_000;
 const MOST_ANSWERS: usize = 200;
 const DAY: u32 = 86_400_000;
-const APPS: [&str; 8] = [
+const APPS: [&str; 9] = [
     "calculator",
     "clock",
     "notes",
@@ -27,6 +28,7 @@ const APPS: [&str; 8] = [
     "messages",
     "photos",
     "files",
+    "settings",
 ];
 
 fn apps() -> PathBuf {
@@ -40,6 +42,8 @@ struct Person {
     kept: Saved,
     files: BTreeMap<String, Vec<u8>>,
     asked: Vec<Request>,
+    preferences: Option<Preferences>,
+    space: Option<&'static str>,
 }
 
 struct Network {
@@ -86,6 +90,8 @@ impl Person {
             kept: bundle.saved.clone(),
             files: BTreeMap::new(),
             asked: Vec::new(),
+            preferences: Some(Preferences::default()),
+            space: None,
         };
         person.waits(1000);
         person
@@ -148,17 +154,46 @@ impl Person {
                 .app
                 .take_requests()
                 .into_iter()
-                .partition(Request::is_about_files);
+                .partition(|request| request.is_about_files() || request.is_about_settings());
             self.asked.extend(others);
             if files.is_empty() {
                 return;
             }
             for request in files {
+                if request.is_about_settings() {
+                    self.answer_about_settings(&request);
+                    continue;
+                }
                 let answered = self.app.answer_about_files(&request, &mut self.files, true);
                 answered.expect("an answer");
             }
         }
         panic!("{} never stops asking for files", self.name);
+    }
+
+    fn answer_about_settings(&mut self, request: &Request) {
+        if request.kind == "settings apps" {
+            let parts = self.space.map(str::as_bytes);
+            let answered = self.app.answer(request.number, parts.as_slice());
+            return answered.expect("an answer");
+        }
+        let found = match request.kind.as_str() {
+            "settings change" => self.preferences.and_then(|before| request.changed(before)),
+            _ => self.preferences,
+        };
+        if matches!(
+            request.kind.as_str(),
+            "settings passcode" | "settings remove"
+        ) {
+            self.asked.push(request.clone());
+        }
+        if let Some(preferences) = found {
+            self.preferences = Some(preferences);
+            self.app.set_preferences(preferences).expect("settings");
+        }
+        self.app
+            .answer_about_settings(request, found)
+            .expect("an answer");
     }
 
     fn joins_the_network(&mut self) {
@@ -235,6 +270,7 @@ fn every_app_opens_in_both_languages_and_themes() {
         "Tin nhắn",
         "Ảnh",
         "Tệp",
+        "Cài đặt",
     ];
     for (name, title) in APPS.into_iter().zip(titles) {
         for (size, theme) in [(SIZE, Theme::Light), (SMALL, Theme::Dark)] {
@@ -622,6 +658,8 @@ fn opens_with_files(name: &'static str, files: &[(&str, Vec<u8>)], asked_by: Ask
         kept: Saved::new(),
         files: files.collect(),
         asked: Vec::new(),
+        preferences: Some(Preferences::default()),
+        space: None,
     };
     person.waits(1000);
     person.waits(1000);
@@ -807,6 +845,81 @@ fn files_are_listed_found_read_and_deleted() {
     assert!(person.sees("Nothing found"), "{:#?}", person.words());
     assert_eq!(person.files.len(), 3);
     assert!(!person.files.contains_key("Hóa đơn.txt"));
+}
+
+#[test]
+fn settings_change_the_whole_phone() {
+    let mut person = Person::opens("settings");
+    person.waits(1000);
+    let before = person.preferences.expect("settings");
+    person.taps_all(&["Colors", "Dark"]);
+    person.taps_all(&["Text size", "115%"]);
+    person.taps_all(&["Bold text", "Less motion"]);
+    person.taps_all(&["Screen off after", "1 min"]);
+    let wanted = [
+        ("colors", "dark"),
+        ("textSize", "115"),
+        ("boldText", "true"),
+        ("reduceMotion", "true"),
+        ("screenOffAfter", "60"),
+    ];
+    let wanted = wanted
+        .into_iter()
+        .try_fold(before, |all, (name, value)| all.with(name, value));
+    assert_eq!(person.preferences, wanted);
+    person.taps("Language");
+    person.taps("Tiếng Việt");
+    assert!(person.sees("Cài đặt"), "{:#?}", person.words());
+    assert!(person.asked.is_empty(), "the passcode only when asked");
+    let (low, high) = (Point { x: 180.0, y: 600.0 }, Point { x: 180.0, y: 100.0 });
+    swipes(&mut person, low, high);
+    person.taps("Đổi mật mã");
+    assert!(person.asked.is_empty(), "asks first");
+    person.taps("Khóa và đổi");
+    assert_eq!(person.asked.len(), 1);
+}
+
+#[test]
+fn settings_show_what_the_system_kept() {
+    let mut person = Person::opens("settings");
+    person.waits(1000);
+    person.preferences = None;
+    person.taps("Bold text");
+    person.waits(1000);
+    assert!(person.sees("can't be read"), "{:#?}", person.words());
+}
+
+#[test]
+fn settings_list_the_apps_and_ask_to_remove_only_what_was_installed() {
+    let mut person = Person::opens("settings");
+    person.taps("Apps and storage");
+    assert!(person.sees("can't be read"), "{:#?}", person.words());
+    person.taps("Back");
+    person.space = Some(concat!(
+        "space\t60817408\t67108864\t0.1.0\n",
+        "builtin\t2\t900\tedit\t#C98A12\tNotes\tGhi chú\n",
+        "installed\t1000\t5242880\tpicture\t#3A6EA5\tGuest\t\n",
+    ));
+    person.app.set_active(false).expect("background");
+    person.waits(1000);
+    person.app.set_active(true).expect("active");
+    person.waits(1000);
+    person.taps("Apps and storage");
+    for words in ["58.0 MB", "64.0 MB", "0.1.0", "900 B", "5.0 MB"] {
+        assert!(person.sees(words), "{words}: {:#?}", person.words());
+    }
+    assert!(!person.sees("Remove Notes"), "{:#?}", person.words());
+    let (guest, notes) = (person.middle_of("Guest").y, person.middle_of("Notes").y);
+    assert!(guest < notes, "the largest comes first");
+    person.taps("Remove Guest");
+    let asked = person.asked.pop().expect("a question");
+    assert_eq!(asked.kind, "settings remove");
+    assert_eq!(asked.text, "1000");
+    person.speaks_vietnamese();
+    person.waits(1000);
+    assert!(person.sees("Ghi chú"), "{:#?}", person.words());
+    assert!(person.sees("Gỡ Guest"), "{:#?}", person.words());
+    assert!(person.sees("58,0 MB"), "{:#?}", person.words());
 }
 
 fn starts_message(person: &mut Person, number: &str) {

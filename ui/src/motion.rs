@@ -298,6 +298,14 @@ impl Pose {
 }
 
 impl Timing {
+    const fn once(self) -> Self {
+        Self {
+            repeats: 0,
+            reverses: false,
+            ..self
+        }
+    }
+
     pub fn is_sound(&self) -> bool {
         self.delay <= LONGEST && self.curve.is_sound()
     }
@@ -521,11 +529,12 @@ impl Motion {
                 None => match seen.transition {
                     Some(transition) => (
                         seen.target.posed(self.pose(transition.enter)),
-                        Some(transition.timing),
+                        Some(transition.timing.once()),
                     ),
-                    None if before.contains_key(&seen.parent) => {
-                        (seen.target.posed(Pose::FADED), seen.animate)
-                    }
+                    None if before.contains_key(&seen.parent) => (
+                        seen.target.posed(Pose::FADED),
+                        seen.animate.map(Timing::once),
+                    ),
                     None => continue,
                 },
             };
@@ -592,7 +601,7 @@ impl Motion {
             let Some(content) = old.content.as_ref().filter(|old| old.what != new.what) else {
                 continue;
             };
-            let group = self.start(curve, started);
+            let group = self.start(curve.once(), started);
             let [enter, leave] = new.poses;
             self.swaps.insert(id, Swap { pose: enter, group });
             self.ghosts.push(Ghost {
@@ -663,9 +672,12 @@ impl Motion {
                 };
                 (Pose::STILL, group)
             } else if let Some(transition) = seen.transition {
-                (transition.leave, self.start(transition.timing, started))
+                (
+                    transition.leave,
+                    self.start(transition.timing.once(), started),
+                )
             } else if let Some(curve) = highest.and_then(|parent| parent.animate) {
-                (Pose::FADED, self.start(curve, started))
+                (Pose::FADED, self.start(curve.once(), started))
             } else {
                 continue;
             };
