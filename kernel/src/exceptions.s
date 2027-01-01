@@ -8,10 +8,27 @@
     b       kernel_fault
 .endm
 
-.macro from_user reason
+.equ KEEP_HISTORY, 0
+.equ REPLACE_HISTORY, 1
+.equ CLEAR_HISTORY, 2
+.equ HISTORY_ROUNDS_SHIFT, 8
+
+.macro from_user reason, history
     .balign 0x80
     sub     sp, sp, #CONTEXT_SIZE
     stp     x0, x1, [sp, #0]
+    .if \history == REPLACE_HISTORY
+    mrs     x0, tpidr_el1
+    lsr     x0, x0, #HISTORY_ROUNDS_SHIFT
+1:  b       2f
+2:  subs    x0, x0, #1
+    b.ne    1b
+    dsb     nsh
+    isb
+    .elseif \history == CLEAR_HISTORY
+    hint    #22
+    isb
+    .endif
     mov     x1, #\reason
     b       save_user_context
 .endm
@@ -20,26 +37,33 @@
 .arch_extension simd
 
 .section .text.exceptions, "ax"
+.macro vectors history
+    .rept 8
+    from_kernel
+    .endr
+    from_user SYNCHRONOUS, \history
+    from_user INTERRUPT, \history
+    .rept 6
+    from_user UNEXPECTED, \history
+    .endr
+.endm
+
 .balign 0x800
 .global exception_vectors
 exception_vectors:
-    from_kernel
-    from_kernel
-    from_kernel
-    from_kernel
-    from_kernel
-    from_kernel
-    from_kernel
-    from_kernel
-    from_user SYNCHRONOUS
-    from_user INTERRUPT
-    from_user UNEXPECTED
-    from_user UNEXPECTED
-    from_user UNEXPECTED
-    from_user UNEXPECTED
-    from_user UNEXPECTED
-    from_user UNEXPECTED
+    vectors KEEP_HISTORY
 
+.balign 0x800
+.global exception_vectors_that_replace_history
+exception_vectors_that_replace_history:
+    vectors REPLACE_HISTORY
+
+.balign 0x800
+.global exception_vectors_that_clear_history
+exception_vectors_that_clear_history:
+    vectors CLEAR_HISTORY
+
+.balign 0x80
 save_user_context:
     stp     x2, x3, [sp, #16]
     stp     x4, x5, [sp, #32]

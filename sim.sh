@@ -167,6 +167,7 @@ PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
 CORES=${CORES:-2}
+PROCESSOR=${PROCESSOR:-cortex-a76}
 KEEPS_DISK=0
 STORE_KILLS=5
 MOST_SAVES_BEFORE_KILL=150
@@ -378,7 +379,7 @@ emulate() {
     [ "$KEEPS_DISK" = 1 ] || create_disk
     [ -f "$COUNTER" ] || create_counter "$COUNTER"
     exec qemu-system-aarch64 -global virtio-mmio.force-legacy=false \
-        -machine virt,memory-backend=ram -cpu cortex-a76 -smp "$CORES" -m "${RAM_MIB}M" \
+        -machine virt,memory-backend=ram -cpu "$PROCESSOR" -smp "$CORES" -m "${RAM_MIB}M" \
         -object "memory-backend-file,id=ram,size=${RAM_MIB}M,mem-path=$DIRTY_RAM,share=off" \
         -drive "file=$COUNTER,if=pflash,unit=1,format=raw" \
         -drive "file=$DISK,if=none,id=disk,format=raw" -device virtio-blk-device,drive=disk \
@@ -415,6 +416,24 @@ boot_logged() {
 
 stale_translations_are_cleared() {
     grep -Eq '^OBJD-T: ([0-9a-f]{8})*[45][0-9a-f]8308d5|d50883[45][0-9a-f]' "$1"
+}
+
+history_is_replaced() {
+    grep -Eq '^OBJD-T: ([0-9a-f]{8})*(000400f1c1ffff54|f100040054ffffc1)' "$1"
+}
+
+processors_test() {
+    say 'Starting on processors that guess in other ways'
+    history_is_replaced "$INSTRUCTIONS_RUN" ||
+        die 'the kernel never replaced the history of guesses that a process left'
+    PROCESSOR=cortex-a53 boot_logged target/processor-test.log -smp 4 -d in_asm -D "$INSTRUCTIONS_RUN"
+    ! history_is_replaced "$INSTRUCTIONS_RUN" ||
+        die 'the kernel replaces a history that a simple processor does not have'
+    PROCESSOR=cortex-a57 run_until_off target/processor-test.log || true
+    grep -q "apps could learn what the kernel knows on this processor" target/processor-test.log ||
+        die 'the kernel started on a processor where it cannot protect itself'
+    ! grep -q 'BOOT OK' target/processor-test.log ||
+        die 'processes ran on a processor where the kernel cannot protect itself'
 }
 
 finger() {
@@ -1653,6 +1672,7 @@ boot_test() {
         die 'the kernel never ran "tlbi aside1is", so a restarted process could reach old memory'
     [ "$(delivered target/boot-test.log)" = "$(expected_delivery)" ] ||
         die 'a file from this computer did not arrive whole'
+    processors_test
     say 'Touching the screen and taking a picture of it'
     screen_test
     [ "$(random_sample target/boot-test.log)" != "$(random_sample target/screen-test.log)" ] ||

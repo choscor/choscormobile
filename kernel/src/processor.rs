@@ -1,4 +1,5 @@
 use choscormobile_kcore::capability::ProcessId;
+use choscormobile_kcore::guessing::{Identity, Protection};
 use choscormobile_kcore::paging::PhysicalPage;
 use core::arch::asm;
 
@@ -11,6 +12,14 @@ const TIMER_ENABLED: u64 = 1;
 const TIME_SLICES_PER_SECOND: u64 = 100;
 const ADDRESS_SPACE_SHIFT: u32 = 48;
 const CACHE_LINE: usize = 16;
+const CORE_NUMBER: usize = 0xFF;
+const HISTORY_ROUNDS_SHIFT: u32 = 8;
+
+unsafe extern "C" {
+    static exception_vectors: u8;
+    static exception_vectors_that_replace_history: u8;
+    static exception_vectors_that_clear_history: u8;
+}
 
 pub fn exception_level() -> u64 {
     let current_el: u64;
@@ -19,13 +28,75 @@ pub fn exception_level() -> u64 {
 }
 
 pub fn remember_core(number: usize) {
+    assert!(number <= CORE_NUMBER);
     unsafe { asm!("msr tpidr_el1, {}", in(reg) number, options(nomem, nostack)) };
 }
 
 pub fn this_core() -> usize {
-    let number: usize;
-    unsafe { asm!("mrs {}, tpidr_el1", out(reg) number, options(nomem, nostack)) };
-    number
+    let remembered: usize;
+    unsafe { asm!("mrs {}, tpidr_el1", out(reg) remembered, options(nomem, nostack)) };
+    remembered & CORE_NUMBER
+}
+
+pub fn identity() -> Identity {
+    let (main, features, memory_features, instructions);
+    unsafe {
+        asm!(
+            "mrs {}, midr_el1",
+            "mrs {}, id_aa64pfr0_el1",
+            "mrs {}, id_aa64mmfr1_el1",
+            "mrs {}, id_aa64isar2_el1",
+            out(reg) main,
+            out(reg) features,
+            out(reg) memory_features,
+            out(reg) instructions,
+            options(nomem, nostack),
+        );
+    }
+    Identity {
+        main,
+        features,
+        memory_features,
+        instructions,
+    }
+}
+
+pub fn protect_from_history_of_users(protection: Protection) {
+    let (vectors, rounds) = match protection {
+        Protection::NotNeeded => (&raw const exception_vectors, 0),
+        Protection::ReplaceHistory { rounds } => (
+            &raw const exception_vectors_that_replace_history,
+            usize::from(rounds),
+        ),
+        Protection::ClearHistory => (&raw const exception_vectors_that_clear_history, 0),
+    };
+    let remembered = this_core() | rounds << HISTORY_ROUNDS_SHIFT;
+    unsafe {
+        asm!(
+            "msr tpidr_el1, {remembered}",
+            "msr vbar_el1, {vectors}",
+            "isb",
+            remembered = in(reg) remembered,
+            vectors = in(reg) vectors,
+            options(nostack),
+        );
+    }
+}
+
+pub fn at_most(value: u64, most: u64) -> u64 {
+    let bounded;
+    unsafe {
+        asm!(
+            "cmp {value}, {most}",
+            "csel {bounded}, {value}, {most}, ls",
+            "hint #20",
+            value = in(reg) value,
+            most = in(reg) most,
+            bounded = lateout(reg) bounded,
+            options(pure, nomem, nostack),
+        );
+    }
+    bounded
 }
 
 pub fn core_started_by_firmware() -> u64 {
