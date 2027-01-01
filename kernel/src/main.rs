@@ -20,6 +20,7 @@ const _: &str = include_str!("../link.ld");
 
 unsafe extern "C" {
     static __image_start: u8;
+    static __bss_start: u8;
     static __image_end: u8;
 }
 
@@ -27,22 +28,31 @@ const DATA_PATTERN: u64 = 0x43_48_4f_53_43_4f_52_21;
 static mut DATA_PROBE: u64 = DATA_PATTERN;
 static mut BSS_PROBE: u64 = 0;
 
-/// Called once by `boot.s`.
+/// Called once by `boot.s`, with the timer's value at the first instruction.
 #[unsafe(no_mangle)]
-extern "C" fn kernel_main() -> ! {
+extern "C" fn kernel_main(start_ticks: u64) -> ! {
     let mut out = board::Serial;
-    let image_bytes = addr_of!(__image_end) as usize - addr_of!(__image_start) as usize;
+    let image_start = addr_of!(__image_start) as usize;
+    let loaded_bytes = addr_of!(__bss_start) as usize - image_start;
+    let memory_bytes = addr_of!(__image_end) as usize - image_start;
 
     let _ = writeln!(out, "\nChoscorMobile: hello from Rust on bare-metal ARM64");
     let _ = writeln!(out, "  privilege level : EL{}", exception_level());
     let _ = writeln!(
         out,
         "  image in memory : {} KiB",
-        image_bytes.div_ceil(1024)
+        memory_bytes.div_ceil(1024)
     );
 
     check_memory();
     let _ = writeln!(out, "  memory check    : passed");
+
+    let boot_ns = ticks_to_ns(timer_ticks() - start_ticks);
+
+    // `sim.sh measure` collects every line of the form "METRIC <name> <number>".
+    let _ = writeln!(out, "METRIC boot_ns {boot_ns}");
+    let _ = writeln!(out, "METRIC loaded_bytes {loaded_bytes}");
+    let _ = writeln!(out, "METRIC memory_bytes {memory_bytes}");
 
     // sim.sh looks for this exact line.
     let _ = writeln!(out, "BOOT OK");
@@ -73,6 +83,21 @@ fn exception_level() -> u64 {
     // SAFETY: reads a system register; no side effects.
     unsafe { asm!("mrs {}, CurrentEL", out(reg) current_el, options(nomem, nostack)) };
     (current_el >> 2) & 0b11
+}
+
+/// The CPU's always-running timer.
+fn timer_ticks() -> u64 {
+    let ticks: u64;
+    // SAFETY: reads a system register. The barrier stops the CPU reading it early.
+    unsafe { asm!("isb", "mrs {}, cntvct_el0", out(reg) ticks, options(nostack)) };
+    ticks
+}
+
+fn ticks_to_ns(ticks: u64) -> u64 {
+    let ticks_per_second: u64;
+    // SAFETY: reads a system register; no side effects.
+    unsafe { asm!("mrs {}, cntfrq_el0", out(reg) ticks_per_second, options(nomem, nostack)) };
+    (u128::from(ticks) * 1_000_000_000 / u128::from(ticks_per_second)) as u64
 }
 
 #[panic_handler]
