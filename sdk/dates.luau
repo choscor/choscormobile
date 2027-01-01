@@ -29,7 +29,17 @@ local MONTHS = {
 	"November",
 	"December",
 }
+local THANG = {}
+for month = 1, 12 do
+	THANG[month] = `tháng {month}`
+end
 local WEEKDAYS = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" }
+local THU = { "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật" }
+local SHORT_THU = { "T2", "T3", "T4", "T5", "T6", "T7", "CN" }
+
+local function isVietnamese(): boolean
+	return env.values.locale == "vi"
+end
 
 local function dayNumber(year: number, month: number, day: number): number
 	local moved = if month <= 2 then year - 1 else year
@@ -126,10 +136,10 @@ local LETTERS: { [string]: (Date) -> string } = {
 		return string.format("%04d", date.year)
 	end,
 	MMMM = function(date)
-		return MONTHS[date.month]
+		return (if isVietnamese() then THANG else MONTHS)[date.month]
 	end,
 	MMM = function(date)
-		return string.sub(MONTHS[date.month], 1, 3)
+		return if isVietnamese() then `thg {date.month}` else string.sub(MONTHS[date.month], 1, 3)
 	end,
 	MM = function(date)
 		return string.format("%02d", date.month)
@@ -138,10 +148,11 @@ local LETTERS: { [string]: (Date) -> string } = {
 		return tostring(date.month)
 	end,
 	dddd = function(date)
-		return WEEKDAYS[dates.weekday(date)]
+		return (if isVietnamese() then THU else WEEKDAYS)[dates.weekday(date)]
 	end,
 	ddd = function(date)
-		return string.sub(WEEKDAYS[dates.weekday(date)], 1, 3)
+		local day = dates.weekday(date)
+		return if isVietnamese() then SHORT_THU[day] else string.sub(WEEKDAYS[day], 1, 3)
 	end,
 	dd = function(date)
 		return string.format("%02d", date.day)
@@ -162,7 +173,11 @@ local LETTERS: { [string]: (Date) -> string } = {
 		return string.format("%02d", date.second)
 	end,
 	a = function(date)
-		return if date.hour < 12 then "AM" else "PM"
+		local isMorning = date.hour < 12
+		if isVietnamese() then
+			return if isMorning then "SA" else "CH"
+		end
+		return if isMorning then "AM" else "PM"
 	end,
 }
 
@@ -179,12 +194,13 @@ function dates.formatNumber(value: number, options: any): string
 	local shown = string.format(`%.{math.clamp(given.places or 0, 0, 12)}f`, math.abs(value))
 	local front, back = string.match(shown, "^(%d+)(.*)$")
 	local digits = front or ""
+	local group, point = if isVietnamese() then "." else ",", if isVietnamese() then "," else "."
 	if given.groups ~= false then
-		digits = string.gsub(string.reverse(digits), "(%d%d%d)", "%1,")
-		digits = string.gsub(string.reverse(digits), "^,", "")
+		digits = string.gsub(string.reverse(digits), "(%d%d%d)", `%1{group}`)
+		digits = string.gsub(string.reverse(digits), "^%p", "")
 	end
 	local sign = if value < 0 and tonumber(shown) ~= 0 then "-" else ""
-	return `{sign}{given.before or ""}{digits}{back or ""}{given.after or ""}`
+	return `{sign}{given.before or ""}{digits}{string.gsub(back or "", "%.", point)}{given.after or ""}`
 end
 
 return dates

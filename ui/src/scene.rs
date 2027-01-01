@@ -10,7 +10,7 @@ use crate::paint::Pattern;
 use crate::path::Path;
 use crate::spoken::Speech;
 use crate::text::{Glyph, Typesetter, Typography, Words};
-use crate::view::{Axis, Key, TouchUse, Weight};
+use crate::view::{Axis, Hand, Key, TouchUse};
 
 const TOUCHING: f32 = 0.5;
 
@@ -60,13 +60,23 @@ pub struct Target {
     pub area: Rect,
     pub visible: Rect,
     pub wants: Use,
+    pub is_round: bool,
+}
+
+impl Target {
+    fn covers(&self, point: Point) -> bool {
+        let Rect { origin, size } = self.area;
+        let across = (point.x - origin.x) / size.width.max(f32::MIN_POSITIVE) * 2.0 - 1.0;
+        let down = (point.y - origin.y) / size.height.max(f32::MIN_POSITIVE) * 2.0 - 1.0;
+        self.visible.contains(point) && (!self.is_round || across * across + down * down <= 1.0)
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct Passage {
     pub key: Key,
     pub text: String,
-    pub weights: Vec<(usize, Weight)>,
+    pub hands: Vec<(usize, Hand)>,
     pub style: Typography,
     pub width: f32,
     pub origin: Point,
@@ -134,7 +144,7 @@ impl Passage {
         };
         let words = Words {
             text: &self.text,
-            weights: &self.weights,
+            hands: &self.hands,
         };
         type_setter.place_at(words, self.style, self.width, point)
     }
@@ -261,7 +271,7 @@ impl Scene {
         self.targets
             .iter()
             .rev()
-            .filter(move |target| target.visible.contains(point))
+            .filter(move |target| target.covers(point))
             .take_while(move |target| {
                 let reachable = !covered;
                 covered |=

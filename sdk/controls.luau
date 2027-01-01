@@ -7,6 +7,7 @@ local motion = require("@choscormobile/motion")
 local system = require("@choscormobile/system") :: any
 local task = require("@choscormobile/task")
 local view = require("@choscormobile/view")
+local words = require("@choscormobile/words")
 
 type Drag = { at: { x: number, y: number }, size: { width: number, height: number } }
 
@@ -326,7 +327,7 @@ end)
 
 function controls.Slider(value: any, options: any): any
 	local low, high, step = limits(options)
-	return Slider({ name = options and options.label or "Slider", value = value, low = low, high = high, step = step })
+	return Slider({ name = options and options.label or words("Slider"), value = value, low = low, high = high, step = step })
 end
 
 local stepperKey, StepperStyle = styled("stepper", function(parts)
@@ -345,8 +346,8 @@ local Stepper = component(function(props)
 		return view.use(stepperKey)({
 			label = labelled(props.label),
 			value = value.value,
-			less = controls.Button(icon("remove"), change(-step)):disabled(value.value <= props.low):describe({ label = "Less", value = value.value }),
-			more = controls.Button(icon("add"), change(step)):disabled(value.value >= props.high):describe({ label = "More", value = value.value }),
+			less = controls.Button(icon("remove"), change(-step)):disabled(value.value <= props.low):describe({ label = words("Less"), value = value.value }),
+			more = controls.Button(icon("add"), change(step)):disabled(value.value >= props.high):describe({ label = words("More"), value = value.value }),
 		})
 	end
 end)
@@ -872,7 +873,7 @@ local searchKey, SearchStyle = styled("search", function(parts)
 		row({
 			icon("search"),
 			parts.field,
-			if parts.empty then false else controls.Button(icon("close"), parts.clear):describe({ label = "Clear" }),
+			if parts.empty then false else controls.Button(icon("close"), parts.clear):describe({ label = words("Clear") }),
 		}):gap(8),
 	}
 	if parts.scopes then
@@ -941,7 +942,7 @@ end)
 
 local screenKey, ScreenStyle = styled("screen", function(parts)
 	local title = parts.title:font("heading"):lineLimit(1)
-	local back = parts.back and controls.Button(icon("back"), parts.back):describe({ label = "Back" })
+	local back = parts.back and controls.Button(icon("back"), parts.back):describe({ label = words("Back") })
 	local side = { maxWidth = math.huge }
 	return column({
 		row({
@@ -1277,7 +1278,7 @@ local Alert = component(function(props)
 	return function()
 		local options = props.options
 		local buttons = {}
-		for index, action in options.actions or { { label = "OK" } } do
+		for index, action in options.actions or { { label = words("OK") } } do
 			buttons[index] = controls.Button(action.label, function()
 				props.close()
 				if action.run then

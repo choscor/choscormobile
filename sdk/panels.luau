@@ -6,6 +6,7 @@ local motion = require("@choscormobile/motion")
 local reactive = require("@choscormobile/reactive")
 local task = require("@choscormobile/task")
 local view = require("@choscormobile/view")
+local words = require("@choscormobile/words")
 
 local panels = {}
 local styled = view.styled
@@ -251,11 +252,11 @@ local dateKey, DatePickerStyle = styled("date picker", function(parts)
 	end
 	return column({
 		row({
-			controls.Button(icon("back"), parts.before):describe({ label = "Earlier month" }),
+			controls.Button(icon("back"), parts.before):describe({ label = words("Earlier month") }),
 			controls.Spacer(),
 			text(dates.formatDate(parts.month, "MMMM yyyy")):bold(),
 			controls.Spacer(),
-			controls.Button(icon("forward"), parts.after):describe({ label = "Later month" }),
+			controls.Button(icon("forward"), parts.after):describe({ label = words("Later month") }),
 		}):frame(FILL),
 		controls.Grid(7, cells),
 		parts.time and row({ parts.time.hour, parts.time.minute }):gap(24),

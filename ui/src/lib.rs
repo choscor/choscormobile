@@ -5,6 +5,7 @@ extern crate alloc;
 
 mod canvas;
 mod color;
+mod comfort;
 mod drawing;
 mod effect;
 mod font;
@@ -25,10 +26,12 @@ mod telex;
 mod text;
 mod view;
 mod wire;
+mod words;
 
 pub use canvas::Canvas;
 pub use color::{Color, Rgba, Theme};
-pub use drawing::{Drawing, Outline, Step};
+pub use comfort::Comfort;
+pub use drawing::{Cap, Drawing, Join, Outline, Step, Stroke};
 pub use effect::{Blending, Effects};
 pub use geometry::{Insets, PixelRect, Point, Rect, Size};
 pub use icon::Icon;
@@ -43,3 +46,4 @@ pub use view::{
     TouchUse, View, Weight,
 };
 pub use wire::{WireError, decode, encode};
+pub use words::Language;

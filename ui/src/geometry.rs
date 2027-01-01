@@ -36,6 +36,14 @@ pub struct PixelRect {
 
 impl Point {
     #[must_use]
+    pub fn plus(self, other: Self) -> Self {
+        Self {
+            x: self.x + other.x,
+            y: self.y + other.y,
+        }
+    }
+
+    #[must_use]
     pub fn minus(self, other: Self) -> Self {
         Self {
             x: self.x - other.x,

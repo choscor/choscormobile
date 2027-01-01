@@ -5,6 +5,9 @@ local task = require("@choscormobile/task")
 
 local env = {}
 
+local ROOMY_WIDTH = 600
+local ROOMY_HEIGHT = 480
+
 local values: { [string]: any } = {
 	theme = reactive.state("light"),
 	width = reactive.state(0),
@@ -16,7 +19,33 @@ local values: { [string]: any } = {
 	safeLeading = reactive.state(0),
 	safeTrailing = reactive.state(0),
 	phase = reactive.state("active"),
+	locale = reactive.state("en"),
+	widthClass = reactive.state("compact"),
+	heightClass = reactive.state("regular"),
+	orientation = reactive.state("portrait"),
 }
+
+for _, name in
+	{
+		"reduceMotion",
+		"reduceTransparency",
+		"boldText",
+		"moreContrast",
+		"differentiateWithoutColor",
+		"showBorders",
+		"reduceFlashing",
+		"invertColors",
+		"stillPictures",
+		"screenReader",
+		"switchControl",
+		"lowPower",
+		"dimmed",
+		"screenCaptured",
+		"telex",
+	}
+do
+	values[name] = reactive.state(false)
+end
 
 env.values = setmetatable({}, {
 	__index = function(_, name: string)
@@ -40,8 +69,16 @@ function env.update(text: string)
 			env.clock.since = task.clock
 			continue
 		end
-		values[name].value = tonumber(value) or value
+		if value == "true" or value == "false" then
+			values[name].value = value == "true"
+		else
+			values[name].value = tonumber(value) or value
+		end
 	end
+	local width, height = values.width.value, values.height.value
+	values.widthClass.value = if width < ROOMY_WIDTH then "compact" else "regular"
+	values.heightClass.value = if height < ROOMY_HEIGHT then "compact" else "regular"
+	values.orientation.value = if width > height then "landscape" else "portrait"
 end
 
 return env

@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 
 use crate::canvas::Canvas;
 use crate::color::Theme;
+use crate::comfort::Comfort;
 use crate::geometry::{Insets, PixelRect, Point, Rect, Size};
 use crate::keyboard::{Board, Press as Stroke, Script};
 use crate::layout::{FURTHEST_PULL, Focus, Layout};
@@ -16,11 +17,13 @@ use crate::telex;
 use crate::text::Typesetter;
 use crate::view::{Axis, Field, Jump, JumpTo, Key, Kind, Snap, TouchUse, View};
 use crate::wire::FIRST_SYSTEM_KEY;
+use crate::words::Language;
 
 mod select;
 
 const SLOP: f32 = 8.0;
 const HOLD_TIME: u32 = 500;
+const SEEN_SHARE: f32 = 0.5;
 const TAP_PAUSE: u32 = 300;
 const TAP_SPREAD: f32 = 30.0;
 const REFRESH_PULL: f32 = 60.0;
@@ -61,6 +64,7 @@ pub enum Event {
     Hold(Key),
     Refresh(Key),
     Measured(Key, Rect),
+    Visible(Key, bool),
     Scrolled {
         key: Key,
         offset: f32,
@@ -172,11 +176,14 @@ pub struct Screen {
     pulled: Option<Key>,
     pictures: BTreeMap<String, Picture>,
     measured: BTreeMap<Key, Rect>,
+    watched: BTreeSet<Key>,
     tracked: BTreeMap<Key, (f32, f32, Pace)>,
     jumps: BTreeMap<Key, u32>,
     wishes: BTreeMap<Key, bool>,
     glide: Option<Glide>,
     text_scale: f32,
+    comfort: Comfort,
+    language: Language,
     picked: Option<Focus>,
     focus_before_tap: Option<Focus>,
     has_menu: bool,
@@ -243,11 +250,14 @@ impl Screen {
             pulled: None,
             pictures: BTreeMap::new(),
             measured: BTreeMap::new(),
+            watched: BTreeSet::new(),
             tracked: BTreeMap::new(),
             jumps: BTreeMap::new(),
             wishes: BTreeMap::new(),
             glide: None,
             text_scale: 1.0,
+            comfort: Comfort::NONE,
+            language: Language::default(),
             picked: None,
             focus_before_tap: None,
             has_menu: false,
@@ -333,6 +343,7 @@ impl Screen {
         self.scrolled.retain(|key, _| keys.contains(key));
         self.reported.retain(|key, _| keys.contains(key));
         self.measured.retain(|key, _| keys.contains(key));
+        self.watched.retain(|key| keys.contains(key));
         self.tracked.retain(|key, _| keys.contains(key));
         self.jumps.retain(|key, _| keys.contains(key));
         self.restore(&anchors);
@@ -515,7 +526,24 @@ impl Screen {
         events
     }
 
+    fn report_visible(&mut self, events: &mut Vec<Event>) {
+        let is_seen = |target: &&Target| {
+            let Target { area, visible, .. } = target;
+            let whole = area.size.width * area.size.height;
+            let shown = visible.size.width * visible.size.height;
+            target.takes(TouchUse::WATCHES) && shown > 0.0 && shown >= whole * SEEN_SHARE
+        };
+        let seen = self.scene.targets.iter().filter(is_seen);
+        let seen: BTreeSet<Key> = seen.map(|target| target.key).collect();
+        let came = seen.difference(&self.watched);
+        events.extend(came.map(|&key| Event::Visible(key, true)));
+        let went = self.watched.difference(&seen);
+        events.extend(went.map(|&key| Event::Visible(key, false)));
+        self.watched = seen;
+    }
+
     fn report_places(&mut self, events: &mut Vec<Event>) {
+        self.report_visible(events);
         for target in &self.scene.targets {
             let key = target.key;
             match target.wants {
@@ -555,6 +583,26 @@ impl Screen {
         self.refresh();
     }
 
+    pub fn set_comfort(&mut self, comfort: Comfort) {
+        self.comfort = comfort;
+        self.motion = Motion::new(comfort);
+        self.view.forget_sizes();
+        self.refresh();
+    }
+
+    pub fn set_language(&mut self, language: Language) {
+        self.language = language;
+        self.refresh();
+    }
+
+    pub const fn language(&self) -> Language {
+        self.language
+    }
+
+    pub const fn comfort(&self) -> Comfort {
+        self.comfort
+    }
+
     pub fn resize(&mut self, size: Size) {
         self.size = size;
         self.canvas = Canvas::new(
@@ -562,7 +610,7 @@ impl Screen {
             round(size.height * self.scale),
         );
         self.let_go(&mut Vec::new());
-        self.motion = Motion::default();
+        self.motion = Motion::new(self.comfort);
         self.scene = Scene::default();
         self.refresh();
         self.damage = self.canvas.bounds();
@@ -1179,6 +1227,7 @@ impl Screen {
             theme: self.theme,
             scale: self.scale,
             text_scale: self.text_scale,
+            comfort: self.comfort,
             seek: None,
             moving: self.moving(),
             scrolled: &self.scrolled,
@@ -1296,7 +1345,11 @@ impl Screen {
                     },
                 },
             };
-            layout.add(&board.view(), Rect { origin, size }, &mut scene);
+            layout.add(
+                &board.view(self.language),
+                Rect { origin, size },
+                &mut scene,
+            );
         }
         self.scene.writings = core::mem::take(&mut scene.writings);
         self.scene.chosen = scene.chosen;

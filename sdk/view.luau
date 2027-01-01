@@ -87,14 +87,14 @@ local function setter(name: string, expected: string, default: any?)
 	end
 end
 
-for _, name in { "gap", "width", "height", "corner", "opacity", "lineLimit" } do
+for _, name in { "gap", "width", "height", "opacity", "lineLimit" } do
 	setter(name, "number")
 end
 setter("grow", "number", 1)
 setter("align", "string")
 setter("textAlign", "string")
 setter("bold", "boolean", true)
-for _, name in { "onPress", "onRefresh", "onResize", "onScroll", "onScrollPhase", "onAdjust", "onLongPress", "onPinch", "onSubmit", "onText" } do
+for _, name in { "onPress", "onRefresh", "onResize", "onVisible", "onScroll", "onScrollPhase", "onAdjust", "onLongPress", "onPinch", "onSubmit", "onText" } do
 	setter(name, "function")
 end
 setter("blocks", "boolean", true)
@@ -132,6 +132,35 @@ function modifiers.overlay(self, layer, align)
 		error("overlay needs a view", 2)
 	end
 	return addLayer(self, 2, layer, align)
+end
+
+function modifiers.corner(self, corner)
+	if type(corner) == "table" then
+		self.look.corners = corner
+		self.look.corner = math.max(corner.topLeading or 0, corner.topTrailing or 0, corner.bottomLeading or 0, corner.bottomTrailing or 0)
+		return self
+	elseif type(corner) ~= "number" then
+		error(`corner needs a number or a table of corners, not a {type(corner)}`, 2)
+	end
+	self.look.corner = corner
+	self.look.corners = nil
+	return self
+end
+
+function modifiers.hitShape(self, shape, reach)
+	if shape ~= "circle" and shape ~= "rectangle" then
+		error("a view hears touches in a 'circle' or a 'rectangle'", 2)
+	end
+	self.look.hit = { round = shape == "circle", reach = reach or 0 }
+	return self
+end
+
+function modifiers.gridSpan(self, columns)
+	if type(columns) ~= "number" or columns < 1 or columns % 1 ~= 0 then
+		error("gridSpan needs a whole number of columns", 2)
+	end
+	self.look.span = columns
+	return self
 end
 
 local SPILLS: { [string]: number } = { top = 1, bottom = 2, leading = 4, trailing = 8 }
@@ -484,6 +513,7 @@ setter("selectable", "boolean", true)
 setter("snaps", "string")
 setter("pinned", "boolean", true)
 setter("underline", "boolean", true)
+setter("italic", "boolean", true)
 setter("strikethrough", "boolean", true)
 setter("evenDigits", "boolean", true)
 setter("lineSpacing", "number")

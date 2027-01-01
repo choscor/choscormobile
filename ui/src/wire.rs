@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use crate::color::{Color, Rgba, Theme};
-use crate::drawing::{Drawing, Outline, Step};
+use crate::drawing::{Cap, Drawing, Join, Outline, Step, Stroke};
 use crate::effect::{Blending, Effects};
 use crate::geometry::{Insets, Point, Rect, Size};
 use crate::icon::Icon;
@@ -13,11 +13,12 @@ use crate::motion::{Curve, Pose, Timing, Transition};
 use crate::paint::{Gradient, Spread};
 use crate::screen::{Event, Press};
 use crate::view::{
-    Align, Aspect, Axis, Border, Capitals, Columns, Cut, Field, Fit, Font, Jump, JumpTo, Key,
+    Align, Aspect, Axis, Border, Capitals, Columns, Cut, Field, Fit, Font, Hit, Jump, JumpTo, Key,
     Keyboard, Kind, Layer, Letters, Look, Material, Meaning, Role, Shadow, Shown, Snap, Spills,
     Stick, Style, Submit, TouchUse, View, Weight, Writing,
 };
 
+const MOST_DASHES: u8 = 16;
 const DEEPEST_VIEW: usize = 64;
 const MOST_VIEWS: usize = 20_000;
 const LARGEST_LENGTH: f32 = 10_000_000.0;
@@ -108,6 +109,7 @@ pub fn encode(event: &Event) -> Vec<u8> {
         Event::Hold(key) => (8, key),
         Event::Refresh(key) => (10, key),
         Event::Measured(key, _) => (11, key),
+        Event::Visible(key, _) => (14, key),
         Event::Scrolled { key, .. } => (12, key),
         Event::Adjust(key, _) => (13, key),
         Event::Pinch { key, .. } => (9, key),
@@ -117,7 +119,10 @@ pub fn encode(event: &Event) -> Vec<u8> {
     match event {
         Event::Submit(_) | Event::Hold(_) | Event::Refresh(_) => {}
         Event::Tap(_, count) => bytes.push(*count),
-        Event::Press(_, on) | Event::Focus(_, on) | Event::Adjust(_, on) => {
+        Event::Press(_, on)
+        | Event::Focus(_, on)
+        | Event::Adjust(_, on)
+        | Event::Visible(_, on) => {
             bytes.push(u8::from(*on));
         }
         Event::Drag {
@@ -341,6 +346,21 @@ impl Reader<'_> {
             23 => style.name = Some(self.whole()?),
             59 => style.swap = Some(Box::new([self.pose(property)?, self.pose(property)?])),
             60 => style.near = Some(Box::new([self.pose(property)?, self.pose(property)?])),
+            64 => {
+                style.corners = Some(Box::new([
+                    self.length(property)?,
+                    self.length(property)?,
+                    self.length(property)?,
+                    self.length(property)?,
+                ]));
+            }
+            65 => style.span = self.whole()?.max(1),
+            66 => {
+                style.hit = Hit {
+                    reach: self.signed(property)?,
+                    is_round: self.choice(property, &[false, true])?,
+                };
+            }
             61 => style.spills = Spills(self.byte()?),
             62 => style.margins = self.insets(property)?,
             58 => style.shared = Some(self.whole()?),
@@ -366,7 +386,7 @@ impl Reader<'_> {
                 style.snap = self.choice(property, &[Snap::Free, Snap::Pages, Snap::Views])?;
             }
             53 => style.stick = self.choice(property, &[Stick::Moves, Stick::Stays])?,
-            44..=51 | 54 | 57 => self.writing(property, &mut style.writing)?,
+            44..=51 | 54 | 57 | 63 => self.writing(property, &mut style.writing)?,
             28 => style.order = Some(self.whole()?),
             24 => {
                 style.transition = Some(Transition {
@@ -476,6 +496,7 @@ impl Reader<'_> {
                 let letters = [Letters::AsWritten, Letters::Upper, Letters::Lower];
                 writing.letters = Some(self.choice(property, &letters)?);
             }
+            63 => writing.slanted = Some(self.choice(property, &switch)?),
             57 => writing.selectable = Some(self.choice(property, &switch)?),
             54 => writing.redacted = Some(self.choice(property, &switch)?),
             51 => writing.even_digits = Some(self.choice(property, &switch)?),
@@ -593,13 +614,33 @@ impl Reader<'_> {
             },
             value => return Err(WireError::UnknownValue { property: 0, value }),
         };
-        let stroke = Some(self.length(0)?).filter(|&width| width > 0.0);
+        let stroke = self.stroke()?;
         let trim = (self.length(0)?.min(1.0), self.length(0)?.min(1.0));
         Ok(Drawing {
             outline,
             stroke,
             trim,
         })
+    }
+
+    fn stroke(&mut self) -> Result<Option<Stroke>, WireError> {
+        let width = self.length(0)?;
+        if width <= 0.0 {
+            return Ok(None);
+        }
+        let cap = self.choice(0, &[Cap::Round, Cap::Butt, Cap::Square])?;
+        let join = self.choice(0, &[Join::Round, Join::Miter, Join::Bevel])?;
+        let count = self.byte()?.min(MOST_DASHES);
+        let dashes = (0..count)
+            .map(|_| self.length(0))
+            .collect::<Result<_, _>>()?;
+        Ok(Some(Stroke {
+            width,
+            cap,
+            join,
+            dashes,
+            phase: self.signed(0)?,
+        }))
     }
 
     fn step(&mut self) -> Result<Step, WireError> {

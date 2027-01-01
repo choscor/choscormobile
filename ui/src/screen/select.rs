@@ -165,7 +165,7 @@ impl Screen {
         let buttons = (FIRST_COMMAND..)
             .zip(COMMANDS)
             .filter(|(_, (command, _))| is_offered(*command))
-            .map(|(key, (_, label))| button(key, label));
+            .map(|(key, (_, label))| button(key, self.language.word(label)));
         let buttons: Vec<View> = buttons.collect();
         if buttons.is_empty() {
             return None;

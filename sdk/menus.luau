@@ -4,6 +4,7 @@ local controls = require("@choscormobile/controls") :: any
 local env = require("@choscormobile/env")
 local reactive = require("@choscormobile/reactive")
 local view = require("@choscormobile/view")
+local words = require("@choscormobile/words")
 
 local menus = {}
 local styled = view.styled
@@ -217,7 +218,7 @@ local Choices = component(function(props)
 		local options = props.options
 		local actions = table.clone(options.actions)
 		if options.cancel ~= false then
-			table.insert(actions, { label = options.cancel or "Cancel" })
+			table.insert(actions, { label = options.cancel or words("Cancel") })
 		end
 		return view.use(choicesKey)({
 			title = options.title and controls.Text(options.title),

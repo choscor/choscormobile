@@ -171,7 +171,9 @@ Sizes come from the views themselves. `:aspectRatio`, `:fixedSize` and `:layoutP
 how a view shares space, `ui.Measured` builds a view from the space it gets, and `:onResize`
 reports where a view ended up. `ui.scroller()` scrolls to a row or a place, `:onScroll` reports
 the place, and `ui.env` holds the theme, screen size and text size. A screen that reads a value
-from `ui.env` changes with it. `ui.effect` runs an action again whenever a state it read changes.
+from `ui.env` changes with it. It also holds the phone's language and the person's settings, such as
+`reduceMotion`, `boldText` and `screenReader`. The engine applies less motion, solid backgrounds, bold
+text and more contrast by itself. `ui.effect` runs an action again whenever a state it read changes.
 
 `ui.saved("name", value)` is a state that comes back when the app opens again. Run an app with
 `--keep FILE` to keep those values between runs. An app can save up to 1 MiB. `ui.now`,
