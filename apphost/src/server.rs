@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 
 use choscormobile_ui::{KeyPress, PixelRect, Point, Touch};
 
-use crate::app::{App, AppError};
+use crate::app::AppError;
+use crate::device::Device;
 
 const PAGE: &str = include_str!("page.html");
 const LONGEST_LINE: u64 = 8 * 1024;
@@ -43,26 +44,22 @@ impl Server {
         format!("http://{}/", self.host)
     }
 
-    pub fn run(
-        &self,
-        app: &mut App,
-        mut after: impl FnMut(&mut App) -> io::Result<()>,
-    ) -> Result<(), Box<dyn Error>> {
+    pub fn run(&self, device: &mut impl Device) -> Result<(), Box<dyn Error>> {
         let mut latest = Instant::now();
         for stream in self.listener.incoming() {
             let Ok(stream) = stream else { continue };
             let Ok(request) = read(&stream) else { continue };
-            let elapsed = latest.elapsed();
-            latest += Duration::from_millis(app.advance_by(elapsed)?.into());
-            let response = self.answer(&request, app)?;
-            print!("{}", app.take_log());
-            after(app)?;
+            let elapsed = u32::try_from(latest.elapsed().as_millis()).unwrap_or(u32::MAX);
+            latest += Duration::from_millis(elapsed.into());
+            device.advance(elapsed)?;
+            let response = self.answer(&request, device)?;
+            device.finish()?;
             drop(write(&stream, &response));
         }
         Ok(())
     }
 
-    fn answer(&self, request: &Request, app: &mut App) -> Result<Response, AppError> {
+    fn answer(&self, request: &Request, device: &mut impl Device) -> Result<Response, AppError> {
         let own_page = format!("http://{}", self.host);
         let foreign = request
             .origin
@@ -78,28 +75,28 @@ impl Server {
                 body: PAGE.into(),
             },
             "POST /screen HTTP/1.1" => {
-                app.take_damage();
-                Response::pixels(app, app.canvas().bounds())
+                device.take_damage();
+                Response::pixels(device, device.canvas().bounds())
             }
             "POST /touch HTTP/1.1" => match parse_touch(&request.body) {
                 Some(touch) => {
-                    app.touch(touch)?;
-                    let damage = app.take_damage();
-                    Response::pixels(app, damage)
+                    device.touch(touch)?;
+                    let damage = device.take_damage();
+                    Response::pixels(device, damage)
                 }
                 None => Response::refusal("400 Bad Request"),
             },
             "POST /key HTTP/1.1" => match parse_key(&request.body) {
                 Some(key) => {
-                    app.type_key(&key)?;
-                    let damage = app.take_damage();
-                    Response::pixels(app, damage)
+                    device.type_key(&key)?;
+                    let damage = device.take_damage();
+                    Response::pixels(device, damage)
                 }
                 None => Response::refusal("400 Bad Request"),
             },
             "POST /frame HTTP/1.1" => {
-                let damage = app.take_damage();
-                Response::pixels(app, damage)
+                let damage = device.take_damage();
+                Response::pixels(device, damage)
             }
             _ => Response::refusal("404 Not Found"),
         })
@@ -115,11 +112,11 @@ impl Response {
         }
     }
 
-    fn pixels(app: &App, area: PixelRect) -> Self {
-        let canvas = app.canvas();
+    fn pixels(device: &impl Device, area: PixelRect) -> Self {
+        let canvas = device.canvas();
         let whole = canvas.bounds();
         let mut body = Vec::new();
-        let next = app
+        let next = device
             .next_change()
             .map_or(-1, |wait| i32::try_from(wait).unwrap_or(i32::MAX));
         for edge in [

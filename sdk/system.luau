@@ -27,6 +27,8 @@ function system.buzz(kind: string?)
 	ask("buzz", wanted)
 end
 
+system.ask = ask
+
 function system.take(): string
 	local taken = table.concat(asked)
 	table.clear(asked)

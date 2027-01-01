@@ -6,11 +6,13 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use choscormobile_apphost::app::{App, open, pack, unpack_all};
+use choscormobile_apphost::app::{App, Clock, open, pack, unpack_all};
+use choscormobile_apphost::device::{Alone, Device};
 use choscormobile_apphost::folder;
+use choscormobile_apphost::phone::{Installed, Look, Phone};
 use choscormobile_apphost::png;
 use choscormobile_apphost::server::Server;
-use choscormobile_ui::{Point, Role, Screen, Size, Spoken, Theme, Touch};
+use choscormobile_ui::{Language, Point, Role, Screen, Size, Spoken, Theme, Touch};
 
 const SIZE: Size = Size {
     width: 360.0,
@@ -18,11 +20,25 @@ const SIZE: Size = Size {
 };
 const SETTLED: u32 = 5000;
 const SCALE: f32 = 2.0;
+const HOME: &str = "system/home.luau";
+const INSTALLED: [(&str, &str, &str, &str); 7] = [
+    ("counter", "Counter", "add", "#3F8F6B"),
+    ("notes", "Notes", "edit", "#C98A12"),
+    ("planner", "Planner", "calendar", "#B4472F"),
+    ("inbox", "Inbox", "mail", "#3A6EA5"),
+    ("shapes", "Shapes", "star", "#7A5BA8"),
+    ("controls", "Controls", "settings", "#5C6670"),
+    ("styles", "Styles", "heart", "#B5476F"),
+];
 const HELP: &str = "Usage: ./app.sh APP [options]
+       ./app.sh --phone [options]
 
 Runs an app in a browser tab on this computer. APP is a .luau file, or a folder
-with main.luau, more .luau files and .png pictures.
+with main.luau, more .luau files and .png pictures. --phone runs the home screen
+with the example apps: tap the bottom edge to go home, pull it up to see what is
+running, and pull it sideways for the app before this one.
 
+  --vietnamese         use Vietnamese instead of English
   --dark               use the dark colors
   --port NUMBER        use this port instead of a free one
   --tap X,Y            tap here first; can be repeated
@@ -39,6 +55,8 @@ struct Options {
     after: u32,
     picture: Option<String>,
     keep: Option<String>,
+    is_phone: bool,
+    language: Language,
     speaks: bool,
 }
 
@@ -57,6 +75,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("{HELP}");
         return Ok(());
     };
+    if options.is_phone {
+        return show(&mut phone(&options)?, &options);
+    }
     let mut bundle = folder::read(Path::new(&options.app))
         .map_err(|error| format!("{}: {error}", options.app))?;
     if let Some(file) = options
@@ -67,26 +88,72 @@ fn run() -> Result<(), Box<dyn Error>> {
         bundle.saved = unpack_all(&fs::read(file)?)
             .ok_or_else(|| format!("{file} does not hold saved values"))?;
     }
-    let today = SystemTime::now().duration_since(UNIX_EPOCH)?;
-    bundle.clock.milliseconds = u64::try_from(today.as_millis())?;
+    bundle.clock = now()?;
     let mut app = open(&bundle, Screen::new(SIZE, SCALE, options.theme))?;
-    for &point in &options.taps {
-        app.advance(SETTLED)?;
-        app.touch(Touch::Down(point))?;
-        app.touch(Touch::Up(point))?;
-    }
-    app.advance(options.after)?;
-    print!("{}", app.take_log());
+    app.set_language(options.language)?;
     let mut copied = String::new();
-    keep(&mut app, &mut copied, options.keep.as_deref())?;
+    let file = options.keep.clone();
+    let mut alone = Alone {
+        app,
+        after: move |app: &mut App| keep(app, &mut copied, file.as_deref()),
+    };
     if options.speaks {
-        for item in app.spoken() {
+        prepare(&mut alone, &options)?;
+        for item in alone.app.spoken() {
             println!("{}", reading(&item));
         }
         return Ok(());
     }
-    if let Some(picture) = options.picture {
-        fs::write(&picture, png::encode(app.canvas()))?;
+    show(&mut alone, &options)
+}
+
+fn now() -> Result<Clock, Box<dyn Error>> {
+    let today = SystemTime::now().duration_since(UNIX_EPOCH)?;
+    Ok(Clock {
+        milliseconds: u64::try_from(today.as_millis())?,
+        ..Clock::default()
+    })
+}
+
+fn phone(options: &Options) -> Result<Phone, Box<dyn Error>> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let installed = INSTALLED
+        .iter()
+        .map(|(file, name, icon, color)| {
+            Ok(Installed {
+                name: (*name).to_owned(),
+                icon: (*icon).to_owned(),
+                color: (*color).to_owned(),
+                bundle: folder::read(&root.join("apps").join(format!("{file}.luau")))?,
+            })
+        })
+        .collect::<io::Result<_>>()?;
+    let look = Look {
+        size: SIZE,
+        scale: SCALE,
+        theme: options.theme,
+        language: options.language,
+    };
+    let home = folder::read(&root.join(HOME))?;
+    Ok(Phone::start(&home, installed, look, now()?)?)
+}
+
+fn prepare(device: &mut impl Device, options: &Options) -> Result<(), Box<dyn Error>> {
+    for &point in &options.taps {
+        device.advance(SETTLED)?;
+        device.touch(Touch::Down(point))?;
+        device.touch(Touch::Up(point))?;
+    }
+    device.advance(options.after)?;
+    device.finish()?;
+    Ok(())
+}
+
+fn show(device: &mut impl Device, options: &Options) -> Result<(), Box<dyn Error>> {
+    prepare(device, options)?;
+    if let Some(picture) = &options.picture {
+        device.take_damage();
+        fs::write(picture, png::encode(device.canvas()))?;
         println!("Saved {picture}");
         return Ok(());
     }
@@ -95,10 +162,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         "Open {} in a browser. Press Ctrl+C to stop.",
         server.address()
     );
-    server.run(&mut app, |app| {
-        keep(app, &mut copied, options.keep.as_deref())
-    })?;
-    Ok(())
+    server.run(device)
 }
 
 fn reading(item: &Spoken) -> String {
@@ -146,12 +210,16 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
         after: SETTLED,
         picture: None,
         keep: None,
+        is_phone: false,
+        language: Language::English,
         speaks: false,
     };
     while let Some(word) = words.next() {
         let mut value = || words.next().ok_or_else(|| format!("{word} needs a value"));
         match word.as_str() {
             "--help" | "-h" => return Ok(None),
+            "--phone" => options.is_phone = true,
+            "--vietnamese" => options.language = Language::Vietnamese,
             "--dark" => options.theme = Theme::Dark,
             "--port" => options.port = value()?.parse()?,
             "--tap" => options.taps.push(point(&value()?)?),
@@ -163,6 +231,12 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
             _ if options.app.is_empty() => options.app = word,
             _ => return Err("only one app can run at a time".into()),
         }
+    }
+    if options.is_phone {
+        if !options.app.is_empty() || options.speaks || options.keep.is_some() {
+            return Err("--phone runs the example apps, without --speak and --keep".into());
+        }
+        return Ok(Some(options));
     }
     Ok((!options.app.is_empty()).then_some(options))
 }

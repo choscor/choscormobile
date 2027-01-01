@@ -128,6 +128,29 @@ screens, tabs, search fields, swipe actions, sheets and alerts work the same way
 of changes on any view, write a function and pass it to `:apply`. To hand your own values down to
 the views inside, use `ui.key`, `:provide` and `ui.use`.
 
+### The whole phone
+
+```sh
+./app.sh --phone
+```
+
+This opens the home screen with the example apps. Tap the strip at the bottom edge to go home, pull it
+up to see the running apps, and pull it sideways for the app used before this one. Up to 6 apps
+run at once, and opening another closes the one unused for longest.
+
+The home screen is a Luau app, `system/home.luau`. A small Rust part, `shell/`, decides what is on
+screen and who gets each touch:
+
+- The bar at the top and the strip at the bottom belong to the system. An app can't draw or feel
+  touches there, and the bar always names the app in front.
+- Only the home screen can open and close apps, and only while it is in front itself.
+- Going home needs nothing from the app. An app that crashes is closed, and so is one that
+  doesn't answer for 4 seconds.
+
+`shell/tests/every_state.rs` checks these rules in every state that 2 app slots, 3 apps and 2
+fingers can reach. That is a test at a small size, not a proof for all sizes. The phone mode runs all apps in one
+process on this computer, so it shows the behavior and not the isolation between processes.
+
 ### Move and touch
 
 Change a state inside `ui.animate`, and everything that follows from it moves to its new place,
@@ -339,8 +362,10 @@ What this leaves open:
 | `luau/` | The safe Rust side of the Luau engine, with its memory and time limits |
 | `third_party/luau/` | The Luau engine itself, in C++. The only other C++ is two small files around it, in `luau/src/` |
 | `app/` | One running app: its engine, its screen, what it saved and what it asks for. Works without a system library |
+| `shell/` | Decides which app is on screen and who gets each touch, without unsafe code or dependencies |
+| `system/` | The home screen, with the bar and the list of running apps |
 | `clib/` | The few C library functions that the engine needs on the phone, written in Rust |
-| `apphost/` | Runs an app in a browser page on a computer |
+| `apphost/` | Runs an app, or the whole phone, in a browser page on a computer |
 | `sim.sh` | Installs, builds, boots, tests and measures |
 | `.claude/skills/` | How Claude proves, tests and measures each part, and reports what is not proved |
 | `prove.sh`, `proofs/` | Runs every proof, and the proved description of the messaging rules |

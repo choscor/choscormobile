@@ -2,7 +2,8 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpStream;
 use std::thread;
 
-use choscormobile_apphost::app;
+use choscormobile_apphost::app::{self, App};
+use choscormobile_apphost::device::Alone;
 use choscormobile_apphost::server::Server;
 use choscormobile_ui::{Screen, Size, Theme};
 
@@ -34,8 +35,11 @@ fn only_its_own_page_can_use_it() {
         };
         let screen = Screen::new(size, 1.0, Theme::Light);
         let source = include_str!("../../apps/counter.luau");
-        let mut app = app::start(source, screen).expect("app");
-        server.run(&mut app, |_| Ok(())).expect("server");
+        let mut device = Alone {
+            app: app::start(source, screen).expect("app"),
+            after: |_: &mut App| Ok(()),
+        };
+        server.run(&mut device).expect("server");
     });
 
     let status = |path: &str, headers: &str, body: &str| {

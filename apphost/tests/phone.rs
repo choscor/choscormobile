@@ -1,0 +1,313 @@
+use std::fs;
+use std::path::Path;
+
+use choscormobile_apphost::app::{Bundle, Clock};
+use choscormobile_apphost::device::Device as _;
+use choscormobile_apphost::phone::{Installed, Look, Phone};
+use choscormobile_apphost::png;
+use choscormobile_shell::{Surface, View};
+use choscormobile_ui::{Language, Point, Size, Theme, Touch};
+
+const SIZE: Size = Size {
+    width: 360.0,
+    height: 800.0,
+};
+const STRIP: Point = Point { x: 180.0, y: 790.0 };
+const MIDDLE: Point = Point { x: 180.0, y: 400.0 };
+const NEW_YEAR: u64 = 1_798_797_060_000;
+const RED: u32 = 0xFFFF_0000;
+const HONEST: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	local taps = ui.state(0)
+	return function()
+		return ui.Text(`taps {taps.value}`)
+			:frame({ maxWidth = math.huge, maxHeight = math.huge })
+			:onTap(function() taps.value += 1; print("tapped", taps.value) end)
+	end
+end"#;
+const PAINTER: &str = r##"
+local ui = require("@choscormobile/ui")
+return function()
+	return function()
+		return ui.Rectangle():fill({ hex = "#FF0000" }):width(2000):height(3000):offset(-500, -900):zIndex(1000)
+			:ignoreSafeArea()
+			:onTap(function() print("painter tapped") end)
+	end
+end"##;
+
+fn app(name: &str, source: &str) -> Installed {
+    Installed {
+        name: name.to_owned(),
+        icon: "star".to_owned(),
+        color: "#3F8F6B".to_owned(),
+        bundle: Bundle {
+            main: source.to_owned(),
+            ..Bundle::default()
+        },
+    }
+}
+
+fn phone(apps: &[(&str, &str)]) -> Phone {
+    phone_looking(apps, Theme::Light, Language::English)
+}
+
+fn phone_looking(apps: &[(&str, &str)], theme: Theme, language: Language) -> Phone {
+    let home = Bundle {
+        main: include_str!("../../system/home.luau").to_owned(),
+        ..Bundle::default()
+    };
+    let installed = apps
+        .iter()
+        .map(|(name, source)| app(name, source))
+        .collect();
+    let look = Look {
+        size: SIZE,
+        scale: 2.0,
+        theme,
+        language,
+    };
+    let clock = Clock {
+        milliseconds: NEW_YEAR,
+        ..Clock::default()
+    };
+    Phone::start(&home, installed, look, clock).expect("the phone should start")
+}
+
+fn settle(phone: &mut Phone) {
+    phone.advance(1000).expect("time passes");
+    phone.advance(1000).expect("time passes");
+}
+
+fn tap(phone: &mut Phone, place: Point) {
+    phone.touch(Touch::Down(place)).expect("down");
+    phone.touch(Touch::Up(place)).expect("up");
+    settle(phone);
+}
+
+fn drag(phone: &mut Phone, from: Point, to: Point) {
+    phone.touch(Touch::Down(from)).expect("down");
+    phone.touch(Touch::Move(to)).expect("move");
+    phone.touch(Touch::Up(to)).expect("up");
+    settle(phone);
+}
+
+fn pull_up(phone: &mut Phone) {
+    drag(phone, STRIP, Point { x: 180.0, y: 500.0 });
+}
+
+fn press(phone: &mut Phone, label: &str) {
+    let home = phone.app(Surface::Home).expect("the home screen runs");
+    let found = home.spoken().into_iter().find(|item| item.label == label);
+    let area = found
+        .unwrap_or_else(|| panic!("nothing is called {label}"))
+        .area;
+    tap(
+        phone,
+        Point {
+            x: area.origin.x + area.size.width / 2.0,
+            y: area.origin.y + area.size.height / 2.0,
+        },
+    );
+}
+
+fn says(phone: &Phone, words: &str) -> bool {
+    let home = phone.app(Surface::Home).expect("the home screen runs");
+    home.spoken().iter().any(|item| item.label.contains(words))
+}
+
+const fn is_open(phone: &Phone) -> bool {
+    matches!(phone.shell().view(), View::App(_))
+}
+
+fn save(phone: &mut Phone, name: &str) {
+    phone.take_damage();
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/pictures");
+    fs::create_dir_all(&folder).expect("folder");
+    fs::write(folder.join(name), png::encode(phone.canvas())).expect("picture");
+}
+
+#[test]
+fn apps_open_switch_and_close() {
+    let sources = [
+        "counter", "notes", "planner", "inbox", "shapes", "controls", "styles",
+    ]
+    .map(|name| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps");
+        fs::read_to_string(root.join(format!("{name}.luau"))).expect("an example app")
+    });
+    let apps: Vec<(&str, &str)> = ["A", "B", "C", "D", "E", "F", "G"]
+        .into_iter()
+        .zip(sources.iter().map(String::as_str))
+        .collect();
+    let mut phone = phone(&apps);
+    for (name, _) in &apps {
+        press(&mut phone, name);
+        assert!(is_open(&phone), "{name} should open");
+        assert!(says(&phone, name), "the bar names the app");
+        tap(&mut phone, STRIP);
+        assert_eq!(phone.shell().view(), View::Home);
+    }
+    assert_eq!(
+        phone.shell().recent().count(),
+        6,
+        "the oldest app was closed"
+    );
+    pull_up(&mut phone);
+    assert_eq!(phone.shell().view(), View::Switcher);
+    save(&mut phone, "switcher.png");
+    press(&mut phone, "Close G");
+    assert_eq!(phone.shell().recent().count(), 5);
+    assert_eq!(phone.shell().view(), View::Switcher);
+    press(&mut phone, "F");
+    assert!(is_open(&phone));
+    drag(&mut phone, STRIP, Point { x: 300.0, y: 790.0 });
+    assert!(says(&phone, "E"), "a sideways pull shows the app before");
+}
+
+#[test]
+fn an_app_keeps_its_state_while_another_is_open() {
+    let mut phone = phone(&[("One", HONEST), ("Two", HONEST)]);
+    press(&mut phone, "One");
+    tap(&mut phone, MIDDLE);
+    tap(&mut phone, STRIP);
+    press(&mut phone, "Two");
+    tap(&mut phone, STRIP);
+    press(&mut phone, "One");
+    phone.take_log();
+    tap(&mut phone, MIDDLE);
+    assert_eq!(phone.take_log(), "tapped 2\n");
+}
+
+#[test]
+fn an_app_cannot_draw_over_the_bar_the_strip_or_the_home_screen() {
+    let mut phone = phone(&[("Painter", PAINTER)]);
+    press(&mut phone, "Painter");
+    phone.take_damage();
+    let (bar, strip) = (
+        phone.shell().edges().window.top,
+        phone.shell().edges().window.bottom,
+    );
+    let canvas = phone.canvas();
+    assert_eq!(canvas.pixel(360, bar), RED);
+    assert_eq!(canvas.pixel(360, strip - 1), RED);
+    for x in 0..720 {
+        for y in (0..bar).chain(strip..1600) {
+            assert_ne!(canvas.pixel(x, y), RED, "{x},{y}");
+        }
+    }
+    tap(&mut phone, STRIP);
+    phone.take_damage();
+    assert!(!phone.canvas().pixels().contains(&RED));
+}
+
+#[test]
+fn an_app_gets_no_touches_from_the_bar_the_strip_or_other_apps() {
+    let mut phone = phone(&[("Painter", PAINTER), ("Honest", HONEST)]);
+    press(&mut phone, "Painter");
+    phone.take_log();
+    tap(&mut phone, Point { x: 180.0, y: 10.0 });
+    assert_eq!(phone.take_log(), "");
+    tap(&mut phone, STRIP);
+    press(&mut phone, "Honest");
+    tap(&mut phone, MIDDLE);
+    assert_eq!(phone.take_log(), "tapped 1\n");
+}
+
+#[test]
+fn an_app_cannot_open_or_close_others() {
+    let hostile = r#"
+local system = require("@choscormobile/system") :: any
+local ui = require("@choscormobile/ui")
+return function()
+	return function()
+		return ui.Rectangle():onTap(function()
+			for _, kind in { "launch", "close", "home", "dismiss" } do system.ask(kind, "1") end
+		end)
+	end
+end"#;
+    let mut phone = phone(&[("Hostile", hostile), ("Victim", HONEST)]);
+    press(&mut phone, "Victim");
+    tap(&mut phone, STRIP);
+    press(&mut phone, "Hostile");
+    let running: Vec<_> = phone.shell().recent().collect();
+    tap(&mut phone, MIDDLE);
+    assert!(is_open(&phone));
+    assert!(phone.shell().recent().eq(running), "nothing changed");
+    assert_eq!(phone.take_log().matches("may not ask").count(), 4);
+}
+
+#[test]
+fn an_app_cannot_load_the_home_module() {
+    let hostile = "local home = require('@choscormobile/home')\nreturn function() home.open(1) end";
+    let mut phone = phone(&[("Hostile", hostile), ("Victim", HONEST)]);
+    press(&mut phone, "Hostile");
+    assert_eq!(phone.shell().view(), View::Home);
+    assert_eq!(phone.shell().recent().count(), 0);
+}
+
+#[test]
+fn a_crash_or_an_endless_loop_returns_to_the_home_screen() {
+    for action in ["error('broken')", "while true do end"] {
+        let source = format!(
+            "local ui = require('@choscormobile/ui')\nreturn function() return function()\n\
+             return ui.Rectangle():onTap(function() {action} end) end end"
+        );
+        let mut phone = phone(&[("Broken", &source), ("Honest", HONEST)]);
+        press(&mut phone, "Honest");
+        tap(&mut phone, STRIP);
+        press(&mut phone, "Broken");
+        tap(&mut phone, MIDDLE);
+        assert_eq!(phone.shell().view(), View::Home);
+        assert_eq!(
+            phone.shell().recent().count(),
+            1,
+            "the other app still runs"
+        );
+        assert!(says(&phone, "Broken stopped working"));
+        save(&mut phone, "stopped.png");
+        press(&mut phone, "Broken");
+        assert!(is_open(&phone), "it can be opened again");
+    }
+}
+
+#[test]
+fn an_app_held_by_a_finger_cannot_keep_the_person_from_going_home() {
+    let mut phone = phone(&[("Painter", PAINTER)]);
+    press(&mut phone, "Painter");
+    phone.touch(Touch::Down(MIDDLE)).expect("down");
+    phone.touch(Touch::Second(STRIP)).expect("second");
+    phone.touch(Touch::SecondUp).expect("second up");
+    assert_eq!(phone.shell().view(), View::Home);
+}
+
+#[test]
+fn a_strange_app_name_stays_one_app() {
+    let mut phone = phone(&[("Fake\n1\tstar\t#FF0000\tBank", HONEST)]);
+    press(&mut phone, "Fake 1 star #FF0000 Bank");
+    assert!(is_open(&phone));
+}
+
+#[test]
+fn a_waiting_phone_wakes_once_a_minute() {
+    let mut phone = phone(&[("Honest", HONEST)]);
+    settle(&mut phone);
+    let mut wakes = 0;
+    let mut passed = 0;
+    while passed < 600_000 {
+        let wait = phone.next_change().expect("the clock changes").max(1);
+        phone.advance(wait).expect("time passes");
+        passed += wait;
+        wakes += 1;
+    }
+    assert!(wakes <= 11, "woke {wakes} times in ten minutes");
+}
+
+#[test]
+fn the_home_screen_follows_theme_and_language() {
+    let mut phone = phone_looking(&[("Một", HONEST)], Theme::Dark, Language::Vietnamese);
+    press(&mut phone, "Một");
+    pull_up(&mut phone);
+    assert!(says(&phone, "Ứng dụng đang mở"));
+    assert!(says(&phone, "Đóng Một"));
+}
