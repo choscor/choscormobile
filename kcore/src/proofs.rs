@@ -2,8 +2,8 @@ use crate::capability::ProcessId;
 use crate::frames::{FrameIndex, FramePool};
 use crate::paging::{
     BLOCK_SIZE, Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelBlock, KernelPage,
-    MapError, PhysicalPage, TableMemory, USER_END, UserAccess, UserPage, lookup, map_kernel,
-    map_kernel_block, map_user,
+    MapError, PhysicalPage, TableMemory, USER_END, UserAccess, UserPage, index_at, lookup,
+    map_kernel, map_kernel_block, map_user,
 };
 
 const FRAMES: usize = 4;
@@ -255,4 +255,166 @@ fn user_pages_never_overlap_the_kernel() {
     let page = any_user_page();
     assert!(page.address() < USER_END && page.address() < KERNEL_START);
     assert!(page.address() != 0);
+}
+
+const TABLE_PLACES: u8 = 8;
+const READ_ENTRIES: usize = 2 * TABLES;
+const MOST_ENTRIES: usize = READ_ENTRIES + TABLES;
+
+#[derive(Clone, Copy)]
+struct Entry {
+    place: u32,
+    contents: u8,
+}
+
+struct AnyTables {
+    entries: [Entry; MOST_ENTRIES],
+    count: usize,
+    unused: [u8; TABLES - 1],
+}
+
+fn any_table_number() -> u8 {
+    let number: u8 = kani::any();
+    kani::assume(number < TABLE_PLACES);
+    number
+}
+
+fn table_at(number: u8) -> PhysicalPage {
+    PhysicalPage::new(u64::from(number) << 12).unwrap()
+}
+
+fn place_of(table: PhysicalPage, index: usize) -> u32 {
+    (table.address() >> 12) as u32 & 7 | (index as u32) << 3
+}
+
+impl AnyTables {
+    fn new() -> Self {
+        let mut tables = Self {
+            entries: [Entry {
+                place: u32::MAX,
+                contents: 0,
+            }; MOST_ENTRIES],
+            count: READ_ENTRIES,
+            unused: [any_table_number(), any_table_number()],
+        };
+        for entry in &mut tables.entries[..READ_ENTRIES] {
+            entry.place = kani::any();
+            entry.contents = kani::any();
+            kani::assume(entry.contents < 32);
+            let table = (entry.place & 7) as u8;
+            kani::assume(!tables.unused.contains(&table));
+        }
+        tables
+    }
+}
+
+impl TableMemory for AnyTables {
+    fn read(&self, table: PhysicalPage, index: usize) -> Descriptor {
+        let place = place_of(table, index);
+        let mut found = None;
+        for position in 0..MOST_ENTRIES {
+            let entry = self.entries[position];
+            if entry.place == place && (found.is_none() || position >= READ_ENTRIES) {
+                found = Some(entry.contents);
+            }
+        }
+        let is_unused = self.unused.contains(&((place & 7) as u8));
+        kani::assume(found.is_some() || is_unused);
+        let contents = found.unwrap_or(0);
+        Descriptor(u64::from(contents >> 2) << 12 | u64::from(contents & 3))
+    }
+
+    fn write(&mut self, table: PhysicalPage, index: usize, descriptor: Descriptor) {
+        assert!(!self.read(table, index).is_valid());
+        let number = (descriptor.target().address() >> 12) as u8;
+        assert!(number < TABLE_PLACES);
+        self.entries[self.count] = Entry {
+            place: place_of(table, index),
+            contents: number << 2 | (descriptor.0 & 3) as u8,
+        };
+        self.count += 1;
+    }
+}
+
+fn tables_on_the_way(
+    memory: &AnyTables,
+    root: PhysicalPage,
+    address: u64,
+) -> [Option<PhysicalPage>; TABLES] {
+    let mut way = [Some(root), None, None];
+    for level in 1..TABLES {
+        let Some(table) = way[level - 1] else { break };
+        let entry = memory.read(table, index_at(level as u32, address));
+        let is_last = level == TABLES - 1 && entry.0 & 3 == 1;
+        if entry.is_valid() && !is_last {
+            way[level] = Some(entry.target());
+        }
+    }
+    way
+}
+
+fn assume_each_table_has_one_place(
+    memory: &AnyTables,
+    (one, one_way): (u64, [Option<PhysicalPage>; TABLES]),
+    (other, other_way): (u64, [Option<PhysicalPage>; TABLES]),
+) {
+    for one_depth in 0..TABLES {
+        let Some(table) = one_way[one_depth] else {
+            break;
+        };
+        kani::assume(!memory.unused.contains(&((table.address() >> 12) as u8)));
+        for other_depth in 0..TABLES {
+            if other_way[other_depth] == Some(table) {
+                let covered = 12 + 9 * (TABLES - one_depth);
+                kani::assume(one_depth == other_depth);
+                kani::assume(one >> covered == other >> covered);
+            }
+        }
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(11)]
+#[kani::solver(cadical)]
+fn mapping_a_page_into_any_tables_changes_no_other_page() {
+    let mut memory = AnyTables::new();
+    kani::assume(memory.unused[0] != memory.unused[1]);
+    let root = table_at(any_table_number());
+    let page = any_user_page();
+    let probe: u64 = kani::any();
+    kani::assume(probe < USER_END);
+    let page_way = tables_on_the_way(&memory, root, page.address());
+    let probe_way = tables_on_the_way(&memory, root, probe);
+    for (one, other) in [
+        ((page.address(), page_way), (probe, probe_way)),
+        ((probe, probe_way), (page.address(), page_way)),
+        ((page.address(), page_way), (page.address(), page_way)),
+        ((probe, probe_way), (probe, probe_way)),
+    ] {
+        assume_each_table_has_one_place(&memory, one, other);
+    }
+    let target = table_at(any_table_number());
+    let access = any_user_access();
+    let before = lookup(&memory, root, probe);
+    let available: usize = kani::any();
+    let mut used = 0;
+    let mapped = map_user(&mut memory, root, page, target, access, |memory| {
+        if used == available {
+            return Err(());
+        }
+        used += 1;
+        Ok(table_at(memory.unused[used - 1]))
+    });
+    let after = lookup(&memory, root, probe);
+    let same_page = probe / 4096 == page.address() / 4096;
+    if mapped.is_ok() && same_page {
+        assert!(before.is_none());
+        assert!(after.is_some_and(|after| after.target() == target));
+    } else {
+        assert!(after == before);
+    }
+    kani::cover!(mapped.is_ok() && same_page);
+    kani::cover!(mapped.is_ok() && !same_page && before.is_some());
+    kani::cover!(mapped == Err(MapError::AlreadyMapped));
+    kani::cover!(mapped == Err(MapError::NoTable(())) && used == 1);
 }

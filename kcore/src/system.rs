@@ -551,6 +551,33 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
         }
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(answer =>
+        requires
+            self.is_well_formed(),
+            supervisor.0 < PROCESSES,
+        ensures
+            match answer {
+                Ok(process) => {
+                    &&& process.0 < PROCESSES
+                    &&& self@.right_in(supervisor.0 as nat, slot as nat)
+                        == Some(messaging::Right::Supervise { process: process.0 as nat })
+                },
+                Err(_) => !(self@.right_in(supervisor.0 as nat, slot as nat)
+                    matches Some(messaging::Right::Supervise { .. })),
+            },
+    ))]
+    pub fn supervised(&self, supervisor: ProcessId, slot: u64) -> Result<ProcessId, Status> {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(knows_only(
+                self@.processes[supervisor.0 as nat], PROCESSES as nat, ENDPOINTS as nat));
+        }
+        match self.capability(supervisor, slot) {
+            Capability::Supervise { process } => Ok(process),
+            _ => Err(Status::Denied),
+        }
+    }
+
     #[cfg_attr(verus_keep_ghost, verus_spec(next =>
         requires
             self.is_well_formed(),
