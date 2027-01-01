@@ -178,6 +178,9 @@ impl Kernel {
                 .system
                 .create_process(entry.granted)
                 .expect("the manifest fits the kernel's tables");
+            self.frames
+                .set_quota(process, entry.guaranteed, entry.quota)
+                .expect("the memory covers every guarantee");
             if entry.starts_stopped {
                 self.system.stop(process);
             } else {
@@ -188,12 +191,9 @@ impl Kernel {
 
     fn load_program(&mut self, process: ProcessId, argument: u64) {
         let entry = &MANIFEST[process.index()];
-        self.frames
-            .set_quota(process, entry.quota)
-            .expect("the process exists");
         let root = self
             .new_frame(process)
-            .expect("the quota covers the program");
+            .expect("the guarantee covers the program");
         self.user_roots[process.index()] = Some(root);
         for segment in entry.program.segments {
             if segment.is_shared() {
@@ -224,7 +224,7 @@ impl Kernel {
                 let page =
                     UserPage::new(view.address + offset).expect("the manifest uses user addresses");
                 self.map(process, page, shared, view.access.to_user_access())
-                    .expect("the view is free and the quota covers its tables");
+                    .expect("the view is free and the guarantee covers its tables");
             }
         }
         if entry.uses_disk {
@@ -246,7 +246,7 @@ impl Kernel {
             let page =
                 UserPage::new(segment.address + offset).expect("programs use user addresses");
             self.map(process, page, constant_page(contents), segment.access)
-                .expect("segments do not overlap and the quota covers their tables");
+                .expect("segments do not overlap and the guarantee covers their tables");
         }
     }
 
@@ -257,7 +257,7 @@ impl Kernel {
                 .expect("programs use user addresses");
             let frame = self
                 .new_frame(process)
-                .expect("the quota covers the program");
+                .expect("the guarantee covers the program");
             let stored = segment.stored.get(offset..).unwrap_or_default();
             fill_frame(frame, 0, &stored[..stored.len().min(PAGE_BYTES)]);
             self.map(process, page, frame, UserAccess::ReadWrite)

@@ -12,7 +12,14 @@ const SERVICES: [&str; 5] = [
     "touch-driver",
 ];
 const CHECKS: [&str; 3] = ["attacker", "echo", "referee"];
-const APP: [&str; 5] = ["appbox", "intruder", "keeper", "shell-service", "storebox"];
+const APP: [&str; 6] = [
+    "appbox",
+    "hoarder",
+    "intruder",
+    "keeper",
+    "shell-service",
+    "storebox",
+];
 const STORAGE: [&str; 2] = ["storebox", "store-checks"];
 const SOURCES: [&str; 6] = [
     "user",

@@ -17,8 +17,8 @@ use choscormobile_user::layout::{
 use choscormobile_user::screen::{HEIGHT, Rectangle, SCALE_PERCENT, WIDTH};
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
-    BAR, CLOSE, DECLINE, DISMISS, Event, GO_HOME, INSTALL, LAUNCH, LOCK, LONGEST_PICKED, NO_APP,
-    PICK, PICKING, REMOVE, STORE_CLOSED, STRIP, ShellService, claim_store,
+    BAR, CLOSE, DECLINE, DISMISS, Event, GO_HOME, INSTALL, LAUNCH, LOCK, LONGEST_PICKED, MAKE_ROOM,
+    NO_APP, PICK, PICKING, REMOVE, STORE_CLOSED, STRIP, ShellService, claim_store,
 };
 use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
@@ -50,7 +50,7 @@ const NANOSECONDS_PER_MILLISECOND: u64 = 1_000_000;
 const VIETNAM_ZONE_MINUTES: i32 = 7 * 60;
 
 #[global_allocator]
-static HEAP: Heap = Heap::new();
+static HEAP: Heap = Heap::making_room_with(close_another_app);
 
 choscormobile_user::program!(main);
 
@@ -100,6 +100,10 @@ fn main(argument: u64) {
         Err(problem) => problem,
     };
     let _ = writeln!(console, "app {argument} stopped: {problem}");
+}
+
+fn close_another_app() -> bool {
+    ShellService(SHELL).ask(MAKE_ROOM, NO_APP)
 }
 
 fn open_store(shell: &ShellService, console: &mut Console) -> (Option<StoreService>, Saved, bool) {

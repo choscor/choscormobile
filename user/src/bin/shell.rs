@@ -15,9 +15,9 @@ use choscormobile_user::layout::SURFACES_TO_READ;
 use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
 use choscormobile_user::shell::{
     APPS, BAR, CANT_OPEN, CLOSE, DECLINE, DISMISS, DREW, END_PICK, Event, GIVE, GO_HOME, Grant,
-    INSTALL, KEEPER, LAUNCH, LISTED, LOCK, LONGEST_PICKED, NEXT, NEXT_ORDER, Order, PICK, PICKING,
-    PLACE_BYTES_PER_MESSAGE, Passcode, READ_PICKED, READ_PLACE, READY, REMOVE, REPORT,
-    STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, Ticket, UNLOCK, outcome_from,
+    INSTALL, KEEPER, LAUNCH, LISTED, LOCK, LONGEST_PICKED, MAKE_ROOM, NEXT, NEXT_ORDER, Order,
+    PICK, PICKING, PLACE_BYTES_PER_MESSAGE, Passcode, READ_PICKED, READ_PLACE, READY, REMOVE,
+    REPORT, STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, Ticket, UNLOCK, outcome_from,
 };
 use choscormobile_user::touch::{Phase, TimedTouch, Touch, TouchService};
 use core::fmt::{self, Write as _};
@@ -483,6 +483,7 @@ impl System {
                 Some(Request::EndPick)
             }
             PICK => Some(Request::Pick(CONTACTS)),
+            MAKE_ROOM => Some(Request::MakeRoom),
             LAUNCH => app.map(Request::Open),
             CLOSE => app.map(Request::Close),
             GO_HOME => Some(Request::GoHome),
