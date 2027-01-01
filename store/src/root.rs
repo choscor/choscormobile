@@ -11,7 +11,7 @@ use zeroize::Zeroize as _;
 pub const SLOTS: u32 = 32;
 
 const MAGIC: [u8; 8] = *b"CHMSTORE";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const PREFIX_BYTES: usize = 12;
 const LOCK_BYTES: usize = 8 + SALT_BYTES + NONCE_BYTES + KEY_BYTES + TAG_BYTES;
 const OPEN_BYTES: usize = PREFIX_BYTES + LOCK_BYTES + 8 + NONCE_BYTES;

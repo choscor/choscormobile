@@ -63,6 +63,11 @@ impl StoreService {
         self.send(Operation::Unlock, passcode)
     }
 
+    pub fn wrong_tries(&self) -> Result<u64, Answer> {
+        self.ask(Operation::WrongTries, [0; 3])
+            .map(|(wrong, _)| wrong)
+    }
+
     pub fn lock(&self) -> Result<(), Answer> {
         self.ask(Operation::Lock, [0; 3]).map(|_| ())
     }

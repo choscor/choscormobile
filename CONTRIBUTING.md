@@ -367,14 +367,18 @@ app, and it can't change that name.
 - **Keys.** Argon2id turns the passcode into a key, using 19 MiB of memory per try to make guessing
   slower. That key unlocks a random main key, which encrypts a table with one random key per app.
   Files and their names are encrypted with the app's key, using XChaCha20-Poly1305.
+- **Wrong tries.** Each try of a passcode is counted on the disk before it is checked, and the right
+  passcode clears the count. The process with the manager right can read it while the store is
+  locked, so that a wait after wrong tries can outlast a restart. The store itself makes nobody wait.
 - **Wear.** Writes move across the whole disk, and the record moves through 32 places. Saving a
-  small file writes four blocks of 4 KiB.
+  small file writes four blocks of 4 KiB. The count of wrong tries stays in two places.
 
 What it doesn't protect against:
 
 - A weak passcode. The simulator has no security chip, so someone with a copy of the disk can guess
   as fast as their computers allow. A six-digit code falls quickly. A phone has to add a key that
   never leaves its hardware.
+- Resetting the count of wrong tries. Anyone who can write to the disk can change it.
 - Putting back an older copy of the whole disk. Noticing that needs a counter in hardware.
 - Recovering deleted data. Old encrypted blocks stay until they are written over, and anyone with
   the passcode could still read them. Flash storage may also keep copies that no software can
@@ -398,7 +402,7 @@ tools:
 |---|---|---|
 | Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, attacks, quotas, passing rights, shared memory, a picture on the screen, two fingers on the touch screen, a disk, stopping a busy process, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
 | App test | `./sim.sh app`, and at the end of `./sim.sh test` | The home screen, the shell and two apps as separate processes of the real kernel in the emulator: the first app keeps its state while the other is open, and below the clock the phone's screen has exactly the same pixels as the picture drawn on this computer |
-| Storage tests | `cargo test --release -p choscormobile-store --target <your computer>` | The store that runs on the phone, on a simulated disk: a power cut at every write of eleven different steps, and for large files at the first, last and some middle writes, with the unfinished writes kept, lost or torn. Also thousands of cuts, restarts and disk errors in a row, changed, moved and outdated blocks, a full disk, wear, and random requests |
+| Storage tests | `cargo test --release -p choscormobile-store --target <your computer>` | The store that runs on the phone, on a simulated disk: a power cut at every write of eleven different steps, and for large files at the first, last and some middle writes, with the unfinished writes kept, lost or torn. Also thousands of cuts, restarts and disk errors in a row, changed, moved and outdated blocks, a full disk, wear, random requests, and a power cut at every write of counting a wrong or right passcode |
 | Storage on the phone | `./sim.sh storage`, and as part of `./sim.sh test` | The store, disk driver and kernel in the emulator: files survive a restart, apps can't reach each other's files, a stopped driver loses nothing, and killing the emulator while it saves loses no finished save. Killing it doesn't lose what the computer still holds in memory, so only the tests above cover that |
 | Every valid state | `cargo test --release -p choscormobile-kcore --target <your computer>` | Rights and messages: every step from every valid state of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, delivers only to the process that the right names, and gives a process a new right only if the sender held it, the process created it for its own endpoint, or a supervisor restarted it. Message contents are fixed, and a waiting message carries one of 3 rights |
 | Proofs of the design | `./prove.sh` ([Verus](https://github.com/verus-lang/verus)) | Rights and messages, for any number of processes, endpoints and rights: each step keeps the system valid, calls, replies and received messages give away only the right that was attached, and nobody keeps waiting for a stopped process |

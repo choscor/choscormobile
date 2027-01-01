@@ -13,3 +13,4 @@ pub mod seal;
 pub mod service;
 pub mod space;
 pub mod store;
+pub mod tries;

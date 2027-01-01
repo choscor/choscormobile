@@ -5,6 +5,7 @@ use choscormobile_store::error::StoreError;
 use choscormobile_store::listing::{MOST_APPS, MOST_FILES, MOST_NAME_BYTES};
 use choscormobile_store::seal::{Effort, checksum};
 use choscormobile_store::store::{LEAST_BLOCKS, Limits, Store};
+use choscormobile_store::tries::FIRST_FREE_BLOCK;
 
 #[test]
 fn files_come_back_after_a_restart_and_belong_to_one_app() {
@@ -68,7 +69,7 @@ fn nothing_readable_reaches_the_disk() {
                 .all(|block| !block.windows(needle.len()).any(|window| window == needle))
         );
     }
-    let used: Vec<_> = medium.durable[32..]
+    let used: Vec<_> = medium.durable[FIRST_FREE_BLOCK as usize..]
         .iter()
         .filter(|block| **block != [0xA5; 4096])
         .collect();
@@ -201,7 +202,7 @@ fn rewriting_one_small_file_wears_the_whole_disk_evenly() {
         writes.iter().sum::<u32>(),
         4 * u32::try_from(saves).unwrap()
     );
-    for area in [&writes[..32], &writes[32..]] {
+    for area in [&writes[..32], &writes[FIRST_FREE_BLOCK as usize..]] {
         let (least, most) = (area.iter().min().unwrap(), area.iter().max().unwrap());
         assert!(most - least <= 2, "{least} to {most}");
     }
@@ -237,5 +238,5 @@ fn the_format_stays_the_same() {
     store.write(1, b"note", &pattern(1, 10_000)).unwrap();
     let image: Vec<u8> = disk.snapshot().durable.concat();
     let sum = checksum(&image)[..8].to_vec();
-    assert_eq!(sum, [36, 64, 126, 128, 63, 1, 59, 243]);
+    assert_eq!(sum, [179, 29, 201, 138, 56, 230, 248, 30]);
 }

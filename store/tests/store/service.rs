@@ -126,6 +126,7 @@ fn an_app_saves_and_loads_through_its_window_after_a_restart() {
         phone.send(MANAGER, Operation::Unlock, b"1235", [0; 2]),
         Err(Answer::WrongPasscode)
     );
+    assert_eq!(phone.number(MANAGER, Operation::WrongTries, 0), Ok([1, 0]));
     phone
         .send(MANAGER, Operation::Unlock, b"1234", [0; 2])
         .unwrap();
