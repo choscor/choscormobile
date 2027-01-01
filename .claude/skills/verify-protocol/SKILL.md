@@ -15,7 +15,7 @@ Check the code that ships, not a separate model of it. No TLA+ model or runner e
 6. Assert that from every state some sequence of events without faults leads to a finished state. Without this, a protocol that gets stuck passes.
 7. Run it:
    ```sh
-   cargo test --release --locked -p CRATE --target host-tuple
+   cargo test --release --locked --manifest-path FOLDER/Cargo.toml --target host-tuple
    ```
 8. Use `plant-a-fault` to remove one guard at a time.
 

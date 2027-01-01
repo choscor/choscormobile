@@ -21,7 +21,6 @@ No proof covers this code. Kani and Miri can't run our assembly, so the evidence
 
 The simulator can't show these, so a `MISSED` there is expected and the line stays assumed:
 
-- **Memory that was never cleared.** The simulator's memory starts as zeros.
 - **Missing cache cleaning and barriers.** The simulator has no caches and runs one processor.
 - **Other starting levels.** `sim.sh` starts at EL1 only. Some phones start at EL2.
 

@@ -11,7 +11,7 @@ description: Report what is proved, tested, assumed or missing in this OS by run
 .claude/skills/proof-status/scripts/evidence.sh all
 ```
 
-`fast` takes under a minute once built. `all` also runs every proof, which takes many minutes: give it a 60-minute limit and run it in the background.
+`fast` takes under a minute once built. `all` also runs every proof, which takes a few minutes: allow ten.
 
 **Pass:** exit status 0. Any `FAILED`, `VACUOUS` or `UNKNOWN` line is a fail.
 

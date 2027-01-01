@@ -36,7 +36,7 @@ proofs() {
         return
     fi
     for name in "$@"; do filters+=(--harness "$name"); done
-    cargo kani -p "$CORE" --output-format terse -j "$(getconf _NPROCESSORS_ONLN)" \
+    cargo kani --manifest-path "$CORE/Cargo.toml" --output-format terse -j "$(getconf _NPROCESSORS_ONLN)" \
         ${filters[@]+"${filters[@]}"} >"$log" 2>&1 || status=$?
     awk '
         { thread = "" }
@@ -63,18 +63,18 @@ proofs() {
 }
 
 tests() {
-    local log=$LOGS/tests.log crate packages=()
+    local crate log
     for crate in $HOST_CRATES; do
-        if [ -f "$crate/Cargo.toml" ]; then packages+=(-p "$crate"); else line NONE "no $crate crate exists"; fi
+        log=$LOGS/tests-$crate.log
+        if [ ! -f "$crate/Cargo.toml" ]; then
+            line NONE "no $crate crate exists"
+        elif cargo test --release --locked --manifest-path "$crate/Cargo.toml" --target host-tuple >"$log" 2>&1; then
+            sed -n "s|^test \(.*\) \.\.\. ok\$|$crate: \1|p" "$log" | while read -r name; do line TESTED "$name"; done
+            ! grep -E '^test .* \.\.\. ignored' "$log" || bad UNKNOWN "$crate has ignored tests"
+        else
+            bad FAILED "$crate tests, see $log"
+        fi
     done
-    [ "${#packages[@]}" != 0 ] || return 0
-    if cargo test --release --locked "${packages[@]}" --target host-tuple >"$log" 2>&1; then
-        awk '/^ +Running / { crate = $NF; gsub(/.*\/|-[0-9a-f]+\)$/, "", crate) }
-             /^test .* \.\.\. ok$/ { printf "%-9s%s: %s\n", "TESTED", crate, $2 }' "$log"
-        ! grep -E '^test .* \.\.\. ignored' "$log" || bad UNKNOWN 'some tests are ignored'
-    else
-        bad FAILED "tests, see $log"
-    fi
 }
 
 simulator() {
