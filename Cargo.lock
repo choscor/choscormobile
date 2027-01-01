@@ -3,9 +3,18 @@
 version = 4
 
 [[package]]
+name = "choscormobile-app"
+version = "0.0.0"
+dependencies = [
+ "choscormobile-luau",
+ "choscormobile-ui",
+]
+
+[[package]]
 name = "choscormobile-apphost"
 version = "0.0.0"
 dependencies = [
+ "choscormobile-app",
  "choscormobile-luau",
  "choscormobile-ui",
 ]

@@ -1,0 +1,409 @@
+#![no_std]
+
+extern crate alloc;
+
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt;
+use core::time::Duration;
+
+use choscormobile_luau::{Engine, Limits};
+use choscormobile_ui::{
+    Canvas, Event, Key, KeyPress, Picture, PictureError, PixelRect, Screen, Size, Spoken, Theme,
+    Touch, WireError,
+};
+
+const LIMITS: Limits = Limits {
+    memory: 64 << 20,
+    steps: 20_000_000,
+};
+const LONGEST_GAP: u32 = 10_000;
+const MOST_SAVED: usize = 1 << 20;
+const MOST_REQUESTS: usize = 64;
+const MOST_ROUNDS: usize = 8;
+const RUNTIME: &str = "@choscormobile/runtime";
+pub const KIT: [(&str, &str); 14] = [
+    (
+        "@choscormobile/motion",
+        include_str!("../../sdk/motion.luau"),
+    ),
+    (
+        "@choscormobile/drawing",
+        include_str!("../../sdk/drawing.luau"),
+    ),
+    (
+        "@choscormobile/system",
+        include_str!("../../sdk/system.luau"),
+    ),
+    ("@choscormobile/env", include_str!("../../sdk/env.luau")),
+    ("@choscormobile/task", include_str!("../../sdk/task.luau")),
+    (
+        "@choscormobile/reactive",
+        include_str!("../../sdk/reactive.luau"),
+    ),
+    ("@choscormobile/saved", include_str!("../../sdk/saved.luau")),
+    ("@choscormobile/dates", include_str!("../../sdk/dates.luau")),
+    ("@choscormobile/view", include_str!("../../sdk/view.luau")),
+    (
+        "@choscormobile/controls",
+        include_str!("../../sdk/controls.luau"),
+    ),
+    ("@choscormobile/menus", include_str!("../../sdk/menus.luau")),
+    (
+        "@choscormobile/panels",
+        include_str!("../../sdk/panels.luau"),
+    ),
+    ("@choscormobile/ui", include_str!("../../sdk/ui.luau")),
+    (RUNTIME, include_str!("../../sdk/runtime.luau")),
+];
+
+#[derive(Clone, Debug, Default)]
+pub struct Program {
+    pub modules: Vec<(String, Vec<u8>)>,
+    pub pictures: Vec<(String, Vec<u8>)>,
+    pub saved: Saved,
+    pub clock: Clock,
+}
+
+pub type Saved = BTreeMap<String, Vec<u8>>;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Clock {
+    pub milliseconds: u64,
+    pub zone_minutes: i32,
+}
+
+pub struct App {
+    engine: Engine,
+    screen: Screen,
+    unseen: u32,
+    sleeps: Option<u32>,
+    is_active: bool,
+    clock: Clock,
+    saved: Saved,
+    has_saved: bool,
+    requests: Vec<Request>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub kind: String,
+    pub text: String,
+}
+
+#[derive(Debug)]
+pub enum AppError {
+    Code(choscormobile_luau::Error),
+    Screen(WireError),
+    Picture(String, PictureError),
+    TooMuchSaved,
+}
+
+impl fmt::Display for AppError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Code(error) => error.fmt(formatter),
+            Self::Screen(error) => error.fmt(formatter),
+            Self::TooMuchSaved => formatter.write_str("the app saved more than 1 MiB"),
+            Self::Picture(name, error) => write!(formatter, "{name}: {error}"),
+        }
+    }
+}
+
+impl core::error::Error for AppError {}
+
+impl From<choscormobile_luau::Error> for AppError {
+    fn from(error: choscormobile_luau::Error) -> Self {
+        Self::Code(error)
+    }
+}
+
+impl From<WireError> for AppError {
+    fn from(error: WireError) -> Self {
+        Self::Screen(error)
+    }
+}
+
+impl App {
+    pub fn open(program: &Program, mut screen: Screen) -> Result<Self, AppError> {
+        let mut engine = Engine::new(LIMITS)?;
+        for (name, bytecode) in &program.modules {
+            engine.load(name, bytecode)?;
+        }
+        let mut names = String::new();
+        for (name, file) in &program.pictures {
+            let picture =
+                Picture::decode(file).map_err(|error| AppError::Picture(name.clone(), error))?;
+            screen.add_picture(name, picture);
+            names.push_str(name);
+            names.push('\n');
+        }
+        let mut app = Self {
+            engine,
+            screen,
+            unseen: 0,
+            sleeps: None,
+            is_active: true,
+            clock: program.clock,
+            saved: program.saved.clone(),
+            has_saved: false,
+            requests: Vec::new(),
+        };
+        let saved = pack(&app.saved);
+        app.run("restore", &saved)?;
+        app.surround()?;
+        app.run("start", names.as_bytes())?;
+        app.settle()?;
+        Ok(app)
+    }
+
+    pub fn touch(&mut self, touch: Touch) -> Result<(), AppError> {
+        let events = self.screen.touch(touch);
+        self.deliver(&events)
+    }
+
+    pub fn set_theme(&mut self, theme: Theme) -> Result<(), AppError> {
+        self.screen.set_theme(theme);
+        self.surround()
+    }
+
+    pub fn set_text_scale(&mut self, text_scale: f32) -> Result<(), AppError> {
+        self.screen.set_text_scale(text_scale);
+        self.surround()
+    }
+
+    pub fn resize(&mut self, size: Size) -> Result<(), AppError> {
+        self.screen.resize(size);
+        self.surround()
+    }
+
+    pub fn set_active(&mut self, is_active: bool) -> Result<(), AppError> {
+        self.is_active = is_active;
+        self.surround()
+    }
+
+    fn surround(&mut self) -> Result<(), AppError> {
+        let Size { width, height } = self.screen.size();
+        let theme = match self.screen.theme() {
+            Theme::Light => "light",
+            Theme::Dark => "dark",
+        };
+        let phase = if self.is_active {
+            "active"
+        } else {
+            "background"
+        };
+        let text = format!(
+            "theme={theme} width={width} height={height} scale={} textSize={} phase={phase} clock={} zone={}",
+            self.screen.scale(),
+            self.screen.text_scale(),
+            self.clock.milliseconds,
+            self.clock.zone_minutes,
+        );
+        self.run("surround", text.as_bytes())?;
+        self.settle()
+    }
+
+    pub fn take_saved(&mut self) -> Option<&Saved> {
+        core::mem::take(&mut self.has_saved).then_some(&self.saved)
+    }
+
+    pub fn take_requests(&mut self) -> Vec<Request> {
+        core::mem::take(&mut self.requests)
+    }
+
+    #[must_use]
+    pub fn spoken(&self) -> Vec<Spoken> {
+        self.screen.spoken()
+    }
+
+    pub fn activate(&mut self, key: Key) -> Result<(), AppError> {
+        let events = self.screen.activate(key);
+        self.deliver(&events)
+    }
+
+    pub fn adjust(&mut self, key: Key, up: bool) -> Result<(), AppError> {
+        let events = self.screen.adjust(key, up);
+        self.deliver(&events)
+    }
+
+    fn note(&mut self, mut asked: &[u8]) -> Result<(), AppError> {
+        while !asked.is_empty() {
+            let (kind, text, rest) = unpack(asked).ok_or(AppError::Screen(WireError::CutShort))?;
+            let text = String::from_utf8_lossy(&text).into_owned();
+            if self.requests.len() < MOST_REQUESTS {
+                self.requests.push(Request { kind, text });
+            }
+            asked = rest;
+        }
+        Ok(())
+    }
+
+    fn keep(&mut self, mut changes: &[u8]) -> Result<(), AppError> {
+        while !changes.is_empty() {
+            let (name, value, rest) =
+                unpack(changes).ok_or(AppError::Screen(WireError::CutShort))?;
+            self.saved.insert(name, value);
+            self.has_saved = true;
+            changes = rest;
+        }
+        let used: usize = self
+            .saved
+            .iter()
+            .map(|(name, value)| name.len() + value.len())
+            .sum();
+        if used > MOST_SAVED {
+            return Err(AppError::TooMuchSaved);
+        }
+        Ok(())
+    }
+
+    pub fn type_key(&mut self, key: &KeyPress) -> Result<(), AppError> {
+        let events = self.screen.type_key(key);
+        self.deliver(&events)
+    }
+
+    pub fn advance(&mut self, milliseconds: u32) -> Result<(), AppError> {
+        let mut left = milliseconds;
+        while let Some(sleeps) = self.sleeps.filter(|&sleeps| sleeps <= left) {
+            self.pass(sleeps)?;
+            left -= sleeps;
+            self.catch_up()?;
+            self.settle()?;
+        }
+        self.pass(left)
+    }
+
+    fn pass(&mut self, milliseconds: u32) -> Result<(), AppError> {
+        self.screen.advance(milliseconds);
+        self.clock.milliseconds += u64::from(milliseconds);
+        self.unseen = self.unseen.saturating_add(milliseconds);
+        self.sleeps = self
+            .sleeps
+            .map(|sleeps| sleeps.saturating_sub(milliseconds));
+        self.settle()
+    }
+
+    fn catch_up(&mut self) -> Result<(), AppError> {
+        let elapsed = core::mem::take(&mut self.unseen);
+        self.run("wake", &elapsed.to_le_bytes())
+    }
+
+    fn receive(&mut self, event: &Event) -> Result<(), AppError> {
+        if self.unseen > 0 {
+            self.catch_up()?;
+        }
+        self.run("receive", &choscormobile_ui::encode(event))
+    }
+
+    pub fn advance_by(&mut self, elapsed: Duration) -> Result<u32, AppError> {
+        let milliseconds = u32::try_from(elapsed.as_millis()).unwrap_or(u32::MAX);
+        self.advance(milliseconds.min(LONGEST_GAP))?;
+        Ok(milliseconds)
+    }
+
+    #[must_use]
+    pub fn is_moving(&self) -> bool {
+        self.screen.is_moving()
+    }
+
+    #[must_use]
+    pub fn next_change(&self) -> Option<u32> {
+        if self.is_moving() {
+            Some(0)
+        } else {
+            self.sleeps
+        }
+    }
+
+    pub fn take_damage(&mut self) -> PixelRect {
+        self.screen.take_damage()
+    }
+
+    pub fn take_log(&mut self) -> String {
+        self.engine.take_log()
+    }
+
+    #[must_use]
+    pub const fn canvas(&self) -> &Canvas {
+        self.screen.canvas()
+    }
+
+    #[must_use]
+    pub fn memory_used(&self) -> usize {
+        self.engine.memory_used()
+    }
+
+    fn deliver(&mut self, events: &[Event]) -> Result<(), AppError> {
+        for event in events {
+            self.receive(event)?;
+        }
+        self.settle()
+    }
+
+    fn settle(&mut self) -> Result<(), AppError> {
+        for _ in 0..MOST_ROUNDS {
+            let reports = self.screen.take_reports();
+            if reports.is_empty() {
+                break;
+            }
+            for report in &reports {
+                self.receive(report)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn run(&mut self, entry: &str, argument: &[u8]) -> Result<(), AppError> {
+        let answer = self.engine.call(RUNTIME, entry, argument)?;
+        let (sleeps, rest) = answer
+            .split_first_chunk()
+            .ok_or(AppError::Screen(WireError::CutShort))?;
+        let (changes, rest) = split_sized(rest).ok_or(AppError::Screen(WireError::CutShort))?;
+        let (asked, frame) = split_sized(rest).ok_or(AppError::Screen(WireError::CutShort))?;
+        self.keep(changes)?;
+        self.note(asked)?;
+        self.sleeps = Some(u32::from_le_bytes(*sleeps)).filter(|&sleeps| sleeps != u32::MAX);
+        if !frame.is_empty() {
+            self.screen.show(choscormobile_ui::decode(frame)?);
+        }
+        Ok(())
+    }
+}
+
+fn split_sized(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let (size, rest) = bytes.split_first_chunk()?;
+    rest.split_at_checked(usize::try_from(u32::from_le_bytes(*size)).ok()?)
+}
+
+fn unpack(bytes: &[u8]) -> Option<(String, Vec<u8>, &[u8])> {
+    let (name, rest) = split_sized(bytes)?;
+    let (value, rest) = split_sized(rest)?;
+    Some((String::from_utf8(name.to_vec()).ok()?, value.to_vec(), rest))
+}
+
+#[must_use]
+pub fn pack(saved: &Saved) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for part in saved
+        .iter()
+        .flat_map(|(name, value)| [name.as_bytes(), value])
+    {
+        bytes.extend(u32::try_from(part.len()).unwrap_or(0).to_le_bytes());
+        bytes.extend(part);
+    }
+    bytes
+}
+
+#[must_use]
+pub fn unpack_all(mut bytes: &[u8]) -> Option<Saved> {
+    let mut saved = Saved::new();
+    while !bytes.is_empty() {
+        let (name, value, rest) = unpack(bytes)?;
+        saved.insert(name, value);
+        bytes = rest;
+    }
+    Some(saved)
+}

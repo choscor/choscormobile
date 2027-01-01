@@ -8,7 +8,7 @@ use std::thread;
 
 const PARTS: [&str; 5] = ["Ast", "Bytecode", "Common", "Compiler", "VM"];
 const ENGINE: &str = "../third_party/luau";
-const SHIM: &str = "src/shim.cpp";
+const OWN: [&str; 2] = ["compile", "shim"];
 
 struct Unit {
     source: PathBuf,
@@ -16,7 +16,7 @@ struct Unit {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    println!("cargo::rerun-if-changed={SHIM}");
+    println!("cargo::rerun-if-changed=src");
     println!("cargo::rerun-if-changed=build.rs");
     println!("cargo::rerun-if-env-changed=CXX");
     println!("cargo::rerun-if-env-changed=CLIPPY_ARGS");
@@ -58,10 +58,13 @@ fn main() -> Result<(), Box<dyn Error>> {
 }
 
 fn units(output: &Path) -> Result<Vec<Unit>, Box<dyn Error>> {
-    let mut units = vec![Unit {
-        source: SHIM.into(),
-        object: output.join("shim.o"),
-    }];
+    let mut units: Vec<Unit> = OWN
+        .iter()
+        .map(|name| Unit {
+            source: format!("src/{name}.cpp").into(),
+            object: output.join(format!("{name}.o")),
+        })
+        .collect();
     for part in PARTS {
         for entry in fs::read_dir(Path::new(ENGINE).join(part).join("src"))? {
             let source = entry?.path();
@@ -117,7 +120,7 @@ fn compile(unit: &Unit) -> Result<(), Box<dyn Error>> {
     if unit.source.starts_with(Path::new(ENGINE).join("VM")) {
         command.args(["-fno-exceptions", "-fno-rtti"]);
     }
-    if unit.source == Path::new(SHIM) {
+    if unit.source.starts_with("src") {
         command.args([
             "-Wall",
             "-Wextra",

@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use choscormobile_apphost::app::{App, pack, unpack_all};
+use choscormobile_apphost::app::{App, open, pack, unpack_all};
 use choscormobile_apphost::folder;
 use choscormobile_apphost::png;
 use choscormobile_apphost::server::Server;
@@ -69,7 +69,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     let today = SystemTime::now().duration_since(UNIX_EPOCH)?;
     bundle.clock.milliseconds = u64::try_from(today.as_millis())?;
-    let mut app = App::open(&bundle, Screen::new(SIZE, SCALE, options.theme))?;
+    let mut app = open(&bundle, Screen::new(SIZE, SCALE, options.theme))?;
     for &point in &options.taps {
         app.advance(SETTLED)?;
         app.touch(Touch::Down(point))?;

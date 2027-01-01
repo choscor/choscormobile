@@ -1,5 +1,5 @@
 [workspace]
-members = ["apphost", "kcore", "kernel", "luau", "ui", "user"]
+members = ["app", "apphost", "kcore", "kernel", "luau", "ui", "user"]
 default-members = ["kernel"]
 resolver = "3"
 

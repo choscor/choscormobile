@@ -1,6 +1,7 @@
 #include "lua.h"
-#include "luacode.h"
 #include "lualib.h"
+
+#include "text.h"
 
 #include <initializer_list>
 #include <stdint.h>
@@ -8,12 +9,6 @@
 #include <string.h>
 
 using Print = void (*)(void* context, const char* text, size_t length);
-
-struct Text
-{
-    const char* start;
-    size_t length;
-};
 
 struct Engine
 {
@@ -277,22 +272,10 @@ extern "C" Engine* choscormobile_engine_new(size_t memory_limit, Print print_lin
     return nullptr;
 }
 
-extern "C" bool choscormobile_engine_add(Engine* engine, Text name, Text source, Text* output)
+extern "C" bool choscormobile_engine_load(Engine* engine, Text name, Text bytecode, Text* output)
 {
-    lua_CompileOptions options = {};
-    options.optimizationLevel = 1;
-    options.debugLevel = 1;
-    size_t length = 0;
-    char* bytecode = luau_compile(source.start, source.length, &options, &length);
-    if (!bytecode)
-    {
-        *output = {"", 0};
-        return false;
-    }
-    AddRequest request = {name, {bytecode, length}};
-    const bool succeeded = run(*engine, add, &request, UINT64_MAX, output);
-    free(bytecode);
-    return succeeded;
+    AddRequest request = {name, bytecode};
+    return run(*engine, add, &request, UINT64_MAX, output);
 }
 
 extern "C" bool choscormobile_engine_call(Engine* engine, Text module, Text entry, Text argument, uint64_t steps, Text* output)

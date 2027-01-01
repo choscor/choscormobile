@@ -57,12 +57,16 @@ impl Engine {
     }
 
     pub fn add(&mut self, name: &str, source: &str) -> Result<(), Error> {
+        self.load(name, &compile(source)?)
+    }
+
+    pub fn load(&mut self, name: &str, bytecode: &[u8]) -> Result<(), Error> {
         let mut output = ffi::Text::EMPTY;
         let succeeded = unsafe {
-            ffi::choscormobile_engine_add(
+            ffi::choscormobile_engine_load(
                 self.raw.as_ptr(),
                 name.into(),
-                source.into(),
+                bytecode.into(),
                 &raw mut output,
             )
         };
@@ -101,6 +105,17 @@ impl Drop for Engine {
             drop(Box::from_raw(self.log.as_ptr()));
         }
     }
+}
+
+pub fn compile(source: &str) -> Result<Vec<u8>, Error> {
+    let mut length = 0;
+    let start = unsafe { ffi::choscormobile_compile(source.into(), &raw mut length) };
+    if start.is_null() {
+        return Err(Error("there is not enough memory to compile".to_owned()));
+    }
+    let bytecode = unsafe { ffi::Text { start, length }.bytes() }.to_vec();
+    unsafe { ffi::choscormobile_compile_free(start) };
+    Ok(bytecode)
 }
 
 unsafe fn finish(succeeded: bool, output: ffi::Text) -> Result<Vec<u8>, Error> {

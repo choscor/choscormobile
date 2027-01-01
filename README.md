@@ -260,7 +260,8 @@ What this leaves open:
 | `sdk/` | What apps are written with: `ui.luau` is the public part |
 | `ui/` | Layout, text and drawing, without unsafe code or outside crates |
 | `luau/` | The safe Rust side of the Luau engine, with its memory and time limits |
-| `third_party/luau/` | The Luau engine itself, the only C++ in the system |
+| `third_party/luau/` | The Luau engine itself, the only C++ in the system apart from two small files in `luau/src/` |
+| `app/` | One running app: its engine, its screen, what it saved and what it asks for. Works without a system library |
 | `apphost/` | Runs an app in a browser page on a computer |
 | `sim.sh` | Installs, builds, boots, tests and measures |
 | `.claude/skills/` | How Claude proves, tests and measures each part, and reports what is not proved |

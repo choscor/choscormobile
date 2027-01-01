@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::Path;
 
-use choscormobile_apphost::app::{App, Bundle, Clock, Saved, pack, unpack_all};
+use choscormobile_apphost::app::{self, App, Bundle, Clock, Saved, open, pack, unpack_all};
 use choscormobile_apphost::folder;
 use choscormobile_apphost::png;
 use choscormobile_ui::{KeyPress, Point, Role, Screen, Size, Spoken, Theme, Touch};
@@ -18,7 +18,7 @@ fn start(source: &str) -> App {
 }
 
 fn launch(source: &str, theme: Theme) -> Result<App, String> {
-    App::start(source, Screen::new(SIZE, 2.0, theme)).map_err(|error| error.to_string())
+    app::start(source, Screen::new(SIZE, 2.0, theme)).map_err(|error| error.to_string())
 }
 
 fn tap(app: &mut App, point: Point) {
@@ -889,7 +889,7 @@ fn an_app_can_be_a_folder_with_pictures() {
         width: 360.0,
         height: 800.0,
     };
-    let app = App::open(&bundle, Screen::new(size, 2.0, Theme::Light)).expect("app");
+    let app = open(&bundle, Screen::new(size, 2.0, Theme::Light)).expect("app");
     looks_like(&app, "pictures", 0x00E3_5CDE_629E_F631);
     assert!(
         problem("return function() return function() return ui.Picture('x') end end")
@@ -1038,7 +1038,7 @@ fn reopen(source: &str, saved: Saved) -> App {
         },
         ..Bundle::default()
     };
-    App::open(&bundle, Screen::new(SIZE, 2.0, Theme::Light)).expect("the app should open")
+    open(&bundle, Screen::new(SIZE, 2.0, Theme::Light)).expect("the app should open")
 }
 
 #[test]

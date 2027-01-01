@@ -23,10 +23,10 @@ unsafe extern "C" {
         context: *mut c_void,
     ) -> *mut Engine;
     pub fn choscormobile_engine_free(engine: *mut Engine);
-    pub fn choscormobile_engine_add(
+    pub fn choscormobile_engine_load(
         engine: *mut Engine,
         name: Text,
-        source: Text,
+        bytecode: Text,
         output: *mut Text,
     ) -> bool;
     pub fn choscormobile_engine_call(
@@ -37,6 +37,8 @@ unsafe extern "C" {
         steps: u64,
         output: *mut Text,
     ) -> bool;
+    pub fn choscormobile_compile(source: Text, length: *mut usize) -> *mut c_char;
+    pub fn choscormobile_compile_free(bytecode: *mut c_char);
     pub fn choscormobile_engine_memory(engine: *const Engine) -> usize;
 }
 
