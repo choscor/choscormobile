@@ -116,3 +116,31 @@ fn only_settings_in_front_changes_settings() {
         assert!(!shell.may_change_settings(Surface::Home));
     }
 }
+
+#[test]
+fn only_settings_asks_to_remove_and_the_home_screen_forgets_when_it_is_left() {
+    let removed = AppId(1000);
+    let ask =
+        |shell: &mut Shell<2>, from| shell.request(from, Request::AskToRemove(removed), |_| {});
+    let surface = Surface::App(Slot(0));
+    for app in (0..12).map(AppId) {
+        let mut shell = Shell::<2>::new(Edges::new(360, 800, 32, 24));
+        assert!(!ask(&mut shell, Surface::Home) && !ask(&mut shell, surface));
+        shell.request(Surface::Home, Request::Open(app), |_| {});
+        assert_eq!(ask(&mut shell, surface), app == SETTINGS);
+        assert_eq!(shell.may_remove(), (app == SETTINGS).then_some(removed));
+        if app != SETTINGS {
+            continue;
+        }
+        assert_eq!(shell.in_front(), Surface::Home);
+        assert!(!ask(&mut shell, surface), "it is no longer in front");
+        let mut dismissed = shell.clone();
+        dismissed.request(Surface::Home, Request::Dismiss, |_| {});
+        let mut left = shell.clone();
+        left.request(Surface::Home, Request::Open(CONTACTS), |_| {});
+        shell.lock(|_| {});
+        for shell in [dismissed, left, shell] {
+            assert_eq!(shell.may_remove(), None);
+        }
+    }
+}

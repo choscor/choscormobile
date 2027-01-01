@@ -191,7 +191,24 @@ export type SettingsChange = {
 	read reduceTransparency: boolean?,
 	read screenOffAfter: number?,
 }
+export type StoredApp = {
+	read id: number,
+	read size: number,
+	read icon: string,
+	read color: string,
+	read name: string,
+	read vietnamese: string,
+	read canRemove: boolean,
+}
+export type Storage = {
+	read free: number,
+	read total: number,
+	read version: string,
+	read apps: { StoredApp },
+}
 export type SystemSettings = {
+	read storage: () -> Storage?,
+	read removeApp: (id: number) -> boolean,
 	read textSizes: { number },
 	read screenTimes: { number },
 	read read: () -> Settings?,

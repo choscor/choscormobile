@@ -57,6 +57,9 @@ impl<const SLOTS: usize, const ALARMS: usize> Display for Report<'_, SLOTS, ALAR
             Some(Trouble::NoAnswer(app)) => write!(formatter, " silent={}", app.0)?,
             None => {}
         }
+        if let Some(app) = shell.may_remove() {
+            write!(formatter, " removes={}", app.0)?;
+        }
         for (_, app, area) in shell.cards() {
             write!(
                 formatter,

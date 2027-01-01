@@ -15,12 +15,12 @@ use choscormobile_user::kernel::{
 use choscormobile_user::layout::SURFACES_TO_READ;
 use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
 use choscormobile_user::shell::{
-    APPS, BAR, CANCEL_ALARM, CANT_OPEN, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE, COPIED, DARK_BARS,
-    DECLINE, DISMISS, DREW, END_PICK, Event, GIVE, GIVES_FILE, GO_HOME, Grant, INSTALL,
-    KEEP_PASSCODE, KEEPER, KEEPS_FILE, KNOWN_SETTINGS, LAUNCH, LISTED, LOCK, LONGEST_PICKED,
-    MAKE_ROOM, NEXT, NEXT_ORDER, Order, PICK, PICKING, PLACE_BYTES_PER_MESSAGE, Passcode,
-    READ_OFFERED, READ_PICKED, READ_PLACE, READ_SETTINGS, READY, REMOVE, REPORT, SET_ALARM,
-    SILENCE, STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, TEXTS, Ticket, UNLOCK, outcome_from,
+    APPS, ASK_TO_REMOVE, BAR, CANCEL_ALARM, CANT_OPEN, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE,
+    COPIED, DARK_BARS, DECLINE, DISMISS, DREW, END_PICK, Event, GIVE, GIVES_FILE, GO_HOME, Grant,
+    INSTALL, KEEP_PASSCODE, KEEPER, KEEPS_FILE, KNOWN_SETTINGS, LAUNCH, LISTED, LOCK,
+    LONGEST_PICKED, MAKE_ROOM, NEXT, NEXT_ORDER, Order, PICK, PICKING, Passcode, READ_OFFERED,
+    READ_PICKED, READ_PLACE, READ_SETTINGS, READY, REMOVE, REPORT, SET_ALARM, SILENCE,
+    STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, TEXTS, Ticket, UNLOCK, outcome_from, part_of,
 };
 use choscormobile_user::sound::{SpeakerService, Tone};
 use choscormobile_user::touch::{Phase, TimedTouch, Touch, TouchService};
@@ -367,18 +367,6 @@ fn pixel(surface: Surface, x: i32, y: i32) -> u32 {
     unsafe { pixel.read_volatile() }
 }
 
-fn part_of(written: &[u8], offset: u64) -> Message {
-    let rest = usize::try_from(offset)
-        .ok()
-        .and_then(|offset| written.get(offset..))
-        .unwrap_or_default();
-    let mut words = [written.len() as u64, 0, 0, 0];
-    for (position, byte) in rest.iter().take(PLACE_BYTES_PER_MESSAGE).enumerate() {
-        words[1 + position / 8] |= u64::from(*byte) << (position % 8 * 8);
-    }
-    Message(words)
-}
-
 impl System {
     fn turn(&mut self) {
         let request = receive_until(REQUESTS, self.deadline());
@@ -600,6 +588,7 @@ impl System {
             PICK => self.wanted_picker(from, first, second),
             MAKE_ROOM => Some(Request::MakeRoom),
             DARK_BARS => Some(Request::DarkBars(first == 1)),
+            ASK_TO_REMOVE => app.map(Request::AskToRemove),
             LAUNCH => app.map(Request::Open),
             CLOSE => app.map(Request::Close),
             GO_HOME => Some(Request::GoHome),

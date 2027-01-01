@@ -189,6 +189,10 @@ screen and who gets each touch:
   `ui.settings.changePasscode()` locks the phone, and the lock screen asks for the old passcode and
   then for a new one. Only built-in number 8, Settings, can change anything, and only while it is
   in front. No app sees a passcode.
+- `ui.settings.storage()` tells Settings, and no other app, the free and total bytes of the storage,
+  the system's version, and each app with its `id`, name, icon, color, `size` and `canRemove`. The size
+  is what its files take, with the package of an installed app. `ui.settings.removeApp(id)` only goes
+  to the home screen and asks there. The app is removed when the person says so.
 - An app that asks for what was copied gets nothing, because the phone
   can't do that yet. `--give` works only for an app that runs alone.
 
@@ -278,7 +282,8 @@ An app keeps files of its own with `ui.files.save(name, data)`, `read(name)`, `p
 `ui.Picture`, `delete(name)` and `list()`. They wait for an answer too. A name has 1 to 59 bytes, a
 file at most 4 MiB, and an app at most 8 MiB in all. A picture is made smaller until
 it has at most 2 million pixels. `picture(name, 200)` halves it while its longer side stays at 200
-pixels or more, for a grid of many. A picture that needs too much memory gives nothing: an app has
+pixels or more, for a grid of many. A JPEG of 12 million pixels
+fits, as `apps/postcard` shows. A picture that needs too much memory gives nothing: an app has
 40 MiB for opening one, less what the pictures that it still holds take, so call
 `ui.phone.forgetPicture(name)` for those it no longer shows. An app that was opened to pick can read
 its files but not change them. An app that runs alone on this computer forgets its
@@ -512,6 +517,23 @@ hardware.
 The first 64 MiB of simulated memory start filled with junk instead of zeros, because a real
 phone's memory isn't cleared either. Code that forgets to clear its memory fails here too.
 
+## Starting only our own system
+
+The emulator doesn't start the kernel. It starts `loader/`, a small program that reads the system from
+the emulator, checks its signature, and only then jumps to it. A system that is missing, unsigned,
+changed, too large or signed by someone else is never started: the loader says so and turns the phone
+off.
+
+- `sim.sh` makes a secret key in `target/` the first time and signs each system it builds. The public
+  half is built into the loader. So each computer trusts only what it built itself, and there is no key
+  for a real release yet.
+- The signature is the same kind that apps have, for a different purpose, so neither counts as the other.
+- This is groundwork for secure boot, not secure boot. Nothing checks the loader itself. On a phone, its
+  chip has to do that, and not every phone lets us put our own key there.
+- An older system with a good signature still starts. Refusing it needs a counter in hardware.
+- What the loader leaves out of the check: the files that the emulator hands to the kernel, and the
+  device tree, which describes the hardware.
+
 ## The kernel
 
 The kernel is a microkernel. It handles memory, processes, messages between them, and time.
@@ -631,7 +653,8 @@ What it doesn't protect against:
   the passcode could still read them. Flash storage may also keep copies that no software can
   reach, including the lock for an old passcode.
 - Someone who controls the phone while it is unlocked, or changes the system before the passcode
-  is typed. That needs secure boot.
+  is typed. That needs secure boot, which
+  [starting only our own system](#starting-only-our-own-system) prepares.
 - Seeing how much is stored and when it changes.
 
 ## Tested and proved
@@ -649,6 +672,7 @@ tools:
 |---|---|---|
 | Boot test | `./sim.sh test` | The real kernel in the emulator: messages, a file handed over at boot, one that is too large, refused requests, attacks, quotas, passing rights, shared memory, a picture on the screen, two fingers on the touch screen, the power button, the notes of both sounds as the device plays them, a disk, stopping a busy process, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
 | Fixed permissions | `./check.sh`, and every build of the kernel | The list of processes compiled into each kernel, so the build fails when it breaks a rule. No two apps share memory, call each other or look the same to a service, except in the console's log, and no app holds a device or can stop a process or turn the phone off. Nobody receives another's messages, sees shared memory that wasn't cleared at boot, or can change where a device writes, and everything that is guaranteed fits the memory together. It covers the rights that processes start with, not those that a service gives out later |
+| Signed system | `cargo test --release -p choscormobile-startup --target <your computer>`, and `./sim.sh boot` | A change in any tried byte, another signer, and a file that is too short or too long are refused. In the emulator, six wrong systems don't start, and the right one does in every other test. It is tested, not proved |
 | Random attacks | `./sim.sh storm`, 40 boots every night and 1 for each change to what boots | Six programs make random kernel calls, with random rights, addresses and deadlines, while a watcher stops and restarts them, 5,000 rounds for each boot. The kernel is built with its own checks on, so after every call it tests all its messaging rules, and that stopped programs keep no memory or deadline. `STORM_SEED` repeats the same random choices, but the timing can differ slightly |
 | Long use | `./sim.sh long`, for three hours every night | The whole phone in the emulator, used again and again: six apps open, a seventh stops at once, and the button turns the screen off and on. Every screen has to appear, the first app has to count every tap, and no part of the phone may keep more rights, get more than 10% slower, or take more than 10% and two pages more memory in the second half than in the first. A slower leak goes unnoticed. The kernel is built with a counter that prints this at each press of the button. It installs one app once, and doesn't restart the phone |
 | App test | `./sim.sh app`, and at the end of `./sim.sh test` | The home screen, the shell, the store and two apps as separate processes of the real kernel in the emulator: the first app keeps its state while the other is open and while the phone is locked. After a restart a wrong passcode opens nothing, and with the right one the app finds what it saved. After 5 wrong ones, a restart doesn't end the wait, so even the right passcode opens nothing. Below the clock the phone's screen has exactly the same pixels as the picture drawn on this computer |
@@ -656,7 +680,8 @@ tools:
 | Power cuts while apps change | `cargo test --release -p choscormobile-catalog --test every_cut --target <your computer>` | The steps that the phone uses to install, update and remove an app, on a simulated disk. In every order of four changes with two apps, each step is cut, refused, or done but reported as failed. The list always names apps that are there, data stays with its app, and a second try finishes. It counts a single save as all or nothing, which the storage tests check |
 | New texts | `cargo test --release -p choscormobile-shell --test new_texts --target <your computer>` | How the home and lock screens count new texts, that only Messages in front clears the count, and that the screens learn the number alone. The phone forgets the count when it restarts, except for texts that Messages hasn't taken |
 | Alarms | `cargo test --release -p choscormobile-shell --test alarms --test ringer --target <your computer>`, and `./sim.sh app` | Who can set and silence an alarm, that it rings on time and once, and that its sound ends after 10 minutes. On the real kernel in the emulator, a timer of one minute in Clock lights the dark phone, sounds until the power button mutes it, stays on the lock screen and is stopped there. That test doesn't check that Stop ends a sound that wasn't muted. It doesn't cover a wait of more than a minute on the kernel |
-| Files and picking them | `cargo test --release -p choscormobile-apphost --test phone --target <your computer>` | On this computer: each app reaches only its own files, an app installed later finds none of a removed one, an app gets only the photo or file that the person picks, and a file is saved into Photos or Files only after a yes, without replacing another. On the kernel, `./sim.sh app` checks that the file of an installed app is there after a restart. Handing a picked or saved file over on the kernel has no test that runs by itself until Photos or Files is built |
+| Settings | `cargo test --release -p choscormobile-shell --test preferences --target <your computer>`, and the phone test of the row below | Every choice comes back from its saved form, and only Settings in front can change one. On this computer the home screen and open apps follow a change at once, another app changes nothing, a new passcode needs the old one, only Settings learns which apps are installed, and an app it wants to remove stays until the person agrees. On the kernel, `./sim.sh app` checks that an app other than Settings is refused. Keeping the settings through a restart has no test there until Settings is built |
+| Files and picking them | `cargo test --release -p choscormobile-apphost --test phone --target <your computer>` | On this computer: each app reaches only its own files, an app installed later finds none of a removed one, an app gets only the photo or file that the person picks, and a file is saved into Photos or Files only after a yes, without replacing another. On the kernel, `./sim.sh app` checks that the file of an installed app is there after a restart. An app also saves a photo of 12 million pixels in Photos there, gets it back when it is chosen, and Photos shows it. Files has no such test on the kernel |
 | Picking a contact | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a contact is typed in, Messages asks for one, and after a tap in Contacts both screens have exactly the pixels drawn on this computer. When the person asks again and leaves, Messages gets nothing. Cancelling and a Contacts that crashes are tested only on this computer |
 | Texting | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: two texts typed in Messages reach a number that answers, the second while the phone is locked. Both are delivered, the short sound is heard, the lock and home screens show one new text until Messages opens, Messages takes both answers, and after a restart the phone still knows what it sent. The network is simulated, so nothing here shows that a real modem works |
 | Apps that attack | `./sim.sh app`, and as part of `./sim.sh test` | Six hostile programs in place of the apps: one asks the shell and the keeper for everything that only the home screen, the keeper or Messages may ask, and five reach for pictures, the screen and packages that aren't theirs. All are stopped and the home screen goes on |
@@ -683,7 +708,7 @@ What this leaves open:
   and is only tested.
 - That proof doesn't cover which status a caller reads, or the number of the slot where a
   received right was put. Every valid state and the boot test check those.
-- The assembly and unsafe code in `kernel` is only tested. QEMU clears stale address
+- The assembly and unsafe code in `kernel`, `loader` and `settings` is only tested. QEMU clears stale address
   translations by itself, so `./sim.sh test` checks that the kernel ran the instruction that
   clears them, not its effect.
 - The encryption comes from the [RustCrypto](https://github.com/RustCrypto) crates. Nothing here
@@ -709,7 +734,7 @@ What this leaves open:
 | `ui/` | Layout, text and drawing, without unsafe code or outside crates |
 | `luau/` | The safe Rust side of the Luau engine, with its memory and time limits |
 | `third_party/luau/` | The Luau engine itself, in C++. The only other C++ is two small files around it, in `luau/src/`, and the C++ headers that its compiler needs, in `clib/include/` |
-| `signature/` | Signs and checks app packages. Uses nothing from outside |
+| `signature/` | Signs and checks app packages and the system. Uses nothing from outside |
 | `package/` | How an app is packed. Holds no engine, so any program can read what an app says about itself |
 | `catalog/` | The list of apps: their names, numbers and the rules for installing one |
 | `keeper/` | The process that opens the storage, installs and removes apps, and gives each app the right to its own files |
@@ -723,12 +748,16 @@ What this leaves open:
 | `.claude/skills/` | How Claude proves, tests and measures each part, and reports what is not proved |
 | `prove.sh`, `proofs/` | Runs every proof, and the proved description of the messaging rules |
 | `check.sh`, `deny.toml`, `tools/check` | The code checks and their rules |
+| `loader/` | Starts first, and starts the system only when its signature is right. `boot.s` is its handwritten assembly |
+| `startup/` | The form of a signed system and the check of its signature, without unsafe code |
+| `signer/` | Signs the system on the computer that built it |
+| `settings/` | Reads the files that the emulator hands over, for the loader and the kernel |
 | `kcore/` | The kernel's decisions, without unsafe code or hardware access: rights, messages, memory ownership, page tables |
 | `kernel/src/kernel.rs` | Carries out kernel calls and switches between processes |
 | `kernel/src/manifest.rs`, `manifest/` | The fixed lists of processes, and what each may do: `rules.rs` with the rules that every list must follow, `checks.rs` with the referee and the attackers, `storage.rs` with the store, and `app.rs` with the store, its keeper, the shell, the home screen and 6 places for apps |
 | `kernel/src/memory.rs`, `processor.rs` | Access to physical memory and processor registers |
 | `kernel/src/board.rs` | Everything specific to the simulated board |
-| `kernel/src/boot.s`, `exceptions.s`, `copy.s` | All the handwritten assembly files: startup, entering and leaving the kernel, and copying memory. Jumping out of an error in the app engine takes a few more lines, in `clib/src/jump.rs` |
+| `kernel/src/boot.s`, `exceptions.s`, `copy.s` | The handwritten assembly files of the kernel: startup, entering and leaving the kernel, and copying memory. Jumping out of an error in the app engine takes a few more lines, in `clib/src/jump.rs` |
 | `kernel/build.rs`, `link.ld` | Builds the processes into the image, and where it sits in memory |
 | `disk/` | Checks requests to the disk, and lays out the memory it shares with the driver |
 | `modem/` | The simulated mobile network. A driver for a real modem has to offer the same `Line` from `sms/src/line.rs` |

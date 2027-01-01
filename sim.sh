@@ -8,7 +8,11 @@ ONE_NS_PER_INSTRUCTION='shift=0,sleep=on'
 TARGET=aarch64-unknown-none-softfloat
 APP_TARGET=aarch64-unknown-none
 IMAGE=target/$TARGET/release/choscormobile-kernel
-IMAGE_WITHOUT_ZERO_FILL=target/kernel-without-zero-fill
+LOADER=target/$TARGET/release/choscormobile-loader
+SYSTEM=target/system
+MOST_BYTES_BEFORE_LOADER=$((6 << 20))
+SYSTEM_KEY=target/system-secret-key
+SYSTEM_MAKER=target/system-public-key
 DIRTY_RAM=target/dirty-ram
 DISK=target/disk
 DISK_MIB=16
@@ -99,6 +103,7 @@ TALLY_BUTTON=180,338
 TALLY=target/tally.pack
 DAMAGED_BYTE=8000
 DAMAGED_TALLY=target/tally-damaged.pack
+POSTCARD=target/postcard.pack
 DOLLY=target/dolly.pack
 CUT_OFF_DOLLY=target/dolly-cut-off.pack
 NEWER_TALLY=target/tally-newer.pack
@@ -126,6 +131,7 @@ LATEST_WAKE_WHILE_BUSY=100000
 LATEST_WAKE_AFTER_SLEEP=10100000
 SECONDS_BETWEEN_TOUCHES=0.02
 SECONDS_BETWEEN_TAPS=0.1
+PHOTO_TAPS=("$ANSWER_YES" "$INSTALLED_APP" '180,456' '180,510' '180,502' '60,150' "$HOME_STRIP" '222,443' '60,150')
 SECONDS_TO_SETTLE=1
 MILLISECONDS_TO_ANSWER=10000
 IDLE_SECONDS=15
@@ -140,7 +146,7 @@ SECONDS_STILL_LIT=20
 BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
-PHONE_TESTS=(install_test dark_test app_test idle_test pick_test text_test alarm_test intruder_test hoarder_test)
+PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test intruder_test hoarder_test)
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
 KEEPS_DISK=0
@@ -270,7 +276,7 @@ setup() {
 build() {
     say 'Building'
     rustup run "$RUST_VERSION" cargo build --release --locked
-    remove_zero_fill_from_image
+    sign_system
     create_dirty_ram
 }
 
@@ -278,7 +284,7 @@ build_storm() {
     say 'Building random attacks, with every kernel rule checked while it runs'
     CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true \
         rustup run "$RUST_VERSION" cargo build --release --locked --features storm
-    remove_zero_fill_from_image
+    sign_system
     create_dirty_ram
 }
 
@@ -287,7 +293,7 @@ build_with_app() {
     say "Building the whole phone (feature $feature)"
     get_app_engine
     rustup run "$RUST_VERSION" cargo build --release --locked --features "$feature"
-    remove_zero_fill_from_image
+    sign_system
     create_dirty_ram
     rustup run "$RUST_VERSION" cargo build --quiet --locked --target host-tuple --target-dir "$HOST_BUILD" \
         --package choscormobile-apphost
@@ -296,20 +302,19 @@ build_with_app() {
 build_with_storage() {
     say 'Building with encrypted storage'
     rustup run "$RUST_VERSION" cargo build --release --locked --features storage
-    remove_zero_fill_from_image
+    sign_system
     create_dirty_ram
 }
 
-remove_zero_fill_from_image() {
-    local elf64_header=64 program_header=56 file_size=32 memory_size=40
-    local count i start
-    cp "$IMAGE" "$IMAGE_WITHOUT_ZERO_FILL"
-    count=$(od -An -tu2 -j56 -N2 "$IMAGE" | tr -d ' ')
-    for i in $(seq 0 $((count - 1))); do
-        start=$((elf64_header + i * program_header))
-        dd if="$IMAGE" of="$IMAGE_WITHOUT_ZERO_FILL" bs=1 count=8 conv=notrunc \
-            skip=$((start + file_size)) seek=$((start + memory_size)) 2>/dev/null
-    done
+sign_with() {
+    rustup run "$RUST_VERSION" cargo run --quiet --release --locked --target host-tuple --target-dir "$HOST_BUILD" \
+        --package choscormobile-signer -- "$IMAGE" "$@"
+}
+
+sign_system() {
+    sign_with "$SYSTEM_KEY" "$SYSTEM_MAKER" "$SYSTEM"
+    CHOSCORMOBILE_SYSTEM_MAKER=$PWD/$SYSTEM_MAKER rustup run "$RUST_VERSION" cargo build --release --locked \
+        --package choscormobile-loader
 }
 
 create_dirty_ram() {
@@ -353,28 +358,31 @@ emulate() {
         ${DELIVER:+-fw_cfg "name=opt/choscormobile/delivery,file=$DELIVER"} \
         -audiodev "${SOUND:-driver=none},id=sound" -device virtio-sound-device,audiodev=sound \
         -nic none -device ramfb -display none -no-reboot \
-        -kernel "$IMAGE_WITHOUT_ZERO_FILL" "$@"
+        ${SYSTEM:+-fw_cfg "name=opt/choscormobile/system,file=$SYSTEM"} -kernel "$LOADER" "$@"
 }
 
-boot_logged() {
+run_until_off() {
     local log=$1 pid waited=0 status=0
     shift
     (emulate -monitor none -serial stdio "$@") >"$log" 2>&1 </dev/null &
     pid=$!
     trap 'kill -9 "$pid" 2>/dev/null || true' EXIT
-    while kill -0 "$pid" 2>/dev/null; do
-        if [ "$waited" -ge $((BOOT_TIMEOUT_SECONDS * 10)) ]; then
-            cat "$log"
-            die "boot FAILED: no power-off within $BOOT_TIMEOUT_SECONDS seconds"
-        fi
+    while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt $((BOOT_TIMEOUT_SECONDS * 10)) ]; do
         sleep 0.1
         waited=$((waited + 1))
     done
+    kill -9 "$pid" 2>/dev/null || true
     wait "$pid" || status=$?
     trap - EXIT
+    return "$status"
+}
+
+boot_logged() {
+    local log=$1 status=0
+    run_until_off "$@" || status=$?
     if [ "$status" != 0 ] || ! tr -d '\r' <"$log" | grep -x 'BOOT OK' >/dev/null; then
         cat "$log"
-        die "boot FAILED: no \"BOOT OK\" line, or a bad emulator exit status ($status)"
+        die "boot FAILED: no \"BOOT OK\" line, no power-off within $BOOT_TIMEOUT_SECONDS seconds, or a bad emulator exit status ($status)"
     fi
 }
 
@@ -474,6 +482,9 @@ both_sounds_are_heard() {
         END {
             alarm = waves[54] + waves[55] > 200 && waves[43] + waves[44] > 150
             message = waves[61] + waves[62] > 90 && waves[45] + waves[46] > 300
+            if (!alarm || !message)
+                printf "heard %.1f seconds of sound, waves of the alarm: %d and %d, of the message: %d and %d\n", \
+                    sample / 48000, waves[54] + waves[55], waves[43] + waves[44], waves[61] + waves[62], waves[45] + waves[46]
             exit !(alarm && message)
         }'
 }
@@ -767,6 +778,46 @@ pick_test() {
         die "picking a contact went wrong, see $log and $INSTALL_PICTURE"
     [ "$(grep -c 'app 4 is open to pick' "$log")" = 2 ] || die 'Contacts did not open to pick'
     say 'Pick test passed: Contacts opened in a place of its own, and Messages got the contact that was picked, and nothing when the person left'
+}
+
+draw_photo_steps() {
+    local keys taps=(--deliver "$POSTCARD") key step=0
+    keys=$(mktemp -d)
+    ./app.sh --new-key "$keys/maker" >/dev/null
+    ./app.sh apps/postcard --pack "$POSTCARD" --key "$keys/maker"
+    rm -r "$keys"
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}"; do taps+=(--tap "$key"); done
+    for key in "${PHOTO_TAPS[@]}"; do
+        step=$((step + 1))
+        taps+=(--tap "$key")
+        draw_here "target/photo-step-$step.ppm" "${taps[@]}" --after 1000
+    done
+}
+
+save_and_choose_photo() {
+    local log=$1 touches=0 key step=0 above
+    wait_for_phone "$log"
+    choose_passcode
+    for key in "${PHOTO_TAPS[@]}"; do
+        step=$((step + 1))
+        tap "$key"
+        above=$BYTES_ABOVE_APP
+        case $key in "$ANSWER_YES" | "$HOME_STRIP") above=$BYTES_ABOVE_CARD ;; esac
+        shows "target/photo-step-$step.ppm" "$above"
+    done
+    echo '{"execute":"quit"}'
+}
+
+photo_test() {
+    local log=target/photo-test.log
+    say 'Saving a photo of 12 megapixels in Photos and choosing it'
+    draw_photo_steps
+    ! cmp -s -i "$BYTES_ABOVE_APP" target/photo-step-4.ppm target/photo-step-6.ppm ||
+        die 'the chosen photo did not open on this computer'
+    DELIVER=$POSTCARD run_phone "$log" save_and_choose_photo
+    ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped' "$log" ||
+        die "saving or choosing a photo went wrong, see $log and $INSTALL_PICTURE"
+    say 'Photo test passed: an app saved a photo of 12 megapixels in Photos, got it back when it was chosen, and Photos showed it'
 }
 
 draw_text_steps() {
@@ -1354,7 +1405,32 @@ wakes_on_time() {
     [ "$(uname -s)" = Darwin ] || [ "$asleep" -le "$LATEST_WAKE_AFTER_SLEEP" ]
 }
 
+is_refused() {
+    local name=$1 system=$2 expected=$3 log=target/loader-test.log
+    SYSTEM=$system run_until_off "$log" || die "the phone did not turn off by itself after $name, see $log"
+    [ "$(tr -d '\r' <"$log" | grep -a '\[loader\]\|ChoscorMobile')" = "  [loader] $expected, so nothing was started" ] ||
+        die "the loader did not refuse $name, see $log"
+}
+
+loader_test() {
+    local wrong=target/wrong-system bytes changed='the system was changed, or someone else signed it'
+    say 'Starting systems that must be refused'
+    bytes=$(wc -c <"$SYSTEM")
+    is_refused 'no system' '' 'there is no system'
+    tail -c +2 "$SYSTEM" >"$wrong"
+    is_refused 'a system without a signature' "$wrong" 'the system is not signed'
+    head -c "$((bytes - 1))" "$SYSTEM" >"$wrong"
+    is_refused 'a system that lacks its last byte' "$wrong" "$changed"
+    { head -c "$((bytes / 2))" "$SYSTEM"; printf 'changed'; tail -c +"$((bytes / 2 + 8))" "$SYSTEM"; } >"$wrong"
+    is_refused 'a system with other bytes in the middle' "$wrong" "$changed"
+    sign_with target/other-secret-key target/other-public-key "$wrong"
+    is_refused 'a system that someone else signed' "$wrong" "$changed"
+    head -c "$MOST_BYTES_BEFORE_LOADER" /dev/zero | cat "$SYSTEM" - >"$wrong"
+    is_refused 'a system that would reach into the loader' "$wrong" 'the system is too large'
+}
+
 boot_test() {
+    loader_test
     prepare_delivery "$MOST_DELIVERED_BYTES_IN_TEST"
     DELIVER=$DELIVERY boot_logged target/boot-test.log -rtc base="$TEST_DATE" -d in_asm -D "$INSTRUCTIONS_RUN"
     cat target/boot-test.log

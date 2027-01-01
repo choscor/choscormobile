@@ -16,6 +16,7 @@ storm = []
 [dependencies]
 choscormobile-disk = { path = "../disk" }
 choscormobile-kcore = { path = "../kcore" }
+choscormobile-settings = { path = "../settings" }
 choscormobile-sound = { path = "../sound" }
 choscormobile-touch = { path = "../touch" }
 

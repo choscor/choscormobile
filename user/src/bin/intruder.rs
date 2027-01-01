@@ -7,9 +7,10 @@ use choscormobile_user::kernel::{Slot, call, exit, is_stopped, receive, stop};
 use choscormobile_user::layout::{DRAWING, PACKAGE, PACKAGE_BYTES, SURFACE, SURFACES_TO_READ};
 use choscormobile_user::screen::{DESCRIBE, HEIGHT, Rectangle, WIDTH};
 use choscormobile_user::shell::{
-    CANT_OPEN, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE, COPIED, DECLINE, DISMISS, END_PICK, Event,
-    GIVE, GO_HOME, INSTALL, KEEP_PASSCODE, KeeperService, LAUNCH, LISTED, LOCK, NEXT_ORDER,
-    READ_PICKED, READ_PLACE, REMOVE, SILENCE, SURFACE_SPACING, ShellService, Ticket, claim_store,
+    ASK_TO_REMOVE, CANT_OPEN, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE, COPIED, DECLINE, DISMISS,
+    END_PICK, Event, GIVE, GO_HOME, INSTALL, KEEP_PASSCODE, KeeperService, LAUNCH, LISTED, LOCK,
+    NEXT_ORDER, READ_PICKED, READ_PLACE, REMOVE, SILENCE, SURFACE_SPACING, ShellService, Ticket,
+    claim_store, read_about_apps,
 };
 use choscormobile_user::text::Console;
 use choscormobile_user::texts::claim_texts;
@@ -80,6 +81,13 @@ fn freeze(console: &mut Console) {
     if claim_texts(KEEPER, ticket.0).is_some() {
         let _ = writeln!(console, "FAILED an app other than Messages can use SMS");
     }
+    let mut learned = 0;
+    for guess in (0..GUESSES).map(Ticket).chain([ticket]) {
+        read_about_apps(KEEPER, guess, |part| learned += part.len());
+    }
+    if learned > 0 {
+        let _ = writeln!(console, "FAILED an app learned which apps are installed");
+    }
     KeeperService(SHELL).report(Outcome::Failed, 0);
     let dark = Preferences::NEW.with("colors", "dark").unwrap_or_default();
     KeeperService(SHELL).knows_settings(dark.to_word());
@@ -131,6 +139,7 @@ fn ask_for_everything(shell: &mut ShellService, console: &mut Console) {
         SILENCE,
         CHANGE_PASSCODE,
         KEEP_PASSCODE,
+        ASK_TO_REMOVE,
     ] {
         if shell.ask(request, 1) {
             let _ = writeln!(console, "FAILED the shell did what an app asked");

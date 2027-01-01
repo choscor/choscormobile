@@ -150,8 +150,17 @@ version = "0.0.0"
 dependencies = [
  "choscormobile-disk",
  "choscormobile-kcore",
+ "choscormobile-settings",
  "choscormobile-sound",
  "choscormobile-touch",
+]
+
+[[package]]
+name = "choscormobile-loader"
+version = "0.0.0"
+dependencies = [
+ "choscormobile-settings",
+ "choscormobile-startup",
 ]
 
 [[package]]
@@ -176,6 +185,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "choscormobile-settings"
+version = "0.0.0"
+
+[[package]]
 name = "choscormobile-shell"
 version = "0.0.0"
 
@@ -184,12 +197,26 @@ name = "choscormobile-signature"
 version = "0.0.0"
 
 [[package]]
+name = "choscormobile-signer"
+version = "0.0.0"
+dependencies = [
+ "choscormobile-startup",
+]
+
+[[package]]
 name = "choscormobile-sms"
 version = "0.0.0"
 
 [[package]]
 name = "choscormobile-sound"
 version = "0.0.0"
+
+[[package]]
+name = "choscormobile-startup"
+version = "0.0.0"
+dependencies = [
+ "choscormobile-signature",
+]
 
 [[package]]
 name = "choscormobile-store"
