@@ -1,0 +1,115 @@
+#![no_std]
+#![no_main]
+
+use choscormobile_settings::Settings;
+use choscormobile_startup::{BYTES_BEFORE_SYSTEM, MAKER_BYTES, Maker, Refusal, trusted};
+use core::alloc::{GlobalAlloc, Layout};
+use core::arch::{asm, global_asm};
+use core::panic::PanicInfo;
+use core::{ptr, slice};
+
+global_asm!(include_str!("boot.s"));
+
+const SYSTEM_START: usize = 0x4020_0000;
+const LOADER_START: usize = 0x4080_0000;
+const IMAGE_START: usize = SYSTEM_START - BYTES_BEFORE_SYSTEM;
+const MOST_IMAGE_BYTES: usize = LOADER_START - IMAGE_START;
+const SETTINGS: usize = 0x0902_0000;
+const SERIAL_DATA: usize = 0x0900_0000;
+const SERIAL_FLAGS: usize = 0x0900_0018;
+const SERIAL_TRANSMIT_FULL: u32 = 1 << 5;
+const SYSTEM_FILE: &[u8] = b"opt/choscormobile/system";
+const TRUSTED_MAKER: &[u8; MAKER_BYTES] = include_bytes!(concat!(env!("OUT_DIR"), "/maker"));
+const EL2: u64 = 2 << 2;
+const PSCI_SYSTEM_OFF: u64 = 0x8400_0008;
+
+struct NoHeap;
+
+unsafe impl GlobalAlloc for NoHeap {
+    unsafe fn alloc(&self, _: Layout) -> *mut u8 {
+        ptr::null_mut()
+    }
+
+    unsafe fn dealloc(&self, _: *mut u8, _: Layout) {}
+}
+
+#[global_allocator]
+static HEAP: NoHeap = NoHeap;
+
+#[unsafe(no_mangle)]
+extern "C" fn choose_system() {
+    match load() {
+        Ok(_) => say("the system is signed by its maker\n"),
+        Err(Problem::Missing) => refuse("there is no system"),
+        Err(Problem::TooLarge) => refuse("the system is too large"),
+        Err(Problem::Refused(Refusal::Unsigned)) => refuse("the system is not signed"),
+        Err(Problem::Refused(Refusal::Changed)) => {
+            refuse("the system was changed, or someone else signed it")
+        }
+    }
+}
+
+enum Problem {
+    Missing,
+    TooLarge,
+    Refused(Refusal),
+}
+
+fn load() -> Result<&'static [u8], Problem> {
+    let registers = ptr::with_exposed_provenance_mut(SETTINGS);
+    let settings = unsafe { Settings::new(registers, |pointer| pointer as u64) };
+    let file = settings.find(SYSTEM_FILE).ok_or(Problem::Missing)?;
+    let size = usize::try_from(file.size()).map_err(|_| Problem::TooLarge)?;
+    if size > MOST_IMAGE_BYTES {
+        return Err(Problem::TooLarge);
+    }
+    let image = unsafe {
+        file.read_into(IMAGE_START as u64);
+        slice::from_raw_parts(ptr::with_exposed_provenance(IMAGE_START), size)
+    };
+    trusted(image, &Maker::from_bytes(TRUSTED_MAKER)).map_err(Problem::Refused)
+}
+
+fn say(text: &str) {
+    write("  [loader] ");
+    write(text);
+}
+
+fn write(text: &str) {
+    let flags = ptr::with_exposed_provenance::<u32>(SERIAL_FLAGS);
+    let data = ptr::with_exposed_provenance_mut::<u32>(SERIAL_DATA);
+    for byte in text.bytes() {
+        unsafe {
+            while flags.read_volatile() & SERIAL_TRANSMIT_FULL != 0 {}
+            data.write_volatile(u32::from(byte));
+        }
+    }
+}
+
+fn refuse(problem: &str) -> ! {
+    say(problem);
+    write(", so nothing was started\n");
+    power_off()
+}
+
+fn power_off() -> ! {
+    let level: u64;
+    unsafe {
+        asm!("mrs {}, CurrentEL", out(reg) level, options(nomem, nostack));
+        if level == EL2 {
+            asm!("smc #0", inout("x0") PSCI_SYSTEM_OFF => _,
+                 out("x1") _, out("x2") _, out("x3") _, options(nostack));
+        } else {
+            asm!("hvc #0", inout("x0") PSCI_SYSTEM_OFF => _,
+                 out("x1") _, out("x2") _, out("x3") _, options(nostack));
+        }
+    }
+    loop {
+        unsafe { asm!("wfe", options(nomem, nostack)) };
+    }
+}
+
+#[panic_handler]
+fn panic(_: &PanicInfo) -> ! {
+    refuse("the loader failed")
+}
