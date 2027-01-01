@@ -238,6 +238,35 @@ end
 function settings.changePasscode(): boolean
 	return request("settings passcode", "") ~= nil
 end
+
+function settings.storage(): any
+	local found = request("settings apps", "")
+	if not found then
+		return nil
+	end
+	local storage: { [string]: any } = { apps = {} }
+	for line in string.gmatch(found[1], "[^\n]+") do
+		local kind, first, second, third, color, name, vietnamese = table.unpack(string.split(line, "\t"))
+		if kind == "space" then
+			storage.free, storage.total, storage.version = tonumber(first), tonumber(second), third
+		else
+			table.insert(storage.apps, {
+				id = tonumber(first),
+				size = tonumber(second),
+				icon = third,
+				color = color,
+				name = name,
+				vietnamese = vietnamese,
+				canRemove = kind == "installed",
+			})
+		end
+	end
+	return storage
+end
+
+function settings.removeApp(id: number): boolean
+	return request("settings remove", tostring(id)) ~= nil
+end
 system.settings = table.freeze(settings)
 
 for name, kind in { copy = "copy", openLink = "open", share = "share", announce = "say" } :: { [string]: string } do

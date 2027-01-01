@@ -1,4 +1,5 @@
 use crate::deposits::{Deposits, Front, RESERVED_APP};
+use crate::disk::BLOCK_BYTES;
 use crate::disk::{Disk, Randomness};
 use crate::error::StoreError;
 use crate::seal::Effort;
@@ -174,6 +175,16 @@ impl<D: Disk + Clone, R: Randomness + Clone> Service<D, R> {
                 return Ok(Reply::done(open_word(&mut self.disk)?, 0));
             }
             Operation::KeepOpenWord => keep_open_word(&mut self.disk, first)?,
+            Operation::Space => {
+                let store = self.opened()?;
+                let (free, all) = (store.free_blocks(), store.blocks());
+                return Ok(Reply::done(bytes_in(free), bytes_in(all)));
+            }
+            Operation::Used => {
+                let app = app_number(first)?;
+                let used = self.opened()?.used_blocks(app);
+                return Ok(Reply::done(bytes_in(used), 0));
+            }
             Operation::Grant => {
                 let app = app_number(first)?;
                 let window = u8::try_from(second).map_err(|_| Answer::BadRequest)?;
@@ -341,6 +352,10 @@ fn take(window: &impl Window, length: u64) -> Result<Zeroizing<Vec<u8>>, Answer>
     let mut bytes = zeroed(length_in_window(length)?)?;
     window.copy_out(&mut bytes);
     Ok(bytes)
+}
+
+fn bytes_in(blocks: u32) -> u64 {
+    u64::from(blocks) * BLOCK_BYTES as u64
 }
 
 fn take_passcode(window: &mut impl Window, length: u64) -> Result<Zeroizing<Vec<u8>>, Answer> {

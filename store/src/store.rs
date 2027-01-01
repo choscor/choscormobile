@@ -189,6 +189,10 @@ impl<D: Disk, R: Randomness> Store<D, R> {
         self.space.free()
     }
 
+    pub fn used_blocks(&self, app: u32) -> u32 {
+        self.apps.get(&app).map_or(0, App::blocks)
+    }
+
     pub const fn generation(&self) -> u64 {
         self.generation
     }

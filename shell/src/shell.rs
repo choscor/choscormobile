@@ -56,6 +56,7 @@ pub enum Request {
     EndPick,
     MakeRoom,
     DarkBars(bool),
+    AskToRemove(AppId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -109,6 +110,7 @@ pub struct Shell<const SLOTS: usize> {
     home_unanswered: Option<u32>,
     home_rests: u32,
     is_locked: bool,
+    may_remove: Option<AppId>,
 }
 
 impl<const SLOTS: usize> Shell<SLOTS> {
@@ -128,6 +130,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
             home_unanswered: None,
             home_rests: 0,
             is_locked: false,
+            may_remove: None,
         }
     }
 
@@ -155,6 +158,11 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     #[must_use]
     pub const fn trouble(&self) -> Option<Trouble> {
         self.trouble
+    }
+
+    #[must_use]
+    pub const fn may_remove(&self) -> Option<AppId> {
+        self.may_remove
     }
 
     #[must_use]
@@ -232,6 +240,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     pub fn lock(&mut self, mut effect: impl FnMut(Effect)) {
         self.show(View::Home, &mut effect);
         self.is_locked = true;
+        self.may_remove = None;
         self.motion = None;
         effect(Effect::Report);
         effect(Effect::Draw(self.edges.screen));
@@ -271,6 +280,14 @@ impl<const SLOTS: usize> Shell<SLOTS> {
             Request::EndPick => return self.end_pick(from, &mut effect),
             Request::MakeRoom => return self.close_another(from, &mut effect),
             Request::DarkBars(are_dark) => return self.turn_bars(from, are_dark, &mut effect),
+            Request::AskToRemove(app) => {
+                let is_asked = self.may_change_settings(from);
+                if is_asked {
+                    self.may_remove = Some(app);
+                    self.show(View::Home, &mut effect);
+                }
+                return is_asked;
+            }
             _ => {}
         }
         if self.is_locked || from != Surface::Home || self.in_front() != Surface::Home {
@@ -291,10 +308,11 @@ impl<const SLOTS: usize> Shell<SLOTS> {
             }
             Request::Dismiss => {
                 self.trouble = None;
+                self.may_remove = None;
                 effect(Effect::Report);
                 true
             }
-            Request::Pick(_) | Request::EndPick | Request::MakeRoom | Request::DarkBars(_) => false,
+            _ => false,
         }
     }
 
@@ -623,6 +641,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
         self.view = view;
         if let View::App(slot) = view {
             self.trouble = None;
+            self.may_remove = None;
             if self.picks_for(slot).is_none() {
                 self.leave_recent(slot);
                 self.recent.rotate_right(1);

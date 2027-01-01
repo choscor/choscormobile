@@ -7,7 +7,7 @@ use choscormobile_catalog::{Catalog, Offer, Refusal, free_file_name};
 use choscormobile_package::Signed;
 use choscormobile_shell::{
     Alarms, AppId, Area, Attempt, CONTACTS, Colors, Edges, Effect, FILES, Guard, MESSAGES,
-    NewTexts, Outcome, PHOTOS, Phase, Preferences, Report, Request, Shell, Slot, Surface,
+    NewTexts, Outcome, PHOTOS, Phase, Preferences, Report, Request, SETTINGS, Shell, Slot, Surface,
     Touch as FingerTouch, is_passcode,
 };
 use choscormobile_ui::{
@@ -24,6 +24,7 @@ pub const SLOTS: usize = 6;
 const ALARMS: usize = 16;
 const BAR: f32 = 32.0;
 const STRIP: f32 = 24.0;
+const DISK_BYTES: u64 = 64 << 20;
 const PICKERS: [AppId; 3] = [CONTACTS, PHOTOS, FILES];
 
 #[derive(Clone, Copy)]
@@ -430,6 +431,21 @@ impl Phone {
         effects
     }
 
+    fn describe_space(&self) -> String {
+        let used = |app| {
+            let files = self.files.get(&app).into_iter().flatten();
+            let files: u64 = files.map(|(_, file)| file.len() as u64).sum();
+            let package = self
+                .programs
+                .get(&app)
+                .filter(|_| self.catalog.is_installed(app));
+            files + package.map_or(0, |program| program.pack().len() as u64)
+        };
+        let all: u64 = self.catalog.apps().map(|(app, _)| used(app)).sum();
+        self.catalog
+            .describe_space((DISK_BYTES.saturating_sub(all), DISK_BYTES), used)
+    }
+
     fn use_settings(&mut self, surface: Surface, request: &Asked) -> Vec<Effect> {
         let mut effects = Vec::new();
         let may_change = self.shell.may_change_settings(surface);
@@ -437,8 +453,36 @@ impl Phone {
         let found = match request.kind.as_str() {
             "settings read" => Some(before),
             "settings change" => request.changed(before).filter(|_| may_change),
-            _ => (may_change && self.guard.renew()).then_some(before),
+            "settings passcode" => (may_change && self.guard.renew()).then_some(before),
+            _ => None,
         };
+        let is_settings =
+            matches!(surface, Surface::App(slot) if self.shell.app_in(slot) == Some(SETTINGS));
+        let space = match request.kind.as_str() {
+            "settings apps" => Some(is_settings.then(|| self.describe_space())),
+            "settings remove" => {
+                let app = request.text.parse().unwrap_or(u32::MAX);
+                let wanted = Request::AskToRemove(AppId(app));
+                let is_asked = self
+                    .shell
+                    .request(surface, wanted, |effect| effects.push(effect));
+                Some(is_asked.then(String::new))
+            }
+            _ => None,
+        };
+        if let Some(space) = space {
+            if let Some(host) = self.host(surface) {
+                host.unanswered.retain(|waiting| *waiting != request.number);
+            }
+            effects.extend(self.ask(surface, |host| {
+                let parts = space.as_ref().map(|space| [space.as_bytes()]);
+                host.app.answer(
+                    request.number,
+                    parts.as_ref().map_or(&[], |parts| &parts[..]),
+                )
+            }));
+            return effects;
+        }
         if request.kind == "settings passcode" && found.is_some() {
             self.shell.lock(|effect| effects.push(effect));
         }

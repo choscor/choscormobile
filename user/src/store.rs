@@ -115,6 +115,15 @@ impl StoreService {
         self.ask(Operation::KeepOpenWord, [word, 0, 0]).map(|_| ())
     }
 
+    pub fn space(&self) -> Result<(u64, u64), Answer> {
+        self.ask(Operation::Space, [0; 3])
+    }
+
+    pub fn used(&self, app: u32) -> Result<u64, Answer> {
+        self.ask(Operation::Used, [app.into(), 0, 0])
+            .map(|(used, _)| used)
+    }
+
     pub fn lock(&self) -> Result<(), Answer> {
         self.ask(Operation::Lock, [0; 3]).map(|_| ())
     }

@@ -309,11 +309,23 @@ local function choice(label: string, run: () -> ()): ui.View
 	)
 end
 
+local function wanted(): home.Installed?
+	for _, app in home.apps() do
+		if app.id == home.place().removes and app.canRemove then
+			return app
+		end
+	end
+	return nil
+end
+
 local function asked(): ui.View | false
-	local app, offer = leaving.value, home.offer()
+	local app, offer = leaving.value or wanted(), home.offer()
 	if app then
 		local function done()
 			leaving.value = nil
+			if home.place().removes then
+				home.dismiss()
+			end
 		end
 		return question(app, word("confirm"), {
 			choice("cancel", done),

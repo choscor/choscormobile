@@ -1,4 +1,5 @@
 use crate::name::{is_name, looks_like};
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use choscormobile_package::{About, Distrust, MAKER_BYTES, Maker, Signed};
@@ -6,6 +7,7 @@ use core::fmt::Write as _;
 
 pub const FIRST_INSTALLED: u32 = 1000;
 pub const MOST_INSTALLED: usize = 48;
+const SYSTEM_VERSION: &str = env!("CARGO_PKG_VERSION");
 const FIELDS: usize = 4;
 const LONGEST_FIELD: usize = 255;
 
@@ -173,11 +175,11 @@ impl App {
         [&self.name, &self.vietnamese, &self.icon, &self.color]
     }
 
-    fn describe(&self, text: &mut String, kind: &str, number: u32, refusal: &str) {
+    fn describe(&self, text: &mut String, kind: &str, number: u32, note: &str) {
         let [name, vietnamese, icon, color] = self.fields();
         let _ = writeln!(
             text,
-            "{kind}\t{number}\t{refusal}\t{icon}\t{color}\t{name}\t{vietnamese}"
+            "{kind}\t{number}\t{note}\t{icon}\t{color}\t{name}\t{vietnamese}"
         );
     }
 
@@ -284,16 +286,29 @@ impl Catalog {
         self.installed.len() < before
     }
 
+    const fn origin(number: u32) -> &'static str {
+        if number >= FIRST_INSTALLED {
+            "installed"
+        } else {
+            "builtin"
+        }
+    }
+
+    pub fn describe_space(&self, (free, all): (u64, u64), used: impl Fn(u32) -> u64) -> String {
+        let mut text = String::new();
+        let _ = writeln!(text, "space\t{free}\t{all}\t{SYSTEM_VERSION}");
+        for (number, app) in self.apps() {
+            let used = format!("{}", used(number));
+            app.describe(&mut text, Self::origin(number), number, &used);
+        }
+        text
+    }
+
     #[must_use]
     pub fn describe(&self, offer: Option<&Offer>) -> String {
         let mut text = String::new();
         for (number, app) in self.apps() {
-            let origin = if self.is_installed(number) {
-                "installed"
-            } else {
-                "builtin"
-            };
-            app.describe(&mut text, origin, number, "");
+            app.describe(&mut text, Self::origin(number), number, "");
         }
         if let Some(offer) = offer {
             let refusal = offer.refusal.map_or("", Refusal::word);
