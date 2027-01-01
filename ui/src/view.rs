@@ -266,6 +266,7 @@ pub struct Writing {
     pub letters: Option<Letters>,
     pub even_digits: Option<bool>,
     pub redacted: Option<bool>,
+    pub selectable: Option<bool>,
 }
 
 impl Writing {
@@ -279,6 +280,7 @@ impl Writing {
         letters: None,
         even_digits: None,
         redacted: None,
+        selectable: None,
     };
 
     #[must_use]
@@ -293,6 +295,7 @@ impl Writing {
             letters: self.letters.or(outer.letters),
             even_digits: self.even_digits.or(outer.even_digits),
             redacted: self.redacted.or(outer.redacted),
+            selectable: self.selectable.or(outer.selectable),
         }
     }
 }

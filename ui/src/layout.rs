@@ -12,7 +12,7 @@ use crate::num::{ceil, cosine, count_to_f32, floor, index, round, sine, to_f32};
 use crate::paint::{Blend, Gradient, Pattern};
 use crate::path::Path;
 use crate::picture::Picture;
-use crate::scene::{Clip, Mark, Scene, Shape, Target, Use};
+use crate::scene::{Clip, Mark, Passage, Scene, Shape, Target, Use};
 use crate::spoken::{Speech, finish};
 use crate::text::{TextBlock, Typesetter, Typography, Words};
 use crate::view::{
@@ -20,6 +20,11 @@ use crate::view::{
     Material, Shadow, Shown, Stick, Style, TouchUse, View, Weight, Writing,
 };
 
+use crate::wire::FIRST_SYSTEM_KEY;
+
+pub const FIRST_GRIP: u32 = FIRST_SYSTEM_KEY + 0x11_0100;
+const FIRST_WRITING: u32 = FIRST_SYSTEM_KEY | 1 << 30;
+const GRIP: f32 = 12.0;
 const FROST: f32 = 16.0;
 const ENDLESS: f32 = 1_000_000_000.0;
 const ICON_SHARE: f32 = 1.25;
@@ -75,6 +80,21 @@ struct Map {
 pub struct Focus {
     pub key: Key,
     pub caret: usize,
+    pub anchor: usize,
+}
+
+impl Focus {
+    pub const fn at(key: Key, caret: usize) -> Self {
+        Self {
+            key,
+            caret,
+            anchor: caret,
+        }
+    }
+
+    pub fn range(self) -> (usize, usize) {
+        (self.caret.min(self.anchor), self.caret.max(self.anchor))
+    }
 }
 
 pub struct Layout<'a> {
@@ -86,6 +106,7 @@ pub struct Layout<'a> {
     pub moving: Option<Key>,
     pub scrolled: &'a BTreeMap<Key, f32>,
     pub focus: Option<Focus>,
+    pub picked: Option<Focus>,
     pub motion: &'a Motion,
     pub pictures: &'a BTreeMap<String, Picture>,
 }
@@ -515,32 +536,8 @@ impl Layout<'_> {
         self.place(view, 0, place, scene);
     }
 
-    pub fn field_place(&self, view: &View, key: Key, area: Rect, point: Point) -> Option<usize> {
-        let (field, style, inherited) = find_field(view, key, self.base())?;
-        let inner = area.shrink(style.padding);
-        let style = inherited.field_typography(field);
-        let text = shown_text(field);
-        let width = if field.multiline {
-            inner.size.width
-        } else {
-            ENDLESS
-        };
-        let point = Point {
-            x: point.x - inner.origin.x,
-            y: point.y - inner.origin.y,
-        };
-        let shown = self.type_setter.place_at(&text, style, width, point);
-        if field.secure {
-            let letters = shown / BULLET.len();
-            return Some(
-                field
-                    .text
-                    .char_indices()
-                    .nth(letters)
-                    .map_or(field.text.len(), |(at, _)| at),
-            );
-        }
-        Some(shown)
+    pub fn size_of(&self, view: &View, room: Size) -> Size {
+        self.measure(view, room, self.base())
     }
 
     pub fn rows(&self, view: &View, key: Key, room: Size) -> Vec<(Option<u32>, f32)> {
@@ -1434,8 +1431,12 @@ impl Layout<'_> {
             .focus
             .filter(|focus| Some(focus.key) == key)
             .map(|focus| {
-                self.type_setter
-                    .caret(&text, style, width, shown_place(field, focus.caret))
+                self.type_setter.caret(
+                    text.as_str().into(),
+                    style,
+                    width,
+                    shown_place(field, focus.caret),
+                )
             });
         let hidden = caret.map_or(0.0, |caret| {
             (caret.x + CARET_WIDTH - inner.size.width).max(0.0)
@@ -1455,17 +1456,45 @@ impl Layout<'_> {
             origin,
             size: block.size,
         };
-        self.write(
-            block,
-            Place {
-                area,
-                visible,
-                ..room
-            },
-            color,
-            scene,
-        );
-        if let Some(caret) = caret {
+        let focus = self.focus.filter(|focus| Some(focus.key) == key);
+        let range = focus
+            .map(Focus::range)
+            .map(|(start, end)| (shown_place(field, start), shown_place(field, end)));
+        let chosen = range.filter(|(start, end)| start < end);
+        let text_room = Place {
+            area,
+            visible,
+            ..room
+        };
+        if let Some(key) = key {
+            let raw_places = if field.secure {
+                field.text.char_indices().map(|(at, _)| at).collect()
+            } else {
+                Vec::new()
+            };
+            let words = Words::from(text.as_str());
+            Self::choosable(
+                Passage {
+                    key,
+                    text: text.clone(),
+                    weights: Vec::new(),
+                    style,
+                    width,
+                    origin: room.map.rect(area).origin,
+                    visible,
+                    raw_length: field.text.len(),
+                    raw_places,
+                    is_field: true,
+                    is_secret: field.secure,
+                },
+                scene,
+            );
+            if let Some(range) = chosen {
+                self.place_choice(words, style, width, range, text_room, scene);
+            }
+        }
+        self.write(block, text_room, color, scene);
+        if let Some(caret) = caret.filter(|_| chosen.is_none()) {
             let origin = Point {
                 x: origin.x + caret.x,
                 y: origin.y + caret.y,
@@ -1479,7 +1508,141 @@ impl Layout<'_> {
                 visible: room.visible,
                 ..room
             };
+            scene.chosen = Some(room.map.rect(place.area));
             self.fill(place, room.inherited.color, 0.0, scene);
+        }
+    }
+
+    fn choosable(passage: Passage, scene: &mut Scene) {
+        if scene.sight.is_none() && !passage.visible.is_empty() {
+            scene.writings.push(passage);
+        }
+    }
+
+    fn place_choice(
+        &self,
+        words: Words<'_>,
+        style: Typography,
+        width: f32,
+        range: (usize, usize),
+        place: Place,
+        scene: &mut Scene,
+    ) {
+        let bands = self.type_setter.bands(words, style, width, range);
+        let shift = |mut band: Rect| {
+            band.origin.x += place.area.origin.x;
+            band.origin.y += place.area.origin.y;
+            band
+        };
+        let bands: Vec<Rect> = bands.into_iter().map(shift).collect();
+        for &area in &bands {
+            self.fill(Place { area, ..place }, Color::FadedAccent(70), 0.0, scene);
+        }
+        let (Some(first), Some(last)) = (bands.first(), bands.last()) else {
+            return;
+        };
+        let whole = bands.iter().skip(1).fold(*first, |all, band| {
+            let left = all.origin.x.min(band.origin.x);
+            let right = (all.origin.x + all.size.width).max(band.origin.x + band.size.width);
+            let bottom = band.origin.y + band.size.height;
+            Rect {
+                origin: Point {
+                    x: left,
+                    y: all.origin.y,
+                },
+                size: Size {
+                    width: right - left,
+                    height: bottom - all.origin.y,
+                },
+            }
+        });
+        scene.chosen = Some(place.map.rect(whole));
+        let ends = [
+            (first.origin.x, first),
+            (last.origin.x + last.size.width, last),
+        ];
+        for (key, (x, band)) in (FIRST_GRIP..).zip(ends) {
+            self.place_grip(Key(key), x, *band, place, scene);
+        }
+    }
+
+    fn place_grip(&self, key: Key, x: f32, band: Rect, place: Place, scene: &mut Scene) {
+        let bottom = band.origin.y + band.size.height;
+        let stem = Rect {
+            origin: Point {
+                x: x - CARET_WIDTH * 0.5,
+                y: band.origin.y,
+            },
+            size: Size {
+                width: CARET_WIDTH,
+                height: band.size.height,
+            },
+        };
+        let knob = Rect {
+            origin: Point {
+                x: x - GRIP * 0.5,
+                y: bottom - 1.0,
+            },
+            size: Size {
+                width: GRIP,
+                height: GRIP,
+            },
+        };
+        let middle = place.map.rect(Rect {
+            origin: Point { x, y: bottom },
+            size: Size::default(),
+        });
+        let touch = place.visible.shrink(Insets::all(-1.0));
+        if !touch.contains(middle.origin) {
+            return;
+        }
+        let free = Place {
+            visible: place.reach,
+            ..place
+        };
+        for (area, corner) in [(stem, 0.0), (knob, GRIP * 0.5)] {
+            self.fill(Place { area, ..free }, Color::Accent, corner, scene);
+        }
+        let area = place.map.rect(knob).shrink(Insets::all(-GRIP));
+        scene.targets.push(Target {
+            key,
+            area,
+            visible: area,
+            wants: Use::Touch(TouchUse::DRAGS),
+        });
+    }
+
+    fn place_choosable(
+        &self,
+        runs: &Runs,
+        style: Typography,
+        width: f32,
+        place: Place,
+        scene: &mut Scene,
+    ) {
+        let [_, _, _, _, rest @ ..] = place.id.to_be_bytes();
+        let key = Key(u32::from_be_bytes(rest) & 0x3FFF_FFFF | FIRST_WRITING);
+        let length = runs.text.len();
+        Self::choosable(
+            Passage {
+                key,
+                text: runs.text.clone(),
+                weights: runs.weights.clone(),
+                style,
+                width,
+                origin: place.map.rect(place.area).origin,
+                visible: place.map.rect(place.area).intersect(place.visible),
+                raw_length: length,
+                raw_places: Vec::new(),
+                is_field: false,
+                is_secret: false,
+            },
+            scene,
+        );
+        let picked = self.picked.filter(|picked| picked.key == key);
+        let range = picked.map(Focus::range);
+        if let Some(range) = range.filter(|(start, end)| start < end && *end <= length) {
+            self.place_choice(runs.words(), style, width, range, place, scene);
         }
     }
 
@@ -1499,6 +1662,9 @@ impl Layout<'_> {
         let style = self.fitted(&runs, inherited, width);
         let (block, spans) = self.type_setter.set(runs.words(), style, width);
         let area = aligned(block.size, inner.area, view.style.align);
+        if inherited.writing.selectable == Some(true) {
+            self.place_choosable(&runs, style, width, Place { area, ..inner }, scene);
+        }
         let thickness = (style.points * RULE_SHARE).max(1.0 / self.scale);
         let height = self.type_setter.line_height(style);
         let mut start = 0;
@@ -1742,17 +1908,6 @@ fn faded(color: Rgba, opacity: f32) -> Rgba {
     Rgba {
         alpha: u8::try_from(alpha).unwrap_or(u8::MAX),
         ..color
-    }
-}
-
-fn find_field(view: &View, key: Key, inherited: Inherited) -> Option<(&Field, &Style, Inherited)> {
-    let inherited = inherited.with(&view.style);
-    match &view.kind {
-        Kind::Field(field) if view.style.key == Some(key) => Some((field, &view.style, inherited)),
-        Kind::Offstage => None,
-        _ => view
-            .parts()
-            .find_map(|child| find_field(child, key, inherited)),
     }
 }
 

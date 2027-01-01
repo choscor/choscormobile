@@ -16,6 +16,8 @@ use crate::text::Typesetter;
 use crate::view::{Axis, Field, Jump, JumpTo, Key, Kind, Snap, TouchUse, View};
 use crate::wire::FIRST_SYSTEM_KEY;
 
+mod select;
+
 const SLOP: f32 = 8.0;
 const HOLD_TIME: u32 = 500;
 const TAP_PAUSE: u32 = 300;
@@ -99,6 +101,16 @@ struct Held {
     scroll: Option<Target>,
     hold: Option<Key>,
     pinch: Option<Pinch>,
+    grip: Option<Key>,
+    writing: Option<Key>,
+    word: Option<(usize, usize)>,
+    had_menu: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Clip {
+    Copy(String),
+    Paste,
 }
 
 #[derive(Clone, Copy)]
@@ -152,6 +164,10 @@ pub struct Screen {
     wishes: BTreeMap<Key, bool>,
     glide: Option<Glide>,
     text_scale: f32,
+    picked: Option<Focus>,
+    focus_before_tap: Option<Focus>,
+    has_menu: bool,
+    clips: Vec<Clip>,
 }
 
 #[derive(Clone, Copy)]
@@ -217,6 +233,10 @@ impl Screen {
             wishes: BTreeMap::new(),
             glide: None,
             text_scale: 1.0,
+            picked: None,
+            focus_before_tap: None,
+            has_menu: false,
+            clips: Vec::new(),
         };
         screen.refresh();
         screen
@@ -235,7 +255,9 @@ impl Screen {
             || self.pulled.is_some()
             || self.glide.is_some()
             || !self.motion.is_idle()
-            || self.held.is_some_and(|held| held.hold.is_some())
+            || self
+                .held
+                .is_some_and(|held| held.hold.is_some() || held.writing.is_some())
     }
 
     pub fn spoken(&self) -> Vec<Spoken> {
@@ -304,8 +326,12 @@ impl Screen {
         self.restore(&anchors);
         if let Some(focus) = self.focus {
             if let Some(field) = find_field(&mut self.view, focus.key) {
-                let caret = field.text.floor_char_boundary(focus.caret);
-                self.focus = Some(Focus { caret, ..focus });
+                let fit = |place| field.text.floor_char_boundary(place);
+                self.focus = Some(Focus {
+                    caret: fit(focus.caret),
+                    anchor: fit(focus.anchor),
+                    ..focus
+                });
             } else {
                 self.focus = None;
                 self.board = None;
@@ -333,6 +359,7 @@ impl Screen {
     pub fn advance(&mut self, milliseconds: u32) {
         self.since_move = self.since_move.saturating_add(milliseconds);
         self.wait(milliseconds);
+        self.hold_writing();
         let animates = !self.motion.is_idle();
         self.motion.advance(milliseconds);
         let returns = self.spring_back(milliseconds) | self.glide(milliseconds);
@@ -366,6 +393,23 @@ impl Screen {
             self.pulled = None;
         }
         true
+    }
+
+    fn hold_writing(&mut self) {
+        let Some(mut held) = self.held else { return };
+        if held.hold.is_some() || self.held_for < HOLD_TIME {
+            return;
+        }
+        if let Some(key) = held.writing.take() {
+            let mut events = Vec::new();
+            release(&held, Press::Cancelled, Point::default(), &mut events);
+            held.target = None;
+            held.pressed = false;
+            held.word = self.choose_word(key, held.last);
+            self.waiting.extend(events);
+            self.held = Some(held);
+            self.refresh();
+        }
     }
 
     fn wait(&mut self, milliseconds: u32) {
@@ -692,7 +736,16 @@ impl Screen {
         let hold = self
             .scene
             .wanting(point, TouchUse::HOLDS.and(TouchUse::LIFTS));
-        let drag = target.filter(|target| target.takes(TouchUse::DRAGS));
+        let is_grip = |target: &Target| Self::is_grip(target.key);
+        let drag = target.filter(|target| target.takes(TouchUse::DRAGS) && !is_grip(target));
+        let grip = target.filter(is_grip).map(|target| target.key);
+        let had_menu = self.has_menu;
+        self.focus_before_tap = self.focus;
+        if target.is_none_or(|target| target.key.0 < FIRST_SYSTEM_KEY) {
+            self.has_menu = false;
+            self.picked = None;
+        }
+        let writing = self.writing_under(point);
         if let Some(target) = target.filter(|target| target.takes(TouchUse::PRESSES)) {
             events.push(Event::Press(target.key, true));
         }
@@ -708,6 +761,10 @@ impl Screen {
             scroll: None,
             hold: hold.map(|target| target.key).filter(|_| !was_moving),
             pinch: None,
+            grip,
+            writing: writing.filter(|_| !was_moving && grip.is_none()),
+            word: None,
+            had_menu,
         });
     }
 
@@ -735,6 +792,7 @@ impl Screen {
                 drag: None,
                 scroll: None,
                 hold: None,
+                writing: None,
                 pinch: Some(pinch),
                 ..held
             };
@@ -750,6 +808,7 @@ impl Screen {
             return;
         }
         held.hold = None;
+        held.writing = None;
         if held.drag.is_some() {
             return;
         }
@@ -779,6 +838,11 @@ impl Screen {
                 held.last = point;
                 self.held = Some(held);
             }
+            return;
+        }
+        if self.drag_choice(&held, point) {
+            held.last = point;
+            self.held = Some(held);
             return;
         }
         let moved = Point {
@@ -859,6 +923,10 @@ impl Screen {
             events.push(pinch.event(Press::Ended));
             return;
         }
+        if held.grip.is_some() || held.word.is_some() {
+            self.has_menu = true;
+            return;
+        }
         let is_recent = self.since_move < STALE_MOVE;
         if let Some(Target { key, .. }) = held.scroll {
             if let Some(&pull) = self.scrolled.get(&key)
@@ -900,7 +968,11 @@ impl Screen {
             return;
         }
         match target.wants {
-            Use::Field => self.focus_field(&target, point, events),
+            Use::Field => {
+                self.focus_field(&target, point, events);
+                self.tap_field(&target, point, held.had_menu);
+            }
+            Use::Touch(_) if self.press_command(target.key, events) => {}
             Use::Touch(_) if target.key.0 >= FIRST_SYSTEM_KEY => {
                 let stroke = self
                     .board
@@ -920,12 +992,12 @@ impl Screen {
 
     fn focus_field(&mut self, target: &Target, point: Point, events: &mut Vec<Event>) {
         let key = target.key;
-        let caret = self
-            .layout()
-            .field_place(&self.view, key, target.area, point)
-            .unwrap_or(0);
+        let writing = self.scene.writings.iter().find(|one| one.key == key);
+        let caret = writing.map_or(0, |writing| {
+            writing.raw_place(writing.place_at(&self.type_setter, point))
+        });
         self.open_field(key, caret, events);
-        self.focus = Some(Focus { key, caret });
+        self.focus = Some(Focus::at(key, caret));
     }
 
     fn open_field(&mut self, key: Key, caret: usize, events: &mut Vec<Event>) {
@@ -936,7 +1008,7 @@ impl Screen {
         events.push(Event::Focus(key, true));
         self.board = find_field(&mut self.view, key)
             .map(|field| Board::new(field, field.text.get(..caret).unwrap_or_default()));
-        self.focus = Some(Focus { key, caret });
+        self.focus = Some(Focus::at(key, caret));
         if let Some(target) = self.scene.target(key).copied() {
             self.reveal(&target);
         }
@@ -985,6 +1057,7 @@ impl Screen {
     }
 
     fn blur(&mut self, events: &mut Vec<Event>) {
+        self.has_menu = false;
         if let Some(focus) = self.focus.take() {
             events.push(Event::Focus(focus.key, false));
         }
@@ -992,9 +1065,13 @@ impl Screen {
     }
 
     fn edit(&mut self, stroke: &Stroke, events: &mut Vec<Event>) {
-        let Some(Focus { key, caret }) = self.focus else {
+        let Some(focus) = self.focus else {
             return;
         };
+        self.has_menu = false;
+        let key = focus.key;
+        let (first, caret) = focus.range();
+        let has_choice = first < caret;
         let Some(field) = find_field(&mut self.view, key) else {
             return;
         };
@@ -1009,24 +1086,22 @@ impl Screen {
                 return;
             }
             Stroke::Left => {
-                self.focus = Some(Focus {
-                    key,
-                    caret: previous,
-                });
+                let to = if has_choice { first } else { previous };
+                self.focus = Some(Focus::at(key, to));
                 return;
             }
             Stroke::Right => {
                 let after = field.text.get(caret..).unwrap_or_default();
                 let step = after.chars().next().map_or(0, char::len_utf8);
-                self.focus = Some(Focus {
-                    key,
-                    caret: caret + step,
-                });
+                let step = if has_choice { 0 } else { step };
+                self.focus = Some(Focus::at(key, caret + step));
                 return;
             }
             Stroke::Delete => "",
         };
-        let start = if *stroke == Stroke::Delete {
+        let start = if has_choice {
+            first
+        } else if *stroke == Stroke::Delete {
             previous
         } else {
             caret
@@ -1043,10 +1118,7 @@ impl Screen {
             board.follow(field.text.get(..end).unwrap_or_default());
         }
         events.push(Event::Text(key, field.text.clone()));
-        self.focus = Some(Focus {
-            key,
-            caret: start + typed.len(),
-        });
+        self.focus = Some(Focus::at(key, start + typed.len()));
         self.view.forget_sizes();
     }
 
@@ -1070,6 +1142,7 @@ impl Screen {
             moving: self.moving(),
             scrolled: &self.scrolled,
             focus: self.focus,
+            picked: self.picked,
             motion: &self.motion,
             pictures: &self.pictures,
         }
@@ -1142,6 +1215,12 @@ impl Screen {
             };
             layout.add(&board.view(), Rect { origin, size }, &mut scene);
         }
+        self.scene.writings = core::mem::take(&mut scene.writings);
+        self.scene.chosen = scene.chosen;
+        if let Some((menu, place)) = self.edit_menu() {
+            self.layout().add(&menu, place, &mut scene);
+        }
+        scene.writings = core::mem::take(&mut self.scene.writings);
         let changed = self
             .scene
             .changed_area(&scene)

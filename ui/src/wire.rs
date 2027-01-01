@@ -364,7 +364,7 @@ impl Reader<'_> {
                 style.snap = self.choice(property, &[Snap::Free, Snap::Pages, Snap::Views])?;
             }
             53 => style.stick = self.choice(property, &[Stick::Moves, Stick::Stays])?,
-            44..=51 | 54 => self.writing(property, &mut style.writing)?,
+            44..=51 | 54 | 57 => self.writing(property, &mut style.writing)?,
             28 => style.order = Some(self.whole()?),
             24 => {
                 let pose = self.choice(property, &POSES)?;
@@ -474,6 +474,7 @@ impl Reader<'_> {
                 let letters = [Letters::AsWritten, Letters::Upper, Letters::Lower];
                 writing.letters = Some(self.choice(property, &letters)?);
             }
+            57 => writing.selectable = Some(self.choice(property, &switch)?),
             54 => writing.redacted = Some(self.choice(property, &switch)?),
             51 => writing.even_digits = Some(self.choice(property, &switch)?),
             property => return Err(WireError::UnknownProperty(property)),

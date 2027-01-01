@@ -166,6 +166,7 @@ export type View = {
 	row: (self: View, RowOptions) -> View,
 	selection: <T>(self: View, State<T>) -> View,
 	redacted: (self: View, boolean?) -> View,
+	selectable: (self: View, boolean?) -> View,
 	popover: (self: View, State<boolean>, () -> View) -> View,
 	onTap: (self: View, () -> (), count: number?) -> View,
 	onLongPress: (self: View, () -> ()) -> View,

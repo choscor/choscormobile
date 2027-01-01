@@ -77,7 +77,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     }
     app.advance(options.after)?;
     print!("{}", app.take_log());
-    keep(&mut app, options.keep.as_deref())?;
+    let mut copied = String::new();
+    keep(&mut app, &mut copied, options.keep.as_deref())?;
     if options.speaks {
         for item in app.spoken() {
             println!("{}", reading(&item));
@@ -94,7 +95,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         "Open {} in a browser. Press Ctrl+C to stop.",
         server.address()
     );
-    server.run(&mut app, |app| keep(app, options.keep.as_deref()))?;
+    server.run(&mut app, |app| {
+        keep(app, &mut copied, options.keep.as_deref())
+    })?;
     Ok(())
 }
 
@@ -117,9 +120,14 @@ fn reading(item: &Spoken) -> String {
     parts.join(", ")
 }
 
-fn keep(app: &mut App, file: Option<&str>) -> io::Result<()> {
+fn keep(app: &mut App, copied: &mut String, file: Option<&str>) -> io::Result<()> {
     for request in app.take_requests() {
         println!("The app asks: {} {}", request.kind, request.text);
+        if request.kind == "copy" {
+            copied.clone_from(&request.text);
+        } else if request.kind == "paste" {
+            app.paste(copied).map_err(io::Error::other)?;
+        }
     }
     if let (Some(saved), Some(file)) = (app.take_saved(), file) {
         let fresh = format!("{file}.new");

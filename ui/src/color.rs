@@ -25,6 +25,7 @@ pub enum Color {
     Exact(Rgba),
     Pair(Rgba, Rgba),
     FadedAccent(u8),
+    FadedBlack(u8),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -98,6 +99,7 @@ impl Color {
                     Theme::Dark => dark,
                 };
             }
+            Self::FadedBlack(alpha) => return Self::Black.resolve(theme).faded(alpha),
             Self::FadedAccent(alpha) => return Self::Accent.resolve(theme).faded(alpha),
         };
         Rgba::from_hex(match theme {

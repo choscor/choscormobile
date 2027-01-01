@@ -1,3 +1,4 @@
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::color::Rgba;
@@ -8,8 +9,8 @@ use crate::num::to_f32;
 use crate::paint::Pattern;
 use crate::path::Path;
 use crate::spoken::Speech;
-use crate::text::Glyph;
-use crate::view::{Axis, Key, TouchUse};
+use crate::text::{Glyph, Typesetter, Typography, Words};
+use crate::view::{Axis, Key, TouchUse, Weight};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
@@ -59,6 +60,21 @@ pub struct Target {
     pub wants: Use,
 }
 
+#[derive(Clone, Debug)]
+pub struct Passage {
+    pub key: Key,
+    pub text: String,
+    pub weights: Vec<(usize, Weight)>,
+    pub style: Typography,
+    pub width: f32,
+    pub origin: Point,
+    pub visible: Rect,
+    pub raw_length: usize,
+    pub raw_places: Vec<usize>,
+    pub is_field: bool,
+    pub is_secret: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Scene {
     pub marks: Vec<Mark>,
@@ -66,6 +82,34 @@ pub struct Scene {
     pub sight: Option<Sight>,
     pub landmark: Option<Rect>,
     pub spoken: Option<Speech>,
+    pub writings: Vec<Passage>,
+    pub chosen: Option<Rect>,
+}
+
+impl Passage {
+    pub fn place_at(&self, type_setter: &Typesetter, point: Point) -> usize {
+        let point = Point {
+            x: point.x - self.origin.x,
+            y: point.y - self.origin.y,
+        };
+        let words = Words {
+            text: &self.text,
+            weights: &self.weights,
+        };
+        type_setter.place_at(words, self.style, self.width, point)
+    }
+
+    pub fn raw_place(&self, shown: usize) -> usize {
+        if self.is_secret {
+            let letter = self
+                .text
+                .get(..shown)
+                .map_or(0, |text| text.chars().count());
+            let raw = self.raw_places.get(letter).copied();
+            return raw.unwrap_or(self.raw_length);
+        }
+        shown
+    }
 }
 
 impl Mark {

@@ -382,6 +382,7 @@ local writers: { [string]: (any) -> number? } = {
 	textCase = choice(50, { normal = 0, upper = 1, lower = 2 }, "text case"),
 	evenDigits = switch(51),
 	redacted = switch(54),
+	selectable = switch(57),
 	focused = function(value)
 		writeByte(42)
 		writeByte(if value then 1 else 0)

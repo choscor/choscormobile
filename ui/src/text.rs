@@ -2,7 +2,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::font::{Face, GlyphId};
-use crate::geometry::{Point, Size};
+use crate::geometry::{Point, Rect, Size};
 use crate::icon::Icon;
 use crate::num::{count_to_f32, index, round, to_f32};
 use crate::path::{Mask, Path};
@@ -216,30 +216,61 @@ impl Typesetter {
         count_to_f32(line) * (self.line_height(style) + style.line_gap)
     }
 
-    pub fn caret(&self, text: &str, style: Typography, width: f32, place: usize) -> Point {
-        let Some(setting) = self.arrange(text.into(), style, width) else {
+    pub fn caret(&self, words: Words<'_>, style: Typography, width: f32, place: usize) -> Point {
+        let Some(setting) = self.arrange(words, style, width) else {
             return Point::default();
         };
-        let number = setting
-            .lines
-            .iter()
-            .rposition(|line| line.start <= place)
-            .unwrap_or(0);
+        let number = setting.line_of(place);
         let Some(line) = setting.lines.get(number) else {
             return Point::default();
         };
-        let before = text
-            .get(line.start..place.min(line.end))
-            .unwrap_or_default();
-        let x: f32 = before.chars().map(|letter| setting.advance(letter)).sum();
         Point {
-            x: (setting.line_start(line) + x).min(width),
+            x: (setting.line_start(line) + line.reach(place)).min(width),
             y: setting.line_top(number),
         }
     }
 
-    pub fn place_at(&self, text: &str, style: Typography, width: f32, point: Point) -> usize {
-        let Some(setting) = self.arrange(text.into(), style, width) else {
+    pub fn bands(
+        &self,
+        words: Words<'_>,
+        style: Typography,
+        width: f32,
+        (from, to): (usize, usize),
+    ) -> Vec<Rect> {
+        let Some(setting) = self.arrange(words, style, width) else {
+            return Vec::new();
+        };
+        let (first, last) = (setting.line_of(from), setting.line_of(to));
+        let lines = setting.lines.iter().enumerate();
+        lines
+            .skip(first)
+            .take(last + 1 - first)
+            .map(|(number, line)| {
+                let start = setting.line_start(line);
+                let left = start + line.reach(from.max(line.start));
+                let right = start + line.reach(to.min(line.end));
+                let goes_on = number < last;
+                let right = if goes_on {
+                    right.max(left + 4.0)
+                } else {
+                    right
+                };
+                Rect {
+                    origin: Point {
+                        x: left,
+                        y: setting.line_top(number),
+                    },
+                    size: Size {
+                        width: (right.min(width) - left).max(0.0),
+                        height: setting.line_height,
+                    },
+                }
+            })
+            .collect()
+    }
+
+    pub fn place_at(&self, words: Words<'_>, style: Typography, width: f32, point: Point) -> usize {
+        let Some(setting) = self.arrange(words, style, width) else {
             return 0;
         };
         let last = setting.lines.len().saturating_sub(1);
@@ -250,19 +281,11 @@ impl Typesetter {
         let Some(line) = setting.lines.get(number) else {
             return 0;
         };
-        let mut pen = setting.line_start(line);
-        for (offset, letter) in text
-            .get(line.start..line.end)
-            .unwrap_or_default()
-            .char_indices()
-        {
-            let advance = setting.advance(letter);
-            if point.x < pen + advance * 0.5 {
-                return line.start + offset;
-            }
-            pen += advance;
-        }
-        line.end
+        let x = point.x - setting.line_start(line);
+        let mut letters = line.letters.iter();
+        letters
+            .find(|letter| x < letter.x + letter.advance * 0.5)
+            .map_or(line.end, |letter| letter.at)
     }
 
     pub fn line_height(&self, style: Typography) -> f32 {
@@ -334,7 +357,23 @@ impl Typesetter {
     }
 }
 
+impl Line {
+    fn reach(&self, place: usize) -> f32 {
+        let next = self.letters.iter().find(|letter| letter.at >= place);
+        let last = self.letters.last();
+        next.map_or_else(
+            || last.map_or(0.0, |letter| letter.x + letter.advance),
+            |letter| letter.x,
+        )
+    }
+}
+
 impl Setting<'_> {
+    fn line_of(&self, place: usize) -> usize {
+        let mut lines = self.lines.iter();
+        lines.rposition(|line| line.start <= place).unwrap_or(0)
+    }
+
     fn size(&self) -> Size {
         let count = self.lines.len();
         Size {
@@ -349,10 +388,6 @@ impl Setting<'_> {
 
     fn line_start(&self, line: &Line) -> f32 {
         (self.width - line.width) * self.style.leading_share
-    }
-
-    fn advance(&self, letter: char) -> f32 {
-        self.letter(letter, 0).advance
     }
 
     fn letter(&self, letter: char, at: usize) -> Letter {

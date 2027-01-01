@@ -1764,3 +1764,94 @@ fn every_blending_has_its_own_result() {
     looks_like(&app, "blendings", 0x7DAE_AE89_8EC2_7C91);
     assert_eq!(app.take_log(), "");
 }
+
+fn hold(app: &mut App, point: Point) {
+    app.touch(Touch::Down(point)).expect("down");
+    app.advance(600).expect("hold");
+    app.touch(Touch::Up(point)).expect("up");
+    app.advance(1000).expect("settle");
+}
+
+fn drag(app: &mut App, from: Point, to: Point) {
+    app.touch(Touch::Down(from)).expect("down");
+    app.touch(Touch::Move(to)).expect("move");
+    app.touch(Touch::Up(to)).expect("up");
+    app.advance(1000).expect("settle");
+}
+
+fn asked(app: &mut App) -> Vec<(String, String)> {
+    let requests = app.take_requests().into_iter();
+    requests.map(|one| (one.kind, one.text)).collect()
+}
+
+fn pair(kind: &str, text: &str) -> (String, String) {
+    (kind.to_owned(), text.to_owned())
+}
+
+#[test]
+fn words_in_a_field_can_be_cut_copied_and_replaced() {
+    let mut app = screen(
+        "local name = ui.state('Xin chào Việt Nam')
+            return function()
+                return ui.Column {
+                    ui.Spacer():height(100),
+                    ui.TextField('Name', name):frame({ maxWidth = math.huge }),
+                }:padding(16):frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+                    :onChange(name.value, print)
+            end",
+    );
+    let word = at(75.0, 130.0);
+    hold(&mut app, word);
+    looks_like(&app, "field-word", 0x254E_8662_1F96_3208);
+    tap(&mut app, at(102.0, 88.0));
+    assert_eq!(asked(&mut app), [pair("copy", "chào")]);
+    hold(&mut app, word);
+    tap(&mut app, at(60.0, 88.0));
+    assert_eq!(asked(&mut app), [pair("copy", "chào")]);
+    assert_eq!(app.take_log(), "Xin  Việt Nam\n");
+    app.paste("mời\nbạn").expect("paste");
+    assert_eq!(app.take_log(), "Xin mời bạn Việt Nam\n");
+}
+
+#[test]
+fn text_can_be_selected_when_the_app_allows_it() {
+    let mut app = screen(
+        "return function()
+                return ui.Column {
+                    ui.Text('Only look at this line'),
+                    ui.Text { 'The quick ', ui.Text('brown fox'):bold(), ' jumps over the lazy dog while the sun goes down' }
+                        :selectable(),
+                }:gap(40):padding(24):frame({ maxWidth = math.huge, maxHeight = math.huge })
+                    :onTap(function() print('tapped') end)
+            end",
+    );
+    hold(&mut app, at(180.0, 358.0));
+    looks_like(&app, "text-plain", 0x8215_14D4_D2C2_E54D);
+    hold(&mut app, at(140.0, 420.0));
+    looks_like(&app, "text-word", 0xD0A2_652F_6375_988E);
+    drag(&mut app, at(169.0, 437.0), at(120.0, 460.0));
+    looks_like(&app, "text-more", 0x8664_2589_9F46_49C8);
+    tap(&mut app, at(127.0, 375.0));
+    let words = "brown fox jumps over the lazy dog w";
+    assert_eq!(asked(&mut app), [pair("copy", words)]);
+    looks_like(&app, "text-plain", 0x8215_14D4_D2C2_E54D);
+}
+
+#[test]
+fn a_secret_can_be_replaced_but_not_copied() {
+    let mut app = screen(
+        "local pin = ui.state('sesame')
+            return function()
+                return ui.Column {
+                    ui.Spacer():height(100),
+                    ui.TextField('PIN', pin, { secure = true }):frame({ maxWidth = math.huge }),
+                }:padding(16):frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+                    :onChange(pin.value, print)
+            end",
+    );
+    hold(&mut app, at(40.0, 130.0));
+    looks_like(&app, "secret", 0x6723_3638_D8F4_312B);
+    app.paste("open").expect("paste");
+    assert_eq!(app.take_log(), "open\n");
+    assert_eq!(asked(&mut app), []);
+}

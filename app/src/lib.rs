@@ -11,8 +11,8 @@ use core::time::Duration;
 
 use choscormobile_luau::{Engine, Limits};
 use choscormobile_ui::{
-    Canvas, Event, Key, KeyPress, Picture, PictureError, PixelRect, Screen, Size, Spoken, Theme,
-    Touch, WireError,
+    Canvas, Clip, Event, Key, KeyPress, Picture, PictureError, PixelRect, Screen, Size, Spoken,
+    Theme, Touch, WireError,
 };
 
 const LIMITS: Limits = Limits {
@@ -336,7 +336,28 @@ impl App {
         self.engine.memory_used()
     }
 
+    pub fn paste(&mut self, text: &str) -> Result<(), AppError> {
+        let events = self.screen.paste(text);
+        self.deliver(&events)
+    }
+
+    fn take_clips(&mut self) {
+        for clip in self.screen.take_clips() {
+            let (kind, text) = match clip {
+                Clip::Copy(text) => ("copy", text),
+                Clip::Paste => ("paste", String::new()),
+            };
+            if self.requests.len() < MOST_REQUESTS {
+                self.requests.push(Request {
+                    kind: kind.into(),
+                    text,
+                });
+            }
+        }
+    }
+
     fn deliver(&mut self, events: &[Event]) -> Result<(), AppError> {
+        self.take_clips();
         for event in events {
             self.receive(event)?;
         }
