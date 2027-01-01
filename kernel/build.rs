@@ -4,11 +4,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SERVICES: [&str; 6] = [
+const SERVICES: [&str; 7] = [
     "button-driver",
     "console",
     "disk-driver",
     "display",
+    "network-driver",
     "speaker",
     "touch-driver",
 ];
@@ -24,11 +25,12 @@ const APP: [&str; 8] = [
     "textbox",
 ];
 const STORAGE: [&str; 2] = ["storebox", "store-checks"];
-const SOURCES: [&str; 8] = [
+const SOURCES: [&str; 9] = [
     "user",
     "disk/src",
     "heap/src",
     "kcore/src",
+    "netcard/src",
     "shell/src",
     "sound/src",
     "store-api/src",

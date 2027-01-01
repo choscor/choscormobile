@@ -1,9 +1,9 @@
 use super::{
     BUTTON_PROCESS, DISK_DATA, DISK_PROCESS, DISPLAY_PROCESS, DRAWING_TO_WRITE, Entry,
-    OWNER_PROCESS, Region, SCREEN_PAGES, SERVICES, SHARED_BY_SERVICES, SOUND_SAMPLES,
-    SPEAKER_PROCESS, TOUCH_PROCESS, URGENCY_OF_APPS, View, ViewAccess, button, console,
-    delivery_in, disk, display, endpoint_of, print_as, receive_at, send_to, service, speaker,
-    touch, with_regions_of_services,
+    NETWORK_PROCESS, OWNER_PROCESS, Region, SCREEN_PAGES, SERVICES, SHARED_BY_SERVICES,
+    SOUND_SAMPLES, SPEAKER_PROCESS, TOUCH_PROCESS, URGENCY_OF_APPS, View, ViewAccess, button,
+    console, delivery_in, disk, display, endpoint_of, network, print_as, receive_at, send_to,
+    service, speaker, touch, with_regions_of_services,
 };
 use crate::programs::{
     APPBOX, HOARDER, INTRUDER, KEEPER, MODEMBOX, Program, SHELL_SERVICE, STOREBOX, TEXTBOX,
@@ -303,6 +303,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[TOUCH_PROCESS] = touch();
     entries[BUTTON_PROCESS] = button();
     entries[DISK_PROCESS] = disk();
+    entries[NETWORK_PROCESS] = network();
     entries[SPEAKER_PROCESS] = Entry {
         reports_to: Some(endpoint_of(SHELL_PROCESS)),
         ..speaker()

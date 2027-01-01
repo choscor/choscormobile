@@ -386,7 +386,8 @@ emulate() {
         -drive "file=$DISK,if=none,id=disk,format=raw" -device virtio-blk-device,drive=disk \
         ${DELIVER:+-fw_cfg "name=opt/choscormobile/delivery,file=$DELIVER"} \
         -audiodev "${SOUND:-driver=none},id=sound" -device virtio-sound-device,audiodev=sound \
-        -nic none -device ramfb -display none -no-reboot \
+        -netdev user,id=network,restrict=on,ipv6=off -device virtio-net-device,netdev=network \
+        -device ramfb -display none -no-reboot \
         ${SYSTEM:+-fw_cfg "name=opt/choscormobile/system,file=$SYSTEM"} -kernel "$LOADER" "$@"
 }
 

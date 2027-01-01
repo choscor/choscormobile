@@ -18,6 +18,7 @@ use choscormobile_user::layout::{
     DELIVERED, DELIVERED_LENGTH, PAGE_SIZE, PRIVATE_VIEW, SCRATCH_PAGES, SECRET_PAGE, SHARED_VIEW,
     SHARED_VIEW_BYTES, SPARE_VIEW,
 };
+use choscormobile_user::network::{ADDRESS_BYTES, BUFFER_BYTES, BUFFERS, LONGEST, NetworkCard};
 use choscormobile_user::registers::registers_survive_interruption;
 use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
 use choscormobile_user::sound::{SpeakerService, Tone};
@@ -44,6 +45,8 @@ const FIRST_SUPERVISED: u64 = FIRST_ATTACKER + Attack::ALL.len() as u64;
 const OWN_REQUESTS: Slot = Slot(FIRST_SUPERVISED + Attack::ALL.len() as u64);
 const BUTTON: Slot = Slot(OWN_REQUESTS.0 + 1);
 const SPEAKER: Slot = Slot(BUTTON.0 + 1);
+const NETWORK: Slot = Slot(SPEAKER.0 + 1);
+const NETWORK_SUPERVISION: Slot = Slot(NETWORK.0 + 1);
 const EMPTY_SLOT: Slot = Slot(63);
 const TOP_COLORS: [u32; 3] = [0xFFFF_0000, 0xFF00_FF00, 0xFF00_00FF];
 const BOTTOM_COLOR: u32 = 0xFFFF_C020;
@@ -51,6 +54,13 @@ const EXPECTED_PRESSES: usize = 2;
 const MILLISECONDS_BETWEEN_LOOKS: u64 = 20;
 const LOOKS_AT_ALARM: u64 = 50;
 const SECONDS_OF_MESSAGE: u64 = 3;
+const QUESTION_BYTES: usize = 42;
+const ASKS: u8 = 1;
+const ANSWERS: u8 = 2;
+const OWN_NUMBER: [u8; 4] = [10, 0, 2, 15];
+const ROUTER_NUMBER: [u8; 4] = [10, 0, 2, 2];
+const SECONDS_FOR_ROUTER: u64 = 5;
+const ROUNDS_WITH_ROUTER: u16 = 40;
 const TOUCH_SECONDS: u64 = 10;
 const EXPECTED_TOUCHES: [Touch; 5] = [
     touch(0, Phase::Down, 90, 160),
@@ -118,6 +128,7 @@ fn main(_: u64) {
     check_notices(&mut checks);
     check_supervision(&mut checks);
     check_disk(&mut checks);
+    check_network(&mut checks);
     check_real_time(&mut checks);
     check_randomness(&mut checks);
     report_delivery(&mut checks);
@@ -378,10 +389,82 @@ fn check_disk(checks: &mut Checks) {
     );
 }
 
+fn question_about_router(own: [u8; ADDRESS_BYTES]) -> [u8; QUESTION_BYTES] {
+    let mut frame = [0; QUESTION_BYTES];
+    let parts: [&[u8]; 7] = [
+        &[0xFF; ADDRESS_BYTES],
+        &own,
+        &[8, 6, 0, 1, 8, 0, 6, 4, 0, ASKS],
+        &own,
+        &OWN_NUMBER,
+        &[0; ADDRESS_BYTES],
+        &ROUTER_NUMBER,
+    ];
+    let bytes = parts.into_iter().flatten();
+    for (place, byte) in frame.iter_mut().zip(bytes) {
+        *place = *byte;
+    }
+    frame
+}
+
+fn router_answers(card: &mut NetworkCard, buffer: u16) -> bool {
+    let Some(own) = card.address() else {
+        return false;
+    };
+    if !card.send(buffer, &question_about_router(own)) {
+        return false;
+    }
+    let give_up = ticks() + SECONDS_FOR_ROUTER * ticks_per_second();
+    let mut room = [0; BUFFER_BYTES];
+    loop {
+        while let Some(frame) = card.take_received(&mut room) {
+            if frame.len() >= QUESTION_BYTES
+                && frame[..ADDRESS_BYTES] == own
+                && frame[12..14] == [8, 6]
+                && frame[21] == ANSWERS
+                && frame[28..32] == ROUTER_NUMBER
+            {
+                return true;
+            }
+        }
+        if receive_until(OWN_REQUESTS, give_up).status != Status::Notified {
+            return false;
+        }
+    }
+}
+
+fn check_network(checks: &mut Checks) {
+    let mut card = NetworkCard(NETWORK);
+    checks.record(
+        "the router answers through the network card, again and again",
+        (0..ROUNDS_WITH_ROUTER).all(|round| router_answers(&mut card, round % BUFFERS)),
+    );
+    let too_long = [0; LONGEST as usize + 1];
+    checks.record(
+        "the network card sends only whole packets from its own buffers",
+        !card.send(0, &too_long)
+            && !card.send(0, &too_long[..13])
+            && !card.send(BUFFERS, &too_long[..60])
+            && call(NETWORK, Message([2, u64::MAX, 60, 0])).message.0[0] == 0
+            && card.send(0, &too_long[..usize::from(LONGEST)])
+            && router_answers(&mut card, 1),
+    );
+    checks.record(
+        "a restarted network driver starts afresh",
+        stop(NETWORK_SUPERVISION) == Status::Completed
+            && card.address().is_none()
+            && restart(NETWORK_SUPERVISION, 0) == Status::Completed
+            && router_answers(&mut card, 0),
+    );
+}
+
 fn check_real_time(checks: &mut Checks) {
     let unix_before = unix_time_ns();
     let wait = ticks_per_second() / 50;
-    receive_until(OWN_REQUESTS, ticks() + wait);
+    let end = ticks() + wait;
+    while ticks() < end {
+        receive_until(OWN_REQUESTS, end);
+    }
     let advanced = unix_time_ns().checked_sub(unix_before);
     checks.record(
         "the date and time move on while a process sleeps",

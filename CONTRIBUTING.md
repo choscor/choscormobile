@@ -625,6 +625,13 @@ Drivers and services are ordinary processes, and so is the serial console.
   the alarm, and the short sound when a text arrives while no alarm sounds. If the speaker process
   stops, the shell starts it again for the next sound, or at once while an alarm sounds, up to 10
   times for each alarm.
+- A network driver passes whole packets between the simulator's network card and one process, which
+  reads received packets and writes packets to send in two shared buffers of 16 KiB. The driver sees
+  only the length of a packet, not what is in it. The kernel chooses which memory the card may touch and
+  caps the length of each packet. A card that returns a buffer it never got stops the driver, and
+  restarting the driver resets the card. Nothing uses the network yet: on the phone no process may call
+  the driver, and there are no addresses, connections or encryption. In the simulator the card
+  reaches only the emulator itself, not your computer's network.
 - A service can give a right to a process that asks it, in its answer. A request can't carry a
   right, so nobody can fill a service's table of rights.
 - A process can notify another without waiting for it, if it may send to it. A notice carries
@@ -731,6 +738,7 @@ tools:
 | Reusing memory | `cargo test --release -p choscormobile-heap --target <your computer>` | 200,000 random steps from each of three starts: memory in use is never given out again, freed pieces join into one, and a full list of free pieces forgets memory instead of giving it out twice. The code that hands out the memory itself, in `user/src/heap.rs`, is only tested by the programs that run |
 | Storage tests | `cargo test --release -p choscormobile-store --target <your computer>` | The store that runs on the phone, on a simulated disk: a power cut at every write of eleven different steps, and for large files at the first, last and some middle writes, with the unfinished writes kept, lost or torn. Also thousands of cuts, restarts and disk errors in a row, changed, moved and outdated blocks, a full disk, wear, random requests, and a power cut at every write of counting a wrong or right passcode, and of leaving or clearing messages on a locked phone |
 | Storage on the phone | `./sim.sh storage`, and as part of `./sim.sh test` | The store, disk driver and kernel in the emulator: files survive a restart, apps can't reach each other's files, a stopped driver loses nothing, and killing the emulator while it saves loses no finished save. Killing it doesn't lose what the computer still holds in memory, so only the tests above cover that |
+| Network card | `cargo test --release -p choscormobile-netcard --target <your computer>`, `./prove.sh` (Kani) and `./sim.sh boot` | Proved for everything a card can say and every state of its queues: the driver never gives the card a buffer twice, never takes back one that the card doesn't have, and passes on only lengths that fit. On the real kernel, the emulator's router answers 40 questions in a row, packets that are too short, too long or from no buffer are refused, and the driver works again after a restart. No check covers that the contents of a packet are harmless |
 | Text messages | `cargo test --release -p choscormobile-sms --target <your computer>` | Reading and writing SMS: every letter of the basic alphabet, every Vietnamese letter, where a long text is cut, Vietnamese numbers in every usual form, company names, delivery reports, and 800,000 random or damaged messages. `every_delivery.rs` runs the SMS service through every order of events for one text in and one text out, of two parts each, with a full disk, a phone that locks and unlocks, and up to two power cuts, modem restarts or app crashes: no text is lost, and neither the network nor the app gets anything twice. With locking, it tries at most one busy network answer, and eight without. The service remembers the last 16 parts the app took, so an older one that the network repeats would show again. |
 | Simulated mobile network | `cargo test --release -p choscormobile-modem --target <your computer>` | The same service against a small mobile network that answers, refuses, is busy, and repeats what the phone didn't confirm. Also a flood of texts, a modem that never runs out of events, a missing part, and two long texts with the same number |
 | Every valid state | `cargo test --release -p choscormobile-kcore --target <your computer>` | Rights and messages: every step from every valid state of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, delivers only to the process that the right names, and gives a process a new right only if the sender held it, the process created it for its own endpoint, or a supervisor restarted it. Message contents are fixed, and a waiting message carries one of 3 rights |
@@ -806,6 +814,7 @@ What this leaves open:
 | `kernel/src/boot.s`, `exceptions.s`, `copy.s` | The handwritten assembly files of the kernel: startup, entering and leaving the kernel, and copying memory. Jumping out of an error in the app engine takes a few more lines, in `clib/src/jump.rs` |
 | `kernel/build.rs`, `link.ld` | Builds the processes into the image, and where it sits in memory |
 | `heap/` | Decides which free memory a program uses next, and joins freed pieces |
+| `netcard/` | Follows which buffers the network card has, checks lengths, and lays out the memory it shares with the driver |
 | `disk/` | Checks requests to the disk, and lays out the memory it shares with the driver |
 | `modem/` | The simulated mobile network. A driver for a real modem has to offer the same `Line` from `sms/src/line.rs` |
 | `sms/` | Text messages, without unsafe code: their format, where bytes from strangers are read, and the service that sends, keeps and joins them |

@@ -1,7 +1,7 @@
 use super::{
     DISK_DATA, DISK_PROCESS, Entry, Region, SERVICES, SHARED_BY_SERVICES, SOUND_SAMPLES, View,
-    ViewAccess, button, console, disk, display, endpoint_of, print_as, receive_at, send_to,
-    service, speaker, touch, with_regions_of_services,
+    ViewAccess, button, console, disk, display, endpoint_of, network, print_as, receive_at,
+    send_to, service, speaker, touch, with_regions_of_services,
 };
 use crate::programs::{STORE_CHECKS, STOREBOX};
 use choscormobile_kcore::capability::{Badge, Capability, ProcessId};
@@ -71,6 +71,7 @@ pub static MANIFEST: [Entry; PROCESSES] = [
     disk(),
     button(),
     speaker(),
+    network(),
     Entry {
         argument: WINDOWS,
         guaranteed: STORE_QUOTA,

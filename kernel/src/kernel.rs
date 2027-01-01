@@ -4,8 +4,8 @@ use crate::census::Census;
 use crate::lock::{self, MOST_CORES};
 use crate::log::Log;
 use crate::manifest::{
-    BUTTON_ENDPOINT, CONSOLE_PROCESS, DISK_ENDPOINT, Driven, MANIFEST, PROCESSES, Region,
-    SCREEN_PIXELS, SHARED_REGIONS, SPEAKER_ENDPOINT, TOUCH_ENDPOINT, URGENCIES,
+    BUTTON_ENDPOINT, CONSOLE_PROCESS, DISK_ENDPOINT, Driven, MANIFEST, NETWORK_ENDPOINT, PROCESSES,
+    Region, SCREEN_PIXELS, SHARED_REGIONS, SPEAKER_ENDPOINT, TOUCH_ENDPOINT, URGENCIES,
 };
 use crate::memory::{
     PhysicalMemory, clear_page, constant_page, empty_user_root, fill_frame, frame_page,
@@ -15,7 +15,7 @@ use crate::programs::{PROGRAMS, Segment};
 use crate::screen;
 use crate::touch;
 use crate::vectors::VectorRegisters;
-use crate::{delivery, disk, sound};
+use crate::{delivery, disk, netcard, sound};
 use choscormobile_kcore::abi::KernelCall;
 use choscormobile_kcore::budgets::{Budgets, Limits};
 use choscormobile_kcore::capability::{Badge, Capability, EndpointId, ProcessId};
@@ -289,6 +289,7 @@ impl Kernel {
         }
         match entry.drives {
             Some(Driven::Disk) => disk::restart(),
+            Some(Driven::Network) => netcard::restart(),
             Some(Driven::Speaker) => sound::restart(),
             None => {}
         }
@@ -440,6 +441,7 @@ impl Kernel {
             Interrupt::Button => BUTTON_ENDPOINT,
             Interrupt::Device { slot } if touch::take_interrupt(slot) => TOUCH_ENDPOINT,
             Interrupt::Device { slot } if disk::take_interrupt(slot) => DISK_ENDPOINT,
+            Interrupt::Device { slot } if netcard::take_interrupt(slot) => NETWORK_ENDPOINT,
             Interrupt::Device { slot } if sound::take_interrupt(slot) => SPEAKER_ENDPOINT,
             Interrupt::Device { .. }
             | Interrupt::Timer
@@ -682,6 +684,7 @@ impl Kernel {
             KernelCall::StartDevice => {
                 let has_started = match MANIFEST[caller.index()].drives {
                     Some(Driven::Disk) => disk::look_at_requests(),
+                    Some(Driven::Network) => netcard::look_at_requests(),
                     Some(Driven::Speaker) => sound::look_at_requests(),
                     None => false,
                 };
@@ -747,6 +750,7 @@ impl Kernel {
         self.is_loaded &= stopped != self.current;
         match entry.drives {
             Some(Driven::Disk) => disk::stop(),
+            Some(Driven::Network) => netcard::stop(),
             Some(Driven::Speaker) => sound::stop(),
             None => {}
         }

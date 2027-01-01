@@ -38,6 +38,7 @@ const DEVICE_WRITES: u64 = 2;
 
 #[derive(Clone, Copy)]
 pub enum Kind {
+    Network = 1,
     Disk = 2,
     Input = 18,
     Sound = 25,
@@ -198,6 +199,10 @@ fn reset(slot: usize) {
 
 pub fn store<Value>(physical: u64, value: Value) {
     unsafe { kernel_register::<Value>(physical).write_volatile(value) };
+}
+
+pub fn load<Value: Copy>(physical: u64) -> Value {
+    unsafe { kernel_register::<Value>(physical).read_volatile() }
 }
 
 pub fn wait_for_memory() {

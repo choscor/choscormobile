@@ -1,7 +1,7 @@
 use super::{
-    BUTTON_PROCESS, CONSOLE_PROCESS, DISK_PROCESS, DISPLAY_PROCESS, Entry, Region, SERVICES,
-    SHARED_BY_SERVICES, SPEAKER_PROCESS, TOUCH_PROCESS, URGENCY_OF_APPS, button, console, disk,
-    display, endpoint_of, print_as, receive_at, send_to, service, speaker, touch,
+    BUTTON_PROCESS, CONSOLE_PROCESS, DISK_PROCESS, DISPLAY_PROCESS, Entry, NETWORK_PROCESS, Region,
+    SERVICES, SHARED_BY_SERVICES, SPEAKER_PROCESS, TOUCH_PROCESS, URGENCY_OF_APPS, button, console,
+    disk, display, endpoint_of, network, print_as, receive_at, send_to, service, speaker, touch,
     with_regions_of_services,
 };
 use crate::programs::{WATCHER, WILD};
@@ -42,6 +42,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[TOUCH_PROCESS] = touch();
     entries[BUTTON_PROCESS] = button();
     entries[DISK_PROCESS] = disk();
+    entries[NETWORK_PROCESS] = network();
     entries[SPEAKER_PROCESS] = speaker();
     entries[WATCHER_PROCESS] = Entry {
         urgency: URGENCY_OF_WATCHER,

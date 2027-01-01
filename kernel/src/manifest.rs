@@ -1,12 +1,13 @@
 use crate::board;
 use crate::programs::{
-    BUTTON_DRIVER, CONSOLE, DISK_DRIVER, DISPLAY, Program, SPEAKER, TOUCH_DRIVER,
+    BUTTON_DRIVER, CONSOLE, DISK_DRIVER, DISPLAY, NETWORK_DRIVER, Program, SPEAKER, TOUCH_DRIVER,
 };
 use crate::screen;
 use choscormobile_disk::layout as disk_layout;
 use choscormobile_kcore::capability::{Badge, Capability, EndpointId};
 use choscormobile_kcore::paging::{PAGE_SIZE, PhysicalPage, UserAccess};
 use choscormobile_kcore::system::Urgency;
+use choscormobile_netcard::layout as net_layout;
 use choscormobile_sound::layout as sound_layout;
 
 #[cfg(feature = "app")]
@@ -34,7 +35,8 @@ const TOUCH_PROCESS: usize = 2;
 const DISK_PROCESS: usize = 3;
 const BUTTON_PROCESS: usize = 4;
 const SPEAKER_PROCESS: usize = 5;
-const SERVICES: usize = 6;
+const NETWORK_PROCESS: usize = 6;
+const SERVICES: usize = 7;
 const OWNER_PROCESS: usize = PROCESSES - 1;
 
 const URGENCY_OF_APPS: Urgency = Urgency(0);
@@ -145,12 +147,17 @@ pub const DISK_REQUESTS: Region = Region::after(TOUCH_DESCRIPTORS, 1);
 pub const DISK_RESULTS: Region = Region::after(DISK_REQUESTS, 1);
 pub const DISK_DESCRIPTORS: Region = Region::after(DISK_RESULTS, 1);
 pub const DISK_DATA: Region = Region::after(DISK_DESCRIPTORS, disk_layout::SLOTS as u64);
-pub const SOUND_REQUESTS: Region = Region::after(DISK_DATA, 1);
+pub const NET_REQUESTS: Region = Region::after(DISK_DATA, 1);
+pub const NET_RESULTS: Region = Region::after(NET_REQUESTS, 1);
+pub const NET_DESCRIPTORS: Region = Region::after(NET_RESULTS, 1);
+pub const NET_RECEIVED: Region = Region::after(NET_DESCRIPTORS, net_layout::BUFFER_PAGES as u64);
+pub const NET_TO_SEND: Region = Region::after(NET_RECEIVED, net_layout::BUFFER_PAGES as u64);
+pub const SOUND_REQUESTS: Region = Region::after(NET_TO_SEND, 1);
 pub const SOUND_RESULTS: Region = Region::after(SOUND_REQUESTS, 1);
 pub const SOUND_DESCRIPTORS: Region = Region::after(SOUND_RESULTS, 1);
 pub const SOUND_SAMPLES: Region =
     Region::after(SOUND_DESCRIPTORS, sound_layout::SAMPLE_PAGES as u64);
-const REGIONS_OF_SERVICES: [Region; 13] = [
+const REGIONS_OF_SERVICES: [Region; 18] = [
     DRAWING,
     SCREEN_PIXELS,
     TOUCH_EVENTS,
@@ -160,6 +167,11 @@ const REGIONS_OF_SERVICES: [Region; 13] = [
     DISK_RESULTS,
     DISK_DESCRIPTORS,
     DISK_DATA,
+    NET_REQUESTS,
+    NET_RESULTS,
+    NET_DESCRIPTORS,
+    NET_RECEIVED,
+    NET_TO_SEND,
     SOUND_REQUESTS,
     SOUND_RESULTS,
     SOUND_DESCRIPTORS,
@@ -185,6 +197,7 @@ const fn with_regions_of_services<const OWN: usize, const ALL: usize>(
 }
 
 pub const SPEAKER_ENDPOINT: EndpointId = endpoint_of(SPEAKER_PROCESS);
+pub const NETWORK_ENDPOINT: EndpointId = endpoint_of(NETWORK_PROCESS);
 pub const DISK_ENDPOINT: EndpointId = endpoint_of(DISK_PROCESS);
 pub const BUTTON_ENDPOINT: EndpointId = endpoint_of(BUTTON_PROCESS);
 pub const TOUCH_ENDPOINT: EndpointId = endpoint_of(TOUCH_PROCESS);
@@ -193,6 +206,8 @@ const TOUCH_RECYCLED_ADDRESS: u64 = 0x6300_1000;
 const SCREEN_PAGES: u64 = screen::BYTES.div_ceil(PAGE_SIZE);
 const DISK_REQUESTS_ADDRESS: u64 = 0x6400_0000;
 const DISK_RESULTS_ADDRESS: u64 = 0x6400_1000;
+const NET_REQUESTS_ADDRESS: u64 = 0x6C00_0000;
+const NET_RESULTS_ADDRESS: u64 = 0x6C00_1000;
 const SOUND_REQUESTS_ADDRESS: u64 = 0x6480_0000;
 const SOUND_RESULTS_ADDRESS: u64 = 0x6480_1000;
 const SOUND_SAMPLES_ADDRESS: u64 = 0x6490_0000;
@@ -245,6 +260,20 @@ static VIEWS_OF_DISK: [View; 2] = [
         is_cleared_on_start: false,
     },
 ];
+static VIEWS_OF_NETWORK: [View; 2] = [
+    View {
+        address: NET_REQUESTS_ADDRESS,
+        region: NET_REQUESTS,
+        access: ViewAccess::ReadWrite,
+        is_cleared_on_start: false,
+    },
+    View {
+        address: NET_RESULTS_ADDRESS,
+        region: NET_RESULTS,
+        access: ViewAccess::ReadOnly,
+        is_cleared_on_start: false,
+    },
+];
 static VIEWS_OF_SPEAKER: [View; 3] = [
     View {
         address: SOUND_REQUESTS_ADDRESS,
@@ -283,12 +312,14 @@ static RIGHTS_OF_TOUCH: [Capability; 2] = [receive_at(TOUCH_PROCESS), send_to(OW
 static RIGHTS_OF_BUTTON: [Capability; 2] = [receive_at(BUTTON_PROCESS), send_to(OWNER_PROCESS)];
 static RIGHTS_OF_CONSOLE: [Capability; 1] = [receive_at(CONSOLE_PROCESS)];
 static RIGHTS_OF_DISK: [Capability; 1] = [receive_at(DISK_PROCESS)];
+static RIGHTS_OF_NETWORK: [Capability; 1] = [receive_at(NETWORK_PROCESS)];
 static RIGHTS_OF_SPEAKER: [Capability; 1] = [receive_at(SPEAKER_PROCESS)];
 static RIGHTS_OF_DISPLAY: [Capability; 1] = [receive_at(DISPLAY_PROCESS)];
 
 #[derive(Clone, Copy)]
 pub enum Driven {
     Disk,
+    Network,
     Speaker,
 }
 
@@ -340,6 +371,14 @@ const fn disk() -> Entry {
         views: &VIEWS_OF_DISK,
         drives: Some(Driven::Disk),
         ..service("disk", &DISK_DRIVER, &RIGHTS_OF_DISK)
+    }
+}
+
+const fn network() -> Entry {
+    Entry {
+        views: &VIEWS_OF_NETWORK,
+        drives: Some(Driven::Network),
+        ..service("network", &NETWORK_DRIVER, &RIGHTS_OF_NETWORK)
     }
 }
 
