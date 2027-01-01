@@ -121,6 +121,9 @@ QEMU's `virt` board is a generic ARM64 computer, not a model of any phone.
   (so no SMS), Wi-Fi or Bluetooth chip, no phone bootloader, and none of a phone's own
   drivers. Its speed and battery use say nothing about real hardware.
 
+The first 64 MiB of simulated memory start filled with junk instead of zeros, because a real
+phone's memory isn't cleared either. Code that forgets to clear its memory fails here too.
+
 The boot test is a test, not a proof. Nothing is formally verified yet.
 
 ## Layout
