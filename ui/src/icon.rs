@@ -138,6 +138,16 @@ const ICONS: [(&str, &str); 48] = [
 ];
 
 impl Icon {
+    #[must_use]
+    pub fn facing(self, is_mirrored: bool) -> Self {
+        let other = match self.name() {
+            "back" => "forward",
+            "forward" => "back",
+            _ => return self,
+        };
+        Self::named(other).filter(|_| is_mirrored).unwrap_or(self)
+    }
+
     pub fn named(name: &str) -> Option<Self> {
         ICONS
             .binary_search_by_key(&name, |(name, _)| name)

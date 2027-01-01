@@ -443,6 +443,8 @@ local writers: { [string]: (any) -> number? } = {
 	end,
 	material = choice(56, { thin = 0, regular = 1, thick = 2 }, "material"),
 	rotation = measure(33),
+	direction = choice(70, { leftToRight = 0, rightToLeft = 1 }, "direction"),
+	flipsWithDirection = switch(71),
 	theme = choice(34, { light = 0, dark = 1 }, "theme"),
 	tint = paint(35),
 	hidden = function(value)

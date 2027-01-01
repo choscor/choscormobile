@@ -191,6 +191,8 @@ hear a tap before the views inside it, and `:touches("along")` together with the
 `:rotation`, grids, and parts of a screen with their own theme or tint.
 `:rotate3d(degrees, "y")` tilts a view around an axis, and `:transform` bends it with rows of
 a matrix. `:corner("concentric")` rounds a view to fit the card around it.
+`:direction("rightToLeft")` turns everything inside around, and `:flipsWithDirection()` also mirrors
+a picture.
 
 An app can also be a folder: `main.luau`, more files that it loads with
 `require("./name")`, and `.png` pictures that it shows with `ui.Picture("name")`.

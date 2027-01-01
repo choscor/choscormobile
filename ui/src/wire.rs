@@ -14,9 +14,9 @@ use crate::motion::{Curve, Pose, Timing, Transition};
 use crate::paint::{Gradient, Spread};
 use crate::screen::{Event, Press};
 use crate::view::{
-    Align, Aspect, Axis, Border, Capitals, Columns, Cut, Field, Fit, Font, Hit, Jump, JumpTo, Key,
-    Keyboard, Kind, Layer, Letters, Look, Material, Meaning, Role, Shadow, Shown, Snap, Spills,
-    Stick, Style, Submit, TouchUse, View, Weight, Writing,
+    Align, Aspect, Axis, Border, Capitals, Columns, Cut, Facing, Field, Fit, Font, Hit, Jump,
+    JumpTo, Key, Keyboard, Kind, Layer, Letters, Look, Material, Meaning, Role, Shadow, Shown,
+    Snap, Spills, Stick, Style, Submit, TouchUse, View, Weight, Writing,
 };
 
 const MOST_DASHES: u8 = 16;
@@ -391,7 +391,7 @@ impl Reader<'_> {
             33 => style.turn = self.signed(property)?,
             34 => style.theme = Some(self.choice(property, &[Theme::Light, Theme::Dark])?),
             35 => style.tint = Some(self.color(property)?),
-            36..=43 | 69 => self.placing(property, style)?,
+            36..=43 | 69..=71 => self.placing(property, style)?,
             52 => {
                 style.snap = self.choice(property, &[Snap::Free, Snap::Pages, Snap::Views])?;
             }
@@ -475,6 +475,8 @@ impl Reader<'_> {
 
     fn placing(&mut self, property: u8, style: &mut Style) -> Result<(), WireError> {
         match property {
+            70 => style.is_mirrored = Some(self.choice(property, &[false, true])?),
+            71 => style.facing = self.choice(property, &[Facing::Stays, Facing::Flips])?,
             69 => style.follows = Some(self.length(property)?),
             36 => style.hidden = self.choice(property, &[false, true])?,
             37 => {
