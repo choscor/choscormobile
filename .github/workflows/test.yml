@@ -87,6 +87,7 @@ jobs:
           persist-credentials: false
           submodules: true
       - run: cargo test --locked --target host-tuple --package choscormobile-app --package choscormobile-apphost --package choscormobile-clib --package choscormobile-luau --package choscormobile-ui
+      - run: cargo build --release --locked --target aarch64-unknown-none --package choscormobile-app
 
   logic:
     needs: checks

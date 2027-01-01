@@ -167,6 +167,13 @@ Lists take `:selection` for one or many chosen rows, and rows take `:badge` and 
 `:popover` opens a small panel beside a view, `:redacted` hides words that are not ready, and
 `ui.FitFirst` shows the first view that fits.
 
+Hold a word in a text field to cut, copy or paste it. `:selectable` allows copying from other
+text. Lists take `:onMove` to reorder rows after a long press. `ui.Flow` wraps views like words,
+`ui.Arrange` places them where a function says, and `:report` passes values to the views outside.
+
+`:blur`, `:saturation`, `:mask` and `:blend` change how a view is drawn, and
+`:background({ material = "thin" })` shows what is behind it, out of focus.
+
 Any action can pause with `ui.wait(seconds)` without stopping the screen. `:task` runs an
 action for as long as its view is there, and `:refreshable` runs one when a list is pulled
 down.
