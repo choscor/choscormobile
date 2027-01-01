@@ -6,6 +6,10 @@ KERNEL_SOURCES='kernel/src kcore/src'
 ONE_NS_PER_INSTRUCTION='shift=0,sleep=off'
 TARGET=aarch64-unknown-none-softfloat
 IMAGE=target/$TARGET/release/kernel
+IMAGE_WITHOUT_ZERO_FILL=target/kernel-without-zero-fill
+DIRTY_RAM=target/dirty-ram
+DIRTY_RAM_MIB=64
+RAM_MIB=512
 RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
 BOOT_TIMEOUT_SECONDS=30
@@ -97,12 +101,32 @@ setup() {
 build() {
     say 'Building'
     rustup run "$RUST_VERSION" cargo build --release --locked
+    remove_zero_fill_from_image
+    create_dirty_ram
+}
+
+remove_zero_fill_from_image() {
+    local elf64_header=64 program_header=56 file_size=32 memory_size=40
+    local count i start
+    cp "$IMAGE" "$IMAGE_WITHOUT_ZERO_FILL"
+    count=$(od -An -tu2 -j56 -N2 "$IMAGE" | tr -d ' ')
+    for i in $(seq 0 $((count - 1))); do
+        start=$((elf64_header + i * program_header))
+        dd if="$IMAGE" of="$IMAGE_WITHOUT_ZERO_FILL" bs=1 count=8 conv=notrunc \
+            skip=$((start + file_size)) seek=$((start + memory_size)) 2>/dev/null
+    done
+}
+
+create_dirty_ram() {
+    dd if=/dev/zero bs=1048576 count="$DIRTY_RAM_MIB" 2>/dev/null | LC_ALL=C tr '\0' '\245' >"$DIRTY_RAM"
+    dd if=/dev/zero of="$DIRTY_RAM" bs=1048576 count=0 seek="$RAM_MIB" 2>/dev/null
 }
 
 emulate() {
-    exec qemu-system-aarch64 -machine virt -cpu cortex-a76 -smp 1 -m 512M \
+    exec qemu-system-aarch64 -machine virt,memory-backend=ram -cpu cortex-a76 -smp 1 -m "${RAM_MIB}M" \
+        -object "memory-backend-file,id=ram,size=${RAM_MIB}M,mem-path=$DIRTY_RAM,share=off" \
         -nic none -display none -monitor none -serial stdio -no-reboot \
-        -kernel "$IMAGE" "$@"
+        -kernel "$IMAGE_WITHOUT_ZERO_FILL" "$@"
 }
 
 boot_logged() {

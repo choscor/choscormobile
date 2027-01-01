@@ -128,6 +128,9 @@ QEMU's `virt` board is a generic ARM64 computer, not a model of any phone.
   (so no SMS), Wi-Fi or Bluetooth chip, no phone bootloader, and none of a phone's own
   drivers. Its speed and battery use say nothing about real hardware.
 
+The first 64 MiB of simulated memory start filled with junk instead of zeros, because a real
+phone's memory isn't cleared either. Code that forgets to clear its memory fails here too.
+
 ## The kernel
 
 The kernel is a microkernel. It does only what must be privileged: memory, processes,
@@ -174,6 +177,7 @@ a value just written to an array of processes reads back differently.
 | `third_party/luau/` | The Luau engine itself, the only C++ in the system |
 | `apphost/` | Runs an app in a browser page on a computer |
 | `sim.sh` | Installs, builds, boots, tests and measures |
+| `.claude/skills/` | How Claude proves, tests and measures each part, and reports what is not proved |
 | `check.sh`, `deny.toml`, `tools/check` | The code checks and their rules |
 | `kcore/` | The kernel's decisions, without unsafe code or hardware access: rights, messages, memory ownership, page tables |
 | `kernel/src/kernel.rs` | Carries out kernel calls and switches between processes |
