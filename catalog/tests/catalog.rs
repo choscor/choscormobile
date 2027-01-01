@@ -238,12 +238,12 @@ fn an_offer_says_who_made_it_or_why_it_is_refused() {
     assert!(catalog.describe(Some(&update)).ends_with(&line));
     let plain = Offer::read(&package.pack());
     assert_eq!(plain.refusal, Some(Refusal::Unsigned));
-    assert!(plain.app.name.is_empty());
+    assert_eq!(plain.app.name, "");
     let mut changed = file;
     *changed.last_mut().unwrap() ^= 1;
     let changed = Offer::read(&changed);
     assert_eq!(changed.refusal, Some(Refusal::Damaged));
-    assert!(changed.app.name.is_empty());
+    assert_eq!(changed.app.name, "");
     let nameless = Package {
         about: None,
         ..package

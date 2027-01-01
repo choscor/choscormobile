@@ -3,7 +3,8 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt::{Arguments, Write as _};
 use std::io;
 
-use choscormobile_catalog::{Catalog, Offer, free_file_name};
+use choscormobile_catalog::{Catalog, Offer, Refusal, free_file_name};
+use choscormobile_package::Signed;
 use choscormobile_shell::{
     Alarms, AppId, Area, Attempt, CONTACTS, Edges, Effect, FILES, Guard, Outcome, PHOTOS, Phase,
     Report, Request, Shell, Slot, Surface, Touch as FingerTouch, is_passcode,
@@ -192,18 +193,17 @@ impl Phone {
         Ok(Host::new(app))
     }
 
-    pub fn deliver(&mut self, package: &[u8]) -> Result<(), AppError> {
+    pub fn deliver(&mut self, file: &[u8]) -> Result<(), AppError> {
         let mut program = Program::system(&KIT)?;
-        let mut offer = match Package::unpack(package) {
-            Some(whole) => {
-                program.add(&whole)?;
-                Offer::read(package)
-            }
-            None => Offer::damaged(),
-        };
-        if offer.refusal.is_none() {
-            offer.refusal = self.catalog.check(&offer.app).err();
+        let mut offer = Offer::read(file);
+        if let Ok(signed) = Signed::open(file)
+            && let Some(package) = Package::unpack(signed.contents)
+        {
+            program.add(&package)?;
+        } else {
+            offer.refusal.get_or_insert(Refusal::Damaged);
         }
+        offer.compare(&self.catalog);
         self.delivered = Some((program, offer));
         self.show_apps();
         Ok(())
@@ -224,10 +224,16 @@ impl Phone {
         let mut effects = Vec::new();
         match (kind, app) {
             ("install", _) => {
-                if let Some((program, offer)) = self.delivered.take()
-                    && let Ok(number) = self.catalog.install(offer.app)
+                if let Some((mut program, offer)) = self.delivered.take()
+                    && let Ok(placed) = self.catalog.install(offer.app)
                 {
-                    self.programs.insert(number, program);
+                    let close = Request::Close(AppId(placed.number));
+                    self.shell
+                        .request(Surface::Home, close, |effect| effects.push(effect));
+                    if let Some(before) = self.programs.remove(&placed.number) {
+                        program.saved = before.saved;
+                    }
+                    self.programs.insert(placed.number, program);
                 }
             }
             ("decline", _) => self.delivered = None,

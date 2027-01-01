@@ -104,6 +104,7 @@ version = "0.0.0"
 dependencies = [
  "choscormobile-app",
  "choscormobile-catalog",
+ "choscormobile-package",
  "choscormobile-shell",
  "choscormobile-ui",
 ]

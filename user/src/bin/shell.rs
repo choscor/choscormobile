@@ -663,21 +663,30 @@ impl System {
             return false;
         }
         self.orders.change = match (kind, app) {
-            (INSTALL, _) => Some(Order::Install),
+            (INSTALL, app) => {
+                if let Some(app) = app {
+                    self.close(app);
+                }
+                Some(Order::Install)
+            }
             (DECLINE, _) => Some(Order::Decline),
             (_, Some(app)) => {
                 self.alarms.forget(app);
-                self.change(|shell, effects| {
-                    shell.request(Surface::Home, Request::Close(app), |effect| {
-                        effects.push(effect);
-                    });
-                });
+                self.close(app);
                 Some(Order::Remove(app.0))
             }
             _ => return false,
         };
         notify(KEEPER_ENDPOINT);
         true
+    }
+
+    fn close(&mut self, app: AppId) {
+        self.change(|shell, effects| {
+            shell.request(Surface::Home, Request::Close(app), |effect| {
+                effects.push(effect);
+            });
+        });
     }
 
     fn order_store(&mut self, slot: u8, AppId(app): AppId, is_new: bool) {

@@ -12,7 +12,7 @@ export type Installed = {
 	color: string,
 	canRemove: boolean,
 }
-export type Offer = { app: Installed, refusal: string }
+export type Offer = { app: Installed, refusal: string, updates: boolean }
 export type Card = { id: number, x: number, y: number, width: number, height: number }
 export type Place = {
 	view: "home" | "switcher" | "app" | "lock",
@@ -43,7 +43,8 @@ function home.offer(): Offer?
 end
 
 function home.install()
-	system.ask("install", "")
+	local offer = offered.value
+	system.ask("install", if offer and offer.updates then tostring(offer.app.id) else "")
 end
 
 function home.decline()
@@ -106,7 +107,7 @@ local function readApps(text: string): ({ Installed }, Offer?)
 			canRemove = kind == "installed",
 		}
 		if kind == "offer" then
-			offer = { app = app, refusal = refusal or "" }
+			offer = { app = app, refusal = refusal or "", updates = app.id ~= 0 }
 		else
 			table.insert(found, app)
 		end

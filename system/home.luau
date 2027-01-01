@@ -33,8 +33,12 @@ local WORDS = {
 		digits = "%d digits entered",
 		seconds = "%d seconds",
 		minutes = "%d minutes",
-		offer = "Install this app? It can only reach its own data.",
+		offer = "Install this app? It can only reach its own data. The phone doesn't know who made it.",
 		install = "Install",
+		newer = "Update this app? It comes from the same maker as the one you have, and keeps what it saved. The phone doesn't know who the maker is.",
+		update = "Update",
+		old = "You already have this version of the app, or a newer one.",
+		unsigned = "This app can't be installed, because nobody signed it.",
 		later = "Not now",
 		name = "This app can't be installed, because its name isn't allowed.",
 		taken = "This app can't be installed, because its name looks like an app that you have.",
@@ -69,8 +73,12 @@ local WORDS = {
 		digits = "Đã nhập %d chữ số",
 		seconds = "%d giây",
 		minutes = "%d phút",
-		offer = "Cài ứng dụng này? Ứng dụng chỉ truy cập được dữ liệu của chính nó.",
+		offer = "Cài ứng dụng này? Ứng dụng chỉ truy cập được dữ liệu của chính nó. Điện thoại không biết ai tạo ra nó.",
 		install = "Cài đặt",
+		newer = "Cập nhật ứng dụng này? Bản mới đến từ cùng nhà phát triển với bản bạn đang có và giữ lại dữ liệu đã lưu. Điện thoại không biết nhà phát triển là ai.",
+		update = "Cập nhật",
+		old = "Bạn đã có phiên bản này hoặc phiên bản mới hơn.",
+		unsigned = "Không thể cài ứng dụng này vì tệp chưa được ký.",
 		later = "Để sau",
 		name = "Không thể cài ứng dụng này vì tên không hợp lệ.",
 		taken = "Không thể cài ứng dụng này vì tên giống một ứng dụng bạn đã có.",
@@ -270,7 +278,10 @@ local function asked(): ui.View | false
 	elseif offer and offer.refusal ~= "" then
 		return question(offer.app, word(offer.refusal), { choice("ok", home.decline) })
 	elseif offer then
-		return question(offer.app, word("offer"), { choice("later", home.decline), choice("install", home.install) })
+		return question(offer.app, word(if offer.updates then "newer" else "offer"), {
+			choice("later", home.decline),
+			choice(if offer.updates then "update" else "install", home.install),
+		})
 	end
 	return false
 end

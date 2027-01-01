@@ -74,7 +74,9 @@ fn is_in_repository(file: &Path) -> Result<bool, Box<dyn Error>> {
     let folder = folder
         .canonicalize()
         .map_err(|error| format!("{}: {error}", folder.display()))?;
-    Ok(folder.ancestors().any(|folder| folder.join(".git").exists()))
+    Ok(folder
+        .ancestors()
+        .any(|folder| folder.join(".git").exists()))
 }
 
 #[cfg(unix)]
