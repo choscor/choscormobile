@@ -1,0 +1,292 @@
+#![no_std]
+#![no_main]
+
+use choscormobile_kcore::system::{Message, Status};
+use choscormobile_user::attack::{Attack, CHECK_SCRATCH_IS_EMPTY};
+use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
+use choscormobile_user::echo::{OPEN_SESSION, REPORT_BADGE};
+use choscormobile_user::kernel::{
+    Slot, call, call_with_right, create_send_right, drop_right, enter_kernel, map_memory,
+    map_pages, power_off, receive, receive_until, reply, restart, wait_for_stop, yield_now,
+};
+use choscormobile_user::layout::{PAGE_SIZE, SCRATCH_PAGES, SECRET_PAGE};
+use choscormobile_user::registers::registers_survive_interruption;
+use choscormobile_user::text::Console;
+use choscormobile_user::thread::{set_thread_pointer, thread_pointer};
+use core::fmt::Write as _;
+
+const CONSOLE: Slot = Slot(0);
+const POWER: Slot = Slot(1);
+const ECHO: Slot = Slot(2);
+const FIRST_ATTACKER: u64 = 3;
+const FIRST_SUPERVISED: u64 = FIRST_ATTACKER + Attack::ALL.len() as u64;
+const OWN_REQUESTS: Slot = Slot(FIRST_SUPERVISED + Attack::ALL.len() as u64);
+const EMPTY_SLOT: Slot = Slot(39);
+const SECRET: u64 = 0x5345_4352_4554_2121;
+const ATTEMPTS_ON_A_BUSY_HOST: usize = 10;
+const SAMPLES: usize = 200;
+const ROUND_TRIPS_PER_SAMPLE: u64 = 64;
+
+choscormobile_user::program!(main);
+
+struct Checks {
+    console: Console,
+    all_passed: bool,
+}
+
+impl Checks {
+    fn record(&mut self, name: impl core::fmt::Display, passed: bool) {
+        let verdict = if passed { "ok    " } else { "FAILED" };
+        let _ = writeln!(self.console, "  {verdict} {name}");
+        self.all_passed &= passed;
+    }
+}
+
+fn main(_: u64) {
+    let mut checks = Checks {
+        console: Console(CONSOLE),
+        all_passed: true,
+    };
+    check_messages(&mut checks);
+    check_refusals(&mut checks);
+    check_passing_rights(&mut checks);
+    check_deadline(
+        &mut checks,
+        "a deadline wakes a process while all others wait",
+    );
+    measure_round_trip(&mut checks);
+    check_attacks(&mut checks);
+    check_reused_memory_is_empty(&mut checks);
+    check_restart(&mut checks);
+    check_deadline(
+        &mut checks,
+        "a deadline wakes a process while another is busy",
+    );
+    check_mapping_many_pages(&mut checks);
+    check_quota(&mut checks);
+    let verdict = checks.all_passed;
+    power_off(POWER, verdict);
+}
+
+fn check_messages(checks: &mut Checks) {
+    let message = Message([1, u64::MAX, 3, 0x1234_5678_9ABC_DEF0]);
+    let answer = call(ECHO, message);
+    checks.record(
+        "two processes exchange a message",
+        answer.status == Status::Completed && answer.message == message,
+    );
+}
+
+fn check_refusals(checks: &mut Checks) {
+    let nothing = Message::default();
+    checks.record(
+        "calling without a capability is denied",
+        call(EMPTY_SLOT, nothing).status == Status::Denied,
+    );
+    checks.record(
+        "receiving with a send-only capability is denied",
+        receive(ECHO).status == Status::Denied,
+    );
+    checks.record(
+        "powering off without the capability is denied",
+        power_off(EMPTY_SLOT, false) == Status::Denied,
+    );
+    checks.record(
+        "replying to nobody is refused",
+        reply(nothing) == Status::NothingToReplyTo,
+    );
+    checks.record(
+        "an unknown kernel call is refused",
+        enter_kernel(u64::MAX, 0, nothing).status == Status::UnknownCall,
+    );
+    let forbidden = [0, 0x5000_0001, 0x40_0000_0000, 0xFFFF_FF80_4020_0000];
+    checks.record(
+        "mapping memory at a forbidden address is refused",
+        forbidden
+            .into_iter()
+            .all(|address| map_memory(address) == Status::BadAddress),
+    );
+    checks.record(
+        "mapping over existing code is refused",
+        map_memory(0x40_0000) == Status::AlreadyMapped,
+    );
+}
+
+fn check_passing_rights(checks: &mut Checks) {
+    let opened = call(ECHO, Message([OPEN_SESSION, 77, 0, 0]));
+    let session = opened.right();
+    checks.record("a service can hand out a new right", session.is_some());
+    let Some(session) = session else { return };
+    let report = Message([REPORT_BADGE, 0, 0, 0]);
+    checks.record(
+        "the new right identifies its holder to the service",
+        call(session, report).message.0[0] == 77 && call(ECHO, report).message.0[0] == 0,
+    );
+    checks.record(
+        "a right that the sender does not hold cannot be passed on",
+        call_with_right(ECHO, Message::default(), EMPTY_SLOT).status == Status::Denied,
+    );
+    checks.record(
+        "a dropped right stops working",
+        drop_right(session) == Status::Completed && call(session, report).status == Status::Denied,
+    );
+    checks.record(
+        "a right to send does not allow creating more",
+        create_send_right(ECHO, 1).is_none(),
+    );
+}
+
+fn check_restart(checks: &mut Checks) {
+    let attack = Attack::DirtyMemoryThenCrash as u64;
+    let service = Slot(FIRST_ATTACKER + attack);
+    let supervised = Slot(FIRST_SUPERVISED + attack);
+    let order = Message([CHECK_SCRATCH_IS_EMPTY, 0, 0, 0]);
+    checks.record(
+        "only a supervisor can restart a process",
+        restart(service) == Status::Denied,
+    );
+    checks.record(
+        "a crashed service is unreachable",
+        call(service, order).status == Status::PeerStopped,
+    );
+    checks.record(
+        "a supervisor can restart it",
+        wait_for_stop(supervised) == Status::Completed && restart(supervised) == Status::Completed,
+    );
+    checks.record(
+        "a running process cannot be restarted",
+        restart(supervised) == Status::NotStopped,
+    );
+    checks.record(
+        "the restarted service answers, without its old memory",
+        call(service, order).message.0[0] == 1,
+    );
+    let again = Slot(FIRST_SUPERVISED + Attack::ReadKernelCode as u64);
+    let crashing = Slot(FIRST_ATTACKER + Attack::ReadKernelCode as u64);
+    let restarted = restart(again) == Status::Completed
+        && call(crashing, Message::default()).status == Status::Completed;
+    checks.record(
+        "a waiting supervisor is woken when a service crashes",
+        restarted
+            && wait_for_stop(again) == Status::Completed
+            && restart(again) == Status::Completed,
+    );
+}
+
+fn check_deadline(checks: &mut Checks, name: &str) {
+    let wait = ticks_per_second() / 50;
+    let mut never_early = true;
+    let mut once_on_time = false;
+    for _ in 0..ATTEMPTS_ON_A_BUSY_HOST {
+        let start = ticks();
+        let status = receive_until(OWN_REQUESTS, start + wait).status;
+        let waited = ticks() - start;
+        never_early &= status == Status::DeadlinePassed && waited >= wait;
+        once_on_time |= waited < 2 * wait;
+        if once_on_time || !never_early {
+            break;
+        }
+    }
+    let already_passed = receive_until(OWN_REQUESTS, ticks()).status;
+    checks.record(
+        name,
+        never_early && once_on_time && already_passed == Status::DeadlinePassed,
+    );
+}
+
+fn measure_round_trip(checks: &mut Checks) {
+    let mut samples = [0_u64; SAMPLES];
+    for sample in &mut samples {
+        let start = ticks();
+        for _ in 0..ROUND_TRIPS_PER_SAMPLE {
+            call(ECHO, Message::default());
+        }
+        *sample = ticks_to_ns(ticks() - start) / ROUND_TRIPS_PER_SAMPLE;
+    }
+    samples.sort_unstable();
+    let _ = writeln!(
+        checks.console,
+        "METRIC message_round_trip_ns median={} p99={} max={} samples={SAMPLES}",
+        samples[SAMPLES / 2 - 1],
+        samples[SAMPLES * 99 / 100 - 1],
+        samples[SAMPLES - 1],
+    );
+}
+
+fn check_attacks(checks: &mut Checks) {
+    let secret = SECRET_PAGE as *mut u64;
+    let mapped = map_memory(SECRET_PAGE) == Status::Completed;
+    checks.record("a process can ask for its own memory", mapped);
+    if mapped {
+        unsafe { secret.write_volatile(SECRET) };
+    }
+    checks.record(
+        "a new process starts with empty registers",
+        thread_pointer() == 0,
+    );
+    set_thread_pointer(SECRET);
+    for attack in Attack::ALL {
+        let attacker = Slot(FIRST_ATTACKER + attack as u64);
+        let started = call(attacker, Message::default()).status == Status::Completed;
+        let contained = if attack == Attack::NeverYield {
+            yield_now();
+            yield_now();
+            true
+        } else {
+            call(attacker, Message::default()).status == Status::PeerStopped
+        };
+        checks.record(
+            format_args!("attack contained: {attack:?}"),
+            started && contained,
+        );
+    }
+    checks.record(
+        "registers survive interruption by another process",
+        registers_survive_interruption(),
+    );
+    checks.record(
+        "the attacked process kept its private register",
+        thread_pointer() == SECRET,
+    );
+    if mapped {
+        let intact = unsafe { secret.read_volatile() } == SECRET;
+        checks.record("the attacked process kept its secret", intact);
+    }
+}
+
+fn check_reused_memory_is_empty(checks: &mut Checks) {
+    let pages = 8;
+    let empty = (0..pages).all(|page| {
+        let address = SCRATCH_PAGES + page * PAGE_SIZE;
+        map_memory(address) == Status::Completed
+            && (0..PAGE_SIZE / 8)
+                .all(|word| unsafe { (address as *const u64).add(word).read_volatile() } == 0)
+    });
+    checks.record("memory from a stopped process arrives empty", empty);
+}
+
+fn check_mapping_many_pages(checks: &mut Checks) {
+    let start = SCRATCH_PAGES + 32 * PAGE_SIZE;
+    let usable = map_pages(start, 16) == (Status::Completed, 16)
+        && (0..16).all(|page| {
+            let word = (start + page * PAGE_SIZE) as *mut u64;
+            unsafe { word.write_volatile(SECRET) };
+            unsafe { word.read_volatile() == SECRET }
+        });
+    checks.record("a process can map many pages at once", usable);
+    checks.record(
+        "a request for too many pages is refused",
+        map_pages(SCRATCH_PAGES + 256 * PAGE_SIZE, u64::MAX) == (Status::TooManyPages, 0),
+    );
+}
+
+fn check_quota(checks: &mut Checks) {
+    let first_unused = SCRATCH_PAGES + 64 * PAGE_SIZE;
+    let refusal = (0..10_000)
+        .map(|page| map_memory(first_unused + page * PAGE_SIZE))
+        .find(|status| *status != Status::Completed);
+    checks.record(
+        "a process cannot take more memory than its quota",
+        refusal == Some(Status::QuotaReached),
+    );
+}

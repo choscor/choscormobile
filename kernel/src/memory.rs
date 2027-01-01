@@ -1,0 +1,168 @@
+use crate::board::{DEVICE_PAGES, FRAME_POOL_END, FRAME_POOL_FRAMES, FRAME_POOL_START};
+use choscormobile_kcore::frames::FrameIndex;
+use choscormobile_kcore::paging::{
+    Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelPage, PAGE_BYTES, PAGE_SIZE,
+    PhysicalPage, TableMemory, map_kernel,
+};
+use core::ptr::addr_of;
+
+const KERNEL_TABLES: usize = 48;
+
+#[repr(C, align(4096))]
+struct TablePool([[u64; ENTRIES_PER_TABLE]; KERNEL_TABLES]);
+
+static mut TABLE_POOL: TablePool = TablePool([[0; ENTRIES_PER_TABLE]; KERNEL_TABLES]);
+
+unsafe extern "C" {
+    static __image_start: u8;
+    static __text_end: u8;
+    static __rodata_end: u8;
+    static __bss_start: u8;
+    static __bss_end: u8;
+    static __stack_start: u8;
+    static __stack_top: u8;
+    static __image_end: u8;
+}
+
+pub const fn kernel_address(physical: u64) -> *mut u8 {
+    (physical + KERNEL_START) as *mut u8
+}
+
+pub fn kernel_register<T>(physical: u64) -> *mut T {
+    let register = (physical + KERNEL_START) as *mut T;
+    assert!(register.is_aligned());
+    register
+}
+
+fn physical_address(pointer: *const u8) -> u64 {
+    pointer as u64 - KERNEL_START
+}
+
+const fn page_at(address: u64) -> PhysicalPage {
+    PhysicalPage::new(address).expect("the address is page-aligned")
+}
+
+pub fn image_bytes_loaded() -> u64 {
+    addr_of!(__bss_start) as u64 - addr_of!(__image_start) as u64
+}
+
+pub fn image_bytes_in_memory() -> u64 {
+    addr_of!(__image_end) as u64 - addr_of!(__image_start) as u64
+}
+
+pub fn frame_page(frame: FrameIndex) -> PhysicalPage {
+    assert!(frame.index() < FRAME_POOL_FRAMES);
+    page_at(FRAME_POOL_START + frame.index() as u64 * PAGE_SIZE)
+}
+
+fn is_frame(page: PhysicalPage) -> bool {
+    (FRAME_POOL_START..FRAME_POOL_END).contains(&page.address())
+}
+
+fn is_kernel_table(page: PhysicalPage) -> bool {
+    let start = physical_address(addr_of!(TABLE_POOL).cast());
+    (start..start + KERNEL_TABLES as u64 * PAGE_SIZE).contains(&page.address())
+}
+
+pub fn clear_frame(page: PhysicalPage) {
+    assert!(is_frame(page));
+    unsafe { kernel_address(page.address()).write_bytes(0, PAGE_BYTES) };
+}
+
+pub fn fill_frame(page: PhysicalPage, offset: usize, contents: &[u8]) {
+    assert!(is_frame(page));
+    assert!(offset <= PAGE_BYTES && contents.len() <= PAGE_BYTES - offset);
+    unsafe {
+        kernel_address(page.address())
+            .add(offset)
+            .copy_from_nonoverlapping(contents.as_ptr(), contents.len());
+    }
+}
+
+pub struct PhysicalMemory;
+
+impl PhysicalMemory {
+    fn entry(table: PhysicalPage, index: usize) -> *mut u64 {
+        assert!(index < ENTRIES_PER_TABLE);
+        assert!(is_frame(table) || is_kernel_table(table));
+        kernel_register(table.address() + (index * size_of::<u64>()) as u64)
+    }
+}
+
+impl TableMemory for PhysicalMemory {
+    fn read(&self, table: PhysicalPage, index: usize) -> Descriptor {
+        Descriptor(unsafe { Self::entry(table, index).read_volatile() })
+    }
+
+    fn write(&mut self, table: PhysicalPage, index: usize, descriptor: Descriptor) {
+        unsafe { Self::entry(table, index).write_volatile(descriptor.0) };
+    }
+}
+
+pub struct KernelTables {
+    pub kernel_root: PhysicalPage,
+    pub empty_user_root: PhysicalPage,
+}
+
+pub fn build_kernel_tables() -> KernelTables {
+    assert!(physical_address(addr_of!(__image_end)) <= FRAME_POOL_START);
+    let mut builder = KernelTableBuilder { used: 2 };
+    let text = addr_of!(__image_start)..addr_of!(__text_end);
+    let constants = addr_of!(__text_end)..addr_of!(__rodata_end);
+    let variables = addr_of!(__rodata_end)..addr_of!(__bss_end);
+    let stack = addr_of!(__stack_start)..addr_of!(__stack_top);
+    for (range, access) in [
+        (text, KernelAccess::Execute),
+        (constants, KernelAccess::ReadOnly),
+        (variables, KernelAccess::ReadWrite),
+        (stack, KernelAccess::ReadWrite),
+    ] {
+        builder.map_range(
+            physical_address(range.start),
+            physical_address(range.end),
+            access,
+        );
+    }
+    builder.map_range(FRAME_POOL_START, FRAME_POOL_END, KernelAccess::ReadWrite);
+    for page in DEVICE_PAGES {
+        builder.map_range(
+            page.address(),
+            page.address() + PAGE_SIZE,
+            KernelAccess::Device,
+        );
+    }
+    KernelTables {
+        kernel_root: kernel_table(0),
+        empty_user_root: kernel_table(1),
+    }
+}
+
+fn kernel_table(index: usize) -> PhysicalPage {
+    assert!(index < KERNEL_TABLES, "the kernel needs more page tables");
+    page_at(physical_address(addr_of!(TABLE_POOL).cast()) + index as u64 * PAGE_SIZE)
+}
+
+struct KernelTableBuilder {
+    used: usize,
+}
+
+impl KernelTableBuilder {
+    fn map_range(&mut self, start: u64, end: u64, access: KernelAccess) {
+        for address in (start..end).step_by(PAGE_BYTES) {
+            let page = KernelPage::new(address + KERNEL_START).expect("a kernel address");
+            map_kernel(
+                &mut PhysicalMemory,
+                kernel_table(0),
+                page,
+                page_at(address),
+                access,
+                |_| {
+                    let table = kernel_table(self.used);
+                    self.used += 1;
+                    Ok::<_, ()>(table)
+                },
+            )
+            .expect("kernel ranges do not overlap");
+        }
+    }
+}

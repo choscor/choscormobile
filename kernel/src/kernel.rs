@@ -1,0 +1,523 @@
+use crate::board::{self, FRAME_POOL_FRAMES, Interrupt, Serial};
+use crate::manifest::{MANIFEST, PROCESSES};
+use crate::memory::{PhysicalMemory, clear_frame, fill_frame, frame_page, kernel_address};
+use crate::processor;
+use crate::vectors::VectorRegisters;
+use choscormobile_kcore::abi::KernelCall;
+use choscormobile_kcore::capability::{Badge, Capability, ProcessId};
+use choscormobile_kcore::frames::{FrameError, FramePool};
+use choscormobile_kcore::paging::{
+    MapError, PAGE_BYTES, PAGE_SIZE, PhysicalPage, UserAccess, UserPage, map_user,
+};
+use choscormobile_kcore::system::{Activity, Delivery, Message, Status, System};
+use core::fmt::{self, Write as _};
+use core::mem::size_of;
+
+const ENDPOINTS: usize = PROCESSES;
+const SLOTS: usize = 40;
+const NEVER: u64 = u64::MAX;
+const MOST_PAGES_PER_CALL: u64 = 64;
+const USER_STACK_TOP: u64 = 0x7000_0000;
+const USER_STACK_BYTES: usize = 4 * PAGE_BYTES;
+const EXCEPTION_CLASS_SHIFT: u32 = 26;
+const CLASS_KERNEL_CALL: u64 = 0x15;
+const CLASS_INSTRUCTION_ACCESS: u64 = 0x20;
+const CLASS_DATA_ACCESS: u64 = 0x24;
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct Context {
+    registers: [u64; 31],
+    stack_pointer: u64,
+    program_counter: u64,
+    processor_state: u64,
+    thread_pointer: u64,
+    _padding: u64,
+}
+
+const _: () = assert!(size_of::<Context>() == 288);
+
+impl Context {
+    const EMPTY: Self = Self {
+        registers: [0; 31],
+        stack_pointer: 0,
+        program_counter: 0,
+        processor_state: 0,
+        thread_pointer: 0,
+        _padding: 0,
+    };
+
+    const fn message(&self) -> Message {
+        Message([
+            self.registers[1],
+            self.registers[2],
+            self.registers[3],
+            self.registers[4],
+        ])
+    }
+
+    const fn attached(&self, call: Option<KernelCall>) -> u64 {
+        match call {
+            Some(KernelCall::Call | KernelCall::Reply | KernelCall::ReplyAndReceive) => {
+                self.registers[5]
+            }
+            _ => 0,
+        }
+    }
+
+    const fn deadline(&self) -> u64 {
+        self.registers[6]
+    }
+
+    fn deliver(&mut self, delivery: Delivery) {
+        self.registers[0] = delivery.status as u64;
+        self.registers[1] = delivery.badge.0;
+        self.registers[2..6].copy_from_slice(&delivery.message.0);
+        self.registers[6] = delivery.right.to_number();
+    }
+}
+
+#[derive(Clone, Copy)]
+enum StopReason {
+    Finished,
+    DataAccess { address: u64 },
+    InstructionAccess { address: u64 },
+    ForbiddenInstruction { cause: u64 },
+}
+
+impl fmt::Display for StopReason {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Finished => write!(out, "finished"),
+            Self::DataAccess { address } => write!(out, "data access at {address:#x}"),
+            Self::InstructionAccess { address } => write!(out, "code access at {address:#x}"),
+            Self::ForbiddenInstruction { cause } => {
+                write!(out, "forbidden instruction, cause {cause:#x}")
+            }
+        }
+    }
+}
+
+pub struct Kernel {
+    system: System<PROCESSES, ENDPOINTS, SLOTS>,
+    frames: FramePool<FRAME_POOL_FRAMES, PROCESSES>,
+    contexts: [Context; PROCESSES],
+    vectors: [VectorRegisters; PROCESSES],
+    user_roots: [Option<PhysicalPage>; PROCESSES],
+    empty_user_root: Option<PhysicalPage>,
+    current: ProcessId,
+    slice_end: u64,
+    deadlines: [u64; PROCESSES],
+}
+
+impl Kernel {
+    pub const fn new() -> Self {
+        Self {
+            system: System::new(),
+            frames: FramePool::new(),
+            contexts: [Context::EMPTY; PROCESSES],
+            vectors: [VectorRegisters::EMPTY; PROCESSES],
+            user_roots: [None; PROCESSES],
+            empty_user_root: None,
+            current: ProcessId(0),
+            slice_end: 0,
+            deadlines: [NEVER; PROCESSES],
+        }
+    }
+
+    pub const fn set_empty_user_root(&mut self, root: PhysicalPage) {
+        self.empty_user_root = Some(root);
+    }
+
+    pub fn start_every_process(&mut self) {
+        let promised: usize = MANIFEST.iter().map(|entry| usize::from(entry.quota)).sum();
+        assert!(
+            promised <= FRAME_POOL_FRAMES,
+            "the quotas exceed the memory"
+        );
+        for entry in &MANIFEST {
+            let process = self
+                .system
+                .create_process(entry.granted)
+                .expect("the manifest fits the kernel's tables");
+            self.load_program(process);
+        }
+    }
+
+    fn load_program(&mut self, process: ProcessId) {
+        let entry = &MANIFEST[process.index()];
+        self.frames
+            .set_quota(process, entry.quota)
+            .expect("the process exists");
+        let root = self
+            .new_frame(process)
+            .expect("the quota covers the program");
+        self.user_roots[process.index()] = Some(root);
+        for segment in entry.program.segments {
+            self.load_segment(
+                process,
+                segment.address,
+                segment.size,
+                segment.access,
+                segment.contents,
+            );
+        }
+        self.load_segment(
+            process,
+            USER_STACK_TOP - USER_STACK_BYTES as u64,
+            USER_STACK_BYTES,
+            UserAccess::ReadWrite,
+            &[],
+        );
+        if let Some(window) = &entry.device {
+            let page = UserPage::new(window.address).expect("the manifest uses user addresses");
+            self.map(process, page, window.device, UserAccess::Device)
+                .expect("the window is free");
+        }
+        self.vectors[process.index()] = VectorRegisters::EMPTY;
+        let context = &mut self.contexts[process.index()];
+        *context = Context::EMPTY;
+        context.registers[0] = entry.argument;
+        context.stack_pointer = USER_STACK_TOP;
+        context.program_counter = entry.program.entry;
+    }
+
+    fn load_segment(
+        &mut self,
+        process: ProcessId,
+        start: u64,
+        size: usize,
+        access: UserAccess,
+        contents: &[u8],
+    ) {
+        for offset in (0..size).step_by(PAGE_BYTES) {
+            let page = UserPage::new(start + offset as u64).expect("programs use user addresses");
+            let frame = self
+                .new_frame(process)
+                .expect("the quota covers the program");
+            let stored = contents.get(offset..).unwrap_or_default();
+            fill_frame(frame, 0, &stored[..stored.len().min(PAGE_BYTES)]);
+            if access == UserAccess::Execute {
+                processor::publish_code(kernel_address(frame.address()), PAGE_BYTES);
+            }
+            self.map(process, page, frame, access)
+                .expect("segments do not overlap");
+        }
+    }
+
+    fn new_frame(&mut self, process: ProcessId) -> Result<PhysicalPage, FrameError> {
+        let page = frame_page(self.frames.allocate(process)?);
+        clear_frame(page);
+        Ok(page)
+    }
+
+    fn map(
+        &mut self,
+        process: ProcessId,
+        page: UserPage,
+        target: PhysicalPage,
+        access: UserAccess,
+    ) -> Result<(), MapError<FrameError>> {
+        let root = self.user_roots[process.index()].expect("a live process has page tables");
+        map_user(&mut PhysicalMemory, root, page, target, access, |_| {
+            self.new_frame(process)
+        })?;
+        processor::publish_page_table_change();
+        Ok(())
+    }
+
+    fn map_new_pages(&mut self, process: ProcessId, start: u64, pages: u64) -> (Status, u64) {
+        if pages > MOST_PAGES_PER_CALL {
+            return (Status::TooManyPages, 0);
+        }
+        for mapped in 0..pages {
+            let status = match start.checked_add(mapped * PAGE_SIZE) {
+                Some(address) => self.map_new_page(process, address),
+                None => Status::BadAddress,
+            };
+            if status != Status::Completed {
+                return (status, mapped);
+            }
+        }
+        (Status::Completed, pages)
+    }
+
+    fn map_new_page(&mut self, process: ProcessId, address: u64) -> Status {
+        let Some(page) = UserPage::new(address) else {
+            return Status::BadAddress;
+        };
+        let root = self.user_roots[process.index()].expect("a live process has page tables");
+        if choscormobile_kcore::paging::lookup(&PhysicalMemory, root, address).is_some() {
+            return Status::AlreadyMapped;
+        }
+        let mapped = self
+            .new_frame(process)
+            .map_err(MapError::NoTable)
+            .and_then(|frame| self.map(process, page, frame, UserAccess::ReadWrite));
+        match mapped {
+            Ok(()) => Status::Completed,
+            Err(MapError::AlreadyMapped) => Status::AlreadyMapped,
+            Err(MapError::NoTable(FrameError::OutOfMemory)) => Status::OutOfMemory,
+            Err(MapError::NoTable(FrameError::QuotaReached | FrameError::UnknownOwner)) => {
+                Status::QuotaReached
+            }
+        }
+    }
+
+    pub fn first_context(&mut self) -> Context {
+        let mut context = Context::EMPTY;
+        let first = self
+            .system
+            .next_ready_after(self.current)
+            .expect("the manifest starts at least one process");
+        self.switch_to(first, &mut context);
+        context
+    }
+
+    pub fn handle_synchronous(&mut self, context: &mut Context) {
+        let cause = processor::exception_cause();
+        let address = processor::fault_address();
+        let preferred = match cause >> EXCEPTION_CLASS_SHIFT {
+            CLASS_KERNEL_CALL => self.handle_call(context),
+            CLASS_DATA_ACCESS => self.stop_current(StopReason::DataAccess { address }),
+            CLASS_INSTRUCTION_ACCESS => {
+                self.stop_current(StopReason::InstructionAccess { address })
+            }
+            _ => self.stop_current(StopReason::ForbiddenInstruction { cause }),
+        };
+        self.resume(context, preferred);
+    }
+
+    pub fn handle_interrupt(&mut self, context: &mut Context) {
+        let mut slice_is_over = false;
+        board::handle_interrupt(|interrupt| match interrupt {
+            Interrupt::Timer => slice_is_over = self.handle_timer(),
+            Interrupt::Unexpected => {}
+        });
+        let next = self.system.next_ready_after(self.current);
+        self.resume(context, next.filter(|_| slice_is_over));
+    }
+
+    fn handle_timer(&mut self) -> bool {
+        self.wake_receivers_past_their_deadline();
+        let slice_is_over = processor::clock_ticks() >= self.slice_end;
+        if slice_is_over {
+            self.slice_end = processor::end_of_time_slice();
+        }
+        self.set_timer(self.slice_end);
+        slice_is_over
+    }
+
+    fn wake_receivers_past_their_deadline(&mut self) {
+        let now = processor::clock_ticks();
+        for index in 0..PROCESSES {
+            if self.deadlines[index] <= now {
+                self.deadlines[index] = NEVER;
+                self.system.stop_receiving(ProcessId::from_index(index));
+            }
+        }
+    }
+
+    fn earliest_deadline(&self) -> u64 {
+        self.deadlines.iter().copied().min().unwrap_or(NEVER)
+    }
+
+    fn set_timer(&self, latest: u64) {
+        processor::interrupt_at(latest.min(self.earliest_deadline()));
+    }
+
+    fn note_deadline(&mut self, receiver: ProcessId, deadline: u64) {
+        let waiting = matches!(
+            self.system.processes[receiver.index()].activity,
+            Activity::Receiving { .. }
+        );
+        if waiting && deadline != 0 {
+            self.deadlines[receiver.index()] = deadline;
+            self.wake_receivers_past_their_deadline();
+            self.set_timer(self.slice_end);
+        }
+    }
+
+    fn sleep_until_a_process_is_ready(&mut self) -> ProcessId {
+        loop {
+            let deadline = self.earliest_deadline();
+            if deadline == NEVER {
+                stall();
+            }
+            processor::interrupt_at(deadline);
+            processor::sleep_until_interrupt();
+            self.wake_receivers_past_their_deadline();
+            if let Some(ready) = self.system.next_ready_after(self.current) {
+                self.slice_end = processor::end_of_time_slice();
+                self.set_timer(self.slice_end);
+                return ready;
+            }
+        }
+    }
+
+    fn handle_call(&mut self, context: &mut Context) -> Option<ProcessId> {
+        let caller = self.current;
+        let first = context.registers[0];
+        let message = context.message();
+        let number = KernelCall::from_number(context.registers[8]);
+        let Some(parcel) = self.system.pack(caller, message, context.attached(number)) else {
+            context.deliver(Delivery::status_only(Status::Denied));
+            return None;
+        };
+        match number {
+            Some(KernelCall::Call) => {
+                self.system.call(caller, first, parcel);
+                match self.system.processes[caller.index()].activity {
+                    Activity::AwaitingReply { server } => Some(server),
+                    _ => None,
+                }
+            }
+            Some(KernelCall::Receive) => {
+                self.system.receive(caller, first);
+                self.note_deadline(caller, context.deadline());
+                None
+            }
+            Some(KernelCall::Reply) => {
+                let status = self.system.reply(caller, parcel);
+                context.deliver(Delivery::status_only(status));
+                None
+            }
+            Some(KernelCall::ReplyAndReceive) => {
+                let client = self.system.processes[caller.index()].owes_reply_to;
+                self.system.reply_and_receive(caller, first, parcel);
+                self.note_deadline(caller, context.deadline());
+                client
+            }
+            Some(KernelCall::Yield) => {
+                context.deliver(Delivery::status_only(Status::Completed));
+                self.system.next_ready_after(caller)
+            }
+            Some(KernelCall::Exit) => self.stop_current(StopReason::Finished),
+            Some(KernelCall::MapMemory) => {
+                let (status, mapped) = self.map_new_pages(caller, first, message.0[0]);
+                context.deliver(Delivery {
+                    message: Message([mapped, 0, 0, 0]),
+                    ..Delivery::status_only(status)
+                });
+                None
+            }
+            Some(KernelCall::PowerOff) => {
+                if self.system.capability(caller, first) == Capability::PowerOff {
+                    finish(message.0[0] == 1);
+                }
+                context.deliver(Delivery::status_only(Status::Denied));
+                None
+            }
+            Some(KernelCall::CreateSendRight) => {
+                let created = self
+                    .system
+                    .create_send_right(caller, first, Badge(message.0[0]));
+                context.deliver(match created {
+                    Ok(right) => Delivery {
+                        right,
+                        ..Delivery::status_only(Status::Completed)
+                    },
+                    Err(refused) => Delivery::status_only(refused),
+                });
+                None
+            }
+            Some(KernelCall::DropRight) => {
+                let status = self.system.drop_right(caller, first);
+                context.deliver(Delivery::status_only(status));
+                None
+            }
+            Some(KernelCall::WaitForStop) => {
+                self.system.wait_for_stop(caller, first);
+                None
+            }
+            Some(KernelCall::Restart) => {
+                let status = self.restart(caller, first);
+                context.deliver(Delivery::status_only(status));
+                None
+            }
+            None => {
+                context.deliver(Delivery::status_only(Status::UnknownCall));
+                None
+            }
+        }
+    }
+
+    fn restart(&mut self, supervisor: ProcessId, slot: u64) -> Status {
+        match self.system.may_restart(supervisor, slot) {
+            Ok(process) => {
+                self.system
+                    .restart(process, MANIFEST[process.index()].granted);
+                self.load_program(process);
+                Status::Completed
+            }
+            Err(refused) => refused,
+        }
+    }
+
+    fn stop_current(&mut self, reason: StopReason) -> Option<ProcessId> {
+        let stopped = self.current;
+        let _ = writeln!(
+            Serial,
+            "  [kernel] stopped {} {}: {reason}",
+            MANIFEST[stopped.index()].name,
+            stopped.0
+        );
+        let empty_root = self.empty_user_root.expect("the kernel tables exist");
+        processor::forget_user_tables(stopped, empty_root);
+        self.user_roots[stopped.index()] = None;
+        self.contexts[stopped.index()] = Context::EMPTY;
+        self.deadlines[stopped.index()] = NEVER;
+        self.system.stop(stopped);
+        self.frames.release_all(stopped);
+        None
+    }
+
+    fn resume(&mut self, context: &mut Context, preferred: Option<ProcessId>) {
+        debug_assert_eq!(self.system.violation(), None);
+        let system = &self.system;
+        let is_ready =
+            |process: &ProcessId| system.processes[process.index()].activity == Activity::Ready;
+        let next = preferred
+            .filter(is_ready)
+            .or_else(|| Some(self.current).filter(is_ready))
+            .or_else(|| self.system.next_ready_after(self.current))
+            .unwrap_or_else(|| self.sleep_until_a_process_is_ready());
+        if next != self.current {
+            self.contexts[self.current.index()] = *context;
+            self.switch_to(next, context);
+        } else if let Some(delivery) = self.system.take_delivery(next) {
+            context.deliver(delivery);
+        }
+    }
+
+    fn switch_to(&mut self, next: ProcessId, context: &mut Context) {
+        let [save, load] = self
+            .vectors
+            .get_disjoint_mut([self.current.index(), next.index()])
+            .expect("a switch is between two processes");
+        VectorRegisters::save_and_load(save, load);
+        *context = self.contexts[next.index()];
+        self.deadlines[next.index()] = NEVER;
+        if let Some(delivery) = self.system.take_delivery(next) {
+            context.deliver(delivery);
+        }
+        let root = self.user_roots[next.index()].expect("a live process has page tables");
+        processor::use_user_tables(next, root);
+        self.current = next;
+    }
+}
+
+fn stall() -> ! {
+    let _ = writeln!(Serial, "STALLED: every process waits for another");
+    board::power_off()
+}
+
+fn finish(every_check_passed: bool) -> ! {
+    let verdict = if every_check_passed {
+        "BOOT OK"
+    } else {
+        "CHECKS FAILED"
+    };
+    let _ = writeln!(Serial, "{verdict}");
+    board::power_off()
+}

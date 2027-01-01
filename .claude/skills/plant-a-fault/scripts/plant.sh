@@ -47,6 +47,7 @@ mkdir -p "$fresh"
         cp -pP "$fresh/$path" "$copy/$path"
     done
 rm -rf "$fresh"
+[ ! -d "$root/target/proof-tools" ] || ln -sfn "$root/target/proof-tools" "$copy/target/proof-tools"
 cd "$copy"
 git init -q
 git add -A

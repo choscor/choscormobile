@@ -1,8 +1,9 @@
 # ChoscorMobile
 
-An operating system for mobile phones, written from scratch in Rust. It is at the
-very beginning: today it boots on a simulated ARM64 machine, prints a message and
-turns itself off. The kernel design is still being decided.
+An operating system for mobile phones, written from scratch in Rust. It is at an early
+stage: today a small kernel boots on a simulated ARM64 machine and runs 18 isolated
+processes. They exchange messages, 15 of them attack the system, and the kernel contains
+each attack. Then it turns itself off.
 
 ## Run it
 
@@ -13,16 +14,21 @@ turns itself off. The kernel design is still being decided.
 The first run offers to install what is missing: [QEMU](https://www.qemu.org/) (the
 emulator), a C compiler (Rust's build scripts link with it) and [rustup](https://rustup.rs/)
 (which installs the Rust version pinned in `rust-toolchain.toml`, and adds itself to your
-shell's `PATH`). You should see:
+shell's `PATH`). You should see
+(shortened here):
 
 ```
-ChoscorMobile: hello from Rust on bare-metal ARM64
-  privilege level : EL1
-  image in memory : 77 KiB
-  memory check    : passed
-METRIC boot_ns 963000
-METRIC loaded_bytes 12304
-METRIC memory_bytes 77856
+ChoscorMobile kernel
+  privilege level : EL1, started at EL1
+METRIC boot_ns 2689440
+METRIC loaded_bytes 94208
+METRIC memory_bytes 311296
+  ok     two processes exchange a message
+  ok     calling without a capability is denied
+  ...
+  [kernel] stopped attacker 2: data access at 0xffffff8040200000
+  ok     attack contained: ReadKernelCode
+  ...
 BOOT OK
 ```
 
@@ -165,7 +171,8 @@ METRIC message_round_trip_ns median=900 p99=1200 max=4000 samples=10000
 
 QEMU's `virt` board is a generic ARM64 computer, not a model of any phone.
 
-- **It shows** that our code runs at kernel privilege on an emulated ARM64 processor.
+- **It shows** that processes run isolated from each other and from the kernel on an
+  emulated ARM64 processor.
   Later it can also stand in for a display, touch input, storage and a network.
 - **It doesn't show** that the system runs on a real phone. It has no cellular modem
   (so no SMS), Wi-Fi or Bluetooth chip, no phone bootloader, and none of a phone's own
@@ -174,7 +181,54 @@ QEMU's `virt` board is a generic ARM64 computer, not a model of any phone.
 The first 64 MiB of simulated memory start filled with junk instead of zeros, because a real
 phone's memory isn't cleared either. Code that forgets to clear its memory fails here too.
 
-The boot test is a test, not a proof. Nothing is formally verified yet.
+## The kernel
+
+The kernel is a microkernel. It does only what must be privileged: memory, processes,
+messages between them, and time. Drivers and services are ordinary processes; even the
+serial console is one.
+
+- A process can use only what it was given. Each right is a capability in the process's
+  own table, and processes name rights by position in that table.
+- Each process has its own address space and a fixed memory quota. Memory is cleared
+  before it is handed out. No memory is ever both writable and executable.
+- Messages are four 64-bit words. A caller waits for its reply, and the kernel switches
+  straight to the receiver.
+- A message can carry a right. The receiver gets a copy in a free slot, and the sender must
+  hold the right itself. A service can create new rights to call it, each with its own
+  badge, so it knows which client is calling.
+- A supervisor can wait until a process stops and restart it from its original image, with
+  its original rights and empty memory. Callers of a stopped process get an error instead of
+  waiting forever.
+- Every 10 ms another process gets a turn, so one that never stops can't freeze the rest.
+- A process can wait for a message until a deadline. When nobody has work, the processor
+  sleeps until the next deadline, without a periodic tick.
+- Processes can use floating point. Their registers are saved and cleared like all others.
+
+Not built yet: taking back a right that was passed on, shared memory, priorities, several processor cores, and protection against speculative execution
+attacks such as Spectre.
+
+## Tested and proved
+
+| Layer | Command | What it covers |
+|---|---|---|
+| Boot test | `./sim.sh test` | The real kernel in the emulator: messages, refused requests, 15 attacks, quotas, passing rights, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
+| Every valid state | `cargo test --release -p choscormobile-kcore --target <your computer>` | Rights and messages: every step from all 17,789,470 valid states of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, delivers only to the process that the right names, and gives a process a new right only if the sender held it, the process created it for its own endpoint, or a supervisor restarted it. Message contents are fixed, and a waiting message carries one of 3 rights |
+| Proofs of the design | `./prove.sh` ([Verus](https://github.com/verus-lang/verus)) | Rights and messages, for any number of processes, endpoints and rights: each step keeps the system valid, calls, replies and received messages give away only the right that was attached, and nobody keeps waiting for a stopped process |
+| Proofs of the code | `./prove.sh` ([Kani](https://github.com/model-checking/kani)) | For every possible input: a new mapping makes exactly one page reachable, no page is both writable and executable, no process page runs as the kernel and no kernel page is open to processes. In a pool of 4 frames and 2 owners: an allocated frame was free, and releasing touches only its owner's frames |
+
+`rustc -vV` prints the name of your computer's target on its `host` line.
+
+What this leaves open:
+
+- The Verus proof is about `proofs/messaging.rs`, a description of the messaging rules, not
+  about the code in `kcore/src/system.rs`. No tool checks that the two agree. The code itself
+  is covered by the check of every valid state, at its small size.
+- Kani can't check that code yet: versions 0.67 and 0.69 wrongly report that a value just
+  written to an array of processes reads back differently.
+- The assembly and unsafe code in `kernel` is only tested. QEMU clears stale address
+  translations by itself, so `./sim.sh test` checks that the kernel ran the instruction that
+  clears them, not its effect.
+- Everything assumes that the compiler, the processor and the proof tools are correct.
 
 ## Layout
 
@@ -189,8 +243,18 @@ The boot test is a test, not a proof. Nothing is formally verified yet.
 | `apphost/` | Runs an app in a browser page on a computer |
 | `sim.sh` | Installs, builds, boots, tests and measures |
 | `.claude/skills/` | How Claude proves, tests and measures each part, and reports what is not proved |
+| `prove.sh`, `proofs/` | Runs every proof, and the proved description of the messaging rules |
 | `check.sh`, `deny.toml`, `tools/check` | The code checks and their rules |
-| `kernel/src/boot.s` | All the handwritten startup assembly: note the time, set the stack, clear memory, enter Rust |
-| `kernel/src/main.rs` | The boot message and memory check |
-| `kernel/src/board.rs` | Everything specific to the simulated board: serial port and power-off |
-| `kernel/link.ld` | Where the image sits in memory |
+| `kcore/` | The kernel's decisions, without unsafe code or hardware access: rights, messages, memory ownership, page tables |
+| `kernel/src/kernel.rs` | Carries out kernel calls and switches between processes |
+| `kernel/src/manifest.rs` | The fixed list of processes, and what each may do |
+| `kernel/src/memory.rs`, `processor.rs` | Access to physical memory and processor registers |
+| `kernel/src/board.rs` | Everything specific to the simulated board |
+| `kernel/src/boot.s`, `exceptions.s`, `copy.s` | All the handwritten assembly files: startup, entering and leaving the kernel, and copying memory |
+| `kernel/build.rs`, `link.ld` | Builds the processes into the image, and where it sits in memory |
+| `user/` | The processes: console, echo, attacker and the referee that checks the result |
+
+## Licence
+
+ChoscorMobile is open source under the [Apache License 2.0](LICENSE). The Luau engine and
+the fonts keep their own licences, listed in [NOTICE](NOTICE).

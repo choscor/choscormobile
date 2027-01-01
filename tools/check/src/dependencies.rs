@@ -8,7 +8,8 @@ pub enum Purpose {
 }
 
 const APPROVED: [(&str, Purpose); 0] = [];
-const KERNEL_CRATES: [&str; 2] = ["kernel", "kcore"];
+const OUR_LICENCE: &str = "license = \"Apache-2.0\"";
+const KERNEL_CRATES: [&str; 2] = ["choscormobile-kernel", "choscormobile-kcore"];
 
 #[derive(Debug, Default)]
 struct Package {
@@ -24,11 +25,28 @@ pub fn check(repository: &Repository) -> Result<(), String> {
     for directory in repository.directories_with("Cargo.lock") {
         let lock = format!("{directory}Cargo.lock");
         let packages = parse(&repository.read(&lock)?);
-        kernel_seen |= packages.iter().any(|package| package.name == "kernel");
+        kernel_seen |= packages
+            .iter()
+            .any(|package| package.name == "choscormobile-kernel");
         problems.extend(problems_in(&lock, &packages, &APPROVED));
     }
     if !kernel_seen {
         problems.push("no Cargo.lock contains the kernel crate, so its dependencies cannot be checked. Update KERNEL_CRATES in tools/check/src/dependencies.rs".to_owned());
+    }
+    crate::fail_with(&problems)
+}
+
+pub fn own_licence(repository: &Repository) -> Result<(), String> {
+    let mut problems = Vec::new();
+    for directory in repository.directories_with("Cargo.toml") {
+        let file = format!("{directory}Cargo.toml");
+        let manifest = repository.read(&file)?;
+        if !manifest.lines().any(|line| line == "[package]") {
+            continue;
+        }
+        if !manifest.lines().any(|line| line == OUR_LICENCE) {
+            problems.push(format!("{file}: must contain the line {OUR_LICENCE}"));
+        }
     }
     crate::fail_with(&problems)
 }
@@ -124,7 +142,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "kernel"
+name = "choscormobile-kernel"
 version = "0.0.0"
 dependencies = [
  "helper",
@@ -141,7 +159,7 @@ dependencies = [
 
     #[test]
     fn outside_the_kernel_only_approved_crates_pass() {
-        let packages = parse(&LOCK.replace("\"kernel\"", "\"browser\""));
+        let packages = parse(&LOCK.replace("\"choscormobile-kernel\"", "\"browser\""));
         assert!(
             problems_in("Cargo.lock", &packages, &[])
                 .concat()

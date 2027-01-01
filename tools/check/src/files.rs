@@ -19,6 +19,7 @@ pub enum Language {
     Markdown,
     Licence,
     Html,
+    Svg,
     Font,
 }
 
@@ -37,6 +38,7 @@ const ROOT_DOCUMENTS: [&str; 6] = [
 ];
 const LICENCE_NAMES: [&str; 4] = ["LICENSE", "LICENCE", "COPYING", "NOTICE"];
 const FONT_LICENCE: &str = "OFL.txt";
+const ICON: &str = ".github/images/icon.svg";
 const CLAUDE_HARNESS: &str = ".claude/";
 const LUAU_ENGINE: &str = "third_party/luau";
 const LUAU_ENGINE_SOURCE: &str = "https://github.com/luau-lang/luau";
@@ -118,6 +120,9 @@ fn language(path: &str, text: &str) -> Result<Language, String> {
         ".gitignore" | ".gitattributes" | ".gitmodules" => return Ok(Language::HashLines),
         _ => {}
     }
+    if path == ICON {
+        return Ok(Language::Svg);
+    }
     match extension {
         Some("rs") => Ok(Language::Rust),
         Some("s" | "S") => Ok(Language::Assembly),
@@ -133,6 +138,9 @@ fn language(path: &str, text: &str) -> Result<Language, String> {
         Some("md" | "txt" | "rst" | "adoc" | "org" | "pdf" | "docx" | "html") => Err(format!(
             "{path}: document not allowed. Allowed at the top level: README.md, CONTRIBUTING, CLAUDE.md, SECURITY and licence files; and Markdown under {CLAUDE_HARNESS}"
         )),
+        Some("svg" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "ico") => {
+            Err(format!("{path}: picture not allowed. Only {ICON} is"))
+        }
         None if text.lines().next().is_some_and(is_shell_shebang) => Ok(Language::Shell),
         _ => Err(format!(
             "{path}: unknown kind of file, so its comments cannot be checked. Teach tools/check/src/files.rs about it first"

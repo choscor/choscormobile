@@ -20,13 +20,14 @@ enum Edit {
 use Edit::{Append, Crate, Write};
 
 const COMMENTS: &str = "comments and documents";
+const LICENCE: &str = "our own licence";
 const OUTSIDE: &str = "outside crates";
 const WORKFLOWS: &str = "workflow safety";
 const LINTS: &str = "lints";
 const DENY: &str = "vulnerabilities, licences, sources";
 const KERNEL: &str = "kernel/src/main.rs";
 
-const PLANTS: [Plant; 34] = [
+const PLANTS: [Plant; 45] = [
     plant(COMMENTS, Append(KERNEL, "// note\n"), "main.rs:"),
     plant(COMMENTS, Append(KERNEL, "/// note\nfn a() {}\n"), "comment"),
     plant(
@@ -89,6 +90,55 @@ const PLANTS: [Plant; 34] = [
         "unknown kind of file",
     ),
     plant(
+        COMMENTS,
+        Write(".github/images/icon.svg", "<svg><!-- note --></svg>\n"),
+        "icon.svg:1: comment",
+    ),
+    plant(
+        COMMENTS,
+        Write(".github/images/icon.svg", "<svg><script/></svg>\n"),
+        "not a plain shape",
+    ),
+    plant(
+        COMMENTS,
+        Write(".github/images/icon.svg", "<svg><image/></svg>\n"),
+        "not a plain shape",
+    ),
+    plant(
+        COMMENTS,
+        Write(".github/images/icon.svg", "<svg onload='a()'/>\n"),
+        "script in a picture",
+    ),
+    plant(
+        COMMENTS,
+        Write(
+            ".github/images/icon.svg",
+            "<svg fill='url(https://a.b/c)'/>\n",
+        ),
+        "link out of a picture",
+    ),
+    plant(
+        COMMENTS,
+        Write(".github/images/other.svg", "<svg/>\n"),
+        "picture not allowed",
+    ),
+    plant(
+        COMMENTS,
+        Write(
+            ".github/images/icon.svg",
+            "<svg><metadata>note</metadata></svg>\n",
+        ),
+        "not a plain shape",
+    ),
+    plant(
+        COMMENTS,
+        Write(
+            ".github/images/icon.svg",
+            "<svg><metadata><c2pa:manifest>a note</c2pa:manifest></metadata></svg>\n",
+        ),
+        "not a plain shape",
+    ),
+    plant(
         OUTSIDE,
         Append(
             "Cargo.lock",
@@ -142,6 +192,17 @@ const PLANTS: [Plant; 34] = [
         Append("sim.sh", "rm $UNQUOTED\n"),
         "SC2086",
     ),
+    plant(
+        LICENCE,
+        Write("extra/Cargo.toml", "[package]\nname = \"extra\"\n"),
+        "extra/Cargo.toml: must contain the line",
+    ),
+    plant(
+        LICENCE,
+        Write("extra/Cargo.toml", "[package]\nlicense = \"MIT\"\n"),
+        "extra/Cargo.toml: must contain the line",
+    ),
+    plant(DENY, Crate("gmp-mpfr-sys = \"=1.6.4\""), "LGPL-3.0"),
     plant(DENY, Crate("time = \"=0.1.42\""), "RUSTSEC-2020-0071"),
     plant(
         DENY,
