@@ -1,6 +1,6 @@
 use choscormobile_ui::{
     Align, Axis, Color, Curve, Event, Insets, Key, Kind, PixelRect, Point, Pose, Press, Screen,
-    Size, Theme, Touch, TouchUse, Transition, View, decode,
+    Size, Theme, Timing, Touch, TouchUse, Transition, View, decode,
 };
 
 const SIZE: Size = Size {
@@ -204,7 +204,7 @@ fn damaged_messages_never_crash() {
         4, 3, 0, 0, 0, b'a', b' ', b'b', 2, 8, 0, 1, 9, 0, 3, 0, 0, 0, 0,
     ]);
     message.extend([
-        7, 2, 0, 0, 0, b'o', b'k', 0, 0, 0, 0, 0, 1, 0, 1, 11, 1, 0, 0, 0, 0, 0, 0, 0,
+        7, 2, 0, 0, 0, b'o', b'k', 0, 0, 0, 0, 0, 1, 4, 3, 2, 1, 11, 1, 0, 0, 0, 0, 0, 0, 0,
     ]);
     message.extend([5, 2, 3, 0, 0, 200, 66, 6, 0, 3, 0, 0, 0, 0]);
     message.extend([6, 0, 1, 11, 2, 0, 0, 0, 1, 0, 0, 0]);
@@ -212,9 +212,38 @@ fn damaged_messages_never_crash() {
         3, 6, 11, 3, 0, 0, 0, 14, 103, 1, 0, 0, 18, 0, 0, 0, 0, 128, 63,
     ]);
     message.extend([26, 0, 0, 128, 64, 0, 0, 0, 192, 27, 0, 0, 0, 64]);
-    message.extend([24, 2, 1, 0, 0, 30, 67, 0, 0, 200, 65, 0, 0, 0, 0]);
-    message.extend([8, 4, 0, 0, 0, b'b', b'a', b'c', b'k', 0, 0, 0, 0, 0]);
-    assert!(decode(&message).is_ok());
+    message.push(24);
+    for value in [
+        0.0, 1.0, 4.0, -4.0, 0.5, 0.0, 8.0, -1.0, 0.0, 0.0, 9.0, 2.0, 0.5, 0.0_f32,
+    ] {
+        message.extend(value.to_le_bytes());
+    }
+    message.extend([1, 0, 0, 30, 67, 0, 0, 200, 65]);
+    message.extend([10, 0, 0, 0, 255, 255, 255, 255, 1, 2, 0, 0, 0]);
+    message.extend([10, 4, 0, 0, 200, 66, 0, 0, 200, 66, 3, 0, 0, 0]);
+    message.extend([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    message.extend([
+        2, 0, 0, 200, 66, 0, 0, 0, 0, 0, 0, 200, 66, 0, 0, 200, 66, 4,
+    ]);
+    message.extend([0, 0, 128, 64, 0, 0, 0, 0, 0, 0, 64, 63]);
+    message.extend([
+        2, 33, 0, 0, 160, 65, 30, 2, 0, 0, 0, 63, 0, 0, 0, 63, 0, 0, 0, 0,
+    ]);
+    message.extend([2, 0, 0, 0, 0, 0, 3, 0, 0, 128, 63, 3, 99, 4, 0, 0, 0, 0]);
+    message.extend([11, 1, 0, 0, 160, 65, 4, 32, 1, 7, 0, 0, 0, 65, 6, 0, 7]);
+    message.extend([
+        31, 0, 12, 0, 0, 128, 64, 0, 0, 0, 0, 0, 0, 0, 64, 1, 0, 0, 0,
+    ]);
+    message.extend([10, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 128, 63, 0, 0, 0, 0, 0]);
+    message.extend([8, 4, 0, 0, 0, b'b', b'a', b'c', b'k', 16]);
+    message.extend([36, 0, 37, 0, 0, 0, 63, 1, 38, 1, 0, 39, 0, 0, 128, 63]);
+    message.extend([
+        40, 0, 0, 128, 191, 41, 1, 0, 0, 0, 0, 1, 9, 0, 0, 0, 0, 0, 0, 63,
+    ]);
+    message.extend([42, 1, 43, 1, 0, 0, 0, b'a', 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0]);
+    message.extend([44, 1, 46, 0, 0, 128, 63, 47, 0, 0, 128, 63, 48, 2]);
+    message.extend([49, 0, 0, 0, 63, 50, 1, 51, 1, 52, 2, 0, 0, 0, 0]);
+    decode(&message).expect("sound");
 
     let mut random = 0x9E37_79B9_7F4A_7C15_u64;
     let mut next = |limit: usize| {
@@ -273,7 +302,7 @@ const STEADY: Curve = Curve::Bezier {
     milliseconds: 100,
 };
 
-fn placed(at: f32, curve: Option<Curve>) -> View {
+fn placed(at: f32, curve: Option<Timing>) -> View {
     let mut row = View::new(
         Kind::Row,
         vec![
@@ -291,7 +320,7 @@ fn placed(at: f32, curve: Option<Curve>) -> View {
 fn moved_views_glide_to_their_new_place() {
     let mut screen = draw(placed(20.0, None));
     assert_eq!(area_of(&screen, Color::Accent), rect(20, 45, 30, 55));
-    screen.show(placed(60.0, Some(STEADY)));
+    screen.show(placed(60.0, Some(STEADY.into())));
     assert!(screen.is_moving());
     assert_eq!(area_of(&screen, Color::Accent), rect(20, 45, 30, 55));
     screen.advance(50);
@@ -306,9 +335,9 @@ fn moved_views_glide_to_their_new_place() {
 #[test]
 fn an_interrupted_glide_continues_from_where_it_is() {
     let mut screen = draw(placed(20.0, None));
-    screen.show(placed(60.0, Some(STEADY)));
+    screen.show(placed(60.0, Some(STEADY.into())));
     screen.advance(50);
-    screen.show(placed(20.0, Some(STEADY)));
+    screen.show(placed(20.0, Some(STEADY.into())));
     assert_eq!(area_of(&screen, Color::Accent), rect(40, 45, 50, 55));
     screen.advance(50);
     assert_eq!(area_of(&screen, Color::Accent), rect(30, 45, 40, 55));
@@ -322,13 +351,19 @@ fn changes_without_a_curve_are_immediate() {
     assert_eq!(area_of(&screen, Color::Accent), rect(60, 45, 70, 55));
 }
 
+const BELOW: Pose = Pose {
+    share: Point { x: 0.0, y: 1.0 },
+    ..Pose::STILL
+};
+
 fn drawer(open: bool) -> View {
     let mut children = vec![block(100.0, 100.0, Color::Danger)];
     if open {
         let mut panel = block(100.0, 40.0, Color::Accent);
         panel.style.transition = Some(Transition {
-            pose: Pose::Bottom,
-            curve: STEADY,
+            enter: BELOW,
+            leave: BELOW,
+            timing: STEADY.into(),
         });
         children.push(panel);
     }
@@ -372,7 +407,7 @@ fn springs_come_to_rest() {
     ] {
         let spring = Curve::Spring { stiffness, damping };
         let mut screen = draw(placed(20.0, None));
-        screen.show(placed(60.0, Some(spring)));
+        screen.show(placed(60.0, Some(spring.into())));
         for _ in 0..100 {
             screen.advance(100);
         }
@@ -409,13 +444,14 @@ fn added_views_appear_where_they_will_stay() {
         if wide {
             let mut added = block(80.0, 10.0, Color::Danger);
             added.style.transition = Some(Transition {
-                pose: Pose::Still,
-                curve: STEADY,
+                enter: Pose::STILL,
+                leave: Pose::STILL,
+                timing: STEADY.into(),
             });
             children.push(added);
         }
         let mut column = View::new(Kind::Column, children);
-        column.style.animate = Some(STEADY);
+        column.style.animate = Some(STEADY.into());
         column
     };
     let mut screen = draw(column(false));

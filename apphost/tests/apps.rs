@@ -1,11 +1,16 @@
 use std::fs;
 use std::path::Path;
 
-use choscormobile_apphost::app::App;
+use choscormobile_apphost::app::{self, App, Bundle, Clock, Saved, open, pack, unpack_all};
+use choscormobile_apphost::folder;
 use choscormobile_apphost::png;
-use choscormobile_ui::{KeyPress, Point, Screen, Size, Theme, Touch};
+use choscormobile_ui::{Insets, KeyPress, Point, Role, Screen, Size, Spoken, Theme, Touch};
 
 const COUNTER: &str = include_str!("../../apps/counter.luau");
+const SIZE: Size = Size {
+    width: 360.0,
+    height: 800.0,
+};
 const BUTTON: Point = Point { x: 180.0, y: 417.0 };
 
 fn start(source: &str) -> App {
@@ -13,11 +18,7 @@ fn start(source: &str) -> App {
 }
 
 fn launch(source: &str, theme: Theme) -> Result<App, String> {
-    let size = Size {
-        width: 360.0,
-        height: 800.0,
-    };
-    App::start(source, Screen::new(size, 2.0, theme)).map_err(|error| error.to_string())
+    app::start(source, Screen::new(SIZE, 2.0, theme)).map_err(|error| error.to_string())
 }
 
 fn tap(app: &mut App, point: Point) {
@@ -212,7 +213,7 @@ fn mistakes_are_explained() {
             "return function() return function() return {view} end end"
         ))
     };
-    assert!(view("ui.Text('a'):shadow()").contains("app:2: a view has no 'shadow'"));
+    assert!(view("ui.Text('a'):glow()").contains("app:2: a view has no 'glow'"));
     assert!(view("ui.Text('a'):padding('b')").contains("padding needs a number"));
     assert!(view("ui.Text('a'):color('teal')").contains("no color 'teal'"));
     assert!(view("ui.Text('a'):color({ hex = 'red' })").contains("like #RRGGBB"));
@@ -444,7 +445,7 @@ fn example_apps_look_right() {
     looks_like(
         &open(include_str!("../../apps/styles.luau")),
         "styles",
-        0xFE6D_5EBE_5901_F2EB,
+        0xCAE8_B469_B543_0746,
     );
     let mut notes = open(include_str!("../../apps/notes.luau"));
     for _ in 0..3 {
@@ -639,7 +640,7 @@ fn inbox_swipes_searches_and_zooms() {
     for letter in ["z", "z"] {
         app.type_key(&KeyPress::Text(letter.into())).expect("key");
     }
-    looks_like(&app, "inbox-searched", 0x9544_A23B_1C94_081F);
+    looks_like(&app, "inbox-searched", 0x69FE_4676_73D2_2285);
 }
 
 #[test]
@@ -653,7 +654,7 @@ fn pictures_zoom_with_two_taps_or_two_fingers() {
         app.touch(Touch::Up(middle)).expect("up");
     }
     app.advance(5000).expect("settle");
-    looks_like(&app, "picture-zoomed", 0x626E_22EA_E872_72C6);
+    looks_like(&app, "picture-zoomed", 0xE50E_E615_C684_7453);
     for _ in 0..2 {
         app.touch(Touch::Down(middle)).expect("down");
         app.touch(Touch::Up(middle)).expect("up");
@@ -665,7 +666,7 @@ fn pictures_zoom_with_two_taps_or_two_fingers() {
         app.touch(Touch::Second(Point { x, y: 400.0 }))
             .expect("second");
     }
-    looks_like(&app, "picture-zoomed", 0x626E_22EA_E872_72C6);
+    looks_like(&app, "picture-zoomed", 0xE50E_E615_C684_7453);
     app.touch(Touch::SecondUp).expect("second up");
     app.advance(5000).expect("settle");
     assert_eq!(fingerprint(&app), plain);
@@ -808,4 +809,1362 @@ fn waiting_in_the_wrong_place_is_explained() {
     );
     let late = app.advance(1000).expect_err("the error should arrive");
     assert!(late.to_string().contains("late"));
+}
+
+#[test]
+fn shapes_look_right() {
+    let source = include_str!("../../apps/shapes.luau");
+    let mut app = start(source);
+    looks_like(&app, "shapes", 0x7EC4_B3FF_9B8D_F7B5);
+    tap(&mut app, Point { x: 180.0, y: 660.0 });
+    looks_like(&app, "shapes-turned", 0x1DC9_BBB4_840D_C2DE);
+    looks_like(
+        &launch(source, Theme::Dark).expect("dark"),
+        "shapes-dark",
+        0x442F_AA67_5485_E04B,
+    );
+}
+
+#[test]
+fn wrong_drawings_are_explained() {
+    for (body, expected) in [
+        ("ui.linearGradient({ 'red' })", "needs 2 to 32 colors"),
+        ("ui.Text('a'):fill('accent')", "only a shape has a fill"),
+        ("ui.Grid(0, {})", "needs a number of columns"),
+        ("ui.Path({}, print)", "needs the width and height"),
+        ("ui.Text('a'):theme('blue')", "no theme 'blue'"),
+        (
+            "ui.Text('a'):color({ color = 'accent', opacity = 2 })",
+            "needs a color",
+        ),
+    ] {
+        let found = problem(&format!(
+            "return function() return function() return {body} end end"
+        ));
+        assert!(found.contains(expected), "{found}");
+    }
+}
+
+fn paint(width: usize, height: usize, color: impl Fn(usize, usize) -> [u8; 3]) -> Vec<u8> {
+    let pixels = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
+    let pixels: Vec<[u8; 3]> = pixels.map(|(x, y)| color(x, y)).collect();
+    png::encode_pixels(width, &pixels)
+}
+
+#[test]
+fn an_app_can_be_a_folder_with_pictures() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gallery");
+    fs::create_dir_all(folder.join("parts")).expect("folder");
+    let write = |name: &str, body: &[u8]| fs::write(folder.join(name), body).expect("file");
+    let sunset = paint(200, 100, |x, y| {
+        let ring = (x / 20 + y / 20) % 2 == 0;
+        let level = u8::try_from(x).expect("x");
+        if ring {
+            [255, level, 60]
+        } else {
+            [40, 40, level]
+        }
+    });
+    write("parts/sunset.png", &sunset);
+    write(
+        "parts/frame.luau",
+        b"local ui = require('@choscormobile/ui')
+        return function(options) return ui.Picture('parts/sunset', options) end",
+    );
+    write(
+        "main.luau",
+        b"local ui = require('@choscormobile/ui')
+        local frame = require('./parts/frame')
+        return function() return function() return ui.Column {
+            frame(),
+            frame({ density = 2 }):corner(12),
+            frame({ fit = 'inside' }):frame({ width = 120, height = 120 }):border('danger'),
+            frame({ fit = 'cover' }):frame({ width = 120, height = 120 }):corner(60),
+            frame({ density = 2 }):rotation(30):opacity(0.5),
+            frame({ density = 10 }),
+        }:gap(24) end end",
+    );
+    let bundle = folder::read(&folder).expect("folder");
+    let size = Size {
+        width: 360.0,
+        height: 800.0,
+    };
+    let app = open(&bundle, Screen::new(size, 2.0, Theme::Light)).expect("app");
+    looks_like(&app, "pictures", 0x00E3_5CDE_629E_F631);
+    assert!(
+        problem("return function() return function() return ui.Picture('x') end end")
+            .contains("there is no picture 'x'")
+    );
+}
+
+#[test]
+fn surroundings_reach_the_app() {
+    let mut app = screen(
+        "return function()
+            return ui.Measured(function(size)
+                print(`{ui.env.theme} {ui.env.width} {size.width}x{size.height} {ui.env.textSize} {ui.env.phase}`)
+                return ui.Text('Hello')
+            end)
+        end",
+    );
+    assert_eq!(app.take_log(), "light 360 360x800 1 active\n");
+    let small = fingerprint(&app);
+    app.set_text_scale(2.0).expect("text");
+    assert_eq!(app.take_log(), "light 360 360x800 2 active\n");
+    assert_ne!(fingerprint(&app), small);
+    app.set_theme(Theme::Dark).expect("theme");
+    app.set_active(false).expect("phase");
+    app.take_log();
+    let sideways = Size {
+        width: 800.0,
+        height: 360.0,
+    };
+    app.resize(sideways).expect("turn");
+    let log = app.take_log();
+    assert!(log.ends_with("dark 800 800x360 2 background\n"), "{log}");
+    assert_eq!(app.canvas().bounds().right, 1600);
+}
+
+#[test]
+fn effects_follow_what_they_read() {
+    let mut app = screen(
+        "local count, double = ui.state(1), ui.state(0)
+            ui.effect(function()
+                double.value = count.value * 2
+                print(`effect {count.value}`)
+            end)
+            return function()
+                return ui.Text(double.value):frame({ maxWidth = math.huge, maxHeight = math.huge })
+                    :onTap(function() count.value += 1 end)
+            end",
+    );
+    assert_eq!(app.take_log(), "effect 1\n");
+    tap(&mut app, TAP);
+    assert_eq!(app.take_log(), "effect 2\n");
+}
+
+#[test]
+fn scrollers_find_views_by_id() {
+    let mut app = screen(
+        "local scroller, seen = ui.scroller(), ui.state(0)
+            return function()
+                local rows = {}
+                for index = 1, 100 do
+                    rows[index] = ui.Column {}:frame({ width = 200, height = 50 }):id(index):onResize(function(area)
+                        if index == 40 then print(`row {area.y}`) end
+                    end)
+                end
+                return ui.Column {
+                    ui.Column {}:frame({ width = 300, height = 50 }):onTap(function()
+                        scroller:scrollTo(40, 'center')
+                    end),
+                    ui.Column {}:frame({ width = 300, height = 50 }):onTap(function()
+                        ui.animate('default', function() scroller:scrollToOffset(0) end)
+                    end),
+                    ui.Scroll('vertical', { ui.Column(rows):gap(10) }):scroller(scroller)
+                        :onScroll(function(place) seen.value = place.offset end),
+                    ui.Text(`at {seen.value}`):onChange(seen.value, function(offset) print(`offset {offset}`) end),
+                }
+            end",
+    );
+    app.take_log();
+    app.touch(Touch::Down(TAP)).expect("down");
+    app.touch(Touch::Up(TAP)).expect("up");
+    let log = app.take_log();
+    assert!(log.contains("offset 20"), "{log}");
+    let second = Point { x: 180.0, y: 75.0 };
+    app.touch(Touch::Down(second)).expect("down");
+    app.touch(Touch::Up(second)).expect("up");
+    assert!(app.is_moving());
+    app.advance(5000).expect("glide");
+    let log = app.take_log();
+    assert!(log.ends_with("offset 0\n"), "{log}");
+}
+
+#[test]
+fn layout_choices_look_right() {
+    let app = screen(
+        "local long = 'This text is much too long for one line of this screen'
+            return function()
+                local wide = { maxWidth = math.huge }
+                return ui.Column {
+                    ui.Column {}:frame(wide):aspectRatio(3):background('accent'),
+                    ui.Column {}:frame({ height = 40 }):aspectRatio(1):background('danger'),
+                    ui.Row { ui.Text(long), ui.Text(long):layoutPriority(1) }:gap(8),
+                    ui.Stack {
+                        ui.Column {}:frame({ width = 60, height = 60 }):background('accent'):zIndex(1),
+                        ui.Column {}:frame({ width = 120, height = 30 }):background('warning'),
+                    },
+                    ui.Row { ui.Text('a'), ui.Text('gone'):hidden(), ui.Text('b'), ui.Empty() }:gap(8),
+                    ui.Column { ui.Text(long):fixedSize('horizontal') }:frame({ width = 200 }):clip(),
+                }:gap(16)
+            end",
+    );
+    looks_like(&app, "layout", 0xB4AE_F445_59B1_8F77);
+}
+
+#[test]
+fn long_lists_scroll_to_rows_they_have_not_made() {
+    let mut app = screen(
+        "local scroller = ui.scroller()
+            local items = {}
+            for index = 1, 1000 do items[index] = { id = index } end
+            return function()
+                return ui.Column {
+                    ui.Column {}:frame({ width = 300, height = 50 }):onTap(function()
+                        scroller:scrollTo(500)
+                    end),
+                    ui.List(items, function(item) return item.id end, function(item)
+                        return ui.Column {}:frame({ width = 200, height = 50 })
+                            :onAppear(function() if item.id == 500 then print('made') end end)
+                    end):scroller(scroller),
+                }
+            end",
+    );
+    assert_eq!(app.take_log(), "");
+    tap(&mut app, TAP);
+    assert_eq!(app.take_log(), "made\n");
+}
+
+const PLANNER: &str = include_str!("../../apps/planner.luau");
+
+fn reopen(source: &str, saved: Saved) -> App {
+    let bundle = Bundle {
+        main: source.into(),
+        saved,
+        clock: Clock {
+            milliseconds: 1_798_761_600_000,
+            zone_minutes: 420,
+        },
+        ..Bundle::default()
+    };
+    open(&bundle, Screen::new(SIZE, 2.0, Theme::Light)).expect("the app should open")
+}
+
+#[test]
+fn saved_values_come_back() {
+    let source = app("return function()
+        local visits = ui.saved('visits', 0)
+        local notes = ui.saved('notes', {} :: any)
+        print(visits.value, #notes.value, notes.value[1] and notes.value[1].title)
+        return function()
+            return ui.Column {}:frame({ maxWidth = math.huge, maxHeight = math.huge }):onTap(function()
+                visits.value += 1
+                notes.value = { { title = 'Chợ', done = false } }
+            end)
+        end
+    end");
+    let mut first = reopen(&source, Saved::new());
+    assert_eq!(first.take_log(), "0 0 nil\n");
+    assert!(first.take_saved().is_none());
+    tap(&mut first, TAP);
+    let saved = first.take_saved().expect("saved").clone();
+    assert!(first.take_saved().is_none());
+    assert_eq!(unpack_all(&pack(&saved)), Some(saved.clone()));
+    let mut second = reopen(&source, saved.clone());
+    assert_eq!(second.take_log(), "1 1 Chợ\n");
+    let mut damaged = saved;
+    damaged.insert("visits".into(), b"S\xFF\xFF".to_vec());
+    damaged.insert("notes".into(), Vec::new());
+    assert_eq!(reopen(&source, damaged).take_log(), "0 0 nil\n");
+}
+
+#[test]
+fn apps_cannot_save_without_end_or_odd_things() {
+    let source = |value: &str| {
+        app(&format!(
+            "return function()
+                local kept = ui.saved('kept', {value})
+                return function()
+                    return ui.Column {{}}:frame({{ maxWidth = math.huge, maxHeight = math.huge }})
+                        :onTap(function() kept.value = change(kept.value) end)
+                end
+            end"
+        ))
+    };
+    let refused = |source: String| {
+        let mut app = reopen(&source, Saved::new());
+        app.touch(Touch::Down(TAP)).expect("down");
+        app.touch(Touch::Up(TAP)).expect_err("refused").to_string()
+    };
+    let large = source("''").replace("change(kept.value)", "string.rep('a', 2_000_000)");
+    assert!(refused(large).contains("more than 1 MiB"));
+    let odd = source("{} :: any").replace("change(kept.value)", "{ function() end }");
+    assert!(refused(odd).contains("a function can't be saved"));
+    let endless = source("{} :: any").replace(
+        "kept.value = change(kept.value)",
+        "local loop: any = {} loop[1] = loop kept.value = loop",
+    );
+    assert!(refused(endless).contains("nested too deeply"));
+}
+
+#[test]
+fn dates_follow_the_calendar() {
+    let source = app("return function()
+        local now = ui.now()
+        print(ui.formatDate(now, 'dddd d MMMM yyyy HH:mm:ss'))
+        print(ui.formatDate(ui.add(ui.date({ year = 2024, month = 1, day = 31 }), { months = 1 })))
+        print(ui.formatDate(ui.add(ui.date({ year = 2023, month = 12, day = 31 }), { days = 1 }), 'yyyy-MM-dd'))
+        print(ui.daysIn(1900, 2), ui.daysIn(2000, 2), ui.weekday(ui.date({ year = 1969, month = 7, day = 20 })))
+        print(ui.formatDate(ui.date({ year = 1, month = 1, day = 1, hour = 15 }), 'dddd, h a'))
+        print(ui.formatNumber(-1234567.891, { places = 2, before = '$' }), ui.formatNumber(999), ui.formatNumber(-0.2))
+        print(pcall(ui.date, { year = 2023, month = 2, day = 29 }))
+        local day, wrong = ui.date({ year = 1890, month = 1, day = 1 }), 0
+        for count = 1, 80_000 do
+            local after = ui.add(day, { days = 1 })
+            local turns = after.day == 1 and day.day == ui.daysIn(day.year, day.month)
+            if not (turns or after.day == day.day + 1 and after.month == day.month) then wrong += 1 end
+            day = after
+        end
+        print(wrong, ui.formatDate(day))
+        return function() return ui.Empty() end
+    end");
+    let log = reopen(&source, Saved::new()).take_log();
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines[0], "Friday 1 January 2027 07:00:00");
+    assert_eq!(lines[1], "29 Feb 2024");
+    assert_eq!(lines[2], "2024-01-01");
+    assert_eq!(lines[3], "28 29 7");
+    assert_eq!(lines[4], "Monday, 3 PM");
+    assert_eq!(lines[5], "-$1,234,567.89 999 0");
+    assert!(lines[6].contains("can't have the day 29"), "{log}");
+    assert_eq!(lines[7], "0 13 Jan 2109");
+}
+
+#[test]
+fn fields_take_focus_from_state() {
+    let mut app = screen(
+        "local first, second, focus = ui.state(''), ui.state(''), ui.state(false :: any)
+            return function()
+                local wide = { maxWidth = math.huge }
+                return ui.Column {
+                    ui.Column {}:frame(wide):height(50):onTap(function()
+                        focus.value = if focus.value == 'first' then 'second' elseif focus.value then false else 'first'
+                    end),
+                    ui.TextField('one', first):focused(focus, 'first'):frame(wide),
+                    ui.TextField('two', second):focused(focus, 'second'):frame(wide),
+                    ui.Text('x'):onChange(focus.value, function(now) print(now) end)
+                        :onChange(first.value .. '/' .. second.value, print),
+                }:frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+            end",
+    );
+    let typed = |app: &mut App, letters: &str| {
+        app.type_key(&KeyPress::Text(letters.into())).expect("type");
+    };
+    app.take_log();
+    tap(&mut app, TAP);
+    typed(&mut app, "a");
+    assert_eq!(app.take_log(), "first\na/\n");
+    tap(&mut app, TAP);
+    typed(&mut app, "b");
+    assert_eq!(app.take_log(), "second\na/b\n");
+    tap(&mut app, TAP);
+    typed(&mut app, "c");
+    assert_eq!(app.take_log(), "false\n");
+    tap(&mut app, Point { x: 180.0, y: 60.0 });
+    typed(&mut app, "d");
+    assert!(app.take_log().ends_with("d/b\n"));
+}
+
+#[test]
+fn planner_plans() {
+    let mut app = reopen(PLANNER, Saved::new());
+    looks_like(&app, "planner-empty", 0x9436_D771_50C7_78A5);
+    tap(&mut app, Point { x: 335.0, y: 24.0 });
+    app.advance(1000).expect("open");
+    tap(&mut app, Point { x: 30.0, y: 427.0 });
+    app.type_key(&KeyPress::Text("Market".into()))
+        .expect("type");
+    looks_like(&app, "planner-adding", 0x4E23_2E23_6AE1_FBC9);
+    app.type_key(&KeyPress::Return).expect("return");
+    app.advance(1000).expect("close");
+    looks_like(&app, "planner-one", 0x6DBA_39A4_78C1_1F09);
+    tap(&mut app, Point { x: 300.0, y: 24.0 });
+    app.advance(1000).expect("menu");
+    looks_like(&app, "planner-menu", 0x6A74_B1FC_EEBE_1B83);
+    tap(&mut app, Point { x: 200.0, y: 108.0 });
+    app.advance(1000).expect("choices");
+    looks_like(&app, "planner-choices", 0x22A7_AF43_EC2B_0085);
+    assert!(app.take_saved().is_some());
+}
+
+#[test]
+fn context_menus_open_on_a_long_press() {
+    let mut app = screen(
+        "return function()
+            return ui.Column { ui.Text('Hold me'):contextMenu({
+                { label = 'Say hello', run = function() print('hello') end },
+            }) }:frame({ maxWidth = math.huge, maxHeight = math.huge })
+        end",
+    );
+    let middle = Point { x: 180.0, y: 400.0 };
+    app.touch(Touch::Down(middle)).expect("down");
+    app.advance(600).expect("hold");
+    app.touch(Touch::Up(middle)).expect("up");
+    app.advance(600).expect("menu");
+    tap(&mut app, Point { x: 200.0, y: 440.0 });
+    assert_eq!(app.take_log(), "hello\n");
+}
+
+fn heard(app: &App) -> Vec<(String, String, Role)> {
+    let items = app.spoken().into_iter();
+    items
+        .map(|item| (item.label, item.value, item.role))
+        .collect()
+}
+
+fn find(app: &App, label: &str) -> Spoken {
+    let mut items = app.spoken().into_iter();
+    let found = items.find(|item| item.label == label);
+    found.unwrap_or_else(|| panic!("nothing says {label}: {:?}", heard(app)))
+}
+
+#[test]
+fn screen_readers_hear_every_control() {
+    let item = |label: &str, value: &str, role| (label.to_owned(), value.to_owned(), role);
+    let mut app = screen(
+        "local on, level, name = ui.state(false), ui.state(0.5), ui.state('Lan')
+            return function()
+                return ui.Column {
+                    ui.Text('Plain words'),
+                    ui.Icon('star'),
+                    ui.Button(ui.Label('Add', 'add'), function() print('added') end),
+                    ui.Button(ui.Icon('delete'), function() end):describe({ label = 'Remove', hint = 'Cannot be undone' }),
+                    ui.Toggle('Wi-Fi', on),
+                    ui.Slider(level, { label = 'Volume' }),
+                    ui.TextField('Name', name),
+                    ui.TextField('PIN', name, { secure = true }),
+                    ui.Row { ui.Text('3'), ui.Text('messages') }:describe({}),
+                    ui.Text('Secret'):describe({ hidden = true }),
+                    ui.Button('Off', function() print('never') end):disabled(),
+                }
+            end",
+    );
+    assert_eq!(
+        heard(&app),
+        [
+            item("Plain words", "", Role::Plain),
+            item("Add", "", Role::Button),
+            item("Remove", "", Role::Button),
+            item("Wi-Fi", "off", Role::Toggle),
+            item("Volume", "50%", Role::Slider),
+            item("Name", "Lan", Role::Field),
+            item("PIN", "•••", Role::Field),
+            item("3, messages", "", Role::Plain),
+            item("Off", "", Role::Button),
+        ]
+    );
+    assert_eq!(find(&app, "Remove").hint, "Cannot be undone");
+    app.activate(find(&app, "Wi-Fi").key.expect("key"))
+        .expect("activate");
+    app.adjust(find(&app, "Volume").key.expect("key"), true)
+        .expect("adjust");
+    app.activate(find(&app, "Add").key.expect("key"))
+        .expect("activate");
+    let off = find(&app, "Off");
+    assert!(off.is_disabled);
+    app.activate(off.key.expect("key")).expect("activate");
+    assert_eq!(find(&app, "Wi-Fi").value, "on");
+    assert_eq!(find(&app, "Volume").value, "60%");
+    assert_eq!(app.take_log(), "added\n");
+}
+
+#[test]
+fn screen_readers_stay_inside_what_is_open() {
+    let mut app = reopen(PLANNER, Saved::new());
+    app.activate(find(&app, "more").key.expect("key"))
+        .expect("activate");
+    let labels: Vec<String> = app.spoken().into_iter().map(|item| item.label).collect();
+    assert_eq!(labels, ["Show latest first", "Remove all"]);
+}
+
+#[test]
+fn apps_ask_the_phone_for_things() {
+    let mut app = screen(
+        "return function()
+            return ui.Link('Help', 'https://example.com/help'):frame({ maxWidth = math.huge, maxHeight = math.huge })
+                :onAppear(function() ui.copy('words') ui.buzz() end)
+        end",
+    );
+    let asked = |app: &mut App| -> Vec<(String, String)> {
+        let requests = app.take_requests().into_iter();
+        requests
+            .map(|request| (request.kind, request.text))
+            .collect()
+    };
+    let pair = |kind: &str, text: &str| (kind.to_owned(), text.to_owned());
+    assert_eq!(
+        asked(&mut app),
+        [pair("copy", "words"), pair("buzz", "light")]
+    );
+    app.activate(find(&app, "Help").key.expect("key"))
+        .expect("activate");
+    assert_eq!(asked(&mut app), [pair("open", "https://example.com/help")]);
+}
+
+#[test]
+fn mixed_text_looks_right() {
+    let mut app = screen(
+        "local long = 'Một dòng chữ rất dài không thể vừa trong một hàng của màn hình'
+            return function()
+                return ui.Column {
+                    ui.Text {
+                        'Read the ',
+                        ui.Text('terms'):underline():color('accent'):onTap(function() print('terms') end),
+                        ', then pay ',
+                        ui.Text('$20'):strikethrough():color('secondary'),
+                        ui.Text(' $15'):bold(),
+                        '. Prices can change at any time, so look again tomorrow.',
+                    }:lineSpacing(6),
+                    ui.Text(long):lineLimit(1),
+                    ui.Text(long):lineLimit(1):truncate('middle'),
+                    ui.Text(long):lineLimit(1):truncate('start'),
+                    ui.Text(long):lineLimit(1):shrinkText(0.5),
+                    ui.Column { ui.Text('11:11'), ui.Text('20:48') }:evenDigits():align('leading'),
+                    ui.Text('đường phố'):textCase('upper'):letterSpacing(3),
+                }:gap(16):padding(16)
+            end",
+    );
+    looks_like(&app, "mixed-text", 0x7600_55B9_D0AE_E1B0);
+    app.activate(find(&app, "terms").key.expect("key"))
+        .expect("activate");
+    assert_eq!(app.take_log(), "terms\n");
+    assert!(find(&app, "Read the terms, then pay $20 $15. Prices can change at any time, so look again tomorrow.").key.is_none());
+}
+
+fn flick(app: &mut App, from: Point, to: Point) {
+    app.touch(Touch::Down(from)).expect("down");
+    for step in 1..=4_u8 {
+        let share = f32::from(step) / 4.0;
+        app.advance(10).expect("time");
+        app.touch(Touch::Move(Point {
+            x: (to.x - from.x).mul_add(share, from.x),
+            y: (to.y - from.y).mul_add(share, from.y),
+        }))
+        .expect("move");
+    }
+    app.touch(Touch::Up(to)).expect("up");
+    for _ in 0..200 {
+        app.advance(16).expect("rest");
+    }
+}
+
+const fn at(x: f32, y: f32) -> Point {
+    Point { x, y }
+}
+
+#[test]
+fn pages_turn_one_at_a_time() {
+    let mut app = screen(
+        "local page = ui.state(1)
+            return function()
+                local pages = {}
+                for index = 1, 4 do
+                    pages[index] = ui.Text(`Page number {index}`):onTap(function() page.value = 4 end)
+                end
+                return ui.Pages(page, pages):onChange(page.value, print)
+            end",
+    );
+    app.take_log();
+    flick(&mut app, at(300.0, 300.0), at(60.0, 300.0));
+    assert_eq!(app.take_log(), "2\n");
+    flick(&mut app, at(200.0, 300.0), at(190.0, 300.0));
+    assert_eq!(app.take_log(), "");
+    flick(&mut app, at(60.0, 300.0), at(300.0, 300.0));
+    assert_eq!(app.take_log(), "1\n");
+    tap(&mut app, at(180.0, 384.0));
+    app.advance(3000).expect("glide");
+    assert_eq!(app.take_log(), "4\n");
+    looks_like(&app, "pages", 0x178E_A8E6_58E0_E0CF);
+}
+
+#[test]
+fn headers_stay_and_rows_snap() {
+    let mut app = screen(
+        "return function()
+            local rows = {}
+            for group = 1, 6 do
+                rows[#rows + 1] = ui.Text(`Group {group}`):frame({ maxWidth = math.huge, minHeight = 40 })
+                    :background('surface'):pinned()
+                for index = 1, 5 do
+                    rows[#rows + 1] = ui.Text(`Row {group}.{index}`):height(60)
+                end
+            end
+            return ui.Scroll('vertical', rows):snaps('views'):onScroll(function(place) print(place.offset) end)
+        end",
+    );
+    app.take_log();
+    flick(&mut app, at(180.0, 500.0), at(180.0, 290.0));
+    let log = app.take_log();
+    let last: f32 = log.lines().last().expect("offset").parse().expect("number");
+    let starts = (0..36).scan(0.0_f32, |along, row| {
+        let start = *along;
+        *along += if row % 6 == 0 { 40.0 } else { 60.0 };
+        Some(start)
+    });
+    assert!(
+        starts.into_iter().any(|start| (start - last).abs() < 0.1),
+        "{last}"
+    );
+    looks_like(&app, "pinned", 0xC9A7_8E2D_9327_B63B);
+}
+
+#[test]
+fn sheets_follow_the_finger() {
+    let mut app = screen(
+        "local open, locked = ui.state(true), ui.state(false)
+            return function()
+                return ui.Text('Behind'):onChange(open.value, print):sheet(open, function()
+                    return ui.Text('Inside'):onResize(function(area) print(area.y // 1) end)
+                        :onTap(function() locked.value = true end)
+                end, { sizes = { 'medium', 'large' }, locked = locked.value })
+            end",
+    );
+    app.advance(1000).expect("open");
+    app.take_log();
+    flick(&mut app, at(180.0, 600.0), at(180.0, 350.0));
+    assert!(app.take_log().ends_with("80\n"));
+    flick(&mut app, at(180.0, 300.0), at(180.0, 500.0));
+    assert!(app.take_log().ends_with("416\n"));
+    tap(&mut app, at(180.0, 425.0));
+    flick(&mut app, at(180.0, 450.0), at(180.0, 790.0));
+    assert!(!app.take_log().contains("false"));
+}
+
+#[test]
+fn flicking_a_sheet_down_closes_it() {
+    let mut app = screen(
+        "local open = ui.state(true)
+            return function()
+                return ui.Text('Behind'):onChange(open.value, print):sheet(open, function()
+                    return ui.Text('Inside'):height(300)
+                end)
+            end",
+    );
+    app.advance(1000).expect("open");
+    flick(&mut app, at(180.0, 600.0), at(180.0, 620.0));
+    assert_eq!(app.take_log(), "");
+    flick(&mut app, at(180.0, 600.0), at(180.0, 780.0));
+    assert_eq!(app.take_log(), "false\n");
+}
+
+#[test]
+fn keyboards_fit_what_is_typed() {
+    let mut app = screen(
+        "local mail, note, phone = ui.state(''), ui.state(''), ui.state('')
+            local function seen(value) return function(now) print(now) end end
+            return function()
+                local wide = { maxWidth = math.huge }
+                return ui.Column {
+                    ui.TextField('Mail', mail):keyboard('email'):submitLabel('next'):frame(wide):height(40),
+                    ui.TextField('Note', note):capitals('sentences'):submitLabel('done'):frame(wide):height(40),
+                    ui.TextField('Phone', phone):keyboard('phone'):frame(wide):height(40),
+                    ui.Text(note.value),
+                }:frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+            end",
+    );
+    tap(&mut app, at(180.0, 20.0));
+    looks_like(&app, "keyboard-email", 0x0A24_9B87_957A_88F3);
+    tap(&mut app, at(180.0, 100.0));
+    looks_like(&app, "keyboard-phone", 0xADAE_989B_7C3D_BA55);
+    tap(&mut app, at(180.0, 60.0));
+    for key in [
+        at(20.0, 622.0),
+        at(54.0, 622.0),
+        at(267.0, 772.0),
+        at(180.0, 772.0),
+        at(20.0, 622.0),
+    ] {
+        tap(&mut app, key);
+    }
+    assert_eq!(find(&app, "Note").value, "Qw. Q");
+    looks_like(&app, "keyboard-sentences", 0x8C37_6E51_BD3A_2E0F);
+}
+
+#[test]
+fn chats_start_at_the_end_and_stay_there() {
+    let mut app = screen(
+        "local count = ui.state(30)
+            return function()
+                local rows = {}
+                for index = 1, count.value do
+                    rows[index] = ui.Text(`Message {index}`):frame({ width = 300, height = 50 })
+                        :onTap(function() count.value += 1 end)
+                end
+                return ui.Scroll('vertical', rows):scroll({ start = 'bottom' })
+                    :onScroll(function(place) print(place.offset, place.furthest) end)
+            end",
+    );
+    assert!(app.take_log().ends_with("700 700\n"));
+    tap(&mut app, at(180.0, 780.0));
+    assert!(app.take_log().ends_with("750 750\n"));
+    flick(&mut app, at(180.0, 300.0), at(180.0, 400.0));
+    let log = app.take_log();
+    tap(&mut app, at(180.0, 780.0));
+    let after = app.take_log();
+    let offset = |log: &str| {
+        log.lines()
+            .last()
+            .and_then(|line| line.split(' ').next().map(str::to_owned))
+    };
+    assert_eq!(offset(&log), offset(&after));
+}
+
+#[test]
+fn scroll_bars_show_only_while_moving() {
+    let mut app = screen(
+        "local open = ui.state(true)
+            return function()
+                local rows = {}
+                for index = 1, 30 do rows[index] = ui.Text(`Row {index}`):frame({ width = 300, height = 50 }) end
+                return ui.Scroll('vertical', rows):scroll({ enabled = true })
+            end",
+    );
+    let still = fingerprint(&app);
+    app.touch(Touch::Down(at(180.0, 400.0))).expect("down");
+    app.touch(Touch::Move(at(180.0, 380.0))).expect("move");
+    app.touch(Touch::Move(at(180.0, 300.0))).expect("move");
+    looks_like(&app, "scroll-bar", 0x8F11_B7B4_EE8B_A8B2);
+    app.touch(Touch::Move(at(180.0, 400.0))).expect("move");
+    assert_ne!(fingerprint(&app), still);
+    app.touch(Touch::Up(at(180.0, 400.0))).expect("up");
+    app.advance(3000).expect("rest");
+    assert_eq!(fingerprint(&app), still);
+}
+
+#[test]
+fn lists_choose_one_or_many_rows() {
+    let mut app = screen(
+        "local one, many = ui.state(false :: any), ui.state({} :: any)
+            local items = { 'Mai', 'Lan', 'Minh' }
+            local function key(item) return item end
+            return function()
+                local names = {}
+                for name in many.value do table.insert(names, name) end
+                table.sort(names)
+                return ui.Column {
+                    ui.List(items, key, function(item)
+                        return ui.Text(item):badge(#item):row({ divided = item ~= 'Lan' })
+                    end):selection(one):height(200),
+                    ui.List(items, key, function(item)
+                        return ui.Text(item):row({ selectable = item ~= 'Lan', background = 'surface' })
+                    end):selection(many):height(200),
+                    ui.Text('x'):onChange(one.value, print):onChange(table.concat(names, ','), print),
+                }:frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+            end",
+    );
+    app.take_log();
+    tap(&mut app, at(100.0, 70.0));
+    assert_eq!(app.take_log(), "Lan\n");
+    for y in [215.0, 262.0, 310.0] {
+        tap(&mut app, at(100.0, y));
+    }
+    assert_eq!(app.take_log(), "Mai\nMai,Minh\n");
+    looks_like(&app, "list-chosen", 0xFCD2_7DBF_D219_96B2);
+    tap(&mut app, at(100.0, 215.0));
+    assert_eq!(app.take_log(), "Minh\n");
+}
+
+#[test]
+fn small_extras_look_right() {
+    let mut app = screen(
+        "local open, words, scope = ui.state(false), ui.state(''), ui.state('all')
+            return function()
+                return ui.Screen('Extras', {
+                    ui.FitFirst { ui.Text('This wide text does not fit on the screen at all'), ui.Text('Short') },
+                    ui.Column { ui.Text('Hidden words that are not ready'), ui.Icon('star') }:redacted(),
+                    ui.Text('Ask'):popover(open, function() return ui.Text('More about this') end)
+                        :onTap(function() open.value = true end),
+                    ui.TextArea('Notes', ui.state('')),
+                }):searchable(words, {
+                    scope = scope,
+                    scopes = { { label = 'All', value = 'all' }, { label = 'Unread', value = 'unread' } },
+                    suggestions = function(typed) return { typed .. 'Lan', typed .. 'Minh' } end,
+                }):bar('bottom', ui.Text('Now playing'):padding(12))
+            end",
+    );
+    looks_like(&app, "extras", 0xD12B_7871_8A57_03E4);
+    app.activate(find(&app, "Ask").key.expect("key"))
+        .expect("open");
+    app.advance(1000).expect("fade");
+    looks_like(&app, "extras-popover", 0xD57B_E272_B18D_B1C5);
+    tap(&mut app, at(20.0, 700.0));
+    app.advance(1000).expect("fade");
+    app.activate(find(&app, "Search").key.expect("key"))
+        .expect("search");
+    looks_like(&app, "extras-search", 0x6DA3_84EE_44D4_0DFE);
+    app.activate(find(&app, "Minh").key.expect("key"))
+        .expect("choose");
+    assert_eq!(find(&app, "Search").value, "Minh");
+}
+
+#[test]
+fn changes_can_skip_their_animation() {
+    let mut app = screen(
+        "local wide = ui.state(false)
+            return function()
+                return ui.Column {}:frame({ width = if wide.value then 300 else 100, height = 50 })
+                    :background('accent'):animate('default', wide.value)
+                    :onTap(function()
+                        ui.withoutAnimation(function() wide.value = not wide.value end)
+                    end)
+            end",
+    );
+    tap(&mut app, at(180.0, 400.0));
+    assert!(!app.is_moving());
+}
+
+#[test]
+fn views_can_be_arranged_by_the_app() {
+    let mut app = screen(
+        "local words = ui.state({ 'Hà Nội', 'Huế', 'Đà Nẵng', 'Hội An', 'Đà Lạt', 'Cần Thơ', 'Sapa' })
+            return function()
+                local tags = {}
+                for index, word in words.value do
+                    tags[index] = ui.Text(word):padding(12):border('separator'):id(word)
+                end
+                return ui.Column {
+                    ui.Flow(tags):onTap(function() words.value = { 'Sapa', 'Huế' } end),
+                    ui.Text('After'),
+                    ui.Arrange({ ui.Text('A'), ui.Text('B'), ui.Text('C') }, function(sizes, room)
+                        local places = {}
+                        for index in sizes do places[index] = { x = index * 40, y = index * 30 } end
+                        return places, { width = room.width, height = 150 }
+                    end):background('surface'),
+                }:gap(16):padding(16):frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+            end",
+    );
+    looks_like(&app, "arranged", 0xB722_0FC8_FA85_5310);
+    tap(&mut app, at(40.0, 40.0));
+    looks_like(&app, "arranged-less", 0xFD34_5998_4F3A_B6B6);
+}
+
+#[test]
+fn values_travel_up_to_the_views_outside() {
+    let mut app = screen(
+        "local height = ui.key('height', 0)
+            local count = ui.state(2)
+            local Child = ui.component(function(props)
+                return function() return ui.Text('row'):report(height, props.value) end
+            end)
+            return function()
+                local rows = {}
+                for index = 1, count.value do rows[index] = Child({ value = index * 10 }) end
+                return ui.Column {
+                    ui.Column(rows):onReport(height, function(all) print('inner', table.concat(all, ',')) end),
+                    ui.Text('last'):report(height, 5),
+                }:frame({ maxWidth = math.huge, maxHeight = math.huge })
+                    :onTap(function() count.value += 1 end)
+                    :onReport(height, function(all) print('outer', table.concat(all, ',')) end)
+            end",
+    );
+    assert_eq!(app.take_log(), "inner 10,20\nouter 10,20,5\n");
+    tap(&mut app, TAP);
+    assert_eq!(app.take_log(), "inner 10,20,30\nouter 10,20,30,5\n");
+}
+
+#[test]
+fn rows_move_after_a_long_press() {
+    let mut app = screen(
+        "local items = ui.list({ 'one', 'two', 'three', 'four' })
+            return function()
+                return ui.List(items.items, function(item) return item end, function(item)
+                    return ui.Text(item)
+                end):onMove(function(from, to) items:move(from, to) print(table.concat(items.items, ' ')) end)
+            end",
+    );
+    let start = at(60.0, 20.0);
+    app.touch(Touch::Down(start)).expect("down");
+    app.advance(600).expect("hold");
+    app.touch(Touch::Move(at(60.0, 60.0))).expect("move");
+    app.touch(Touch::Move(at(60.0, 110.0))).expect("move");
+    app.advance(1000).expect("shift");
+    looks_like(&app, "row-lifted", 0x2EDD_BA45_EF4C_6B23);
+    app.touch(Touch::Up(at(60.0, 110.0))).expect("up");
+    assert_eq!(app.take_log(), "two three one four\n");
+    flick(&mut app, start, at(60.0, 110.0));
+    assert_eq!(app.take_log(), "");
+}
+
+const EFFECTS: &str = "local moved = ui.state(0)
+    local function swatch(change)
+        return change(ui.Stack {
+            ui.Stack({}):width(52):height(52):background(ui.linearGradient({ { hex = '#FF3B30' }, { hex = '#0A84FF' } })),
+            ui.Text('Aa'):bold():color('white'),
+        })
+    end
+    return function()
+        return ui.Column {
+            ui.Row {
+                swatch(function(view) return view end),
+                swatch(function(view) return view:blur(4) end),
+                swatch(function(view) return view:saturation(0) end),
+                swatch(function(view) return view:hueRotate(120) end),
+                swatch(function(view) return view:invert() end),
+            }:gap(12),
+            ui.Row {
+                swatch(function(view) return view:brightness(0.3) end),
+                swatch(function(view) return view:contrast(3) end),
+                swatch(function(view) return view:multiply({ hex = '#00FF00' }) end),
+                swatch(function(view) return view:mask(ui.Circle()) end),
+                swatch(function(view) return view:opacity(0.5):flatten() end),
+            }:gap(12),
+            ui.Stack {
+                ui.Row {
+                    ui.Stack({}):width(80):height(80):background('danger'):offset(moved.value, 0),
+                    ui.Stack({}):width(80):height(80):background('accent'),
+                    ui.Stack({}):width(80):height(80):background('warning'),
+                },
+                ui.Text('Frosted'):padding(20):corner(16):background({ material = 'thin' }),
+            },
+            ui.Stack {
+                ui.Stack({}):width(200):height(60):background({ hex = '#FF9500' }),
+                ui.Circle():color({ hex = '#00A0FF' }):frame({ width = 90, height = 90 }):blend('multiply'),
+            }:blur(moved.value / 10),
+            ui.Text('Gradient words'):font(34):bold():color('clear')
+                :background(ui.linearGradient({ 'danger', 'accent' })):mask(ui.Text('Gradient words'):font(34):bold():color('black')),
+        }:gap(20):padding(16):frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+            :onTap(function() moved.value = 20 end)
+    end";
+
+#[test]
+fn views_can_be_blurred_recolored_masked_and_blended() {
+    let mut app = screen(EFFECTS);
+    looks_like(&app, "effects", 0xCEB7_1109_13DA_5A76);
+    tap(&mut app, TAP);
+    looks_like(&app, "effects-moved", 0x44E5_BA9A_F145_B2B6);
+    let partly = app.canvas().pixels().to_vec();
+    app.set_theme(Theme::Dark).expect("dark");
+    app.set_theme(Theme::Light).expect("light");
+    let whole = app.canvas().pixels();
+    let wrong = partly.iter().zip(whole).filter(|(one, other)| one != other);
+    assert_eq!(wrong.count(), 0);
+}
+
+#[test]
+fn every_blending_has_its_own_result() {
+    let mut app = screen(
+        "local names = { 'normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'colorDodge',
+                'colorBurn', 'softLight', 'hardLight', 'difference', 'exclusion', 'hue', 'saturation',
+                'color', 'luminosity', 'atop', 'behind', 'erase', 'darker', 'lighter' }
+            return function()
+                local cells = {}
+                for index, name in names do
+                    cells[index] = ui.Column {
+                        ui.Stack {
+                            ui.Stack({}):width(50):height(36):background({ hex = '#C07030' }):offset(-8, 0),
+                            ui.Stack({}):width(50):height(36):background({ hex = '#3090C0' }):offset(8, 6):blend(name),
+                        }:flatten(),
+                        ui.Text(name):font('caption'),
+                    }:gap(10):id(name)
+                end
+                return ui.Grid(4, cells):gap(14):padding(8)
+            end",
+    );
+    looks_like(&app, "blendings", 0x7DAE_AE89_8EC2_7C91);
+    assert_eq!(app.take_log(), "");
+}
+
+fn hold(app: &mut App, point: Point) {
+    app.touch(Touch::Down(point)).expect("down");
+    app.advance(600).expect("hold");
+    app.touch(Touch::Up(point)).expect("up");
+    app.advance(1000).expect("settle");
+}
+
+fn drag(app: &mut App, from: Point, to: Point) {
+    app.touch(Touch::Down(from)).expect("down");
+    app.touch(Touch::Move(to)).expect("move");
+    app.touch(Touch::Up(to)).expect("up");
+    app.advance(1000).expect("settle");
+}
+
+fn asked(app: &mut App) -> Vec<(String, String)> {
+    let requests = app.take_requests().into_iter();
+    requests.map(|one| (one.kind, one.text)).collect()
+}
+
+fn pair(kind: &str, text: &str) -> (String, String) {
+    (kind.to_owned(), text.to_owned())
+}
+
+#[test]
+fn words_in_a_field_can_be_cut_copied_and_replaced() {
+    let mut app = screen(
+        "local name = ui.state('Xin chào Việt Nam')
+            return function()
+                return ui.Column {
+                    ui.Spacer():height(100),
+                    ui.TextField('Name', name):frame({ maxWidth = math.huge }),
+                }:padding(16):frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+                    :onChange(name.value, print)
+            end",
+    );
+    let word = at(75.0, 130.0);
+    hold(&mut app, word);
+    looks_like(&app, "field-word", 0x5717_FC8C_8E52_E428);
+    tap(&mut app, at(102.0, 88.0));
+    assert_eq!(asked(&mut app), [pair("copy", "chào")]);
+    hold(&mut app, word);
+    tap(&mut app, at(60.0, 88.0));
+    assert_eq!(asked(&mut app), [pair("copy", "chào")]);
+    assert_eq!(app.take_log(), "Xin  Việt Nam\n");
+    app.paste("mời\nbạn").expect("paste");
+    assert_eq!(app.take_log(), "Xin mời bạn Việt Nam\n");
+}
+
+#[test]
+fn text_can_be_selected_when_the_app_allows_it() {
+    let mut app = screen(
+        "return function()
+                return ui.Column {
+                    ui.Text('Only look at this line'),
+                    ui.Text { 'The quick ', ui.Text('brown fox'):bold(), ' jumps over the lazy dog while the sun goes down' }
+                        :selectable(),
+                }:gap(40):padding(24):frame({ maxWidth = math.huge, maxHeight = math.huge })
+                    :onTap(function() print('tapped') end)
+            end",
+    );
+    hold(&mut app, at(180.0, 358.0));
+    looks_like(&app, "text-plain", 0x8215_14D4_D2C2_E54D);
+    hold(&mut app, at(140.0, 420.0));
+    looks_like(&app, "text-word", 0xD0A2_652F_6375_988E);
+    drag(&mut app, at(169.0, 437.0), at(120.0, 460.0));
+    looks_like(&app, "text-more", 0x8664_2589_9F46_49C8);
+    tap(&mut app, at(127.0, 375.0));
+    let words = "brown fox jumps over the lazy dog w";
+    assert_eq!(asked(&mut app), [pair("copy", words)]);
+    looks_like(&app, "text-plain", 0x8215_14D4_D2C2_E54D);
+}
+
+#[test]
+fn a_secret_can_be_replaced_but_not_copied() {
+    let mut app = screen(
+        "local pin = ui.state('sesame')
+            return function()
+                return ui.Column {
+                    ui.Spacer():height(100),
+                    ui.TextField('PIN', pin, { secure = true }):frame({ maxWidth = math.huge }),
+                }:padding(16):frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+                    :onChange(pin.value, print)
+            end",
+    );
+    hold(&mut app, at(40.0, 130.0));
+    looks_like(&app, "secret", 0x6723_3638_D8F4_312B);
+    app.paste("open").expect("paste");
+    assert_eq!(app.take_log(), "open\n");
+    assert_eq!(asked(&mut app), []);
+}
+
+#[test]
+fn phases_follow_each_other() {
+    let mut app = screen(
+        "local tries = ui.state(0)
+            return function()
+                return ui.Column {
+                    ui.Phases({ 'small', 'large' }, function(phase)
+                        print('always', phase)
+                        return ui.Rectangle():fill('text'):frame({ width = if phase == 'small' then 40 else 200, height = 40 })
+                    end, { curve = function() return { curve = 'linear', duration = 0.4 } end }),
+                    ui.Phases({ 0, -20, 20 }, function(shift)
+                        print('asked', shift)
+                        return ui.Text('Wrong PIN'):offset(shift, 0)
+                    end, { when = tries.value, curve = function() return { curve = 'easeOut', duration = 0.1 } end }),
+                    ui.Button('Try', function() tries.value += 1 end),
+                }:gap(20)
+            end",
+    );
+    assert_eq!(app.take_log(), "always small\nasked 0\n");
+    app.advance(201).expect("half");
+    looks_like(&app, "phases-half", 0x005F_244C_69E6_1DAF);
+    app.advance(200).expect("arrived");
+    assert_eq!(app.take_log(), "always large\nalways small\n");
+    let button = find(&app, "Try").key.expect("key");
+    app.activate(button).expect("activate");
+    for _ in 0..3 {
+        app.advance(110).expect("phase");
+    }
+    let log = app.take_log();
+    let asked: Vec<&str> = log
+        .lines()
+        .filter(|line| line.starts_with("asked"))
+        .collect();
+    assert_eq!(asked, ["asked 0", "asked -20", "asked 20", "asked 0"]);
+}
+
+#[test]
+fn keyframes_move_each_value_on_its_own_track() {
+    let mut app = screen(
+        "local function show(values)
+                return ui.Rectangle():fill('text'):frame({ width = 60, height = 60 })
+                    :offset(0, values.height):scale(values.size)
+            end
+            local tracks = {
+                height = {
+                    { at = 0, value = 0 },
+                    { at = 0.2, value = -120, curve = 'easeOut' },
+                    { at = 0.4, value = 0, curve = 'easeIn' },
+                },
+                size = { { at = 0.1, value = 1 }, { at = 0.2, value = 1.5 }, { at = 0.4, value = 1 } },
+            }
+            for _, seconds in { 0, 0.1, 0.15, 0.2, 0.3, 0.4, 9 } do
+                local values = ui.valuesAt(tracks, seconds)
+                print(string.format('%.2f %.3f', values.height, values.size))
+            end
+            local steady = { { at = 0, value = 0 }, { at = 1, value = 10 }, { at = 2, value = 20 }, { at = 3, value = 30 } }
+            local other = { { at = 0, value = 0 }, { at = 1, value = 10, curve = 'jump' }, { at = 2, value = 20, curve = 'bouncy' } }
+            for _, seconds in { 0.9, 1, 1.5, 1.2 } do
+                local values = ui.valuesAt({ steady = steady, other = other }, seconds)
+                print(string.format('%.3f %.3f', values.steady, values.other))
+            end
+            local jumps = ui.state(0)
+            return function()
+                return ui.Column {
+                    ui.Keyframes(tracks, show, { when = jumps.value }),
+                    ui.Button('Jump', function() jumps.value += 1 end),
+                }:gap(20)
+            end",
+    );
+    assert_eq!(
+        app.take_log(),
+        "0.00 1.000\n-82.16 1.000\n-108.78 1.250\n-120.00 1.500\n-82.15 1.250\n0.00 1.000\n0.00 1.000\n\
+         8.910 0.000\n10.000 10.000\n15.000 20.145\n12.000 18.737\n"
+    );
+    looks_like(&app, "keyframes-rest", 0xF7F3_B0AB_2063_4F5A);
+    let button = find(&app, "Jump").key.expect("key");
+    app.activate(button).expect("activate");
+    for _ in 0..10 {
+        app.advance(16).expect("step");
+    }
+    looks_like(&app, "keyframes-up", 0x7AEE_6A76_CF58_F692);
+    app.advance(400).expect("down");
+    app.advance(16).expect("still");
+    looks_like(&app, "keyframes-rest", 0xF7F3_B0AB_2063_4F5A);
+}
+
+#[test]
+fn views_enter_and_leave_in_their_own_ways() {
+    let mut app = screen(
+        "local shown = ui.state(false)
+            local curve = { curve = 'linear', duration = 0.4 }
+            local function card(title, move)
+                return ui.Text(title):padding(12):frame({ width = 200 }):background('surface'):transition(move, curve)
+            end
+            return function()
+                return ui.Column {
+                    ui.Button('Switch', function() shown.value = not shown.value end),
+                    shown.value and card('Blur', 'blur'),
+                    shown.value and card('Push', 'push'),
+                    shown.value and card('Up and fading', { { y = 40 }, 'fade' }),
+                    shown.value and card('Grows, then drops', { enter = { scale = 0.2 }, leave = { { edge = 'bottom', opacity = 0 } } }),
+                    shown.value and card('Shrinks', { scale = 0.2 }),
+                }:gap(12):padding({ top = 60 }):frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+            end",
+    );
+    let button = find(&app, "Switch").key.expect("key");
+    app.activate(button).expect("activate");
+    app.advance(200).expect("half in");
+    looks_like(&app, "transitions-in", 0xA958_6715_1E0A_3C79);
+    app.advance(400).expect("in");
+    app.activate(button).expect("activate");
+    app.advance(200).expect("half out");
+    looks_like(&app, "transitions-out", 0x22EA_BF85_7C1F_F5BE);
+    app.advance(400).expect("out");
+    assert!(!app.is_moving());
+}
+
+#[test]
+fn a_shared_view_flies_to_its_new_place() {
+    let mut app = screen(
+        "local open = ui.state(false)
+            local function toggle() ui.animate({ curve = 'linear', duration = 0.4 }, function() open.value = not open.value end) end
+            return function()
+                local cover = ui.Rectangle():fill('accent'):shared('cover')
+                return if open.value
+                    then ui.Column { cover:frame({ width = 320, height = 320 }), ui.Text('Sunrise'):font('title'):shared('name'), ui.Button('Close', toggle) }
+                        :gap(20):padding(20):frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+                    else ui.Row { ui.Spacer(), ui.Text('Sunrise'):shared('name'), cover:frame({ width = 60, height = 60 }), ui.Button('Open', toggle) }
+                        :gap(12):padding(20):frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'bottom' })
+            end",
+    );
+    looks_like(&app, "shared-small", 0x67FD_DDAD_DCFD_5717);
+    let button = find(&app, "Open").key.expect("key");
+    app.activate(button).expect("activate");
+    app.advance(200).expect("half");
+    looks_like(&app, "shared-half", 0x3452_9B2B_3327_B046);
+    app.advance(400).expect("open");
+    looks_like(&app, "shared-large", 0x8D3C_EEA0_A49A_9B97);
+    let button = find(&app, "Close").key.expect("key");
+    app.activate(button).expect("activate");
+    app.advance(600).expect("closed");
+    looks_like(&app, "shared-small", 0x67FD_DDAD_DCFD_5717);
+}
+
+#[test]
+fn scrolling_tells_how_it_moves_and_shapes_what_is_near_the_edge() {
+    let mut app = screen(
+        "local phases = {}
+            return function()
+                local cards = {}
+                for index = 1, 12 do
+                    cards[index] = ui.Text(`Card {index}`):frame({ width = 300, height = 120 }):background('surface')
+                        :scrollTransition({ before = { scale = 0.6, opacity = 0.2 }, after = { x = 120 } })
+                end
+                return ui.Scroll('vertical', cards):onScrollPhase(function(now, before) print(before, now) end)
+            end",
+    );
+    looks_like(&app, "scroll-edge-start", 0x5987_3956_DCE5_1468);
+    app.touch(Touch::Down(at(180.0, 400.0))).expect("down");
+    app.touch(Touch::Move(at(180.0, 380.0))).expect("move");
+    app.advance(16).expect("frame");
+    app.touch(Touch::Move(at(180.0, 330.0))).expect("move");
+    app.advance(16).expect("frame");
+    looks_like(&app, "scroll-edge", 0x8E6B_A6D9_8F88_1D07);
+    assert_eq!(app.take_log(), "idle dragging\n");
+    app.touch(Touch::Up(at(180.0, 330.0))).expect("up");
+    app.advance(16).expect("frame");
+    for _ in 0..100 {
+        app.advance(50).expect("rest");
+    }
+    assert_eq!(app.take_log(), "dragging coasting\ncoasting idle\n");
+}
+
+#[test]
+fn content_changes_in_its_own_way() {
+    let mut app = screen(
+        "local count = ui.state(7)
+            local curve = { curve = 'linear', duration = 0.4 }
+            return function()
+                return ui.Column {
+                    ui.Text(count.value):font('largeTitle'):contentTransition('number'):animate(curve, count.value),
+                    ui.Text(`{count.value} left`):padding(12):background('surface'):contentTransition('fade'):animate(curve, count.value),
+                    ui.Icon(if count.value % 2 == 1 then 'star' else 'check'):contentTransition('symbol'):animate(curve, count.value),
+                    ui.Button('Next', function() count.value += 1 end),
+                }:gap(20)
+            end",
+    );
+    let button = find(&app, "Next").key.expect("key");
+    app.activate(button).expect("activate");
+    app.advance(200).expect("half");
+    looks_like(&app, "content-half", 0xFE6F_9A05_D87D_6F84);
+    app.advance(250).expect("done");
+    looks_like(&app, "content-done", 0x58B3_24F9_C18A_583F);
+    assert!(!app.is_moving());
+}
+
+#[test]
+fn vietnamese_is_written_with_telex() {
+    let mut app = screen(
+        "local note, mail = ui.state(''), ui.state('')
+            return function()
+                local wide = { maxWidth = math.huge }
+                return ui.Column {
+                    ui.TextField('Note', note):capitals('never'):frame(wide):height(40),
+                    ui.TextField('Mail', mail):keyboard('email'):frame(wide):height(40),
+                }:frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+                    :onChange(note.value, print)
+            end",
+    );
+    let write = |app: &mut App, keys: &str| {
+        for key in keys.chars() {
+            app.type_key(&KeyPress::Text(key.into())).expect("key");
+        }
+    };
+    tap(&mut app, at(180.0, 20.0));
+    write(&mut app, "tieengs ");
+    assert_eq!(find(&app, "Note").value, "tieengs ");
+    tap(&mut app, at(90.0, 772.0));
+    write(&mut app, "Vieejt");
+    looks_like(&app, "keyboard-telex", 0xCED8_F72C_A208_FC26);
+    assert_eq!(find(&app, "Note").value, "tieengs Việt");
+    app.type_key(&KeyPress::Delete).expect("delete");
+    write(&mut app, "n");
+    assert_eq!(find(&app, "Note").value, "tieengs Viện");
+    tap(&mut app, at(180.0, 60.0));
+    write(&mut app, "lees");
+    assert_eq!(find(&app, "Mail").value, "lees");
+}
+
+#[test]
+fn gestures_can_wait_come_first_or_go_along() {
+    let mut app = screen(
+        "local function said(word) return function() print(word) end end
+            local function box(view) return view:frame({ width = 360, height = 100 }) end
+            return function()
+                return ui.Column {
+                    box(ui.Text('Like')):onTap(said('once')):onTap(said('twice'), 2),
+                    box(ui.Stack { box(ui.Button('Inside', said('inside'))) }):onTap(said('first')):touches('first'),
+                    box(ui.Stack { box(ui.Button('Inside', said('inside'))) }):onTap(said('along')):touches('along'),
+                    box(ui.Stack { box(ui.Button('Inside', said('inside'))) }):onDrag(function(drag, ended) if ended then print(drag.moved.x) end end),
+                }:frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+            end",
+    );
+    let quick = |app: &mut App, y: f32| {
+        app.touch(Touch::Down(at(180.0, y))).expect("down");
+        app.touch(Touch::Up(at(180.0, y))).expect("up");
+    };
+    quick(&mut app, 50.0);
+    assert_eq!(app.take_log(), "");
+    app.advance(400).expect("wait");
+    assert_eq!(app.take_log(), "once\n");
+    quick(&mut app, 50.0);
+    app.advance(100).expect("short");
+    quick(&mut app, 50.0);
+    app.advance(1000).expect("wait");
+    assert_eq!(app.take_log(), "twice\n");
+    quick(&mut app, 150.0);
+    assert_eq!(app.take_log(), "first\n");
+    quick(&mut app, 250.0);
+    assert_eq!(app.take_log(), "inside\nalong\n");
+    quick(&mut app, 350.0);
+    drag(&mut app, at(180.0, 350.0), at(230.0, 350.0));
+    assert_eq!(app.take_log(), "inside\n50\n");
+}
+
+#[test]
+fn screens_keep_clear_of_the_edges() {
+    let mut app = screen(
+        "local open, note = ui.state(false), ui.state('')
+            return function()
+                local rows = {}
+                for index = 1, 20 do rows[index] = ui.Text(`Row {index}`):frame({ width = 300, height = 60 }):background('surface') end
+                local wide = { maxWidth = math.huge }
+                return ui.Scroll('vertical', rows)
+                    :safeAreaInset('top', ui.Text('Inbox'):frame(wide):height(50):background({ material = 'regular' }))
+                    :safeAreaInset('bottom', ui.TextField('Reply', note):frame(wide):height(44):padding({ leading = 16 }):background({ material = 'regular' }))
+                    :sheet(open, function() return ui.Text('Sheet'):height(200) end)
+            end",
+    );
+    app.set_insets(Insets {
+        top: 40.0,
+        bottom: 24.0,
+        ..Insets::default()
+    })
+    .expect("insets");
+    looks_like(&app, "edges-start", 0x3757_41FD_1E2F_46FE);
+    drag(&mut app, at(180.0, 500.0), at(180.0, 420.0));
+    app.advance(3000).expect("rest");
+    looks_like(&app, "edges-scrolled", 0x15EC_BE7B_DF60_E978);
+    tap(&mut app, at(180.0, 750.0));
+    looks_like(&app, "edges-typing", 0xCF5D_2BF6_5B3C_8B74);
+}
+
+#[test]
+fn a_view_can_fill_the_edges_too() {
+    let mut app = screen(
+        "return function()
+                return ui.Stack {
+                    ui.Rectangle():fill('accent'):ignoreSafeArea(),
+                    ui.Scroll('vertical', { ui.Text(`{ui.env.safeTop} {ui.env.safeBottom}`):frame({ maxWidth = math.huge }):height(900):background('surface') })
+                        :contentMargins({ top = 30, leading = 40, trailing = 40 }),
+                }:frame({ maxWidth = math.huge, maxHeight = math.huge })
+            end",
+    );
+    app.set_insets(Insets {
+        top: 40.0,
+        bottom: 24.0,
+        ..Insets::default()
+    })
+    .expect("insets");
+    looks_like(&app, "edges-filled", 0xCADD_3153_180E_1100);
 }

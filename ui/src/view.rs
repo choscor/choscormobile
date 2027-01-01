@@ -1,11 +1,15 @@
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::Cell;
 
-use crate::color::Color;
+use crate::color::{Color, Theme};
+use crate::drawing::Drawing;
+use crate::effect::{Blending, Effects};
 use crate::geometry::{Insets, Point, Size};
 use crate::icon::Icon;
-use crate::motion::{Curve, Transition};
+use crate::motion::{Pose, Timing, Transition};
+use crate::paint::Gradient;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Key(pub u32);
@@ -50,13 +54,52 @@ pub enum Align {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TouchUse(u16);
+pub struct TouchUse(u32);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Keyboard {
     #[default]
     Letters,
     Number,
+    Digits,
+    Phone,
+    Email,
+    Address,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Submit {
+    #[default]
+    Return,
+    Done,
+    Go,
+    Next,
+    Search,
+    Send,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Capitals {
+    #[default]
+    Never,
+    Words,
+    Sentences,
+    Always,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Snap {
+    #[default]
+    Free,
+    Pages,
+    Views,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Stick {
+    #[default]
+    Moves,
+    Stays,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -66,6 +109,14 @@ pub struct Field {
     pub secure: bool,
     pub multiline: bool,
     pub keyboard: Keyboard,
+    pub submit: Submit,
+    pub capitals: Capitals,
+}
+
+impl Field {
+    pub const fn takes_words(&self) -> bool {
+        matches!(self.keyboard, Keyboard::Letters) && !self.secure
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +129,10 @@ pub enum Kind {
     Scroll(Axis),
     Field(Field),
     Icon(Icon),
+    Shape(Drawing),
+    Grid(Columns),
+    Picture(Shown),
+    First(Option<Axis>),
     Offstage,
 }
 
@@ -93,9 +148,11 @@ pub struct Border {
     pub width: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Style {
     pub padding: Insets,
+    pub margins: Insets,
+    pub spills: Spills,
     pub gap: f32,
     pub width: Option<f32>,
     pub height: Option<f32>,
@@ -114,14 +171,182 @@ pub struct Style {
     pub line_limit: Option<u32>,
     pub key: Option<Key>,
     pub name: Option<u32>,
+    pub shared: Option<u32>,
+    pub swap: Option<Box<[Pose; 2]>>,
+    pub near: Option<Box<[Pose; 2]>>,
     pub order: Option<u32>,
     pub layer: Layer,
+    pub gradient: Option<Gradient>,
+    pub shadow: Option<Shadow>,
+    pub clip: bool,
+    pub effects: Option<Box<Look>>,
+    pub material: Option<Material>,
+    pub hidden: bool,
+    pub aspect: Option<Aspect>,
+    pub fixed: (bool, bool),
+    pub priority: f32,
+    pub depth: f32,
+    pub jump: Option<Jump>,
+    pub focus: Option<bool>,
+    pub meaning: Option<Box<Meaning>>,
+    pub writing: Writing,
+    pub snap: Snap,
+    pub stick: Stick,
+    pub turn: f32,
+    pub theme: Option<Theme>,
+    pub tint: Option<Color>,
     pub shift: Point,
     pub zoom: f32,
     pub transition: Option<Transition>,
-    pub animate: Option<Curve>,
+    pub animate: Option<Timing>,
     pub touch: TouchUse,
     pub disabled: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Columns {
+    Count(u32),
+    AtLeast(f32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    Natural,
+    Inside,
+    Cover,
+    Stretch,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shown {
+    pub name: String,
+    pub fit: Fit,
+    pub density: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aspect {
+    pub ratio: f32,
+    pub covers: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Jump {
+    pub number: u32,
+    pub to: JumpTo,
+    pub glides: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum JumpTo {
+    Offset(f32),
+    Child { name: u32, share: f32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadow {
+    pub color: Color,
+    pub blur: f32,
+    pub shift: Point,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cut {
+    #[default]
+    End,
+    Start,
+    Middle,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Letters {
+    #[default]
+    AsWritten,
+    Upper,
+    Lower,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Writing {
+    pub underline: Option<bool>,
+    pub strike: Option<bool>,
+    pub line_gap: Option<f32>,
+    pub letter_gap: Option<f32>,
+    pub cut: Option<Cut>,
+    pub least_size: Option<f32>,
+    pub letters: Option<Letters>,
+    pub even_digits: Option<bool>,
+    pub redacted: Option<bool>,
+    pub selectable: Option<bool>,
+}
+
+impl Writing {
+    pub const PLAIN: Self = Self {
+        underline: None,
+        strike: None,
+        line_gap: None,
+        letter_gap: None,
+        cut: None,
+        least_size: None,
+        letters: None,
+        even_digits: None,
+        redacted: None,
+        selectable: None,
+    };
+
+    #[must_use]
+    pub fn inside(self, outer: Self) -> Self {
+        Self {
+            underline: self.underline.or(outer.underline),
+            strike: self.strike.or(outer.strike),
+            line_gap: self.line_gap.or(outer.line_gap),
+            letter_gap: self.letter_gap.or(outer.letter_gap),
+            cut: self.cut.or(outer.cut),
+            least_size: self.least_size.or(outer.least_size),
+            letters: self.letters.or(outer.letters),
+            even_digits: self.even_digits.or(outer.even_digits),
+            redacted: self.redacted.or(outer.redacted),
+            selectable: self.selectable.or(outer.selectable),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Role {
+    #[default]
+    Plain,
+    Button,
+    Toggle,
+    Slider,
+    Heading,
+    Picture,
+    Field,
+    Link,
+    Tab,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Meaning {
+    pub label: String,
+    pub value: String,
+    pub hint: String,
+    pub role: Role,
+    pub chosen: bool,
+    pub hidden: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub effects: Effects,
+    pub multiply: Option<Color>,
+    pub blending: Blending,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Material {
+    Thin,
+    Regular,
+    Thick,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -130,6 +355,24 @@ pub enum Layer {
     Inside,
     Behind,
     Over,
+    Mask,
+    TopBar,
+    BottomBar,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Spills(pub u8);
+
+impl Spills {
+    pub fn only(self, extra: Insets) -> Insets {
+        let pick = |bit: u8, amount: f32| if self.0 & bit == 0 { 0.0 } else { amount };
+        Insets {
+            top: pick(1, extra.top),
+            bottom: pick(2, extra.bottom),
+            leading: pick(4, extra.leading),
+            trailing: pick(8, extra.trailing),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -201,6 +444,8 @@ impl Default for Style {
 impl Style {
     pub const DEFAULT: Self = Self {
         padding: Insets::all(0.0),
+        margins: Insets::all(0.0),
+        spills: Spills(0),
         gap: 0.0,
         width: None,
         height: None,
@@ -225,8 +470,30 @@ impl Style {
         line_limit: None,
         key: None,
         name: None,
+        shared: None,
+        swap: None,
+        near: None,
         order: None,
         layer: Layer::Inside,
+        gradient: None,
+        shadow: None,
+        clip: false,
+        effects: None,
+        material: None,
+        hidden: false,
+        aspect: None,
+        fixed: (false, false),
+        priority: 0.0,
+        depth: 0.0,
+        jump: None,
+        focus: None,
+        meaning: None,
+        writing: Writing::PLAIN,
+        snap: Snap::Free,
+        stick: Stick::Moves,
+        turn: 0.0,
+        theme: None,
+        tint: None,
         shift: Point { x: 0.0, y: 0.0 },
         zoom: 1.0,
         transition: None,
@@ -250,12 +517,25 @@ impl TouchUse {
     pub const SLIDES_DOWN: Self = Self(128);
     pub const PINCHES: Self = Self(256);
     pub const REFRESHES: Self = Self(512);
+    pub const MEASURES: Self = Self(1024);
+    pub const TRACKS: Self = Self(2048);
+    pub const UNTOUCHED: Self = Self(4096);
+    pub const ADJUSTS: Self = Self(8192);
+    pub const STARTS_LAST: Self = Self(1 << 14);
+    pub const STILL: Self = Self(1 << 15);
+    pub const CLOSES_BOARD: Self = Self(1 << 16);
+    pub const BARLESS: Self = Self(1 << 17);
+    pub const LIFTS: Self = Self(1 << 18);
+    pub const FIRST: Self = Self(1 << 19);
+    pub const ALONG: Self = Self(1 << 20);
+
+    #[must_use]
+    pub const fn only(self, wanted: Self) -> Self {
+        Self(self.0 & wanted.0)
+    }
 
     pub fn from_bits(bits: u32) -> Option<Self> {
-        u16::try_from(bits)
-            .ok()
-            .filter(|&bits| bits < 1024)
-            .map(Self)
+        (bits < 1 << 21).then_some(Self(bits))
     }
 
     #[must_use]

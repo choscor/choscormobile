@@ -1,23 +1,60 @@
 --!strict
 
 local controls = require("@choscormobile/controls")
+local dates = require("@choscormobile/dates")
+local menus = require("@choscormobile/menus")
+local panels = require("@choscormobile/panels")
 local reactive = require("@choscormobile/reactive")
+local saved = require("@choscormobile/saved")
+local steps = require("@choscormobile/steps")
+local system = require("@choscormobile/system") :: any
 local view = require("@choscormobile/view")
 
 export type State<T> = reactive.State<T>
 export type Computed<T> = reactive.Computed<T>
 export type List<T> = reactive.List<T>
 export type Key<T> = view.Key<T>
+export type Date = dates.Date
 
 export type Color = "text" | "secondary" | "tertiary" | "accent" | "danger" | "warning" | "success"
 	| "surface" | "background" | "separator" | "placeholder" | "white" | "black" | "clear"
-	| { hex: string }
+	| { read hex: string } | { read light: string, read dark: string }
+	| { read color: string | { read hex: string }, read opacity: number }
+export type Material = { material: "thin" | "regular" | "thick" }
+export type Blending = "normal" | "multiply" | "screen" | "overlay" | "darken" | "lighten" | "colorDodge" | "colorBurn"
+	| "softLight" | "hardLight" | "difference" | "exclusion" | "hue" | "saturation" | "color" | "luminosity"
+	| "atop" | "behind" | "erase" | "darker" | "lighter"
 export type Font = "largeTitle" | "title" | "heading" | "body" | "callout" | "footnote" | "caption" | number
 export type Align = "center" | "top" | "bottom" | "leading" | "trailing" | "topLeading" | "topTrailing"
 	| "bottomLeading" | "bottomTrailing"
 export type Insets = { top: number?, trailing: number?, bottom: number?, leading: number? }
 export type Point = { x: number, y: number }
 export type Size = { width: number, height: number }
+export type Words = {
+	label: string?,
+	value: (string | number)?,
+	hint: string?,
+	role: ("plain" | "button" | "toggle" | "slider" | "heading" | "picture" | "field" | "link" | "tab")?,
+	chosen: boolean?,
+	hidden: boolean?,
+}
+export type Rect = { x: number, y: number, width: number, height: number }
+export type Scroller = {
+	scrollTo: (self: Scroller, id: string | number, ("top" | "center" | "bottom" | "leading" | "trailing")?) -> (),
+	scrollToOffset: (self: Scroller, number) -> (),
+}
+export type Env = {
+	read theme: "light" | "dark",
+	read width: number,
+	read height: number,
+	read scale: number,
+	read textSize: number,
+	read phase: "active" | "background",
+	read safeTop: number,
+	read safeBottom: number,
+	read safeLeading: number,
+	read safeTrailing: number,
+}
 export type Frame = {
 	width: number?,
 	height: number?,
@@ -28,16 +65,32 @@ export type Frame = {
 	align: Align?,
 }
 export type Role = "normal" | "danger" | "cancel"
-export type Action = { label: string, role: Role?, run: (() -> ())? }
+export type Action = { label: string, icon: string?, role: Role?, disabled: boolean?, run: (() -> ())? }
 export type Drag = { start: Point, at: Point, moved: Point, size: Size, speed: Point }
 export type Pinch = { scale: number, rotation: number, center: Point }
 export type SwipeAction = { label: string, icon: string?, role: Role?, run: () -> () }
 export type Tab<T> = { value: T, label: string, icon: string, badge: (string | number)?, view: () -> View }
 export type ToolbarItem = { place: ("leading" | "trailing")?, view: View }
 
+export type Keyframe = { at: number, value: number, curve: (Curve | "jump")? }
 export type CurveName = "default" | "linear" | "ease" | "easeIn" | "easeOut" | "easeInOut" | "spring" | "smooth" | "snappy" | "bouncy"
-export type Curve = CurveName | { curve: CurveName?, duration: number?, bounce: number? }
-export type Transition = "none" | "fade" | "leading" | "trailing" | "top" | "bottom" | "scale"
+export type Curve = CurveName | { curve: CurveName?, duration: number?, bounce: number?, delay: number?, repeats: number?, reverses: boolean? }
+export type Place = Align | Point
+export type Gradient = { read spread: number, read places: { number }, read stops: { { at: number, color: Color } } }
+export type Pen = {
+	move: (self: Pen, x: number, y: number) -> Pen,
+	line: (self: Pen, x: number, y: number) -> Pen,
+	quad: (self: Pen, controlX: number, controlY: number, x: number, y: number) -> Pen,
+	curve: (self: Pen, x1: number, y1: number, x2: number, y2: number, x: number, y: number) -> Pen,
+	arc: (self: Pen, x: number, y: number, radius: number, from: number, to: number) -> Pen,
+	close: (self: Pen) -> Pen,
+}
+export type ScrollPhase = "idle" | "dragging" | "coasting" | "moving"
+export type Edge = "leading" | "trailing" | "top" | "bottom"
+export type Pose = "none" | "fade" | "scale" | "blur" | Edge
+	| { edge: Edge?, x: number?, y: number?, scale: number?, opacity: number?, blur: number? }
+	| { Pose }
+export type Transition = Pose | "slide" | "push" | { enter: Pose?, leave: Pose? }
 
 export type Child = View | false
 export type Body = () -> View
@@ -52,16 +105,46 @@ export type View = {
 	frame: (self: View, Frame) -> View,
 	grow: (self: View, number?) -> View,
 	align: (self: View, Align) -> View,
-	background: (self: View, Color | View, Align?) -> View,
+	background: (self: View, Color | Gradient | Material | View, Align?) -> View,
+	shadow: (self: View, radius: number, { color: Color?, x: number?, y: number? }?) -> View,
+	clip: (self: View, boolean?) -> View,
+	rotation: (self: View, degrees: number) -> View,
+	theme: (self: View, "light" | "dark") -> View,
+	tint: (self: View, Color) -> View,
+	fill: (self: View, Color | Gradient) -> View,
+	stroke: (self: View, Color | Gradient, width: number?) -> View,
+	trim: (self: View, from: number, to: number) -> View,
 	color: (self: View, Color) -> View,
 	border: (self: View, Color, number?) -> View,
 	corner: (self: View, number) -> View,
 	opacity: (self: View, number) -> View,
+	blur: (self: View, number) -> View,
+	brightness: (self: View, number) -> View,
+	contrast: (self: View, number) -> View,
+	saturation: (self: View, number) -> View,
+	hueRotate: (self: View, number) -> View,
+	invert: (self: View, boolean?) -> View,
+	multiply: (self: View, Color) -> View,
+	blend: (self: View, Blending) -> View,
+	flatten: (self: View) -> View,
+	mask: (self: View, View, Align?) -> View,
 	font: (self: View, Font) -> View,
 	bold: (self: View, boolean?) -> View,
 	lineLimit: (self: View, number) -> View,
+	lineSpacing: (self: View, number) -> View,
+	letterSpacing: (self: View, number) -> View,
+	underline: (self: View, boolean?) -> View,
+	strikethrough: (self: View, boolean?) -> View,
+	evenDigits: (self: View, boolean?) -> View,
+	shrinkText: (self: View, least: number) -> View,
+	truncate: (self: View, "start" | "middle" | "end") -> View,
+	textCase: (self: View, "normal" | "upper" | "lower") -> View,
 	textAlign: (self: View, "leading" | "center" | "trailing") -> View,
-	keyboard: (self: View, "default" | "number") -> View,
+	keyboard: (self: View, "default" | "number" | "digits" | "phone" | "email" | "address") -> View,
+	submitLabel: (self: View, "return" | "done" | "go" | "next" | "search" | "send") -> View,
+	capitals: (self: View, "never" | "words" | "sentences" | "always") -> View,
+	snaps: (self: View, "free" | "pages" | "views") -> View,
+	pinned: (self: View, boolean?) -> View,
 	onSubmit: (self: View, () -> ()) -> View,
 	disabled: (self: View, boolean?) -> View,
 	style: (self: View, Style) -> View,
@@ -72,22 +155,55 @@ export type View = {
 	scale: (self: View, number) -> View,
 	animate: <T>(self: View, Curve?, T) -> View,
 	transition: (self: View, Transition, Curve?) -> View,
+	contentTransition: (self: View, "none" | "fade" | "number" | "countdown" | "symbol" | { enter: Pose?, leave: Pose? }) -> View,
+	scrollTransition: (self: View, Pose | { before: Pose?, after: Pose? }) -> View,
+	shared: (self: View, name: string | number) -> View,
 	swipeActions: (self: View, { leading: { SwipeAction }?, trailing: { SwipeAction }?, full: boolean? }) -> View,
 	refreshable: (self: View, () -> ()) -> View,
 	task: <T>(self: View, () -> (), id: T?) -> View,
-	searchable: (self: View, State<string>, prompt: string?) -> View,
+	searchable: (self: View, State<string>, (string | SearchOptions)?) -> View,
 	overlay: (self: View, View, Align?) -> View,
+	aspectRatio: (self: View, ratio: number, ("fit" | "fill")?) -> View,
+	fixedSize: (self: View, ("horizontal" | "vertical")?) -> View,
+	layoutPriority: (self: View, number) -> View,
+	zIndex: (self: View, number) -> View,
+	hidden: (self: View, boolean?) -> View,
+	touchable: (self: View, boolean) -> View,
+	onResize: (self: View, (Rect) -> ()) -> View,
+	onAdjust: (self: View, (up: boolean) -> ()) -> View,
+	describe: (self: View, Words) -> View,
+	onScroll: (self: View, ({ offset: number, furthest: number, phase: ScrollPhase }) -> ()) -> View,
+	onScrollPhase: (self: View, (now: ScrollPhase, before: ScrollPhase) -> ()) -> View,
+	scroller: (self: View, Scroller) -> View,
+	scroll: (self: View, ScrollOptions) -> View,
+	bar: (self: View, "top" | "bottom", View) -> View,
+	badge: (self: View, (string | number)?) -> View,
+	row: (self: View, RowOptions) -> View,
+	selection: <T>(self: View, State<T>) -> View,
+	redacted: (self: View, boolean?) -> View,
+	selectable: (self: View, boolean?) -> View,
+	popover: (self: View, State<boolean>, () -> View) -> View,
 	onTap: (self: View, () -> (), count: number?) -> View,
+	ignoreSafeArea: (self: View, ("top" | "bottom" | "leading" | "trailing")?) -> View,
+	safeAreaInset: (self: View, "top" | "bottom", View) -> View,
+	contentMargins: (self: View, number | Insets) -> View,
+	touches: (self: View, "first" | "along" | "usual") -> View,
 	onLongPress: (self: View, () -> ()) -> View,
 	onPinch: (self: View, (Pinch, ended: boolean) -> ()) -> View,
 	onPress: (self: View, (pressed: boolean) -> ()) -> View,
-	onDrag: (self: View, (Drag, ended: boolean) -> (), ("horizontal" | "vertical")?) -> View,
+	onDrag: (self: View, (Drag, ended: boolean) -> (), ("horizontal" | "vertical" | "held")?) -> View,
+	report: <T>(self: View, Key<T>, T) -> View,
+	onReport: <T>(self: View, Key<T>, ({ T }) -> ()) -> View,
+	onMove: (self: View, (from: number, to: number) -> ()) -> View,
 	onAppear: (self: View, () -> ()) -> View,
 	onDisappear: (self: View, () -> ()) -> View,
 	onChange: <T>(self: View, T, (T) -> ()) -> View,
 	toolbar: (self: View, { ToolbarItem }) -> View,
-	sheet: (self: View, State<boolean>, () -> View) -> View,
+	sheet: (self: View, State<boolean>, () -> View, SheetOptions?) -> View,
 	cover: (self: View, State<boolean>, () -> View) -> View,
+	choices: (self: View, State<boolean>, { title: string?, message: string?, actions: { Action }, cancel: (string | boolean)? }) -> View,
+	contextMenu: (self: View, { Action }) -> View,
+	focused: <T>(self: View, State<T>, value: T?) -> View,
 	alert: (self: View, State<boolean>, { title: string, message: string?, actions: { Action }? }) -> View,
 }
 
@@ -100,17 +216,72 @@ export type ProgressParts = { fraction: number? }
 export type LabelParts = { title: View, icon: View }
 export type Choice = { label: string, chosen: boolean, choose: () -> () }
 export type PickerParts = { label: View, current: string, choices: { Choice }, open: State<boolean> }
-export type ListParts = { content: View, first: boolean, last: boolean }
+export type ListParts = {
+	content: View,
+	first: boolean,
+	last: boolean,
+	chosen: boolean,
+	divided: boolean,
+	insets: Insets?,
+	background: Color?,
+}
 export type SectionParts = { title: View?, footer: View?, children: { Child } }
 export type ScreenParts = { title: View, back: (() -> ())?, leading: { View }, trailing: { View }, search: View?, content: View }
-export type SearchParts = { field: View, empty: boolean, clear: () -> () }
+export type SearchOptions = {
+	prompt: string?,
+	active: State<boolean>?,
+	scope: State<any>?,
+	scopes: { { label: string, value: any } }?,
+	suggestions: ((words: string) -> { string })?,
+}
+export type SearchParts = {
+	field: View,
+	empty: boolean,
+	clear: () -> (),
+	scopes: { Choice }?,
+	suggestions: { { label: string, choose: () -> () } },
+}
+export type PopoverParts = { content: View, anchor: Rect, close: () -> () }
+export type RowOptions = { divided: boolean?, insets: Insets?, background: Color?, selectable: boolean? }
+export type ScrollOptions = {
+	start: ("top" | "bottom")?,
+	enabled: boolean?,
+	keyboard: ("stays" | "closes")?,
+	bars: boolean?,
+}
 export type SwipeActionParts = { label: View, icon: View | false, role: Role }
 export type TabParts = { label: View, icon: View, badge: (string | number | false), chosen: boolean, choose: () -> () }
 export type TabsParts = { tabs: { TabParts }, content: View }
-export type SheetParts = { content: View, close: () -> () }
+export type SheetOptions = { sizes: { "small" | "medium" | "large" | number }?, locked: boolean? }
+export type SheetParts = {
+	content: View,
+	close: () -> (),
+	pulled: number,
+	height: number?,
+	drag: (Drag, ended: boolean) -> (),
+}
+export type PagesParts = { content: View, count: number, current: number }
 export type AlertParts = { title: View, message: View?, actions: { View } }
 
+export type MenuParts = { items: { View }, anchor: Rect, close: () -> () }
+export type ChoicesParts = { title: View?, message: View?, items: { View }, close: () -> () }
+export type Day = { day: number, chosen: boolean, today: boolean, disabled: boolean, choose: () -> () }
+export type DatePickerParts = {
+	month: Date,
+	skipped: number,
+	days: { Day },
+	before: () -> (),
+	after: () -> (),
+	time: { hour: View, minute: View }?,
+}
+export type DisclosureParts = { label: View, open: boolean, children: { Child }, toggle: () -> () }
+export type ValueParts = { label: View, value: View }
+export type BoxParts = { title: View?, children: { Child } }
+export type NoticeParts = { icon: View?, title: View, message: View?, actions: { View } }
+export type GaugeParts = { label: View, value: View, fraction: number }
+
 export type Limits = { min: number?, max: number?, step: number? }
+export type SliderLimits = { min: number?, max: number?, step: number?, label: string? }
 
 type Ui = {
 	state: <T>(T) -> State<T>,
@@ -118,11 +289,29 @@ type Ui = {
 	computed: <T>(() -> T) -> Computed<T>,
 	part: <T>(get: () -> T, set: (T) -> ()) -> State<T>,
 	untracked: <T>(() -> T) -> T,
+	copy: (text: string) -> (),
+	openLink: (address: string) -> (),
+	share: (text: string) -> (),
+	announce: (text: string) -> (),
+	buzz: (("light" | "medium" | "strong" | "success" | "warning" | "failure")?) -> (),
+	saved: <T>(name: string, initial: T) -> State<T>,
+	now: () -> Date,
+	date: ({ year: number, month: number, day: number, hour: number?, minute: number?, second: number? }) -> Date,
+	add: (Date, { years: number?, months: number?, days: number?, hours: number?, minutes: number?, seconds: number? }) -> Date,
+	between: (from: Date, to: Date) -> number,
+	weekday: (Date) -> number,
+	daysIn: (year: number, month: number) -> number,
+	formatDate: (Date, pattern: string?) -> string,
+	formatNumber: (number, { places: number?, groups: boolean?, before: string?, after: string? }?) -> string,
 	component: <P>((P) -> Body) -> (P) -> View,
 	key: <T>(name: string, default: T) -> Key<T>,
 	use: <T>(Key<T>) -> T,
 	dismiss: () -> (),
+	env: Env,
+	effect: (() -> ()) -> (),
+	scroller: () -> Scroller,
 	animate: (Curve, () -> (), done: (() -> ())?) -> (),
+	withoutAnimation: (() -> ()) -> (),
 	wait: (seconds: number) -> (),
 	task: (() -> ()) -> { cancel: () -> () },
 
@@ -131,26 +320,55 @@ type Ui = {
 	Stack: ({ Child }) -> View,
 	Group: ({ Child }) -> View,
 	Spacer: () -> View,
+	Empty: () -> View,
+	Arrange: ({ View }, (sizes: { Size }, room: Size) -> ({ Point }, Size)) -> View,
+	Flow: ({ View }, gap: number?) -> View,
+	FitFirst: (({ View }) -> View) & (("horizontal" | "vertical", { View }) -> View),
+	Measured: ((Size) -> View) -> View,
 	Divider: () -> View,
 	Scroll: ("vertical" | "horizontal", { Child }) -> View,
 	Each: <T>({ read T }, key: (T) -> string | number, (T) -> View) -> View,
+	Grid: (columns: number | { min: number }, { Child }) -> View,
+	Picture: (name: string, { fit: ("natural" | "inside" | "cover" | "stretch")?, density: number? }?) -> View,
+	Rectangle: () -> View,
+	Circle: () -> View,
+	Capsule: () -> View,
+	Ellipse: () -> View,
+	Path: (Size, (Pen) -> ()) -> View,
+	linearGradient: ({ read Color | { read at: number, read color: Color } }, from: Place?, to: Place?) -> Gradient,
+	radialGradient: ({ read Color | { read at: number, read color: Color } }, radius: number, center: Place?) -> Gradient,
+	angularGradient: ({ read Color | { read at: number, read color: Color } }, start: number?, center: Place?) -> Gradient,
 	Tabs: <T>(State<T>, { Tab<T> }) -> View,
+	Pages: (State<number>, { View }) -> View,
 	List: <T>({ read T }, key: (T) -> string | number, row: (T) -> View) -> View,
 	Section: ({ title: string?, footer: string? }, { Child }) -> View,
 	Form: ({ Child }) -> View,
 	Screen: (title: string, { Child }) -> View,
 	Navigation: <R>(List<R>, root: () -> View, screen: (R) -> View) -> View,
 
-	Text: (string) -> View,
+	Text: (string | number | { string | number | View }) -> View,
 	Icon: (string) -> View,
 	Label: (title: string, icon: string) -> View,
 	Progress: (number?) -> View,
 
 	Button: (string | View, () -> (), { role: Role? }?) -> View,
+	Link: (string | View, address: string) -> View,
 	Toggle: (string | View, State<boolean>) -> View,
-	Slider: (State<number>, Limits?) -> View,
+	Slider: (State<number>, SliderLimits?) -> View,
 	Stepper: (string | View, State<number>, Limits?) -> View,
 	Picker: <T>(string | View, State<T>, { { label: string, value: T } }) -> View,
+	Menu: (string | View, { Action }) -> View,
+	DatePicker: (State<Date>, { time: boolean?, minuteStep: number?, from: Date?, to: Date? }?) -> View,
+	Disclosure: (string | View, { Child }, State<boolean>?) -> View,
+	Value: (string | View, string | number | View) -> View,
+	Box: (string | View | nil, { Child }) -> View,
+	Notice: (title: string, { icon: string?, message: string?, actions: { View }? }?) -> View,
+	Gauge: (string | View, number, { min: number?, max: number?, shown: string? }?) -> View,
+	Timeline: (every: number, (Date) -> View) -> View,
+	Phases: <P>({ P }, (P) -> View, { when: any?, curve: ((P) -> Curve?)? }?) -> View,
+	Keyframes: ({ [string]: { Keyframe } }, (values: { [string]: number }) -> View, { when: any?, repeats: boolean? }?) -> View,
+	valuesAt: ({ [string]: { Keyframe } }, seconds: number) -> { [string]: number },
+	TextArea: (placeholder: string, State<string>) -> View,
 	TextField: (placeholder: string, State<string>, { secure: boolean?, multiline: boolean? }?) -> View,
 
 	ButtonStyle: ((ButtonParts) -> View) -> Style,
@@ -167,8 +385,18 @@ type Ui = {
 	SearchStyle: ((SearchParts) -> View) -> Style,
 	SwipeActionStyle: ((SwipeActionParts) -> View) -> Style,
 	TabsStyle: ((TabsParts) -> View) -> Style,
+	PagesStyle: ((PagesParts) -> View) -> Style,
 	SheetStyle: ((SheetParts) -> View) -> Style,
 	AlertStyle: ((AlertParts) -> View) -> Style,
+	PopoverStyle: ((PopoverParts) -> View) -> Style,
+	MenuStyle: ((MenuParts) -> View) -> Style,
+	ChoicesStyle: ((ChoicesParts) -> View) -> Style,
+	DatePickerStyle: ((DatePickerParts) -> View) -> Style,
+	DisclosureStyle: ((DisclosureParts) -> View) -> Style,
+	ValueStyle: ((ValueParts) -> View) -> Style,
+	BoxStyle: ((BoxParts) -> View) -> Style,
+	NoticeStyle: ((NoticeParts) -> View) -> Style,
+	GaugeStyle: ((GaugeParts) -> View) -> Style,
 }
 
 local ui: { [string]: any } = {
@@ -180,10 +408,21 @@ local ui: { [string]: any } = {
 	component = view.component,
 	key = view.key,
 	use = view.use,
+	copy = system.copy,
+	openLink = system.openLink,
+	share = system.share,
+	announce = system.announce,
+	buzz = system.buzz,
+	saved = saved.saved,
+	effect = function(action: () -> ())
+		view.effect(action)
+	end,
 }
 
-for name, control in controls :: any do
-	ui[name] = control
+for _, group in { controls, dates, menus, panels, steps } :: { any } do
+	for name, control in group do
+		ui[name] = control
+	end
 end
 
 return (table.freeze(ui) :: any) :: Ui

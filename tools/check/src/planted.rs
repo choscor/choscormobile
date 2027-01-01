@@ -27,7 +27,7 @@ const LINTS: &str = "lints";
 const DENY: &str = "vulnerabilities, licences, sources";
 const KERNEL: &str = "kernel/src/main.rs";
 
-const PLANTS: [Plant; 45] = [
+const PLANTS: [Plant; 46] = [
     plant(COMMENTS, Append(KERNEL, "// note\n"), "main.rs:"),
     plant(COMMENTS, Append(KERNEL, "/// note\nfn a() {}\n"), "comment"),
     plant(
@@ -49,6 +49,11 @@ const PLANTS: [Plant; 45] = [
         COMMENTS,
         Append("kernel/link.ld", "/* note */\n"),
         "link.ld:",
+    ),
+    plant(
+        COMMENTS,
+        Append("clib/include/cstddef", "// note\n"),
+        "cstddef:",
     ),
     plant(COMMENTS, Append("sim.sh", "true # note\n"), "sim.sh:"),
     plant(COMMENTS, Append("Cargo.toml", "# note\n"), "Cargo.toml:"),

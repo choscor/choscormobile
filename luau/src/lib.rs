@@ -4,14 +4,17 @@ extern crate alloc;
 
 mod ffi;
 
+use alloc::alloc::{alloc, dealloc, realloc};
 use alloc::borrow::ToOwned as _;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::alloc::Layout;
 use core::ffi::{c_char, c_void};
 use core::fmt;
-use core::ptr::NonNull;
+use core::ptr::{self, NonNull};
 
+const ALIGNMENT: usize = 16;
 const LONGEST_LOG: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,9 +42,12 @@ impl core::error::Error for Error {}
 
 impl Engine {
     pub fn new(limits: Limits) -> Result<Self, Error> {
+        #[cfg(target_os = "none")]
+        choscormobile_clib::run_constructors();
         let log = NonNull::from(Box::leak(Box::new(String::new())));
+        let context = log.as_ptr().cast();
         let raw =
-            unsafe { ffi::choscormobile_engine_new(limits.memory, print, log.as_ptr().cast()) };
+            unsafe { ffi::choscormobile_engine_new(limits.memory, move_block, print, context) };
         if let Some(raw) = NonNull::new(raw) {
             Ok(Self {
                 raw,
@@ -56,13 +62,18 @@ impl Engine {
         }
     }
 
+    #[cfg(not(target_os = "none"))]
     pub fn add(&mut self, name: &str, source: &str) -> Result<(), Error> {
+        self.load(name, &compile(source)?)
+    }
+
+    pub fn load(&mut self, name: &str, bytecode: &[u8]) -> Result<(), Error> {
         let mut output = ffi::Text::EMPTY;
         let succeeded = unsafe {
-            ffi::choscormobile_engine_add(
+            ffi::choscormobile_engine_load(
                 self.raw.as_ptr(),
                 name.into(),
-                source.into(),
+                bytecode.into(),
                 &raw mut output,
             )
         };
@@ -103,6 +114,18 @@ impl Drop for Engine {
     }
 }
 
+#[cfg(not(target_os = "none"))]
+pub fn compile(source: &str) -> Result<Vec<u8>, Error> {
+    let mut length = 0;
+    let start = unsafe { ffi::choscormobile_compile(source.into(), &raw mut length) };
+    if start.is_null() {
+        return Err(Error("there is not enough memory to compile".to_owned()));
+    }
+    let bytecode = unsafe { ffi::Text { start, length }.bytes() }.to_vec();
+    unsafe { ffi::choscormobile_compile_free(start) };
+    Ok(bytecode)
+}
+
 unsafe fn finish(succeeded: bool, output: ffi::Text) -> Result<Vec<u8>, Error> {
     let bytes = unsafe { output.bytes() };
     if succeeded {
@@ -110,6 +133,31 @@ unsafe fn finish(succeeded: bool, output: ffi::Text) -> Result<Vec<u8>, Error> {
     } else {
         Err(Error(String::from_utf8_lossy(bytes).into_owned()))
     }
+}
+
+unsafe extern "C" fn move_block(
+    block: *mut c_void,
+    old_size: usize,
+    new_size: usize,
+) -> *mut c_void {
+    let (Ok(old), Ok(new)) = (
+        Layout::from_size_align(old_size, ALIGNMENT),
+        Layout::from_size_align(new_size, ALIGNMENT),
+    ) else {
+        return ptr::null_mut();
+    };
+    let moved = unsafe {
+        match (old_size, new_size) {
+            (0, 0) => ptr::null_mut(),
+            (0, _) => alloc(new),
+            (_, 0) => {
+                dealloc(block.cast(), old);
+                ptr::null_mut()
+            }
+            _ => realloc(block.cast(), old, new_size),
+        }
+    };
+    moved.cast()
 }
 
 unsafe extern "C" fn print(context: *mut c_void, text: *const c_char, length: usize) {

@@ -5,28 +5,41 @@ extern crate alloc;
 
 mod canvas;
 mod color;
+mod drawing;
+mod effect;
 mod font;
 mod geometry;
 mod icon;
+mod inflate;
 mod keyboard;
 mod layout;
 mod motion;
 mod num;
+mod paint;
 mod path;
+mod picture;
 mod scene;
 mod screen;
+mod spoken;
+mod telex;
 mod text;
 mod view;
 mod wire;
 
 pub use canvas::Canvas;
 pub use color::{Color, Rgba, Theme};
+pub use drawing::{Drawing, Outline, Step};
+pub use effect::{Blending, Effects};
 pub use geometry::{Insets, PixelRect, Point, Rect, Size};
 pub use icon::Icon;
 pub use keyboard::Press as KeyPress;
-pub use motion::{Curve, Pose, Transition};
-pub use screen::{Event, Press, Screen, Touch};
+pub use motion::{Curve, Pose, Timing, Transition};
+pub use paint::{Gradient, Spread};
+pub use picture::{Picture, PictureError};
+pub use screen::{Clip, Event, Pace, Press, Screen, Touch};
+pub use spoken::Spoken;
 pub use view::{
-    Align, Axis, Border, Field, Font, Key, Keyboard, Kind, Limits, Style, TouchUse, View, Weight,
+    Align, Axis, Border, Capitals, Field, Font, Key, Keyboard, Kind, Limits, Role, Style, Submit,
+    TouchUse, View, Weight,
 };
 pub use wire::{WireError, decode, encode};

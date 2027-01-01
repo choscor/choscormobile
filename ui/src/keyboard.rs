@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use crate::color::Color;
 use crate::geometry::Insets;
 use crate::icon::Icon;
-use crate::view::{Key, Keyboard, Kind, Limits, Style, TouchUse, View};
+use crate::view::{Capitals, Field, Key, Keyboard, Kind, Limits, Style, Submit, TouchUse, View};
 use crate::wire::FIRST_SYSTEM_KEY;
 
 const KEY_HEIGHT: f32 = 44.0;
@@ -27,9 +27,20 @@ pub enum Press {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Board {
-    pub kind: Keyboard,
+    kind: Keyboard,
+    submit: Submit,
+    capitals: Capitals,
     shifted: bool,
     symbols: bool,
+    script: Script,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Script {
+    #[default]
+    Fixed,
+    Plain,
+    Telex,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -38,24 +49,54 @@ enum Command {
     Symbols,
     Delete,
     Return,
+    Language,
 }
 
-const COMMANDS: [Command; 4] = [
+const COMMANDS: [Command; 5] = [
     Command::Shift,
     Command::Symbols,
     Command::Delete,
     Command::Return,
+    Command::Language,
 ];
 
 impl Board {
     pub const HEIGHT: f32 = KEY_HEIGHT * 4.0 + GAP * 5.0;
 
-    pub const fn new(kind: Keyboard) -> Self {
-        Self {
-            kind,
+    pub fn new(field: &Field, before: &str, telex: bool) -> Self {
+        let mut board = Self {
+            kind: field.keyboard,
+            submit: field.submit,
+            capitals: field.capitals,
             shifted: false,
             symbols: false,
-        }
+            script: match (field.takes_words(), telex) {
+                (false, _) => Script::Fixed,
+                (true, false) => Script::Plain,
+                (true, true) => Script::Telex,
+            },
+        };
+        board.follow(before);
+        board
+    }
+
+    pub const fn script(self) -> Script {
+        self.script
+    }
+
+    pub fn follow(&mut self, before: &str) {
+        let trimmed = before.trim_end_matches(' ');
+        let has_gap = trimmed.len() < before.len();
+        self.shifted = match self.capitals {
+            Capitals::Never => false,
+            Capitals::Always => true,
+            Capitals::Words => before.is_empty() || has_gap || before.ends_with('\n'),
+            Capitals::Sentences => {
+                trimmed.is_empty()
+                    || trimmed.ends_with('\n')
+                    || (has_gap && trimmed.ends_with(['.', '!', '?']))
+            }
+        };
     }
 
     pub fn press(&mut self, key: Key) -> Option<Press> {
@@ -74,6 +115,14 @@ impl Board {
                 self.symbols = !self.symbols;
                 None
             }
+            Command::Language => {
+                self.script = match self.script {
+                    Script::Fixed => Script::Fixed,
+                    Script::Plain => Script::Telex,
+                    Script::Telex => Script::Plain,
+                };
+                None
+            }
             Command::Delete => Some(Press::Delete),
             Command::Return => Some(Press::Return),
         }
@@ -81,8 +130,17 @@ impl Board {
 
     pub fn view(self) -> View {
         let rows = match self.kind {
-            Keyboard::Letters => self.letter_rows(),
-            Keyboard::Number => number_rows(),
+            Keyboard::Letters | Keyboard::Email | Keyboard::Address => self.letter_rows(),
+            Keyboard::Number => number_rows(letter_key('.', 1.0)),
+            Keyboard::Digits => number_rows(View::styled(
+                Kind::Spacer,
+                Style {
+                    grow: Some(1.0),
+                    ..Style::DEFAULT
+                },
+                Vec::new(),
+            )),
+            Keyboard::Phone => number_rows(letter_key('+', 1.0)),
         };
         let fill = Limits {
             smallest: 0.0,
@@ -111,13 +169,35 @@ impl Board {
         }
         last.push(command_key(Command::Delete, icon("erase"), 1.5, false));
         let switch = if self.symbols { "abc" } else { "123" };
-        let bottom = vec![
+        let (left, right) = match self.kind {
+            Keyboard::Email => ('@', '.'),
+            Keyboard::Address => ('/', '.'),
+            _ => (',', '.'),
+        };
+        let submit = match self.submit {
+            Submit::Return => icon("forward"),
+            Submit::Done => label("Done"),
+            Submit::Go => label("Go"),
+            Submit::Next => label("Next"),
+            Submit::Search => icon("search"),
+            Submit::Send => label("Send"),
+        };
+        let fixed = self.script == Script::Fixed;
+        let mut bottom = vec![
             command_key(Command::Symbols, label(switch), 2.0, false),
-            letter_key(',', 1.0),
-            letter_key(' ', 4.0),
-            letter_key('.', 1.0),
-            command_key(Command::Return, icon("forward"), 2.0, false),
+            letter_key(left, 1.0),
+            letter_key(' ', if fixed { 4.0 } else { 3.0 }),
+            letter_key(right, 1.0),
+            command_key(Command::Return, submit, 2.0, false),
         ];
+        if !fixed {
+            let language = label(if self.script == Script::Telex {
+                "VI"
+            } else {
+                "EN"
+            });
+            bottom.insert(1, command_key(Command::Language, language, 1.0, false));
+        }
         vec![
             row(self.letters(first)),
             row(self.letters(second)),
@@ -141,13 +221,13 @@ impl Board {
     }
 }
 
-fn number_rows() -> Vec<View> {
+fn number_rows(corner: View) -> Vec<View> {
     let mut rows: Vec<View> = NUMBERS
         .iter()
         .map(|digits| row(digits.chars().map(|digit| letter_key(digit, 1.0)).collect()))
         .collect();
     rows.push(row(vec![
-        letter_key('.', 1.0),
+        corner,
         letter_key('0', 1.0),
         command_key(Command::Delete, icon("erase"), 1.0, false),
     ]));

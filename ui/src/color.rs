@@ -23,6 +23,9 @@ pub enum Color {
     Black,
     Clear,
     Exact(Rgba),
+    Pair(Rgba, Rgba),
+    FadedAccent(u8),
+    FadedBlack(u8),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -41,6 +44,15 @@ impl Rgba {
     };
 
     #[must_use]
+    pub const fn faded(self, alpha: u8) -> Self {
+        let mixed = (self.alpha as u32 * alpha as u32 + 127) / 255;
+        Self {
+            alpha: mixed.to_le_bytes()[0],
+            ..self
+        }
+    }
+
+    #[must_use]
     pub const fn from_hex(value: u32) -> Self {
         let [alpha, red, green, blue] = value.to_be_bytes();
         Self {
@@ -53,6 +65,17 @@ impl Rgba {
 }
 
 impl Color {
+    #[must_use]
+    pub const fn faded(self, alpha: u8) -> Self {
+        match self {
+            Self::Accent => Self::FadedAccent(alpha),
+            color => Self::Pair(
+                color.resolve(Theme::Light).faded(alpha),
+                color.resolve(Theme::Dark).faded(alpha),
+            ),
+        }
+    }
+
     #[must_use]
     pub const fn resolve(self, theme: Theme) -> Rgba {
         let (light, dark) = match self {
@@ -70,6 +93,14 @@ impl Color {
             Self::Black => (0xFF00_0000, 0xFF00_0000),
             Self::Clear => (0, 0),
             Self::Exact(rgba) => return rgba,
+            Self::Pair(light, dark) => {
+                return match theme {
+                    Theme::Light => light,
+                    Theme::Dark => dark,
+                };
+            }
+            Self::FadedBlack(alpha) => return Self::Black.resolve(theme).faded(alpha),
+            Self::FadedAccent(alpha) => return Self::Accent.resolve(theme).faded(alpha),
         };
         Rgba::from_hex(match theme {
             Theme::Light => light,

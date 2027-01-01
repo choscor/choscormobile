@@ -2,24 +2,41 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use crate::color::{Color, Rgba, Theme};
-use crate::geometry::{Insets, Point, Rect, Size};
+use crate::effect::{Blending, Effects, Finish, blur_reach};
+use crate::geometry::{Insets, PixelRect, Point, Rect, Size};
 use crate::icon::Icon;
-use crate::motion::{Curve, Look, Motion, Seen, Sight, child_id};
-use crate::num::{ceil, count_to_f32, round};
-use crate::scene::{Mark, Scene, Shape, Target, Use};
-use crate::text::{TextBlock, Typesetter, Typography};
+use crate::motion::{Content, Look, Motion, Seen, Sight, Timing, child_id};
+use crate::num::{ceil, cosine, count_to_f32, floor, index, round, sine, to_f32};
+use crate::paint::{Blend, Gradient, Pattern};
+use crate::path::Path;
+use crate::picture::Picture;
+use crate::scene::{Clip, Edges, Mark, Passage, Scene, Shape, Target, Use};
+use crate::spoken::{Speech, finish};
+use crate::text::{TextBlock, Typesetter, Typography, Words};
 use crate::view::{
-    Align, Axis, Field, Font, Key, Kind, Layer, Limits, Style, TouchUse, View, Weight,
+    Align, Aspect, Axis, Columns, Cut, Field, Fit, Font, Key, Kind, Layer, Letters, Limits,
+    Material, Shadow, Shown, Spills, Stick, Style, TouchUse, View, Weight, Writing,
 };
 
+use crate::wire::FIRST_SYSTEM_KEY;
+
+pub const FIRST_GRIP: u32 = FIRST_SYSTEM_KEY + 0x11_0100;
+const FIRST_WRITING: u32 = FIRST_SYSTEM_KEY | 1 << 30;
+const GRIP: f32 = 12.0;
+const FROST: f32 = 16.0;
 const ENDLESS: f32 = 1_000_000_000.0;
 const ICON_SHARE: f32 = 1.25;
 const CARET_WIDTH: f32 = 2.0;
 const BULLET: &str = "•";
 const FIRST_LAYER: usize = 1 << 41;
 pub const FURTHEST_PULL: f32 = 120.0;
+const UPRIGHT: Point = Point { x: 1.0, y: 0.0 };
+const MOST_COLUMNS: f32 = 1000.0;
+const SMALL_SHAPE: f32 = 10.0;
+const LARGEST_MASK: f32 = 400.0;
 const NAMED: u64 = 1 << 40;
 const ROUNDING: f32 = 0.01;
 
@@ -31,7 +48,12 @@ struct Inherited {
     text_align: Align,
     line_limit: Option<u32>,
     opacity: f32,
+    full: f32,
     disabled: bool,
+    theme: Option<Theme>,
+    tint: Option<Color>,
+    text_scale: f32,
+    writing: Writing,
 }
 
 #[derive(Clone, Copy)]
@@ -43,13 +65,16 @@ struct Place {
     rest: Map,
     id: u64,
     origin: Point,
-    animate: Option<Curve>,
+    animate: Option<Timing>,
+    clip: Option<Clip>,
     inherited: Inherited,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 struct Map {
     zoom: f32,
+    degrees: f32,
+    turn: Point,
     shift: Point,
 }
 
@@ -57,15 +82,35 @@ struct Map {
 pub struct Focus {
     pub key: Key,
     pub caret: usize,
+    pub anchor: usize,
+}
+
+impl Focus {
+    pub const fn at(key: Key, caret: usize) -> Self {
+        Self {
+            key,
+            caret,
+            anchor: caret,
+        }
+    }
+
+    pub fn range(self) -> (usize, usize) {
+        (self.caret.min(self.anchor), self.caret.max(self.anchor))
+    }
 }
 
 pub struct Layout<'a> {
     pub type_setter: &'a Typesetter,
     pub theme: Theme,
     pub scale: f32,
+    pub text_scale: f32,
+    pub seek: Option<u32>,
+    pub moving: Option<Key>,
     pub scrolled: &'a BTreeMap<Key, f32>,
     pub focus: Option<Focus>,
+    pub picked: Option<Focus>,
     pub motion: &'a Motion,
+    pub pictures: &'a BTreeMap<String, Picture>,
 }
 
 impl Axis {
@@ -114,39 +159,85 @@ impl Axis {
 impl Map {
     const SAME: Self = Self {
         zoom: 1.0,
+        degrees: 0.0,
+        turn: UPRIGHT,
         shift: Point { x: 0.0, y: 0.0 },
     };
 
+    fn is_upright(self) -> bool {
+        self.turn == UPRIGHT
+    }
+
     fn point(self, point: Point) -> Point {
+        let turned = turned(point, self.turn);
         Point {
-            x: point.x * self.zoom + self.shift.x,
-            y: point.y * self.zoom + self.shift.y,
+            x: turned.x * self.zoom + self.shift.x,
+            y: turned.y * self.zoom + self.shift.y,
         }
     }
 
     fn rect(self, rect: Rect) -> Rect {
+        let Size { width, height } = rect.size;
+        if self.is_upright() {
+            return Rect {
+                origin: self.point(rect.origin),
+                size: Size {
+                    width: width * self.zoom,
+                    height: height * self.zoom,
+                },
+            };
+        }
+        let corners = [(0.0, 0.0), (width, 0.0), (0.0, height), (width, height)].map(|(x, y)| {
+            self.point(Point {
+                x: rect.origin.x + x,
+                y: rect.origin.y + y,
+            })
+        });
+        let least = |pick: fn(&Point) -> f32| corners.iter().map(pick).fold(f32::MAX, f32::min);
+        let most = |pick: fn(&Point) -> f32| corners.iter().map(pick).fold(f32::MIN, f32::max);
+        let origin = Point {
+            x: least(|point| point.x),
+            y: least(|point| point.y),
+        };
         Rect {
-            origin: self.point(rect.origin),
+            origin,
             size: Size {
-                width: rect.size.width * self.zoom,
-                height: rect.size.height * self.zoom,
+                width: most(|point| point.x) - origin.x,
+                height: most(|point| point.y) - origin.y,
             },
         }
     }
 
     fn inside(self, area: Rect, look: &Look, drift: Point) -> Self {
-        let keep = 1.0 - look.zoom;
         let center = Point {
             x: area.origin.x + look.size.width * 0.5,
             y: area.origin.y + look.size.height * 0.5,
         };
+        let turn = if look.turn.abs() > 0.0 {
+            Point {
+                x: cosine(look.turn),
+                y: sine(look.turn),
+            }
+        } else {
+            UPRIGHT
+        };
+        let moved = turned(center, turn);
         Self {
             zoom: self.zoom * look.zoom,
+            degrees: self.degrees + look.turn,
+            turn: turned(self.turn, turn),
             shift: self.point(Point {
-                x: drift.x + look.shift.x + center.x * keep,
-                y: drift.y + look.shift.y + center.y * keep,
+                x: drift.x + look.shift.x + center.x - moved.x * look.zoom,
+                y: drift.y + look.shift.y + center.y - moved.y * look.zoom,
             }),
         }
+    }
+}
+
+fn turned(point: Point, turn: Point) -> Point {
+    Point {
+        x: point.x * turn.x - point.y * turn.y,
+        y: point.x * turn.y + point.y * turn.x,
     }
 }
 
@@ -175,7 +266,12 @@ impl Inherited {
         text_align: Align::Leading,
         line_limit: None,
         opacity: 1.0,
+        full: 1.0,
         disabled: false,
+        theme: None,
+        tint: None,
+        text_scale: 1.0,
+        writing: Writing::PLAIN,
     };
 
     fn with(self, style: &Style) -> Self {
@@ -186,29 +282,145 @@ impl Inherited {
             text_align: style.text_align.unwrap_or(self.text_align),
             line_limit: style.line_limit.or(self.line_limit),
             opacity: self.opacity * style.opacity.unwrap_or(1.0),
-            disabled: self.disabled || style.disabled,
+            full: self.full * style.opacity.unwrap_or(1.0),
+            disabled: self.disabled || style.disabled || style.touch.includes(TouchUse::UNTOUCHED),
+            theme: style.theme.or(self.theme),
+            tint: style.tint.or(self.tint),
+            text_scale: self.text_scale,
+            writing: style.writing.inside(self.writing),
         }
+    }
+
+    const fn points(self) -> f32 {
+        self.font.points() * self.text_scale
     }
 
     fn typography(self) -> Typography {
         Typography {
-            points: self.font.points(),
+            points: self.points(),
             weight: self.weight.unwrap_or_else(|| self.font.weight()),
             leading_share: self.text_align.across(),
             line_limit: self.line_limit,
+            line_gap: self.writing.line_gap.unwrap_or(0.0),
+            letter_gap: self.writing.letter_gap.unwrap_or(0.0),
+            cut: self.writing.cut.unwrap_or_default(),
+            even_digits: self.writing.even_digits.unwrap_or(false),
         }
     }
 
     const fn field_typography(self, field: &Field) -> Typography {
         Typography {
-            points: self.font.points(),
+            points: self.points(),
             weight: match self.weight {
                 Some(weight) => weight,
                 None => self.font.weight(),
             },
             leading_share: 0.0,
             line_limit: if field.multiline { None } else { Some(1) },
+            line_gap: 0.0,
+            letter_gap: 0.0,
+            cut: Cut::End,
+            even_digits: false,
         }
+    }
+}
+
+const REDACTED_CORNER: f32 = 4.0;
+const BAR_WIDTH: f32 = 3.0;
+const SHORTEST_BAR: f32 = 32.0;
+const SHRINK_STEP: f32 = 0.95;
+const RULE_SHARE: f32 = 0.06;
+const UNDERLINE_SHARE: f32 = 0.86;
+const STRIKE_SHARE: f32 = 0.56;
+
+struct Run<'a> {
+    end: usize,
+    inherited: Inherited,
+    part: Option<&'a View>,
+}
+
+struct Runs<'a> {
+    text: String,
+    parts: Vec<Run<'a>>,
+    weights: Vec<(usize, Weight)>,
+}
+
+impl<'a> Runs<'a> {
+    fn of(view: &'a View, inherited: Inherited) -> Self {
+        let mut runs = Self {
+            text: String::new(),
+            parts: Vec::new(),
+            weights: Vec::new(),
+        };
+        runs.add(view, None, inherited);
+        runs
+    }
+
+    fn add(&mut self, view: &'a View, part: Option<&'a View>, inherited: Inherited) {
+        let Kind::Text(text) = &view.kind else {
+            return;
+        };
+        match inherited.writing.letters.unwrap_or_default() {
+            Letters::AsWritten => self.text.push_str(text),
+            Letters::Upper => self.text.push_str(&text.to_uppercase()),
+            Letters::Lower => self.text.push_str(&text.to_lowercase()),
+        }
+        let end = self.text.len();
+        self.weights.push((end, inherited.typography().weight));
+        self.parts.push(Run {
+            end,
+            inherited,
+            part,
+        });
+        for child in &view.children {
+            self.add(child, Some(child), inherited.with(&child.style));
+        }
+    }
+
+    fn words(&self) -> Words<'_> {
+        Words {
+            text: &self.text,
+            weights: &self.weights,
+        }
+    }
+}
+
+fn hold(view: &View, axis: Axis, sizes: &[Size], starts: &mut [f32]) {
+    let mut next = f32::MAX;
+    for ((child, &size), start) in view.children.iter().zip(sizes).zip(starts).rev() {
+        if child.style.stick == Stick::Stays {
+            let natural = *start;
+            *start = natural.max(0.0).min((next - axis.main(size)).max(natural));
+            next = natural;
+        }
+    }
+}
+
+fn by_depth<T>(mut views: Vec<(T, &View)>) -> Vec<(T, &View)> {
+    if views.iter().any(|(_, view)| view.style.depth.abs() > 0.0) {
+        views.sort_by(|(_, first), (_, second)| first.style.depth.total_cmp(&second.style.depth));
+    }
+    views
+}
+
+fn fixed_size(style: &Style, offer: Size) -> (Option<f32>, Option<f32>) {
+    let Some(Aspect { ratio, covers }) = style.aspect else {
+        return (style.width, style.height);
+    };
+    let width = style.width.unwrap_or(offer.width);
+    let height = style.height.unwrap_or(offer.height);
+    let across = height * ratio;
+    let by_width = match (style.width, style.height) {
+        (Some(_), None) => true,
+        (None, Some(_)) => false,
+        _ => (width <= across) != covers || across >= ENDLESS,
+    };
+    if width >= ENDLESS && height >= ENDLESS {
+        (style.width, style.height)
+    } else if by_width && width < ENDLESS {
+        (Some(width), Some(width / ratio))
+    } else {
+        (Some(across), Some(height))
     }
 }
 
@@ -218,7 +430,11 @@ fn growth(view: &View, axis: Axis) -> Option<f32> {
         Axis::Across => style.width,
         Axis::Down => style.height,
     };
-    if fixed.is_some() {
+    let held = match axis {
+        Axis::Across => style.fixed.0,
+        Axis::Down => style.fixed.1,
+    };
+    if fixed.is_some() || held || style.aspect.is_some() {
         return None;
     }
     let own_axis = match view.kind {
@@ -227,13 +443,19 @@ fn growth(view: &View, axis: Axis) -> Option<f32> {
         _ => None,
     };
     let flexes = || match view.kind {
-        Kind::Spacer | Kind::Scroll(_) => true,
+        Kind::Spacer | Kind::Scroll(_) | Kind::Shape(_) => true,
+        Kind::Grid(_) => axis == Axis::Across,
         Kind::Column | Kind::Row | Kind::Stack => view
             .children
             .iter()
             .filter(|child| child.kind != Kind::Spacer || own_axis == Some(axis))
             .any(|child| growth(child, axis).is_some()),
-        Kind::Text(_) | Kind::Field(_) | Kind::Icon(_) | Kind::Offstage => false,
+        Kind::First(_)
+        | Kind::Picture(_)
+        | Kind::Text(_)
+        | Kind::Field(_)
+        | Kind::Icon(_)
+        | Kind::Offstage => false,
     };
     style.grow.or_else(|| flexes().then_some(1.0))
 }
@@ -258,7 +480,7 @@ pub fn shown_place(field: &Field, place: usize) -> usize {
 }
 
 impl Place {
-    const fn whole(area: Rect) -> Self {
+    const fn whole(area: Rect, inherited: Inherited) -> Self {
         Self {
             area,
             visible: area,
@@ -268,14 +490,16 @@ impl Place {
             id: 0,
             origin: area.origin,
             animate: None,
-            inherited: Inherited::BASE,
+            clip: None,
+            inherited,
         }
     }
 }
 
 impl Layout<'_> {
-    pub fn scene(&self, view: &View, room: Size, screen: Size, look: bool) -> Scene {
+    pub fn scene(&self, view: &View, edges: Edges, screen: Size, look: bool) -> Scene {
         let mut scene = Scene {
+            edges,
             sight: look.then(Sight::new),
             ..Scene::default()
         };
@@ -283,63 +507,40 @@ impl Layout<'_> {
             origin: Point::default(),
             size: screen,
         };
-        let place = Place::whole(whole);
+        let place = Place::whole(whole, self.base());
         self.fill(place, Color::Background, 0.0, &mut scene);
-        self.add(
-            view,
-            Rect {
-                size: room,
-                ..whole
-            },
-            &mut scene,
-        );
+        self.add(view, edges.safe, &mut scene);
         scene
     }
 
+    const fn base(&self) -> Inherited {
+        Inherited {
+            text_scale: self.text_scale,
+            ..Inherited::BASE
+        }
+    }
+
     pub fn add(&self, view: &View, room: Rect, scene: &mut Scene) {
-        let inherited = Inherited::BASE;
+        let inherited = self.base();
         let area = aligned(
             self.measure(view, room.size, inherited),
             room,
             Align::Center,
         );
+        let within = room.expand(scene.edges.beyond(room));
         let place = Place {
             area,
-            ..Place::whole(room)
+            ..Place::whole(within, inherited)
         };
         self.place(view, 0, place, scene);
     }
 
-    pub fn field_place(&self, view: &View, key: Key, area: Rect, point: Point) -> Option<usize> {
-        let (field, style, inherited) = find_field(view, key, Inherited::BASE)?;
-        let inner = area.shrink(style.padding);
-        let style = inherited.field_typography(field);
-        let text = shown_text(field);
-        let width = if field.multiline {
-            inner.size.width
-        } else {
-            ENDLESS
-        };
-        let point = Point {
-            x: point.x - inner.origin.x,
-            y: point.y - inner.origin.y,
-        };
-        let shown = self.type_setter.place_at(&text, style, width, point);
-        if field.secure {
-            let letters = shown / BULLET.len();
-            return Some(
-                field
-                    .text
-                    .char_indices()
-                    .nth(letters)
-                    .map_or(field.text.len(), |(at, _)| at),
-            );
-        }
-        Some(shown)
+    pub fn size_of(&self, view: &View, room: Size) -> Size {
+        self.measure(view, room, self.base())
     }
 
     pub fn rows(&self, view: &View, key: Key, room: Size) -> Vec<(Option<u32>, f32)> {
-        let Some((scroll, axis, inherited)) = find_scroll(view, key, Inherited::BASE) else {
+        let Some((scroll, axis, inherited)) = find_scroll(view, key, self.base()) else {
             return Vec::new();
         };
         let room = axis.size(ENDLESS, axis.cross(room));
@@ -362,15 +563,17 @@ impl Layout<'_> {
     fn measure_afresh(&self, view: &View, offer: Size, inherited: Inherited) -> Size {
         let style = &view.style;
         let inherited = inherited.with(style);
-        let room = Size {
-            width: style
-                .width
-                .unwrap_or_else(|| style.across.offer(offer.width)),
-            height: style
-                .height
-                .unwrap_or_else(|| style.down.offer(offer.height)),
+        let offer = Size {
+            width: if style.fixed.0 { ENDLESS } else { offer.width },
+            height: if style.fixed.1 { ENDLESS } else { offer.height },
         };
-        let inner = room.shrink(style.padding);
+        let (width, height) = fixed_size(style, offer);
+        let room = Size {
+            width: width.unwrap_or_else(|| style.across.offer(offer.width)),
+            height: height.unwrap_or_else(|| style.down.offer(offer.height)),
+        };
+        let hug = self.hug(view, room, inherited);
+        let inner = room.shrink(hug);
         let content = match &view.kind {
             Kind::Column => self.measure_line(view, inner, Axis::Down, inherited).0,
             Kind::Row => self.measure_line(view, inner, Axis::Across, inherited).0,
@@ -382,9 +585,11 @@ impl Layout<'_> {
                     width: most.width.max(size.width),
                     height: most.height.max(size.height),
                 }),
-            Kind::Text(text) => {
-                self.type_setter
-                    .measure(text, inherited.typography(), inner.width + ROUNDING)
+            Kind::Text(_) => {
+                let run = Runs::of(view, inherited);
+                let width = inner.width + ROUNDING;
+                let style = self.fitted(&run, inherited, width);
+                self.type_setter.measure(run.words(), style, width)
             }
             Kind::Scroll(axis) => {
                 let content = self.measure_content(view, inner, *axis, inherited);
@@ -398,23 +603,56 @@ impl Layout<'_> {
             }
             Kind::Field(field) => self.measure_field(field, inner, inherited),
             Kind::Icon(_) => {
-                let side = inherited.font.points() * ICON_SHARE;
+                let side = inherited.points() * ICON_SHARE;
                 Size {
                     width: side,
                     height: side,
                 }
             }
+            Kind::Grid(columns) => {
+                let cells = self.cells(view, *columns, inner, inherited);
+                let bottom = |(_, cell): &(usize, Rect)| cell.origin.y + cell.size.height;
+                Size {
+                    width: inner.width,
+                    height: cells.last().map_or(0.0, bottom),
+                }
+            }
+            Kind::Shape(_) => {
+                let fill = |offer: f32| {
+                    if offer < ENDLESS { offer } else { SMALL_SHAPE }
+                };
+                Size {
+                    width: fill(inner.width),
+                    height: fill(inner.height),
+                }
+            }
+            Kind::First(axis) => self
+                .first_fitting(view, *axis, inner, inherited)
+                .map_or_else(Size::default, |(_, child)| {
+                    self.measure(child, inner, inherited)
+                }),
+            Kind::Picture(shown) => self.measure_picture(shown, inner),
             Kind::Spacer | Kind::Offstage => Size::default(),
         };
-        let natural = content.expand(style.padding);
+        let natural = content.expand(hug);
         Size {
-            width: style
-                .width
-                .unwrap_or_else(|| style.across.apply(natural.width, offer.width)),
-            height: style
-                .height
-                .unwrap_or_else(|| style.down.apply(natural.height, offer.height)),
+            width: width.unwrap_or_else(|| style.across.apply(natural.width, offer.width)),
+            height: height.unwrap_or_else(|| style.down.apply(natural.height, offer.height)),
         }
+    }
+
+    fn hug(&self, view: &View, room: Size, inherited: Inherited) -> Insets {
+        let style = &view.style;
+        let mut hug = style.padding.plus(style.margins);
+        for child in &view.layers {
+            let height = match child.style.layer {
+                Layer::TopBar => &mut hug.top,
+                Layer::BottomBar => &mut hug.bottom,
+                Layer::Inside | Layer::Behind | Layer::Over | Layer::Mask => continue,
+            };
+            *height += self.measure(child, room, inherited).height;
+        }
+        hug
     }
 
     fn measure_layer(&self, view: &View, room: Size, inherited: Inherited) -> Size {
@@ -449,7 +687,7 @@ impl Layout<'_> {
         };
         let height = if field.multiline {
             self.type_setter
-                .measure(&field.text, style, width)
+                .measure(field.text.as_str().into(), style, width)
                 .height
                 .max(line)
         } else {
@@ -484,17 +722,36 @@ impl Layout<'_> {
         if !endless {
             let wanted: f32 = steady.iter().map(|(_, main)| main).sum();
             if wanted > left {
-                steady.sort_by(|(_, first), (_, second)| first.total_cmp(second));
-                let mut waiting = steady.len();
-                for &(place, main) in &steady {
-                    let share = left / count_to_f32(waiting);
+                let rank = |place: usize| {
+                    view.children
+                        .get(place)
+                        .map_or(0.0, |child| child.style.priority)
+                };
+                steady.sort_by(|&(first, small), &(second, large)| {
+                    let order = rank(second).total_cmp(&rank(first));
+                    order.then(small.total_cmp(&large))
+                });
+                for (position, &(place, main)) in steady.iter().enumerate() {
+                    let rest = steady.iter().skip(position);
+                    let equals = rest
+                        .take_while(|(other, _)| rank(*other).total_cmp(&rank(place)).is_eq())
+                        .count();
+                    let lesser: f32 = steady
+                        .iter()
+                        .skip(position + equals)
+                        .filter_map(|&(other, _)| view.children.get(other))
+                        .map(|child| {
+                            let least = axis.size(0.0, axis.cross(room));
+                            axis.main(self.measure(child, least, inherited))
+                        })
+                        .sum();
+                    let share = (left - lesser).max(0.0) / count_to_f32(equals);
                     if let (Some(child), Some(size), true) =
                         (view.children.get(place), sizes.get_mut(place), main > share)
                     {
                         *size = self.measure(child, axis.size(share, axis.cross(room)), inherited);
                     }
                     left = (left - sizes.get(place).map_or(0.0, |&size| axis.main(size))).max(0.0);
-                    waiting -= 1;
                 }
             } else {
                 left -= wanted;
@@ -525,9 +782,19 @@ impl Layout<'_> {
         (axis.size(main, cross), sizes)
     }
 
+    fn resolve(&self, color: Color, inherited: &Inherited) -> Rgba {
+        let theme = inherited.theme.unwrap_or(self.theme);
+        match (color, inherited.tint) {
+            (Color::Accent, Some(tint)) => tint.resolve(theme),
+            (Color::FadedAccent(alpha), Some(tint)) => tint.resolve(theme).faded(alpha),
+            _ => color.resolve(theme),
+        }
+    }
+
     fn look(&self, style: &Style, place: &Place, inherited: &Inherited) -> Look {
-        let paint =
-            |color: Option<Color>| color.map_or(Rgba::CLEAR, |color| color.resolve(self.theme));
+        let paint = |color: Option<Color>| {
+            color.map_or(Rgba::CLEAR, |color| self.resolve(color, inherited))
+        };
         Look {
             origin: Point {
                 x: place.area.origin.x - place.origin.x,
@@ -536,12 +803,305 @@ impl Layout<'_> {
             size: place.area.size,
             shift: style.shift,
             zoom: style.zoom,
+            turn: style.turn,
             opacity: style.opacity.unwrap_or(1.0),
             corner: style.corner,
             background: paint(style.background),
             color: paint(Some(inherited.color)),
             border: paint(style.border.map(|border| border.color)),
+            effects: style
+                .effects
+                .as_ref()
+                .map_or(Effects::NONE, |look| Effects {
+                    multiply: look.multiply.map_or(Effects::NONE.multiply, |color| {
+                        self.resolve(color, inherited)
+                    }),
+                    ..look.effects
+                }),
         }
+    }
+
+    fn measure_picture(&self, shown: &Shown, room: Size) -> Size {
+        let natural = self
+            .pictures
+            .get(&shown.name)
+            .map_or_else(Size::default, Picture::size);
+        let limit = |offer: f32, natural: f32| if offer < ENDLESS { offer } else { natural };
+        match shown.fit {
+            Fit::Natural => Size {
+                width: natural.width / shown.density,
+                height: natural.height / shown.density,
+            },
+            Fit::Inside => {
+                let share = (room.width / natural.width.max(1.0))
+                    .min(room.height / natural.height.max(1.0));
+                Size {
+                    width: natural.width * share,
+                    height: natural.height * share,
+                }
+            }
+            Fit::Cover | Fit::Stretch => Size {
+                width: limit(room.width, natural.width),
+                height: limit(room.height, natural.height),
+            },
+        }
+    }
+
+    fn first_fitting<'a>(
+        &self,
+        view: &'a View,
+        axis: Option<Axis>,
+        room: Size,
+        inherited: Inherited,
+    ) -> Option<(usize, &'a View)> {
+        let endless = Size {
+            width: ENDLESS,
+            height: ENDLESS,
+        };
+        let fits = |child: &View| {
+            let size = self.measure(child, endless, inherited);
+            let across = axis == Some(Axis::Down) || size.width <= room.width + ROUNDING;
+            let down = axis == Some(Axis::Across) || size.height <= room.height + ROUNDING;
+            across && down
+        };
+        let mut children = view.children.iter().enumerate();
+        children
+            .find(|(_, child)| fits(child))
+            .or_else(|| view.children.iter().enumerate().last())
+    }
+
+    fn redact(&self, place: Place, scene: &mut Scene) {
+        self.fill(place, Color::Separator, REDACTED_CORNER, scene);
+    }
+
+    fn place_picture(&self, shown: &Shown, style: &Style, room: Place, scene: &mut Scene) {
+        let Some(picture) = self.pictures.get(&shown.name) else {
+            return;
+        };
+        let size = match shown.fit {
+            Fit::Cover | Fit::Stretch => room.area.size,
+            Fit::Natural | Fit::Inside => self.measure_picture(shown, room.area.size),
+        };
+        let area = aligned(size, room.area, style.align);
+        let natural = picture.size();
+        let whole = if shown.fit == Fit::Cover {
+            let share = (area.size.width / natural.width).max(area.size.height / natural.height);
+            let size = Size {
+                width: natural.width * share,
+                height: natural.height * share,
+            };
+            aligned(size, area, Align::Center)
+        } else {
+            area
+        };
+        let on_screen = |x: f32, y: f32| {
+            let point = room.map.point(Point {
+                x: whole.origin.x + x,
+                y: whole.origin.y + y,
+            });
+            Point {
+                x: point.x * self.scale,
+                y: point.y * self.scale,
+            }
+        };
+        let origin = on_screen(0.0, 0.0);
+        let axis = |end: Point| Point {
+            x: end.x - origin.x,
+            y: end.y - origin.y,
+        };
+        let sampler = picture.clone().sampler(
+            origin,
+            axis(on_screen(whole.size.width, 0.0)),
+            axis(on_screen(0.0, whole.size.height)),
+        );
+        let place = Place { area, ..room };
+        let shape = self.placed(
+            Shape::Fill {
+                corner: self.pixels(style.corner, room.map),
+            },
+            &place,
+        );
+        self.push(
+            shape,
+            place,
+            Color::White,
+            Some(Pattern::Picture(sampler)),
+            scene,
+        );
+    }
+
+    fn pixels(&self, length: f32, map: Map) -> i32 {
+        round(length * map.zoom * self.scale)
+    }
+
+    fn cast(&self, shadow: Shadow, place: Place, corner: f32, scene: &mut Scene) {
+        let blur = self.pixels(shadow.blur, place.map);
+        let bleed = to_f32(blur) / (self.scale * place.map.zoom).max(f32::MIN_POSITIVE);
+        let area = Rect {
+            origin: Point {
+                x: place.area.origin.x + shadow.shift.x - bleed,
+                y: place.area.origin.y + shadow.shift.y - bleed,
+            },
+            size: place.area.size.expand(Insets::all(bleed)),
+        };
+        let corner = self.pixels(corner, place.map);
+        let place = Place { area, ..place };
+        self.mark(
+            Shape::Shadow { corner, blur },
+            place,
+            shadow.color,
+            None,
+            scene,
+        );
+    }
+
+    fn clipped(&self, place: Place, within: Rect, corner: f32) -> Place {
+        let area = place.map.rect(within);
+        let corner = self.pixels(corner, place.map);
+        let clip = Clip {
+            area: area.to_pixels(self.scale),
+            corner,
+        };
+        Place {
+            visible: place.visible.intersect(area),
+            reach: place.reach.intersect(place.rest.rect(place.area)),
+            clip: if corner > 0 { Some(clip) } else { place.clip },
+            ..place
+        }
+    }
+
+    fn cells(
+        &self,
+        view: &View,
+        columns: Columns,
+        room: Size,
+        inherited: Inherited,
+    ) -> Vec<(usize, Rect)> {
+        let gap = view.style.gap;
+        let most = count_to_f32(view.children.len().max(1));
+        let fits = match columns {
+            Columns::Count(count) => to_f32(i32::try_from(count).unwrap_or(i32::MAX)),
+            Columns::AtLeast(width) => {
+                to_f32(floor((room.width + gap) / (width + gap).max(1.0))).min(most)
+            }
+        };
+        let count = fits.clamp(1.0, MOST_COLUMNS);
+        let width = ((room.width - gap * (count - 1.0)) / count).max(0.0);
+        let shown = view.children.iter().enumerate();
+        let shown: Vec<_> = shown
+            .filter(|(_, child)| child.kind != Kind::Offstage)
+            .collect();
+        let mut top = 0.0;
+        let mut cells = Vec::with_capacity(shown.len());
+        for row in shown.chunks(index(floor(count))) {
+            let offer = Size {
+                width,
+                height: ENDLESS,
+            };
+            let height = row
+                .iter()
+                .map(|(_, child)| self.measure(child, offer, inherited).height)
+                .fold(0.0, f32::max);
+            let mut left = 0.0;
+            for &(slot, _) in row {
+                let origin = Point { x: left, y: top };
+                let size = Size { width, height };
+                cells.push((slot, Rect { origin, size }));
+                left += width + gap;
+            }
+            top += height + gap;
+        }
+        cells
+    }
+
+    fn place_grid(&self, view: &View, room: Place, columns: Columns, scene: &mut Scene) {
+        for (slot, cell) in self.cells(view, columns, room.area.size, room.inherited) {
+            let Some(child) = view.children.get(slot) else {
+                continue;
+            };
+            let cell = Rect {
+                origin: Point {
+                    x: room.area.origin.x + cell.origin.x,
+                    y: room.area.origin.y + cell.origin.y,
+                },
+                ..cell
+            };
+            let size = self.measure_layer(child, cell.size, room.inherited);
+            let area = aligned(size, cell, view.style.align);
+            if self.may_show(child, area, &room) {
+                self.place(child, slot, Place { area, ..room }, scene);
+            }
+        }
+    }
+
+    fn may_show(&self, view: &View, area: Rect, room: &Place) -> bool {
+        let style = &view.style;
+        let steady = self.motion.is_idle()
+            && self.seek.is_none()
+            && style.zoom <= 1.0
+            && style.turn.abs() <= 0.0
+            && style.shadow.is_none()
+            && style.shift == Point::default();
+        let mut shown = room.map.rect(area);
+        shown.size.width = shown.size.width.max(ROUNDING);
+        shown.size.height = shown.size.height.max(ROUNDING);
+        !steady || !shown.intersect(room.visible).is_empty()
+    }
+
+    fn open_group(&self, place: &Place, shown: &Look, scene: &mut Scene) {
+        let blur = shown.effects.blur * place.map.zoom * self.scale;
+        let shape = Shape::Open {
+            reach: blur_reach(blur),
+        };
+        scene.marks.push(Mark::bare(shape));
+    }
+
+    fn close_group(
+        &self,
+        view: &View,
+        place: Place,
+        shown: &Look,
+        (opened, opacity): (usize, f32),
+        scene: &mut Scene,
+    ) {
+        let Some((first, drawn)) = scene.marks[opened..].split_first() else {
+            return;
+        };
+        let Shape::Open { reach } = first.shape else {
+            return;
+        };
+        let covered = drawn
+            .iter()
+            .fold(PixelRect::default(), |all, mark| all.union(mark.visible));
+        if covered.is_empty() {
+            scene.marks.truncate(opened);
+            return;
+        }
+        let visible = covered
+            .shrink(-reach)
+            .intersect(place.visible.to_pixels(self.scale));
+        scene.marks[opened].visible = visible;
+        if has_mask(view) {
+            scene.marks.push(Mark {
+                visible,
+                ..Mark::bare(Shape::Cut)
+            });
+            self.place_layers(view, Layer::Mask, place, scene);
+        }
+        let effects = Effects {
+            blur: shown.effects.blur * place.map.zoom * self.scale,
+            ..shown.effects
+        };
+        let blending = view
+            .style
+            .effects
+            .as_ref()
+            .map_or(Blending::Normal, |look| look.blending);
+        scene.marks.push(Mark {
+            visible,
+            color: faded(Rgba::from_hex(0xFFFF_FFFF), opacity),
+            ..Mark::bare(Shape::Close(Finish { effects, blending }))
+        });
     }
 
     fn place_layers(&self, view: &View, layer: Layer, place: Place, scene: &mut Scene) {
@@ -554,10 +1114,16 @@ impl Layout<'_> {
     }
 
     fn add_target(view: &View, place: &Place, scene: &mut Scene) {
-        if let Some(key) = view.style.key.filter(|_| !place.inherited.disabled) {
+        if let Some(key) = view.style.key {
+            let uses = if place.inherited.disabled {
+                view.style.touch.only(TouchUse::MEASURES)
+            } else {
+                view.style.touch
+            };
             let wants = match view.kind {
-                Kind::Field(_) => Some(Use::Field),
-                _ => (view.style.touch != TouchUse::NONE).then_some(Use::Touch(view.style.touch)),
+                Kind::Scroll(_) => None,
+                Kind::Field(_) => (!place.inherited.disabled).then_some(Use::Field),
+                _ => (uses != TouchUse::NONE).then_some(Use::Touch(uses)),
             };
             if let Some(wants) = wants {
                 let area = place.rest.rect(place.area);
@@ -572,42 +1138,221 @@ impl Layout<'_> {
         }
     }
 
+    fn place_backing(&self, view: &View, body: Place, shown: &Look, scene: &mut Scene) {
+        let style = &view.style;
+        let extra = scene.edges.beyond(body.rest.rect(body.area));
+        let body = Place {
+            area: body.area.expand(extra),
+            ..body
+        };
+        if let Some(shadow) = style.shadow {
+            self.cast(shadow, body, shown.corner, scene);
+        }
+        if let Some(material) = style.material {
+            let corner = self.pixels(shown.corner, body.map);
+            let blur = round(FROST * body.map.zoom * self.scale);
+            self.mark(
+                Shape::Frost { corner, blur },
+                body,
+                Color::White,
+                None,
+                scene,
+            );
+            let tint = self.resolve(Color::Background, &body.inherited);
+            let tint = tint.faded(match material {
+                Material::Thin => 120,
+                Material::Regular => 170,
+                Material::Thick => 220,
+            });
+            self.fill(body, Color::Exact(tint), shown.corner, scene);
+        }
+        self.fill(body, Color::Exact(shown.background), shown.corner, scene);
+        if let Some(gradient) = &style.gradient
+            && !matches!(view.kind, Kind::Shape(_))
+        {
+            let shape = Shape::Fill {
+                corner: self.pixels(shown.corner, body.map),
+            };
+            self.mark(shape, body, Color::White, Some(gradient), scene);
+        }
+    }
+
+    fn place_content(&self, view: &View, inner: Place, scene: &mut Scene) {
+        let style = &view.style;
+        match &view.kind {
+            Kind::Column => self.place_line(view, inner, Axis::Down, 0.0, scene),
+            Kind::Row => self.place_line(view, inner, Axis::Across, 0.0, scene),
+            Kind::Stack => {
+                for (slot, child) in by_depth(view.children.iter().enumerate().collect()) {
+                    let size = self.measure_layer(child, inner.area.size, inner.inherited);
+                    let area = aligned(size, inner.area, style.align);
+                    self.place(child, slot, Place { area, ..inner }, scene);
+                }
+            }
+            Kind::Text(_) => self.place_text(view, inner, scene),
+            Kind::Scroll(axis) => self.place_scroll(view, inner, *axis, scene),
+            Kind::Field(field) => self.place_field(field, style.key, inner, scene),
+            Kind::Picture(_) | Kind::Icon(_) if inner.inherited.writing.redacted == Some(true) => {
+                self.redact(inner, scene);
+            }
+            Kind::Icon(icon) => self.place_icon(*icon, inner, style.align, scene),
+            Kind::Shape(drawing) => {
+                let path = drawing.path(inner.area, style.corner);
+                let gradient = style.gradient.as_ref();
+                self.mark(
+                    Shape::Path(path),
+                    inner,
+                    inner.inherited.color,
+                    gradient,
+                    scene,
+                );
+            }
+            Kind::Grid(columns) => self.place_grid(view, inner, *columns, scene),
+            Kind::First(axis) => {
+                let room = inner.area.size;
+                let found = self.first_fitting(view, *axis, room, inner.inherited);
+                if let Some((slot, child)) = found {
+                    let size = self.measure(child, room, inner.inherited);
+                    let area = aligned(size, inner.area, style.align);
+                    self.place(child, slot, Place { area, ..inner }, scene);
+                }
+            }
+            Kind::Picture(shown) => self.place_picture(shown, style, inner, scene),
+            Kind::Spacer | Kind::Offstage => {}
+        }
+    }
+
+    fn freed(&self, place: Place, id: u64) -> Place {
+        if !self.motion.flies(id) {
+            return place;
+        }
+        Place {
+            map: place.rest,
+            inherited: Inherited {
+                opacity: place.inherited.full,
+                ..place.inherited
+            },
+            ..place
+        }
+    }
+
+    fn place_within_bars(
+        &self,
+        view: &View,
+        place: Place,
+        inner: Place,
+        shown: &Look,
+        scene: &mut Scene,
+    ) {
+        let is_bar = |child: &&View| matches!(child.style.layer, Layer::TopBar | Layer::BottomBar);
+        if !view.layers.iter().any(|child| is_bar(&child)) {
+            self.place_changing(view, inner, shown, scene);
+            return;
+        }
+        let area = place.rest.rect(place.area);
+        let edges = scene.edges;
+        let style = &view.style;
+        scene.edges = Edges {
+            safe: place
+                .rest
+                .rect(inner.area.expand(style.padding.plus(style.margins))),
+            whole: area.expand(edges.beyond(area)),
+        };
+        self.place_changing(view, inner, shown, scene);
+        scene.edges = edges;
+        let mut room = place.area;
+        for (slot, child) in (FIRST_LAYER..).zip(&view.layers) {
+            let height = self.measure(child, place.area.size, place.inherited).height;
+            let mut area = Rect {
+                size: Size {
+                    height,
+                    ..room.size
+                },
+                ..room
+            };
+            match child.style.layer {
+                Layer::TopBar => room.origin.y += height,
+                Layer::BottomBar => area.origin.y += room.size.height - height,
+                Layer::Inside | Layer::Behind | Layer::Over | Layer::Mask => continue,
+            }
+            room.size.height -= height;
+            self.place(child, slot, Place { area, ..place }, scene);
+        }
+    }
+
+    fn place_changing(&self, view: &View, mut inner: Place, shown: &Look, scene: &mut Scene) {
+        let start = scene.marks.len();
+        if let Some((pose, amount)) = self.motion.swap(inner.id) {
+            let look = Look {
+                shift: Point::default(),
+                zoom: 1.0,
+                turn: 0.0,
+                opacity: 1.0,
+                ..*shown
+            };
+            let look = look.toward_pose(pose, amount);
+            inner.map = inner.map.inside(inner.area, &look, Point::default());
+            inner.inherited.opacity *= look.opacity;
+        }
+        self.place_content(view, inner, scene);
+        let end = scene.marks.len();
+        let seen = scene.sight.as_mut().and_then(|all| all.get_mut(&inner.id));
+        if let Some(content) = seen.and_then(|seen| seen.content.as_mut()) {
+            content.marks = start..end;
+        }
+    }
+
+    fn place_border(&self, view: &View, place: Place, shown: &Look, scene: &mut Scene) {
+        if shown.border.alpha == 0 {
+            return;
+        }
+        let width = view.style.border.map_or(1.0, |border| border.width) * place.map.zoom;
+        let shape = Shape::Border {
+            corner: self.pixels(shown.corner, place.map),
+            width: round(width * self.scale).max(1),
+        };
+        self.mark(shape, place, Color::Exact(shown.border), None, scene);
+    }
+
     fn place(&self, view: &View, slot: usize, place: Place, scene: &mut Scene) {
         let style = &view.style;
-        let slot = match (style.name, style.order) {
-            (Some(name), _) => u64::from(name) | NAMED,
-            (None, Some(order)) => u64::from(order),
-            (None, None) => u64::try_from(slot).map_or(u64::MAX, |slot| slot + 1),
-        };
-        let id = child_id(place.id, slot);
+        let id = child_id(place.id, own_slot(style, slot));
         let mut inherited = place.inherited.with(style);
+        let place = let_out(style, place, &scene.edges);
         let target = self.look(style, &place, &inherited);
-        let shown = self.motion.shown(id, target);
+        let shown = near_edge(style, &place, scene.window, self.motion.shown(id, target));
+        let place = self.freed(place, id);
         if shown.color != target.color {
             inherited.color = Color::Exact(shown.color);
         }
-        inherited.opacity = place.inherited.opacity * shown.opacity;
-        let drift = Point {
-            x: shown.origin.x - target.origin.x,
-            y: shown.origin.y - target.origin.y,
+        let opacity = place.inherited.opacity * shown.opacity;
+        let is_group = has_mask(view) || style.effects.is_some() || shown.effects != Effects::NONE;
+        inherited.opacity = if is_group { 1.0 } else { opacity };
+        inherited.full = if is_group {
+            1.0
+        } else {
+            place.inherited.full * target.opacity
         };
+        let drift = shown.origin.minus(target.origin);
         let animate = style.animate.or(place.animate);
         if let Some(sight) = &mut scene.sight {
-            sight.insert(
-                id,
-                Seen {
-                    parent: place.id,
-                    kind: core::mem::discriminant(&view.kind),
-                    shown,
-                    target,
-                    transition: style.transition,
-                    animate,
-                    marks: scene.marks.len()..scene.marks.len(),
-                    offstage: view.kind == Kind::Offstage,
-                },
-            );
+            let here = scene.marks.len()..scene.marks.len();
+            let seen = Seen {
+                parent: place.id,
+                kind: core::mem::discriminant(&view.kind),
+                shown,
+                target,
+                area: place.map.rect(place.area),
+                shared: style.shared,
+                transition: style.transition,
+                animate,
+                marks: here.clone(),
+                offstage: view.kind == Kind::Offstage,
+                content: content_of(view, here),
+            };
+            sight.insert(id, seen);
         }
-        if view.kind == Kind::Offstage {
+        if view.kind == Kind::Offstage || style.hidden {
             return;
         }
         let place = Place {
@@ -626,45 +1371,45 @@ impl Layout<'_> {
             },
             ..place
         };
-        self.fill(body, Color::Exact(shown.background), shown.corner, scene);
+        let opened = scene.marks.len();
+        if is_group {
+            self.open_group(&place, &shown, scene);
+        }
+        self.place_backing(view, body, &shown, scene);
+        let outer = place;
+        let place = if style.clip {
+            self.clipped(place, body.area, shown.corner)
+        } else {
+            place
+        };
+        let stretches = matches!(view.kind, Kind::Shape(_) | Kind::Picture(_));
         let inner = Place {
-            area: place.area.shrink(style.padding),
+            area: if stretches { body.area } else { place.area }.shrink(self.hug(
+                view,
+                place.area.size,
+                inherited,
+            )),
             ..place
         };
-        Self::add_target(view, &place, scene);
-        self.place_layers(view, Layer::Behind, place, scene);
-        match &view.kind {
-            Kind::Column => self.place_line(view, inner, Axis::Down, 0.0, scene),
-            Kind::Row => self.place_line(view, inner, Axis::Across, 0.0, scene),
-            Kind::Stack => {
-                for (slot, child) in view.children.iter().enumerate() {
-                    let size = self.measure_layer(child, inner.area.size, inherited);
-                    let area = aligned(size, inner.area, style.align);
-                    self.place(child, slot, Place { area, ..inner }, scene);
-                }
-            }
-            Kind::Text(text) => {
-                let width = inner.area.size.width + ROUNDING;
-                let block = self.type_setter.set(text, inherited.typography(), width);
-                let area = aligned(block.size, inner.area, style.align);
-                self.write(block, Place { area, ..inner }, inherited.color, scene);
-            }
-            Kind::Scroll(axis) => self.place_scroll(view, inner, *axis, scene),
-            Kind::Field(field) => self.place_field(field, style.key, inner, scene),
-            Kind::Icon(icon) => self.place_icon(*icon, inner, style.align, scene),
-            Kind::Spacer | Kind::Offstage => {}
+        if style.name.is_some() && style.name == self.seek {
+            scene.landmark = Some(place.rest.rect(place.area));
         }
+        Self::add_target(view, &place, scene);
+        let heard = scene.spoken.as_ref().map_or(0, Speech::place);
+        self.place_layers(view, Layer::Behind, place, scene);
+        self.place_within_bars(view, place, inner, &shown, scene);
         self.place_layers(view, Layer::Over, place, scene);
-        if shown.border.alpha > 0 {
-            let width = style.border.map_or(1.0, |border| border.width) * place.map.zoom;
-            let corner = round(shown.corner * place.map.zoom * self.scale);
-            let width = round(width * self.scale).max(1);
-            self.mark(
-                Shape::Border { corner, width },
-                body,
-                Color::Exact(shown.border),
-                scene,
-            );
+        if let Some(spoken) = &mut scene.spoken {
+            let area = place.rest.rect(place.area);
+            finish(view, area, inherited.disabled, heard, spoken);
+        }
+        let edge = Place {
+            area: body.area,
+            ..outer
+        };
+        self.place_border(view, edge, &shown, scene);
+        if is_group {
+            self.close_group(view, outer, &shown, (opened, opacity), scene);
         }
         let end = scene.marks.len();
         if let Some(seen) = scene.sight.as_mut().and_then(|sight| sight.get_mut(&id)) {
@@ -685,7 +1430,22 @@ impl Layout<'_> {
             origin: scrolled_origin(room.area.origin, axis, moved),
             ..room
         };
-        for (slot, (child, &size)) in view.children.iter().zip(&sizes).enumerate() {
+        let gap = view.style.gap;
+        let mut starts = Vec::with_capacity(sizes.len());
+        for (child, &size) in view.children.iter().zip(&sizes) {
+            starts.push(along);
+            if child.kind != Kind::Offstage {
+                along += axis.main(size) + gap;
+            }
+        }
+        hold(view, axis, &sizes, &mut starts);
+        let mut areas = Vec::new();
+        for (slot, (child, (&size, &along))) in view
+            .children
+            .iter()
+            .zip(sizes.iter().zip(&starts))
+            .enumerate()
+        {
             if child.kind == Kind::Offstage {
                 self.place(child, slot, room, scene);
                 continue;
@@ -697,21 +1457,25 @@ impl Layout<'_> {
                 y: room.area.origin.y + shift.height,
             };
             let area = Rect { origin, size };
-            let steady = self.motion.is_idle()
-                && child.style.zoom <= 1.0
-                && child.style.shift == Point::default();
-            if !steady || !room.map.rect(area).intersect(room.visible).is_empty() {
-                self.place(child, slot, Place { area, ..room }, scene);
+            if self.may_show(child, area, &room) {
+                areas.push(((slot, area), child));
             }
-            along += axis.main(size) + view.style.gap;
+        }
+        let (held, moving): (Vec<_>, Vec<_>) = by_depth(areas)
+            .into_iter()
+            .partition(|(_, child)| child.style.stick == Stick::Stays);
+        for ((slot, area), child) in moving.into_iter().chain(held) {
+            self.place(child, slot, Place { area, ..room }, scene);
         }
     }
 
     fn place_scroll(&self, view: &View, room: Place, axis: Axis, scene: &mut Scene) {
         let content = self.measure_content(view, room.area.size, axis, room.inherited);
         let furthest = (axis.main(content) - axis.main(room.area.size)).max(0.0);
-        let visible = room.map.rect(room.area).intersect(room.visible);
-        let reach = room.rest.rect(room.area).intersect(room.reach);
+        let more = scene.edges.beyond(room.rest.rect(room.area));
+        let seen = room.area.expand(more.plus(view.style.margins));
+        let visible = room.map.rect(seen).intersect(room.visible);
+        let reach = room.rest.rect(seen).intersect(room.reach);
         let mut moved = 0.0;
         if let Some(key) = view.style.key {
             moved = self
@@ -738,6 +1502,8 @@ impl Layout<'_> {
             origin: room.area.origin,
             size,
         };
+        let window = Some((room.rest.rect(room.area), axis));
+        let outer = core::mem::replace(&mut scene.window, window);
         self.place_line(
             view,
             Place {
@@ -750,6 +1516,26 @@ impl Layout<'_> {
             moved,
             scene,
         );
+        scene.window = outer;
+        let shows_bar = view.style.key.is_some()
+            && view.style.key == self.moving
+            && !view.style.touch.includes(TouchUse::BARLESS);
+        if shows_bar && furthest > 0.0 {
+            let viewport = axis.main(room.area.size);
+            let length = (viewport * viewport / axis.main(content)).max(SHORTEST_BAR);
+            let along = (viewport - length) * moved.max(0.0) / furthest;
+            let across = axis.cross(room.area.size) - BAR_WIDTH * 2.0;
+            let shift = axis.size(along, across);
+            let bar = Rect {
+                origin: Point {
+                    x: room.area.origin.x + shift.width,
+                    y: room.area.origin.y + shift.height,
+                },
+                size: axis.size(length, BAR_WIDTH),
+            };
+            let place = Place { area: bar, ..room };
+            self.fill(place, Color::Tertiary, BAR_WIDTH / 2.0, scene);
+        }
     }
 
     fn place_field(&self, field: &Field, key: Option<Key>, room: Place, scene: &mut Scene) {
@@ -765,8 +1551,12 @@ impl Layout<'_> {
             .focus
             .filter(|focus| Some(focus.key) == key)
             .map(|focus| {
-                self.type_setter
-                    .caret(&text, style, width, shown_place(field, focus.caret))
+                self.type_setter.caret(
+                    text.as_str().into(),
+                    style,
+                    width,
+                    shown_place(field, focus.caret),
+                )
             });
         let hidden = caret.map_or(0.0, |caret| {
             (caret.x + CARET_WIDTH - inner.size.width).max(0.0)
@@ -781,22 +1571,50 @@ impl Layout<'_> {
         } else {
             (text.as_str(), room.inherited.color)
         };
-        let block = self.type_setter.set(shown, style, width);
+        let (block, _) = self.type_setter.set(shown.into(), style, width);
         let area = Rect {
             origin,
             size: block.size,
         };
-        self.write(
-            block,
-            Place {
-                area,
-                visible,
-                ..room
-            },
-            color,
-            scene,
-        );
-        if let Some(caret) = caret {
+        let focus = self.focus.filter(|focus| Some(focus.key) == key);
+        let range = focus
+            .map(Focus::range)
+            .map(|(start, end)| (shown_place(field, start), shown_place(field, end)));
+        let chosen = range.filter(|(start, end)| start < end);
+        let text_room = Place {
+            area,
+            visible,
+            ..room
+        };
+        if let Some(key) = key {
+            let raw_places = if field.secure {
+                field.text.char_indices().map(|(at, _)| at).collect()
+            } else {
+                Vec::new()
+            };
+            let words = Words::from(text.as_str());
+            Self::choosable(
+                Passage {
+                    key,
+                    text: text.clone(),
+                    weights: Vec::new(),
+                    style,
+                    width,
+                    origin: room.map.rect(area).origin,
+                    visible,
+                    raw_length: field.text.len(),
+                    raw_places,
+                    is_field: true,
+                    is_secret: field.secure,
+                },
+                scene,
+            );
+            if let Some(range) = chosen {
+                self.place_choice(words, style, width, range, text_room, scene);
+            }
+        }
+        self.write(block, text_room, color, scene);
+        if let Some(caret) = caret.filter(|_| chosen.is_none()) {
             let origin = Point {
                 x: origin.x + caret.x,
                 y: origin.y + caret.y,
@@ -810,12 +1628,233 @@ impl Layout<'_> {
                 visible: room.visible,
                 ..room
             };
+            scene.chosen = Some(room.map.rect(place.area));
             self.fill(place, room.inherited.color, 0.0, scene);
         }
     }
 
+    fn choosable(passage: Passage, scene: &mut Scene) {
+        if scene.sight.is_none() && !passage.visible.is_empty() {
+            scene.writings.push(passage);
+        }
+    }
+
+    fn place_choice(
+        &self,
+        words: Words<'_>,
+        style: Typography,
+        width: f32,
+        range: (usize, usize),
+        place: Place,
+        scene: &mut Scene,
+    ) {
+        let bands = self.type_setter.bands(words, style, width, range);
+        let shift = |mut band: Rect| {
+            band.origin.x += place.area.origin.x;
+            band.origin.y += place.area.origin.y;
+            band
+        };
+        let bands: Vec<Rect> = bands.into_iter().map(shift).collect();
+        for &area in &bands {
+            self.fill(Place { area, ..place }, Color::FadedAccent(70), 0.0, scene);
+        }
+        let (Some(first), Some(last)) = (bands.first(), bands.last()) else {
+            return;
+        };
+        let whole = bands.iter().skip(1).fold(*first, |all, band| {
+            let left = all.origin.x.min(band.origin.x);
+            let right = (all.origin.x + all.size.width).max(band.origin.x + band.size.width);
+            let bottom = band.origin.y + band.size.height;
+            Rect {
+                origin: Point {
+                    x: left,
+                    y: all.origin.y,
+                },
+                size: Size {
+                    width: right - left,
+                    height: bottom - all.origin.y,
+                },
+            }
+        });
+        scene.chosen = Some(place.map.rect(whole));
+        let ends = [
+            (first.origin.x, first),
+            (last.origin.x + last.size.width, last),
+        ];
+        for (key, (x, band)) in (FIRST_GRIP..).zip(ends) {
+            self.place_grip(Key(key), x, *band, place, scene);
+        }
+    }
+
+    fn place_grip(&self, key: Key, x: f32, band: Rect, place: Place, scene: &mut Scene) {
+        let bottom = band.origin.y + band.size.height;
+        let stem = Rect {
+            origin: Point {
+                x: x - CARET_WIDTH * 0.5,
+                y: band.origin.y,
+            },
+            size: Size {
+                width: CARET_WIDTH,
+                height: band.size.height,
+            },
+        };
+        let knob = Rect {
+            origin: Point {
+                x: x - GRIP * 0.5,
+                y: bottom - 1.0,
+            },
+            size: Size {
+                width: GRIP,
+                height: GRIP,
+            },
+        };
+        let middle = place.map.rect(Rect {
+            origin: Point { x, y: bottom },
+            size: Size::default(),
+        });
+        let touch = place.visible.shrink(Insets::all(-1.0));
+        if !touch.contains(middle.origin) {
+            return;
+        }
+        let free = Place {
+            visible: place.reach,
+            ..place
+        };
+        for (area, corner) in [(stem, 0.0), (knob, GRIP * 0.5)] {
+            self.fill(Place { area, ..free }, Color::Accent, corner, scene);
+        }
+        let area = place.map.rect(knob).shrink(Insets::all(-GRIP));
+        scene.targets.push(Target {
+            key,
+            area,
+            visible: area,
+            wants: Use::Touch(TouchUse::DRAGS),
+        });
+    }
+
+    fn place_choosable(
+        &self,
+        runs: &Runs,
+        style: Typography,
+        width: f32,
+        place: Place,
+        scene: &mut Scene,
+    ) {
+        let [_, _, _, _, rest @ ..] = place.id.to_be_bytes();
+        let key = Key(u32::from_be_bytes(rest) & 0x3FFF_FFFF | FIRST_WRITING);
+        let length = runs.text.len();
+        Self::choosable(
+            Passage {
+                key,
+                text: runs.text.clone(),
+                weights: runs.weights.clone(),
+                style,
+                width,
+                origin: place.map.rect(place.area).origin,
+                visible: place.map.rect(place.area).intersect(place.visible),
+                raw_length: length,
+                raw_places: Vec::new(),
+                is_field: false,
+                is_secret: false,
+            },
+            scene,
+        );
+        let picked = self.picked.filter(|picked| picked.key == key);
+        let range = picked.map(Focus::range);
+        if let Some(range) = range.filter(|(start, end)| start < end && *end <= length) {
+            self.place_choice(runs.words(), style, width, range, place, scene);
+        }
+    }
+
+    fn fitted(&self, runs: &Runs, inherited: Inherited, width: f32) -> Typography {
+        let mut style = inherited.typography();
+        let least = style.points * inherited.writing.least_size.unwrap_or(1.0);
+        while style.points > least && self.type_setter.is_cut(runs.words(), style, width) {
+            style.points = (style.points * SHRINK_STEP).max(least);
+        }
+        style
+    }
+
+    fn place_text(&self, view: &View, inner: Place, scene: &mut Scene) {
+        let inherited = inner.inherited;
+        let runs = Runs::of(view, inherited);
+        let width = inner.area.size.width + ROUNDING;
+        let style = self.fitted(&runs, inherited, width);
+        let (block, spans) = self.type_setter.set(runs.words(), style, width);
+        let area = aligned(block.size, inner.area, view.style.align);
+        if inherited.writing.selectable == Some(true) {
+            self.place_choosable(&runs, style, width, Place { area, ..inner }, scene);
+        }
+        let thickness = (style.points * RULE_SHARE).max(1.0 / self.scale);
+        let height = self.type_setter.line_height(style);
+        let mut start = 0;
+        for run in &runs.parts {
+            let count = spans.iter().skip(start);
+            let count = count.take_while(|span| span.at < run.end).count();
+            let glyphs = block.glyphs.iter().skip(start).take(count).copied();
+            let words = TextBlock {
+                size: block.size,
+                glyphs: glyphs.collect(),
+            };
+            let place = Place {
+                area,
+                inherited: run.inherited,
+                ..inner
+            };
+            let is_redacted = run.inherited.writing.redacted == Some(true);
+            if !is_redacted {
+                self.write(words, place, run.inherited.color, scene);
+            }
+            let spans = spans.get(start..start + count).unwrap_or_default();
+            start += count;
+            if let (Some(part), Some(speech)) = (run.part, &mut scene.spoken)
+                && part.style.touch.includes(TouchUse::TAPS)
+            {
+                let heard = speech.place();
+                let shown = inner.rest.rect(area);
+                finish(part, shown, run.inherited.disabled, heard, speech);
+            }
+            for line in spans.chunk_by(|one, other| one.line == other.line) {
+                let from = line.first().map_or(0.0, |span| span.from);
+                let to = line.last().map_or(0.0, |span| span.to);
+                let top = self
+                    .type_setter
+                    .line_top(style, line.first().map_or(0, |span| span.line));
+                let band = |y: f32, height: f32| Place {
+                    area: Rect {
+                        origin: Point {
+                            x: area.origin.x + from,
+                            y: area.origin.y + top + y,
+                        },
+                        size: Size {
+                            width: to - from,
+                            height,
+                        },
+                    },
+                    ..place
+                };
+                if is_redacted {
+                    self.redact(band(height * 0.15, height * 0.7), scene);
+                    continue;
+                }
+                let writing = run.inherited.writing;
+                let lines = [
+                    (writing.underline, UNDERLINE_SHARE),
+                    (writing.strike, STRIKE_SHARE),
+                ];
+                for (_, share) in lines.into_iter().filter(|(on, _)| *on == Some(true)) {
+                    let rule = band(height * share, thickness);
+                    self.fill(rule, run.inherited.color, 0.0, scene);
+                }
+                if let Some(part) = run.part {
+                    Self::add_target(part, &band(0.0, height), scene);
+                }
+            }
+        }
+    }
+
     fn place_icon(&self, icon: Icon, room: Place, align: Align, scene: &mut Scene) {
-        let edge = room.inherited.font.points() * ICON_SHARE;
+        let edge = room.inherited.points() * ICON_SHARE;
         let size = Size {
             width: edge,
             height: edge,
@@ -829,18 +1868,13 @@ impl Layout<'_> {
     }
 
     fn fill(&self, place: Place, color: Color, corner: f32, scene: &mut Scene) {
-        self.mark(
-            Shape::Fill {
-                corner: round(corner * place.map.zoom * self.scale),
-            },
-            place,
-            color,
-            scene,
-        );
+        let shape = Shape::Fill {
+            corner: self.pixels(corner, place.map),
+        };
+        self.mark(shape, place, color, None, scene);
     }
-
     fn write(&self, block: TextBlock, place: Place, color: Color, scene: &mut Scene) {
-        let bleed = Insets::all(place.inherited.font.points() * 0.25);
+        let bleed = Insets::all(place.inherited.points() * 0.25);
         let area = Rect {
             origin: Point {
                 x: place.area.origin.x - bleed.leading,
@@ -848,31 +1882,170 @@ impl Layout<'_> {
             },
             size: place.area.size.expand(bleed),
         };
-        let shape = Shape::Glyphs {
-            origin: place.map.point(place.area.origin),
-            glyphs: if place.map == Map::SAME {
-                block
-            } else {
-                block.zoomed(place.map.zoom)
-            }
-            .glyphs,
+        let block = if place.map == Map::SAME {
+            block
+        } else {
+            block.zoomed(place.map.zoom)
         };
-        self.mark(shape, Place { area, ..place }, color, scene);
+        let origin = place.map.point(place.area.origin);
+        let shape = if place.map.is_upright() && block.is_small(LARGEST_MASK) {
+            Shape::Glyphs {
+                origin,
+                glyphs: block.glyphs,
+            }
+        } else {
+            let path = self.type_setter.path(&block, |point| {
+                let turned = turned(point, place.map.turn);
+                Point {
+                    x: origin.x * self.scale + turned.x,
+                    y: origin.y * self.scale + turned.y,
+                }
+            });
+            Shape::Path(path)
+        };
+        self.push(shape, Place { area, ..place }, color, None, scene);
     }
 
-    fn mark(&self, shape: Shape, place: Place, color: Color, scene: &mut Scene) {
+    fn placed(&self, shape: Shape, place: &Place) -> Shape {
+        let on_screen = |point: Point| {
+            let point = place.map.point(point);
+            Point {
+                x: point.x * self.scale,
+                y: point.y * self.scale,
+            }
+        };
+        let length =
+            |pixels: i32| to_f32(pixels) / (place.map.zoom * self.scale).max(f32::MIN_POSITIVE);
+        match shape {
+            Shape::Path(path) => Shape::Path(path.map(on_screen)),
+            Shape::Fill { corner } if !place.map.is_upright() => {
+                Shape::Path(Path::rounded(place.area, length(corner)).map(on_screen))
+            }
+            Shape::Border { corner, width } if !place.map.is_upright() => {
+                let half = length(width) * 0.5;
+                let middle =
+                    Path::rounded(place.area.shrink(Insets::all(half)), length(corner) - half);
+                Shape::Path(middle.stroke(half).map(on_screen))
+            }
+            shape => shape,
+        }
+    }
+
+    fn mark(
+        &self,
+        shape: Shape,
+        place: Place,
+        color: Color,
+        gradient: Option<&Gradient>,
+        scene: &mut Scene,
+    ) {
+        let on_screen = |point: Point| {
+            let point = place.map.point(point);
+            Point {
+                x: point.x * self.scale,
+                y: point.y * self.scale,
+            }
+        };
+        let shape = self.placed(shape, &place);
+        let blend = gradient.map(|gradient| {
+            Pattern::Blend(Blend {
+                spread: gradient.spread.map(
+                    |share| {
+                        on_screen(Point {
+                            x: place.area.origin.x + share.x * place.area.size.width,
+                            y: place.area.origin.y + share.y * place.area.size.height,
+                        })
+                    },
+                    place.map.zoom * self.scale,
+                    place.map.degrees,
+                ),
+                stops: gradient
+                    .stops
+                    .iter()
+                    .map(|&(at, color)| (at, self.resolve(color, &place.inherited)))
+                    .collect(),
+            })
+        });
+        self.push(shape, place, color, blend, scene);
+    }
+
+    fn push(
+        &self,
+        shape: Shape,
+        place: Place,
+        color: Color,
+        pattern: Option<Pattern>,
+        scene: &mut Scene,
+    ) {
         let area = place.map.rect(place.area).to_pixels(self.scale);
-        let visible = area.intersect(place.visible.to_pixels(self.scale));
-        let color = faded(color.resolve(self.theme), place.inherited.opacity);
+        let bounds = match &shape {
+            Shape::Path(path) => path.bounds(),
+            _ => area,
+        };
+        let visible = bounds.intersect(place.visible.to_pixels(self.scale));
+        let color = if pattern.is_some() {
+            Rgba::from_hex(0xFFFF_FFFF)
+        } else {
+            self.resolve(color, &place.inherited)
+        };
+        let color = faded(color, place.inherited.opacity);
         if !visible.is_empty() && color.alpha > 0 {
             scene.marks.push(Mark {
                 shape,
                 area,
                 visible,
                 color,
+                pattern,
+                clip: place.clip,
             });
         }
     }
+}
+
+fn has_mask(view: &View) -> bool {
+    let mut layers = view.layers.iter();
+    layers.any(|child| child.style.layer == Layer::Mask)
+}
+
+fn own_slot(style: &Style, slot: usize) -> u64 {
+    match (style.name, style.order) {
+        (Some(name), _) => u64::from(name) | NAMED,
+        (None, Some(order)) => u64::from(order),
+        (None, None) => u64::try_from(slot).map_or(u64::MAX, |slot| slot + 1),
+    }
+}
+
+fn let_out(style: &Style, place: Place, edges: &Edges) -> Place {
+    if style.spills == Spills(0) {
+        return place;
+    }
+    let extra = edges.beyond(place.rest.rect(place.area));
+    Place {
+        area: place.area.expand(style.spills.only(extra)),
+        ..place
+    }
+}
+
+fn content_of(view: &View, marks: Range<usize>) -> Option<Content> {
+    let poses = **view.style.swap.as_ref()?;
+    Some(Content {
+        what: view.kind.clone(),
+        poses,
+        marks,
+    })
+}
+
+fn near_edge(style: &Style, place: &Place, window: Option<(Rect, Axis)>, look: Look) -> Look {
+    let (Some(poses), Some((window, axis))) = (style.near.as_deref(), window) else {
+        return look;
+    };
+    let area = place.rest.rect(place.area);
+    let length = axis.main(area.size).max(1.0);
+    let before = axis.along(window.origin) - axis.along(area.origin);
+    let after = axis.main(area.size) - axis.main(window.size) - before;
+    let share = |hidden: f32| (hidden / length).clamp(0.0, 1.0);
+    look.toward_pose(&poses[0], share(before))
+        .toward_pose(&poses[1], share(after))
 }
 
 fn scrolled_origin(origin: Point, axis: Axis, moved: f32) -> Point {
@@ -891,26 +2064,13 @@ fn faded(color: Rgba, opacity: f32) -> Rgba {
     }
 }
 
-fn find_field(view: &View, key: Key, inherited: Inherited) -> Option<(&Field, &Style, Inherited)> {
-    let inherited = inherited.with(&view.style);
-    match &view.kind {
-        Kind::Field(field) if view.style.key == Some(key) => Some((field, &view.style, inherited)),
-        Kind::Offstage => None,
-        _ => view
-            .children
-            .iter()
-            .find_map(|child| find_field(child, key, inherited)),
-    }
-}
-
 fn find_scroll(view: &View, key: Key, inherited: Inherited) -> Option<(&View, Axis, Inherited)> {
     let inherited = inherited.with(&view.style);
     match view.kind {
         Kind::Scroll(axis) if view.style.key == Some(key) => Some((view, axis, inherited)),
         Kind::Offstage => None,
         _ => view
-            .children
-            .iter()
+            .parts()
             .find_map(|child| find_scroll(child, key, inherited)),
     }
 }

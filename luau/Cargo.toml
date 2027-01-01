@@ -6,3 +6,6 @@ license = "Apache-2.0"
 publish = false
 build = "build.rs"
 links = "choscormobile_luau_engine"
+
+[dependencies]
+choscormobile-clib = { path = "../clib" }

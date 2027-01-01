@@ -1,6 +1,6 @@
 --!strict
 
-export type Reader = { sources: { [Source]: true }, invalidate: (Reader) -> () }
+export type Reader = { sources: { [Source]: true }, invalidate: (Reader) -> (), acts: boolean? }
 export type Source = { readers: { [Reader]: true } }
 
 export type State<T> = { value: T }
@@ -31,7 +31,7 @@ local function announce(source: Source)
 end
 
 local function refuseWhileDrawing(level: number)
-	if current then
+	if current and not current.acts then
 		error("state can't change while a screen is being described; change it in an action instead", level + 1)
 	end
 end
