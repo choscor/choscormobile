@@ -92,11 +92,18 @@ ANSWER_YES=290,359
 REMOVE_IN_MENU=70,460
 YES_REMOVE=282,320
 OK_STOPPED=306,257
+OK_STOLEN=302,336
 TALLY_BUTTON=180,338
 TALLY=target/tally.pack
+DAMAGED_BYTE=8000
 DAMAGED_TALLY=target/tally-damaged.pack
 DOLLY=target/dolly.pack
 CUT_OFF_DOLLY=target/dolly-cut-off.pack
+NEWER_TALLY=target/tally-newer.pack
+STOLEN_TALLY=target/tally-stolen.pack
+UPDATE_PICTURE=target/install-update.ppm
+UPDATED_TALLY_PICTURE=target/install-updated-tally.ppm
+STOLEN_PICTURE=target/install-stolen.ppm
 REFUSED_PICTURE=target/install-refused.ppm
 OFFERED_DOLLY_PICTURE=target/install-offered-dolly.ppm
 INSTALLED_DOLLY_PICTURE=target/install-done-dolly.ppm
@@ -646,11 +653,26 @@ guess_after_restart() {
 }
 
 prepare_packages() {
+    local keys
+    keys=$(mktemp -d)
+    ./app.sh --new-key "$keys/maker" >/dev/null
+    ./app.sh --new-key "$keys/thief" >/dev/null
     ./app.sh apps/tally --pack "$TALLY"
-    head -c 40 "$TALLY" >"$DAMAGED_TALLY"
     sed 's/Tally/Dolly/; s/Đếm/Bềnh/; s/return function/return functiom/' "$TALLY" >"$DOLLY"
     head -c 300 "$DOLLY" >"$CUT_OFF_DOLLY"
-    local unlock=() taps key
+    rm -rf "$NEWER_TALLY.app"
+    cp -R apps/tally "$NEWER_TALLY.app"
+    echo 'version = 2' >>"$NEWER_TALLY.app/about.toml"
+    sed -i.old 's/One more/Count on/' "$NEWER_TALLY.app/main.luau"
+    ./app.sh "$NEWER_TALLY.app" --pack "$STOLEN_TALLY" --key "$keys/thief"
+    ./app.sh "$NEWER_TALLY.app" --pack "$NEWER_TALLY" --key "$keys/maker"
+    for package in "$TALLY" "$DOLLY" "$CUT_OFF_DOLLY"; do
+        ./app.sh --sign "$package" --key "$keys/maker"
+    done
+    rm -r "$keys"
+    cp "$TALLY" "$DAMAGED_TALLY"
+    printf '\0' | dd of="$DAMAGED_TALLY" bs=1 seek="$DAMAGED_BYTE" conv=notrunc 2>/dev/null
+    local unlock=() taps key package
     for key in "${PASSCODE[@]}" "${PASSCODE[@]}"; do unlock+=(--tap "$key"); done
     draw_here "$REFUSED_PICTURE" --deliver "$DAMAGED_TALLY" "${unlock[@]}"
     draw_here "$OFFERED_DOLLY_PICTURE" --deliver "$DOLLY" "${unlock[@]}"
@@ -664,6 +686,11 @@ prepare_packages() {
     draw_here "$NEW_TALLY_PICTURE" "${taps[@]}"
     taps+=(--tap "$TALLY_BUTTON" --tap "$TALLY_BUTTON")
     draw_here "$USED_TALLY_PICTURE" "${taps[@]}"
+    taps+=(--tap "$HOME_STRIP")
+    draw_here "$STOLEN_PICTURE" "${taps[@]}" --deliver "$STOLEN_TALLY"
+    taps+=(--deliver "$NEWER_TALLY")
+    draw_here "$UPDATE_PICTURE" "${taps[@]}"
+    draw_here "$UPDATED_TALLY_PICTURE" "${taps[@]}" --tap "$ANSWER_YES" --tap "$INSTALLED_APP"
 }
 
 shows() {
@@ -815,13 +842,39 @@ remove_installed_app() {
     shows "$HOME_PICTURE" "$BYTES_ABOVE_CARD"
 }
 
+refuse_stolen() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    enter "${PASSCODE[@]}"
+    shows "$STOLEN_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$OK_STOLEN"
+    shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$INSTALLED_APP"
+    shows "$USED_TALLY_PICTURE"
+    echo '{"execute":"quit"}'
+}
+
+update() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    enter "${PASSCODE[@]}"
+    shows "$UPDATE_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$ANSWER_YES"
+    shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$INSTALLED_APP"
+    shows "$UPDATED_TALLY_PICTURE"
+    tap "$HOME_STRIP"
+    shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
+    echo '{"execute":"quit"}'
+}
+
 use_after_restart_and_remove() {
     local log=$1 touches=0
     wait_for_phone "$log"
     enter "${PASSCODE[@]}"
     shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
     tap "$INSTALLED_APP"
-    shows "$USED_TALLY_PICTURE"
+    shows "$UPDATED_TALLY_PICTURE"
     tap "$HOME_STRIP"
     shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
     remove_installed_app
@@ -878,7 +931,8 @@ install_test() {
     create_disk
     KEEPS_DISK=1
     : >"$log"
-    for step in "install_and_use $TALLY" use_after_restart_and_remove \
+    for step in "install_and_use $TALLY" "refuse_stolen $STOLEN_TALLY" \
+        "update $NEWER_TALLY" use_after_restart_and_remove \
         "refuse_damaged $DAMAGED_TALLY" "open_cut_off $CUT_OFF_DOLLY" "install_again $TALLY"; do
         read -r part package <<<"$step"
         echo "-- $part" >>"$log"
@@ -890,7 +944,7 @@ install_test() {
     [ "$(grep -o 'app 100[0-9] [a-z]*' "$log" | uniq | tr '\n' ' ')" = \
         'app 1001 is app 1002 stopped app 1003 is ' ] ||
         die "an app got the wrong number, or a broken one opened, see $log"
-    say 'Install test passed: a delivered app was installed, kept its data after a restart, and was removed; installed again it got a new number and no old data; a damaged file was refused, and an app that was cut off stopped alone and could be removed'
+    say 'Install test passed: a delivered app was installed, kept its data after a restart and an update, took no update from another maker, and was removed; installed again it got a new number and no old data; a damaged file was refused, and an app that was cut off stopped alone and could be removed'
 }
 
 meet_intruders() {

@@ -5,6 +5,7 @@ use choscormobile_apphost::app::{About, Bundle, Clock, package};
 use choscormobile_apphost::device::Device as _;
 use choscormobile_apphost::phone::{Look, Phone};
 use choscormobile_apphost::png;
+use choscormobile_package::{Secret, sign};
 use choscormobile_shell::{Slot, Surface, View};
 use choscormobile_ui::{Language, Point, Size, Theme, Touch};
 
@@ -470,9 +471,19 @@ return function()
 	end
 end"#;
 
+fn signed_app(name: &str, source: &str, version: &str, maker: u8) -> Vec<u8> {
+    let mut bundle = app(name, source);
+    bundle.about = bundle.about.and_then(|about| about.with_version(version));
+    let secret = Secret::from_bytes(&[maker; 48]);
+    sign(&package(&bundle).pack(), &secret).expect("signed")
+}
+
 fn deliver(phone: &mut Phone, name: &str, source: &str) {
-    let packed = package(&app(name, source)).pack();
-    phone.deliver(&packed).expect("a whole package");
+    deliver_file(phone, &signed_app(name, source, "1", 1));
+}
+
+fn deliver_file(phone: &mut Phone, file: &[u8]) {
+    phone.deliver(file).expect("a file");
     settle(phone);
 }
 
@@ -550,19 +561,50 @@ fn a_look_alike_is_not_installed() {
 #[test]
 fn a_damaged_file_is_refused_and_the_home_screen_lives() {
     let mut phone = phone(&[("Notes", HONEST)]);
-    let whole = package(&app("Music", HONEST)).pack();
-    for file in [
-        &b"no app at all"[..],
-        &whole[..whole.len() - 1],
-        &[0xFF; 99],
+    let plain = package(&app("Music", HONEST)).pack();
+    let whole = signed_app("Music", HONEST, "1", 1);
+    let broken = sign(&plain[..plain.len() - 1], &Secret::from_bytes(&[1; 48])).expect("signed");
+    for (file, problem) in [
+        (&b"no app at all"[..], "nobody signed it"),
+        (&plain, "nobody signed it"),
+        (&whole[..whole.len() - 1], "damaged"),
+        (&broken, "damaged"),
+        (&[0xFF; 99], "nobody signed it"),
     ] {
-        phone.deliver(file).expect("a file");
-        settle(&mut phone);
-        assert!(says(&phone, "damaged"), "{}", phone.take_log());
+        deliver_file(&mut phone, file);
+        assert!(says(&phone, problem), "{}", phone.take_log());
         assert!(!says(&phone, "Install"));
         press(&mut phone, "OK");
-        assert!(says(&phone, "Notes") && !says(&phone, "damaged"));
+        assert!(says(&phone, "Notes") && !says(&phone, problem));
     }
+}
+
+#[test]
+fn an_update_keeps_what_the_app_saved() {
+    let mut phone = phone(&[("Honest", HONEST)]);
+    deliver(&mut phone, "Music", KEEPER_OF_TAPS);
+    press(&mut phone, "Install");
+    press(&mut phone, "Music");
+    tap(&mut phone, MIDDLE);
+    tap(&mut phone, STRIP);
+    deliver(&mut phone, "Music", KEEPER_OF_TAPS);
+    assert!(says(&phone, "already have this version"));
+    press(&mut phone, "OK");
+    let newer = KEEPER_OF_TAPS.replace("tapped", "newer");
+    deliver_file(&mut phone, &signed_app("Music", &newer, "2", 2));
+    assert!(says(&phone, "looks like an app that you have"));
+    press(&mut phone, "OK");
+    deliver_file(&mut phone, &signed_app("Music", &newer, "2", 1));
+    assert!(says(&phone, "same maker as the one you have"));
+    save(&mut phone, "update.png");
+    assert_eq!(phone.shell().cards().count(), 1);
+    press(&mut phone, "Update");
+    assert_eq!(phone.shell().cards().count(), 0, "the old app is closed");
+    press(&mut phone, "Music");
+    phone.take_log();
+    tap(&mut phone, MIDDLE);
+    let log = phone.take_log();
+    assert!(log.contains("newer 2"), "{log}");
 }
 
 #[test]

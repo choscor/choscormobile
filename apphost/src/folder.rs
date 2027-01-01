@@ -24,7 +24,7 @@ pub fn read(path: &Path) -> io::Result<Bundle> {
     let about = path.join(ABOUT);
     if about.exists() {
         let found = read_about(&fs::read_to_string(&about)?);
-        let problem = "about.toml needs a name, an icon and a color that the phone allows";
+        let problem = "about.toml needs a name, an icon and a color that the phone allows, and a whole number if it has a version";
         bundle.about = Some(found.ok_or_else(|| io::Error::other(problem))?);
     }
     Ok(bundle)
@@ -34,13 +34,22 @@ fn read_about(text: &str) -> Option<About> {
     let mut fields = BTreeMap::new();
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
         let (field, value) = line.split_once('=')?;
-        let value = value.trim().strip_prefix('"')?.strip_suffix('"')?;
-        fields.insert(field.trim(), value);
+        let (field, value) = (field.trim(), value.trim());
+        let value = if field == "version" {
+            value
+        } else {
+            value.strip_prefix('"')?.strip_suffix('"')?
+        };
+        fields.insert(field, value);
     }
     let mut field = |name: &str| fields.remove(name);
     let about = About::new(field("name")?, field("icon")?, field("color")?)?;
     let about = match field("vietnamese") {
         Some(name) => about.in_vietnamese(name)?,
+        None => about,
+    };
+    let about = match field("version") {
+        Some(version) => about.with_version(version)?,
         None => about,
     };
     fields.is_empty().then_some(about)

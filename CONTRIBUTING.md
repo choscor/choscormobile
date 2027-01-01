@@ -391,6 +391,7 @@ smallest first. The names are:
 | `about:icon` | The name of one of the system's icons |
 | `about:name` | The app's name, 1 to 24 characters |
 | `about:name:vi` | Its name in Vietnamese, if it has one |
+| `about:version` | A whole number, left out for version 1 |
 | `source:app` | The main file |
 | `source:app/NAME` | Another file that the app loads |
 | `picture:NAME` | A PNG or JPEG picture |
@@ -404,6 +405,7 @@ name = "Notes"
 vietnamese = "Ghi chú"
 icon = "edit"
 color = "#C98A12"
+version = 2
 ```
 
 Anything else is refused, and so is an entry that is out of order or there twice. A package can
@@ -414,15 +416,40 @@ proved, and the time they leave was measured only on a computer.
 ### Installing apps
 
 ```sh
-./app.sh apps/tally --pack tally.pack
+./app.sh --new-key ~/maker.key
+./app.sh apps/tally --pack tally.pack --key ~/maker.key
 ./app.sh --deliver tally.pack
 DELIVER=tally.pack ./sim.sh
 ```
 
-The second line hands the package to the phone in the browser, the third one to the simulated
-phone. The home screen then asks whether to install it. Hold an installed app to remove it.
-There is no store, no signature and no update yet, so the person has to know where a file comes
-from.
+The first line makes a secret key, once. The third line hands the package to the phone in the browser,
+the fourth one to the simulated phone. The home screen then asks whether to install it. Hold an installed app to remove it.
+There is no store yet, so the person has to know where a file comes from.
+
+### Signed apps
+
+The phone installs only packages that their maker signed. A signed file starts with `CHOSAPP1`, the
+maker's public key of 32 bytes and a signature of 7,856 bytes over everything that follows. The phone
+checks the signature before it reads any entry. Apps that are built into the system aren't signed.
+
+- An update needs the same key and the same name as the installed app, and a higher `version`. It
+  keeps the app's data. Another maker can't update the app, and can't install one with a name that looks like it.
+- A signature shows that two files come from the same maker. It doesn't show who that is, or that the
+  app is harmless. The first time, the phone has nothing to compare with.
+- An update is saved beside the old package, and then one write to the list of apps switches to it. So
+  after a power cut the phone should have the old app or the new one. This is by design and not
+  tested.
+- Removing an app also forgets its maker and its version.
+- The key file isn't encrypted. Whoever has it can update your apps, and without it nobody can. There is
+  no way yet to change a key or to take one back. `--new-key` makes the file readable only by you, never
+  replaces a file, and refuses a folder in a git repository. `--sign FILE --key KEY` signs a packed app
+  later, so the key can stay on another computer.
+
+`signature/` holds the signature: SLH-DSA-SHA2-128s from the standard FIPS 205. We wrote it ourselves
+because it needs nothing but SHA-256, is small enough to read, and is expected to hold against quantum
+computers too. Its keys match an example that NIST published, and its signatures match another program's.
+It is tested, not proved, and nobody outside has reviewed it. Signing doesn't hide the key from a
+program that measures time on the same computer.
 
 - Only the home screen can ask to install or remove, and only the keeper does it.
 - The keeper reads only the `about:` entries. The rest of a package stays closed until the app's
@@ -616,7 +643,7 @@ tools:
 | Random attacks | `./sim.sh storm`, 40 boots every night and 1 for each change to what boots | Six programs make random kernel calls, with random rights, addresses and deadlines, while a watcher stops and restarts them, 5,000 rounds for each boot. The kernel is built with its own checks on, so after every call it tests all its messaging rules, and that stopped programs keep no memory or deadline. `STORM_SEED` repeats the same random choices, but the timing can differ slightly |
 | Long use | `./sim.sh long`, for three hours every night | The whole phone in the emulator, used again and again: six apps open, a seventh stops at once, and the button turns the screen off and on. Every screen has to appear, the first app has to count every tap, and no part of the phone may keep more rights, get more than 10% slower, or take more than 10% and two pages more memory in the second half than in the first. A slower leak goes unnoticed. The kernel is built with a counter that prints this at each press of the button. It installs one app once, and doesn't restart the phone |
 | App test | `./sim.sh app`, and at the end of `./sim.sh test` | The home screen, the shell, the store and two apps as separate processes of the real kernel in the emulator: the first app keeps its state while the other is open and while the phone is locked. After a restart a wrong passcode opens nothing, and with the right one the app finds what it saved. After 5 wrong ones, a restart doesn't end the wait, so even the right passcode opens nothing. Below the clock the phone's screen has exactly the same pixels as the picture drawn on this computer |
-| Installing apps | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a delivered app is installed after the person agrees, keeps its data after a restart, and is removed. Installed again, it gets a new number and no old data. A damaged file is refused, and a package that was cut off after its first entries stops only its own app and can be removed. It doesn't cover a power cut while an app is installed or removed, and doesn't look at the disk to see that the files of a removed app are gone |
+| Installing apps | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a delivered app is installed after the person agrees, keeps its data after a restart and an update, and is removed. An update from another maker is refused. Installed again, it gets a new number and no old data. A damaged file is refused, and a package that was cut off after its first entries stops only its own app and can be removed. It doesn't cover a power cut while an app is installed or removed, and doesn't look at the disk to see that the files of a removed app are gone |
 | New texts | `cargo test --release -p choscormobile-shell --test new_texts --target <your computer>` | How the home and lock screens count new texts, that only Messages in front clears the count, and that the screens learn the number alone. The phone forgets the count when it restarts, except for texts that Messages hasn't taken |
 | Alarms | `cargo test --release -p choscormobile-shell --test alarms --test ringer --target <your computer>`, and `./sim.sh app` | Who can set and silence an alarm, that it rings on time and once, and that its sound ends after 10 minutes. On the real kernel in the emulator, a timer of one minute in Clock lights the dark phone, sounds until the power button mutes it, stays on the lock screen and is stopped there. That test doesn't check that Stop ends a sound that wasn't muted. It doesn't cover a wait of more than a minute on the kernel |
 | Files and picking them | `cargo test --release -p choscormobile-apphost --test phone --target <your computer>` | On this computer: each app reaches only its own files, an app installed later finds none of a removed one, an app gets only the photo or file that the person picks, and a file is saved into Photos or Files only after a yes, without replacing another. On the kernel, `./sim.sh app` checks that the file of an installed app is there after a restart. Handing a picked or saved file over on the kernel has no test that runs by itself until Photos or Files is built |
@@ -672,6 +699,7 @@ What this leaves open:
 | `ui/` | Layout, text and drawing, without unsafe code or outside crates |
 | `luau/` | The safe Rust side of the Luau engine, with its memory and time limits |
 | `third_party/luau/` | The Luau engine itself, in C++. The only other C++ is two small files around it, in `luau/src/`, and the C++ headers that its compiler needs, in `clib/include/` |
+| `signature/` | Signs and checks app packages. Uses nothing from outside |
 | `package/` | How an app is packed. Holds no engine, so any program can read what an app says about itself |
 | `catalog/` | The list of apps: their names, numbers and the rules for installing one |
 | `keeper/` | The process that opens the storage, installs and removes apps, and gives each app the right to its own files |

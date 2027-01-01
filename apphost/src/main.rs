@@ -15,6 +15,7 @@ use choscormobile_apphost::app::{
 use choscormobile_apphost::device::{Alone, Device};
 use choscormobile_apphost::folder;
 use choscormobile_apphost::gallery;
+use choscormobile_apphost::maker::{new_key, read_key, sign_file, signed};
 use choscormobile_apphost::phone::{Look, Phone};
 use choscormobile_apphost::png;
 use choscormobile_apphost::ppm;
@@ -59,9 +60,13 @@ running, and pull it sideways for the app before this one.
   --tap X,Y            tap here first; can be repeated
   --speak              print what a screen reader would read, and stop
   --preview NAME       show one view from the folder's previews.luau instead of the app
-  --deliver FILE       like --phone, and hand the phone this package to install
+  --deliver FILE       like --phone, and hand the phone this package to install, after
+                       the taps before it; can be repeated
   --widgets            show the app's widgets and live cards instead of the app
   --pack FILE          save the app in the form that the phone runs, and stop
+  --key KEY            sign what --pack saves with this secret key, so that the phone installs it
+  --new-key KEY        make a secret key for signing apps in this new file, and stop
+  --sign FILE          sign a packed app that isn't signed yet with the --key, and stop
   --give FILE          hand this file or picture to an app that asks; can be repeated
   --keep FILE          keep what the app saves in this file between runs
   --after MILLISECONDS wait this long after the last tap, to see an animation
@@ -86,7 +91,10 @@ struct Options {
     speaks: bool,
     given: Vec<String>,
     pack: Option<String>,
-    deliver: Option<String>,
+    key: Option<String>,
+    new_key: Option<String>,
+    sign: Option<String>,
+    deliver: Vec<(usize, String)>,
     preview: Option<String>,
     is_simulated: bool,
     has_widgets: bool,
@@ -117,11 +125,22 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("{HELP}");
         return Ok(());
     };
+    if let Some(file) = &options.new_key {
+        let maker = new_key(Path::new(file))?;
+        println!(
+            "Saved your secret key in {file}. Keep it, and give it to nobody: apps can only be\nupdated with the key that signed them. Your public key is {maker}"
+        );
+        return Ok(());
+    }
+    if let Some(file) = &options.sign {
+        let key = options.key.as_ref().ok_or("--sign needs a --key")?;
+        return sign_file(Path::new(file), Path::new(key));
+    }
     if options.phone.is_some() {
         if let Some(file) = &options.pack {
             return pack_phone(Path::new(file));
         }
-        return show(&mut phone(&options)?, &options);
+        return show(&mut phone(&mut options)?, &options);
     }
     let mut bundle = folder::read(Path::new(&options.app))
         .map_err(|error| format!("{}: {error}", options.app))?;
@@ -129,14 +148,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         bundle.show_preview(name)?;
     }
     if let Some(file) = &options.pack {
-        let packed = package(&bundle).pack();
-        if Package::unpack(&packed).is_none() {
-            return Err(
-                "the phone would refuse this app: see its limits in CONTRIBUTING.md".into(),
-            );
-        }
-        fs::write(file, packed)?;
-        return Ok(());
+        return pack_app(&bundle, Path::new(file), options.key.as_deref());
     }
     if let Some(file) = options
         .keep
@@ -204,7 +216,7 @@ fn home() -> io::Result<Bundle> {
     folder::read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(HOME))
 }
 
-fn phone(options: &Options) -> Result<Phone, Box<dyn Error>> {
+fn phone(options: &mut Options) -> Result<Phone, Box<dyn Error>> {
     let (size, scale) = options.size_and_scale();
     let look = Look {
         size,
@@ -216,10 +228,26 @@ fn phone(options: &Options) -> Result<Phone, Box<dyn Error>> {
     if options.phone == Some(Start::AtLock) {
         phone.use_passcode();
     }
-    if let Some(file) = &options.deliver {
-        phone.deliver(&fs::read(file)?)?;
+    let mut done = 0;
+    for (taps, file) in &options.deliver {
+        tap(&mut phone, &options.taps[done..*taps])?;
+        done = *taps;
+        phone.deliver(&fs::read(file).map_err(|error| format!("{file}: {error}"))?)?;
     }
+    options.taps.drain(..done);
     Ok(phone)
+}
+
+fn pack_app(bundle: &Bundle, file: &Path, key: Option<&str>) -> Result<(), Box<dyn Error>> {
+    let mut packed = package(bundle).pack();
+    if Package::unpack(&packed).is_none() {
+        return Err("the phone would refuse this app: see its limits in CONTRIBUTING.md".into());
+    }
+    if let Some(key) = key {
+        packed = signed(&packed, &read_key(Path::new(key))?)?;
+    }
+    fs::write(file, packed)?;
+    Ok(())
 }
 
 fn pack_phone(folder: &Path) -> Result<(), Box<dyn Error>> {
@@ -235,12 +263,17 @@ fn pack_phone(folder: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn prepare(device: &mut impl Device, options: &Options) -> Result<(), Box<dyn Error>> {
-    for &point in &options.taps {
+fn tap(device: &mut impl Device, points: &[Point]) -> Result<(), Box<dyn Error>> {
+    for &point in points {
         device.advance(SETTLED)?;
         device.touch(Touch::Down(point))?;
         device.touch(Touch::Up(point))?;
     }
+    Ok(())
+}
+
+fn prepare(device: &mut impl Device, options: &Options) -> Result<(), Box<dyn Error>> {
+    tap(device, &options.taps)?;
     let mut left = options.after;
     while left > 0 {
         let step = device
@@ -354,7 +387,10 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
         speaks: false,
         given: Vec::new(),
         pack: None,
-        deliver: None,
+        key: None,
+        new_key: None,
+        sign: None,
+        deliver: Vec::new(),
         preview: None,
         is_simulated: false,
         has_widgets: false,
@@ -378,8 +414,11 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
             "--give" => options.given.push(value()?),
             "--preview" => options.preview = Some(value()?),
             "--pack" => options.pack = Some(value()?),
+            "--key" => options.key = Some(value()?),
+            "--new-key" => options.new_key = Some(value()?),
+            "--sign" => options.sign = Some(value()?),
             "--deliver" => {
-                options.deliver = Some(value()?);
+                options.deliver.push((options.taps.len(), value()?));
                 options.phone.get_or_insert(Start::AtHome);
             }
             "--keep" => options.keep = Some(value()?),
@@ -395,7 +434,8 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
         }
         return Ok(Some(options));
     }
-    Ok((!options.app.is_empty()).then_some(options))
+    let makes = options.new_key.is_some() || options.sign.is_some();
+    Ok((makes || !options.app.is_empty()).then_some(options))
 }
 
 fn point(text: &str) -> Result<Point, Box<dyn Error>> {
