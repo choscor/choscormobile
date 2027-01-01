@@ -89,6 +89,7 @@ ANSWER_YES=290,359
 REMOVE_IN_MENU=200,460
 TALLY_BUTTON=180,338
 TALLY=target/tally.pack
+DAMAGED_BYTE=8000
 DAMAGED_TALLY=target/tally-damaged.pack
 DOLLY=target/dolly.pack
 CUT_OFF_DOLLY=target/dolly-cut-off.pack
@@ -648,7 +649,8 @@ prepare_packages() {
         ./app.sh --sign "$package" --key "$keys/maker"
     done
     rm -r "$keys"
-    sed 's/Tally/Tolly/' "$TALLY" >"$DAMAGED_TALLY"
+    cp "$TALLY" "$DAMAGED_TALLY"
+    printf '\0' | dd of="$DAMAGED_TALLY" bs=1 seek="$DAMAGED_BYTE" conv=notrunc 2>/dev/null
     local unlock=() taps key package
     for key in "${PASSCODE[@]}" "${PASSCODE[@]}"; do unlock+=(--tap "$key"); done
     draw_here "$REFUSED_PICTURE" --deliver "$DAMAGED_TALLY" "${unlock[@]}"
