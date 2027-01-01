@@ -399,6 +399,7 @@ function more.RemotePicture(address: string, options: any): any
 	return RemotePicture({ address = address, options = options or {} })
 end
 more.phone = system.phone
+more.files = system.files
 
 local tableKey, TableStyle = styled("table", function(given)
 	return column({ given.header, controls.Divider(), given.rows }):frame(WHOLE)

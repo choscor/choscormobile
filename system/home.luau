@@ -16,6 +16,10 @@ local WORDS = {
 		running = "Running apps",
 		close = "Close %s",
 		ok = "OK",
+		rings = "Time is up",
+		silence = "Stop",
+		app = "An app",
+		ringing = "%s: time is up",
 		lock = "Lock the phone",
 		delete = "Delete the last digit",
 		new = "Choose a passcode with 6 or more digits",
@@ -48,6 +52,10 @@ local WORDS = {
 		running = "Ứng dụng đang mở",
 		close = "Đóng %s",
 		ok = "OK",
+		rings = "Đã đến giờ",
+		silence = "Tắt",
+		app = "Một ứng dụng",
+		ringing = "%s: đã đến giờ",
 		lock = "Khóa điện thoại",
 		delete = "Xóa số cuối",
 		new = "Chọn mật mã có ít nhất 6 chữ số",
@@ -139,10 +147,19 @@ local function clock(at: ui.Date): string
 	return ui.formatDate(at, "HH:mm")
 end
 
-local function bar(name: string?): ui.View
+local function alarmed(id: number): string
+	local app = appWith(id)
+	return if app then nameOf(app) else word("app")
+end
+
+local function bar(name: string?, rings: { number }): ui.View
 	return ui.Row {
 		ui.Text(name or ""):lineLimit(1),
 		ui.Spacer(),
+		name and #rings > 0 and ui.Icon("bell")
+			:font(16)
+			:padding({ trailing = 6 })
+			:describe({ label = string.format(word("ringing"), alarmed(rings[1])) }) or false,
 		name and ui.Text(clock(now.value)):evenDigits() or false,
 	}
 		:font(BAR_TEXT)
@@ -170,6 +187,38 @@ local function troubled(place: home.Place): ui.View | false
 		ui.Button(ui.Text(word("ok")):bold():color(INK):padding(8), home.dismiss),
 	}
 		:gap(12)
+		:padding(12)
+		:background("background")
+		:corner(18)
+		:transition("fade")
+end
+
+local function ringing(place: home.Place): ui.View | false
+	if #place.rings == 0 then
+		return false
+	end
+	local rows: { ui.Child } = {}
+	for _, id in place.rings do
+		local app = appWith(id)
+		local name = alarmed(id)
+		table.insert(
+			rows,
+			ui.Row {
+				if app then tile(app, 36) else ui.Icon("bell"):font(24),
+				ui.Column { ui.Text(name):bold():lineLimit(1), ui.Text(word("rings")):font("footnote") }
+					:align("leading")
+					:frame({ maxWidth = math.huge, align = "leading" }),
+				ui.Button(ui.Text(word("silence")):bold():color(INK):padding(8), function()
+					home.silence(id)
+				end):describe({ label = `{word("silence")}, {name}` }),
+			}
+				:gap(12)
+				:id(id)
+		)
+	end
+	return ui.Column(rows)
+		:gap(8)
+		:color("text")
 		:padding(12)
 		:background("background")
 		:corner(18)
@@ -283,6 +332,7 @@ local function launchers(place: home.Place): ui.View
 			:align("top")
 			:padding({ top = 28 }),
 		ui.Spacer(),
+		ringing(place),
 		troubled(place),
 		asked(),
 		if #found > 12 then ui.Scroll("vertical", { ui.Grid(4, found):gap(20) }):height(280) else ui.Grid(4, found):gap(20),
@@ -392,9 +442,11 @@ local function dots(): ui.View
 end
 
 local function locked(place: home.Place): ui.View
+	local rings = ringing(place)
 	return ui.Column {
 		ui.Text(clock(now.value)):font(56):evenDigits(),
 		ui.Spacer(),
+		if rings then rings:width(300) else false,
 		ui.Text(prompt(place)):font("footnote"):textAlign("center"):frame({ maxWidth = 280, minHeight = 40 }),
 		dots(),
 		keypad(place),
@@ -460,7 +512,7 @@ return function()
 			if place.view == "switcher" then switcher(place) else false,
 			if place.view == "lock" then locked(place) else false,
 			ui.Column {
-				bar(if app and asker then string.format(word("picking"), nameOf(app), nameOf(asker)) elseif app then nameOf(app) elseif place.view == "switcher" then word("running") else nil),
+				bar(if app and asker then string.format(word("picking"), nameOf(app), nameOf(asker)) elseif app then nameOf(app) elseif place.view == "switcher" then word("running") else nil, place.rings),
 				ui.Spacer(),
 				strip(),
 			}:color(if app then "text" else INK),

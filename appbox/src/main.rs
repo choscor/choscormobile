@@ -3,7 +3,8 @@
 #![expect(clippy::float_arithmetic)]
 
 use choscormobile_app::{
-    App, AppError, Clock, Contact, Hand, Package, Program, Request, Saved, pack, unpack_all,
+    App, AppError, Clock, Contact, Files, Hand, LONGEST_FILE_NAME, Package, Program, Request,
+    Saved, pack, unpack_all,
 };
 use choscormobile_ui::{Insets, PixelRect, Point, Screen, Size, Theme};
 use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
@@ -17,8 +18,9 @@ use choscormobile_user::layout::{
 use choscormobile_user::screen::{HEIGHT, Rectangle, SCALE_PERCENT, WIDTH};
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
-    BAR, CLOSE, DECLINE, DISMISS, Event, GO_HOME, INSTALL, LAUNCH, LOCK, LONGEST_PICKED, NO_APP,
-    PICK, PICKING, REMOVE, STORE_CLOSED, STRIP, ShellService, claim_store,
+    BAR, CANCEL_ALARM, CLOSE, DECLINE, DISMISS, Event, GIVEN, GO_HOME, INSTALL, LAUNCH, LOCK,
+    LONGEST_PICKED, NO_APP, PICK, PICKING, REMOVE, SET_ALARM, SILENCE, STORE_CLOSED, STRIP,
+    ShellService, TAKEN, claim_store,
 };
 use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
@@ -41,6 +43,7 @@ const KEEPER: Slot = Slot(3);
 const LONGEST_WITHOUT_DRAWING: u64 = 50;
 const HOME: u64 = 0;
 const SAVED: &[u8] = b"saved";
+const FILE: &[u8] = b"file/";
 const MOST_SAVED_BYTES: u64 = 4 << 20;
 const MILLISECONDS_BEFORE_SAVING: u64 = 1000;
 const MILLISECONDS_PER_FRAME: u32 = 16;
@@ -62,7 +65,9 @@ struct Running {
     now: u64,
     is_paused: bool,
     unanswered: Vec<u32>,
-    picking: Option<u32>,
+    picking: Option<Request>,
+    is_picking: bool,
+    about_files: Vec<Request>,
     store: Option<StoreService>,
     unsaved_since: Option<u64>,
 }
@@ -91,7 +96,9 @@ fn main(argument: u64) {
                 is_paused,
                 unanswered: Vec::new(),
                 picking: None,
-                store: store.filter(|_| !is_picking),
+                is_picking,
+                about_files: Vec::new(),
+                store,
                 unsaved_since: None,
             }
             .run()
@@ -133,22 +140,74 @@ fn open_store(shell: &ShellService, console: &mut Console) -> (Option<StoreServi
 }
 
 fn read_saved(store: &mut StoreService) -> Result<Saved, Answer> {
-    let mut packed = Vec::new();
+    match read_whole(store, SAVED) {
+        Ok(packed) => unpack_all(&packed).ok_or(Answer::Damaged),
+        Err(Answer::NotFound) => Ok(Saved::new()),
+        Err(problem) => Err(problem),
+    }
+}
+
+fn read_whole(store: &mut StoreService, name: &[u8]) -> Result<Vec<u8>, Answer> {
+    let mut contents = Vec::new();
     let mut part = vec![0; WINDOW_BYTES];
     loop {
-        match store.read(SAVED, packed.len() as u64, &mut part) {
-            Err(Answer::NotFound) if packed.is_empty() => return Ok(Saved::new()),
-            Err(problem) => return Err(problem),
-            Ok((length, copied)) => {
-                packed.extend_from_slice(&part[..copied]);
-                if packed.len() as u64 >= length {
-                    return unpack_all(&packed).ok_or(Answer::Damaged);
-                }
-                if copied == 0 || length > MOST_SAVED_BYTES {
-                    return Err(Answer::Damaged);
-                }
+        let (length, copied) = store.read(name, contents.len() as u64, &mut part)?;
+        contents.extend_from_slice(&part[..copied]);
+        if contents.len() as u64 >= length {
+            return Ok(contents);
+        }
+        if copied == 0 || length > MOST_SAVED_BYTES {
+            return Err(Answer::Damaged);
+        }
+    }
+}
+
+struct StoredFiles<'a> {
+    store: &'a mut StoreService,
+    console: &'a mut Console,
+}
+
+fn stored_name(name: &str) -> Vec<u8> {
+    [FILE, name.as_bytes()].concat()
+}
+
+impl StoredFiles<'_> {
+    fn is_done(&mut self, outcome: Result<(), Answer>) -> bool {
+        if let Err(problem) = outcome {
+            let _ = writeln!(self.console, "a file was not changed: {problem:?}");
+        }
+        outcome.is_ok()
+    }
+}
+
+impl Files for StoredFiles<'_> {
+    fn save(&mut self, name: &str, contents: &[u8]) -> bool {
+        let outcome = self.store.save(&stored_name(name), contents);
+        self.is_done(outcome)
+    }
+
+    fn read(&mut self, name: &str) -> Option<Vec<u8>> {
+        read_whole(self.store, &stored_name(name)).ok()
+    }
+
+    fn delete(&mut self, name: &str) -> bool {
+        let outcome = self.store.remove(&stored_name(name));
+        self.is_done(outcome)
+    }
+
+    fn list(&mut self) -> Vec<(String, u64)> {
+        let mut found = Vec::new();
+        let mut name = [0; FILE.len() + LONGEST_FILE_NAME];
+        for index in 0.. {
+            let Ok((used, length)) = self.store.list(index, &mut name) else {
+                break;
+            };
+            let name = name[..used].strip_prefix(FILE).map(<[u8]>::to_vec);
+            if let Some(name) = name.and_then(|name| String::from_utf8(name).ok()) {
+                found.push((name, length));
             }
         }
+        found
     }
 }
 
@@ -246,8 +305,14 @@ impl Running {
         let log = self.app.take_log();
         let _ = self.console.write_str(&log);
         for request in self.app.take_requests() {
-            if request.kind == "pickContact" && self.shell.ask(PICK, NO_APP) {
-                self.picking = Some(request.number);
+            if request.is_about_files() {
+                self.about_files.push(request);
+                continue;
+            }
+            if let Some(picker) = request.picker()
+                && self.shell.ask(PICK, picker.into())
+            {
+                self.picking = Some(request);
                 continue;
             }
             self.pass_on(&request);
@@ -255,9 +320,10 @@ impl Running {
                 self.unanswered.push(request.number);
             }
         }
+        let is_answered = self.use_files()?;
         let saves_in = self.keep_saved();
         let waits = match self.app.next_change() {
-            _ if has_more => 0,
+            _ if has_more || is_answered => 0,
             _ if self.is_paused => LONGEST_SLEEP,
             _ if !self.unanswered.is_empty() => MILLISECONDS_PER_FRAME,
             Some(0) => MILLISECONDS_PER_FRAME,
@@ -270,7 +336,33 @@ impl Running {
         Ok(())
     }
 
+    fn use_files(&mut self) -> Result<bool, AppError> {
+        if self.about_files.is_empty() {
+            return Ok(false);
+        }
+        let Some(store) = self.store.as_mut() else {
+            return Ok(false);
+        };
+        if store.state().is_err() {
+            self.store = None;
+            self.shell.ask(STORE_CLOSED, NO_APP);
+            return Ok(false);
+        }
+        let mut files = StoredFiles {
+            store,
+            console: &mut self.console,
+        };
+        for request in take(&mut self.about_files) {
+            self.app
+                .answer_about_files(&request, &mut files, !self.is_picking)?;
+        }
+        Ok(true)
+    }
+
     fn keep_saved(&mut self) -> Option<u32> {
+        if self.is_picking {
+            return None;
+        }
         let now = milliseconds();
         if self.app.take_saved().is_some() {
             self.unsaved_since.get_or_insert(now);
@@ -294,6 +386,22 @@ impl Running {
         None
     }
 
+    fn give(&mut self, request: &Request) -> bool {
+        let (Some(store), Ok(name)) = (&mut self.store, str::from_utf8(&request.data)) else {
+            return false;
+        };
+        let outcome =
+            read_whole(store, &stored_name(name)).and_then(|contents| store.save(GIVEN, &contents));
+        outcome.is_ok()
+    }
+
+    fn take_given(&mut self) -> Option<Vec<u8>> {
+        let store = self.store.as_mut()?;
+        let given = read_whole(store, TAKEN).ok()?;
+        store.remove(TAKEN).ok()?;
+        Some(given)
+    }
+
     fn pass_on(&mut self, request: &Request) {
         if request.kind == "unlock" {
             self.shell.unlock(request.text.as_bytes());
@@ -302,7 +410,15 @@ impl Running {
         if request.kind == "picked" {
             let picked = request.text.as_bytes();
             let fits = picked.len() <= LONGEST_PICKED;
-            self.shell.finish_picking(if fits { picked } else { &[] });
+            self.shell
+                .finish_picking(if fits { picked } else { &[] }, false);
+            return;
+        }
+        if request.kind == "picked file" {
+            let picked = request.text.as_bytes();
+            let is_given = self.is_picking && picked.len() <= LONGEST_PICKED && self.give(request);
+            self.shell
+                .finish_picking(if is_given { picked } else { &[] }, is_given);
             return;
         }
         let kind = match request.kind.as_str() {
@@ -314,6 +430,9 @@ impl Running {
             "install" => INSTALL,
             "decline" => DECLINE,
             "remove" => REMOVE,
+            "silence" => SILENCE,
+            "alarm" if request.text.is_empty() => CANCEL_ALARM,
+            "alarm" => SET_ALARM,
             _ => return,
         };
         let app = request.text.parse().unwrap_or(NO_APP);
@@ -349,14 +468,13 @@ impl Running {
                 let mut picked = Vec::new();
                 self.shell
                     .read_picked(|part| picked.extend_from_slice(part));
-                let parts: Vec<&[u8]> = picked
-                    .split(|byte| *byte == b'\n')
-                    .filter(|_| !picked.is_empty())
-                    .collect();
-                match self.picking.take() {
-                    Some(number) => self.app.answer(number, &parts),
-                    None => Ok(()),
-                }
+                let picked = String::from_utf8(picked).unwrap_or_default();
+                let Some(request) = self.picking.take() else {
+                    return Ok(());
+                };
+                let has_file = request.kind != "pickContact" && !picked.is_empty();
+                let file = if has_file { self.take_given() } else { None };
+                self.app.answer_picking(&request, &picked, file)
             }
             Event::Place => {
                 let mut bytes = Vec::new();

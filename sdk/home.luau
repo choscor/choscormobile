@@ -24,6 +24,7 @@ export type Place = {
 	asker: number?,
 	stopped: number?,
 	silent: number?,
+	rings: { number },
 	cards: { Card },
 }
 
@@ -31,7 +32,7 @@ local home = {}
 
 local installed: reactive.State<{ Installed }> = reactive.state({} :: { Installed })
 local offered: reactive.State<Offer?> = reactive.state(nil :: Offer?)
-local place: reactive.State<Place> = reactive.state({ view = "home", cards = {} } :: Place)
+local place: reactive.State<Place> = reactive.state({ view = "home", rings = {}, cards = {} } :: Place)
 
 function home.apps(): { Installed }
 	return installed.value
@@ -83,6 +84,10 @@ function home.unlock(passcode: string)
 	system.ask("unlock", passcode)
 end
 
+function home.silence(id: number)
+	system.ask("silence", tostring(id))
+end
+
 function home.dismiss()
 	system.ask("dismiss", "")
 end
@@ -110,7 +115,7 @@ local function readApps(text: string): ({ Installed }, Offer?)
 end
 
 local function readPlace(text: string): Place
-	local found: any = { view = "home", cards = {} }
+	local found: any = { view = "home", rings = {}, cards = {} }
 	for name, value in string.gmatch(text, "(%w+)=(%S+)") do
 		if name == "card" then
 			local parts = string.split(value, ",")
@@ -118,6 +123,8 @@ local function readPlace(text: string): Place
 				return tonumber(parts[index]) or 0
 			end
 			table.insert(found.cards, { id = at(1), x = at(2), y = at(3), width = at(4), height = at(5) })
+		elseif name == "ring" then
+			table.insert(found.rings, tonumber(value) or 0)
 		else
 			found[name] = tonumber(value) or value
 		end

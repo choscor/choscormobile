@@ -33,6 +33,12 @@ pub const PICK: u64 = 18;
 pub const GIVE: u64 = 19;
 pub const END_PICK: u64 = 20;
 pub const READ_PICKED: u64 = 21;
+pub const COPIED: u64 = 22;
+pub const SET_ALARM: u64 = 23;
+pub const CANCEL_ALARM: u64 = 24;
+pub const SILENCE: u64 = 25;
+pub const GIVEN: &[u8] = b"given";
+pub const TAKEN: &[u8] = b"taken";
 pub const LONGEST_PICKED: usize = 256;
 pub const PICKING: u64 = 1 << 32;
 pub const KEEPER: u64 = SURFACES as u64;
@@ -56,6 +62,7 @@ const ORDER_LIST: u64 = 6;
 const ORDER_INSTALL: u64 = 7;
 const ORDER_DECLINE: u64 = 8;
 const ORDER_REMOVE: u64 = 9;
+const ORDER_COPY: u64 = 10;
 const NEEDS_PACKAGE: u64 = 1 << 32;
 const OUTCOMES: [Outcome; 5] = [
     Outcome::Missing,
@@ -142,7 +149,7 @@ impl ShellService {
         answer.status == Status::Completed && answer.message.0[0] == 1
     }
 
-    pub fn finish_picking(&self, picked: &[u8]) {
+    pub fn finish_picking(&self, picked: &[u8], has_file: bool) {
         for (place, part) in picked.chunks(GIVEN_WORDS * size_of::<u64>()).enumerate() {
             let mut words = [GIVE, place as u64, 0, 0];
             for (word, bytes) in words[2..].iter_mut().zip(part.chunks(size_of::<u64>())) {
@@ -152,7 +159,8 @@ impl ShellService {
             }
             call(self.0, Message(words));
         }
-        self.ask(END_PICK, picked.len() as u64);
+        let length = picked.len() as u64;
+        call(self.0, Message([END_PICK, length, has_file.into(), 0]));
     }
 
     pub fn read_place(&self, take: impl FnMut(&[u8])) {
@@ -236,6 +244,7 @@ pub enum Order {
     Install,
     Decline,
     Remove(u32),
+    Copy { from: u32, to: u32 },
 }
 
 impl Order {
@@ -260,6 +269,7 @@ impl Order {
             Some(Self::Install) => with(ORDER_INSTALL, [0; 3]),
             Some(Self::Decline) => with(ORDER_DECLINE, [0; 3]),
             Some(Self::Remove(app)) => with(ORDER_REMOVE, [app.into(), 0, 0]),
+            Some(Self::Copy { from, to }) => with(ORDER_COPY, [from.into(), to.into(), 0]),
         }
     }
 
@@ -280,6 +290,10 @@ impl Order {
             ORDER_INSTALL => Some(Self::Install),
             ORDER_DECLINE => Some(Self::Decline),
             ORDER_REMOVE => u32::try_from(first).ok().map(Self::Remove),
+            ORDER_COPY => Some(Self::Copy {
+                from: u32::try_from(first).ok()?,
+                to: u32::try_from(second).ok()?,
+            }),
             _ => None,
         }
     }
@@ -308,6 +322,10 @@ impl KeeperService {
 
     pub fn cant_open(&self, slot: u8, ticket: Ticket) {
         call(self.0, Message([CANT_OPEN, slot.into(), ticket.0, 0]));
+    }
+
+    pub fn copied(&self, is_done: bool) {
+        call(self.0, Message([COPIED, is_done.into(), 0, 0]));
     }
 
     pub fn listed(&self) {

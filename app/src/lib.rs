@@ -18,10 +18,12 @@ use choscormobile_ui::{
     PixelRect, Screen, Size, Spoken, Theme, Touch, WireError, read_frame,
 };
 
+mod files;
 mod hand;
 mod program;
 
 pub use choscormobile_package::{About, Control, Extent, Package, Saved, Widget, pack, unpack_all};
+pub use files::{Files, LONGEST_FILE_NAME, is_file_name};
 pub use hand::{Contact, Hand};
 
 const LIMITS: Limits = Limits {

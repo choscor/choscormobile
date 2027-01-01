@@ -141,10 +141,18 @@ export type Phone = {
 	read saveFile: (name: string, data: string) -> boolean,
 	read pickPhotos: (most: number?) -> { string },
 	read pickContact: () -> { name: string, phone: string?, email: string? }?,
+	read setAlarm: (seconds: number?) -> (),
 	read isPicking: () -> boolean,
-	read finishPicking: (picked: { name: string, phone: string }?) -> (),
+	read finishPicking: (picked: { name: string, phone: string }? | { name: string, file: string }) -> (),
 	read getPicture: (address: string) -> string?,
 	read forgetPicture: (name: string) -> (),
+}
+export type Files = {
+	read save: (name: string, data: string) -> boolean,
+	read read: (name: string) -> string?,
+	read picture: (name: string) -> string?,
+	read delete: (name: string) -> boolean,
+	read list: () -> { { name: string, bytes: number } },
 }
 export type PictureOptions = { fit: ("natural" | "inside" | "cover" | "stretch")?, density: number? }
 export type RemoteOptions = PictureOptions & { placeholder: View?, failed: View? }
@@ -468,6 +476,7 @@ type Ui = {
 	list: <T>({ T }) -> List<T>,
 	undo: Undo,
 	phone: Phone,
+	files: Files,
 	query: <T>(List<T> | State<{ T }>, { where: ((T) -> boolean)?, sort: (string | (T, T) -> boolean)?, most: number? }) -> Computed<{ T }>,
 	parts: (View) -> { View },
 	computed: <T>(() -> T) -> Computed<T>,

@@ -1,5 +1,6 @@
 #![no_std]
 
+mod alarms;
 mod area;
 mod compose;
 mod guard;
@@ -7,10 +8,11 @@ mod motion;
 mod report;
 mod shell;
 
+pub use alarms::Alarms;
 pub use area::{Area, Edges};
 pub use guard::{Attempt, FREE_TRIES, Guard, Key, LONGEST_PASSCODE, Outcome, is_passcode};
 pub use report::Report;
 pub use shell::{
-    AppId, CONTACTS, Effect, Phase, Request, Shell, Slot, Surface, Touch, Trouble, View,
-    WAIT_FOR_ANSWER,
+    AppId, CONTACTS, Effect, FILES, PHOTOS, Phase, Request, Shell, Slot, Surface, Touch, Trouble,
+    View, WAIT_FOR_ANSWER,
 };
