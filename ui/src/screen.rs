@@ -1,10 +1,12 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use crate::canvas::Canvas;
 use crate::color::Theme;
 use crate::comfort::Comfort;
+use crate::frame::fill_frames;
 use crate::geometry::{Insets, PixelRect, Point, Rect, Size};
 use crate::keyboard::{Board, Press as Stroke, Script};
 use crate::layout::{FURTHEST_PULL, Focus, Layout};
@@ -175,6 +177,7 @@ pub struct Screen {
     waiting: Vec<Event>,
     pulled: Option<Key>,
     pictures: BTreeMap<String, Picture>,
+    frames: BTreeMap<String, View>,
     measured: BTreeMap<Key, Rect>,
     watched: BTreeSet<Key>,
     tracked: BTreeMap<Key, (f32, f32, Pace)>,
@@ -249,6 +252,7 @@ impl Screen {
             waiting: Vec::new(),
             pulled: None,
             pictures: BTreeMap::new(),
+            frames: BTreeMap::new(),
             measured: BTreeMap::new(),
             watched: BTreeSet::new(),
             tracked: BTreeMap::new(),
@@ -273,6 +277,25 @@ impl Screen {
 
     pub fn remove_picture(&mut self, name: &str) {
         self.pictures.remove(name);
+    }
+
+    pub fn add_frame(&mut self, name: &str, view: View) {
+        self.frames.insert(name.into(), view);
+        self.change_frames();
+    }
+
+    pub fn remove_frame(&mut self, name: &str) {
+        if self.frames.remove(name).is_some() {
+            self.change_frames();
+        }
+    }
+
+    fn change_frames(&mut self) {
+        let frames = &self.frames;
+        if fill_frames(&mut self.view, &|name| frames.get(name)) {
+            self.view.forget_sizes();
+            self.refresh();
+        }
     }
 
     pub const fn canvas(&self) -> &Canvas {
@@ -337,7 +360,8 @@ impl Screen {
         core::mem::take(&mut self.damage)
     }
 
-    pub fn show(&mut self, view: View) {
+    pub fn show(&mut self, mut view: View) {
+        fill_frames(&mut view, &|name| self.frames.get(name));
         let anchors = self.anchors();
         let moves =
             self.has_shown && (view.can_move() || self.view.can_move() || !self.motion.is_idle());
@@ -1259,6 +1283,7 @@ impl Screen {
             picked: self.picked,
             motion: &self.motion,
             pictures: &self.pictures,
+            work: Cell::new(usize::MAX),
         }
     }
 

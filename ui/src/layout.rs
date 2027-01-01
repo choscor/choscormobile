@@ -3,6 +3,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::Cell;
 use core::ops::Range;
 
 use crate::bend::{Bend, Matrix};
@@ -10,6 +11,7 @@ use crate::color::{Color, Rgba, Theme};
 use crate::comfort::Comfort;
 use crate::drawing::Stroke;
 use crate::effect::{Blending, Effects, Finish, blur_reach};
+use crate::frame::{WORK, measuring_cost};
 use crate::geometry::{Insets, PixelRect, Point, Rect, Size};
 use crate::icon::Icon;
 use crate::motion::{Content, Look, Motion, Seen, Sight, Timing, child_id};
@@ -129,6 +131,7 @@ pub struct Layout<'a> {
     pub picked: Option<Focus>,
     pub motion: &'a Motion,
     pub pictures: &'a BTreeMap<String, Picture>,
+    pub work: Cell<usize>,
 }
 
 impl Axis {
@@ -531,7 +534,7 @@ fn growth(view: &View, axis: Axis) -> Option<f32> {
         _ => None,
     };
     let flexes = || match view.kind {
-        Kind::Spacer | Kind::Scroll(_) | Kind::Shape(_) => true,
+        Kind::Spacer | Kind::Scroll(_) | Kind::Shape(_) | Kind::Frame(_) => true,
         Kind::Grid(_) => axis == Axis::Across,
         Kind::Column | Kind::Row | Kind::Stack => view
             .children
@@ -644,6 +647,10 @@ impl Layout<'_> {
         if let Some(size) = view.known_size(offer) {
             return size;
         }
+        let Some(work) = self.work.get().checked_sub(measuring_cost(view)) else {
+            return Size::default();
+        };
+        self.work.set(work);
         let size = self.measure_afresh(view, offer, inherited);
         view.remember_size(offer, size);
         size
@@ -706,7 +713,7 @@ impl Layout<'_> {
                     height: cells.last().map_or(0.0, bottom),
                 }
             }
-            Kind::Shape(_) => {
+            Kind::Shape(_) | Kind::Frame(_) => {
                 let fill = |offer: f32| {
                     if offer < ENDLESS { offer } else { SMALL_SHAPE }
                 };
@@ -1370,8 +1377,30 @@ impl Layout<'_> {
                 }
             }
             Kind::Picture(shown) => self.place_picture(shown, (style.align, corner), inner, scene),
+            Kind::Frame(_) => self.place_frame(view, inner, scene),
             Kind::Spacer | Kind::Offstage => {}
         }
+    }
+
+    fn place_frame(&self, view: &View, room: Place, scene: &mut Scene) {
+        let inner = Place {
+            visible: room.map.rect(room.area).intersect(room.visible),
+            reach: Rect::default(),
+            inherited: Inherited {
+                disabled: true,
+                ..room.inherited
+            },
+            ..room
+        };
+        let edges = core::mem::take(&mut scene.edges);
+        let work = self.work.replace(WORK);
+        for (slot, child) in view.children.iter().enumerate() {
+            let size = self.measure_layer(child, room.area.size, inner.inherited);
+            let area = aligned(size, room.area, Align::Center);
+            self.place(child, slot, Place { area, ..inner }, scene);
+        }
+        self.work.set(work);
+        scene.edges = edges;
     }
 
     fn freed(&self, place: Place, id: u64) -> Place {

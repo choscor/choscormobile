@@ -140,6 +140,7 @@ pub enum Kind {
     Grid(Columns),
     Picture(Shown),
     First(Option<Axis>),
+    Frame(String),
     Offstage,
 }
 
@@ -452,6 +453,10 @@ impl View {
 
     pub fn parts(&self) -> impl Iterator<Item = &Self> {
         self.children.iter().chain(&self.layers)
+    }
+
+    pub fn parts_mut(&mut self) -> impl Iterator<Item = &mut Self> {
+        self.children.iter_mut().chain(&mut self.layers)
     }
 
     pub fn can_move(&self) -> bool {

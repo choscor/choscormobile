@@ -13,6 +13,7 @@ const SEMIBOLD: &[u8] = include_bytes!("../fonts/BeVietnamPro-SemiBold.ttf");
 const ELLIPSIS: char = '…';
 const SLANT: f32 = 0.2;
 const MOST_MASKS: usize = 4096;
+const MOST_MASK_BYTES: usize = 16 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Outline {
@@ -85,6 +86,7 @@ pub struct Typesetter {
     semibold: Option<Face<'static>>,
     scale: f32,
     masks: BTreeMap<GlyphKey, Mask>,
+    mask_bytes: usize,
 }
 
 #[derive(Default)]
@@ -192,6 +194,7 @@ impl Typesetter {
             semibold: Face::parse(SEMIBOLD),
             scale,
             masks: BTreeMap::new(),
+            mask_bytes: 0,
         }
     }
 
@@ -334,15 +337,18 @@ impl Typesetter {
 
     pub fn mask(&mut self, key: GlyphKey) -> Option<&Mask> {
         if !self.masks.contains_key(&key) {
-            if self.masks.len() >= MOST_MASKS {
-                self.masks.clear();
-            }
             let size = to_f32(key.pixels_per_em);
             let outline = self.outline(key)?;
             let mask = outline.rasterize(|point| Point {
                 x: point.x * size,
                 y: point.y * size,
             });
+            let added = mask.coverage.len();
+            if self.masks.len() >= MOST_MASKS || self.mask_bytes + added > MOST_MASK_BYTES {
+                self.masks.clear();
+                self.mask_bytes = 0;
+            }
+            self.mask_bytes += added;
             self.masks.insert(key, mask);
         }
         self.masks.get(&key)

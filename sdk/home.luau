@@ -2,6 +2,7 @@
 
 local reactive = require("@choscormobile/reactive")
 local system = require("@choscormobile/system") :: any
+local view = require("@choscormobile/view") :: any
 
 export type Installed = { id: number, name: string, icon: string, color: string }
 export type Card = { id: number, x: number, y: number, width: number, height: number }
@@ -28,6 +29,12 @@ end
 
 function home.place(): Place
 	return place.value
+end
+
+function home.Widget(name: string): any
+	local made = view.new("Frame")
+	made.text = name
+	return made
 end
 
 function home.open(id: number)

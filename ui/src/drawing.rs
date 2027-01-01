@@ -64,6 +64,18 @@ impl Stroke {
 }
 
 impl Drawing {
+    pub const fn step_count(&self) -> usize {
+        match &self.outline {
+            Outline::Path { steps, .. } => steps.len(),
+            _ => 0,
+        }
+    }
+
+    pub fn is_dashed(&self) -> bool {
+        let stroke = self.stroke.as_ref();
+        stroke.is_some_and(|stroke| !stroke.dashes.is_empty())
+    }
+
     pub fn path(&self, area: Rect, corner: f32, corners: Option<&[f32; 4]>) -> Path {
         let line = self.stroke.as_ref().map_or(0.0, |stroke| stroke.width);
         let inner = area.shrink(Insets::all(line * 0.5));

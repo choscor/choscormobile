@@ -4,6 +4,7 @@ extern crate alloc;
 
 mod about;
 mod icons;
+mod widget;
 
 use alloc::borrow::ToOwned as _;
 use alloc::collections::BTreeMap;
@@ -14,6 +15,7 @@ use alloc::vec::Vec;
 use about::ABOUT;
 pub use about::About;
 pub use icons::ICONS;
+pub use widget::{Extent, Face, Moment, Widget};
 
 pub type Saved = BTreeMap<String, Vec<u8>>;
 

@@ -15,13 +15,13 @@ use choscormobile_luau::{Engine, Limits};
 use choscormobile_package::{split_sized, unpack};
 use choscormobile_ui::{
     Canvas, Clip, Comfort, Event, Insets, Key, KeyPress, Language, Picture, PictureError,
-    PixelRect, Screen, Size, Spoken, Theme, Touch, WireError,
+    PixelRect, Screen, Size, Spoken, Theme, Touch, WireError, read_frame,
 };
 
 mod hand;
 mod program;
 
-pub use choscormobile_package::{About, Package, Saved, pack, unpack_all};
+pub use choscormobile_package::{About, Extent, Package, Saved, Widget, pack, unpack_all};
 pub use hand::{Contact, Hand};
 
 const LIMITS: Limits = Limits {
@@ -33,10 +33,11 @@ const MOST_SAVED: usize = 1 << 20;
 const MOST_REQUESTS: usize = 64;
 const MOST_GIVEN: usize = 64;
 const MOST_REQUEST_BYTES: usize = 4 << 20;
+const WIDGETS: &str = "widgets";
 const MOST_ROUNDS: usize = 8;
 const RUNTIME: &str = "@choscormobile/runtime";
 pub const HOME_KIT: (&str, &str) = ("@choscormobile/home", include_str!("../../sdk/home.luau"));
-pub const KIT: [(&str, &str); 21] = [
+pub const KIT: [(&str, &str); 22] = [
     (
         "@choscormobile/motion",
         include_str!("../../sdk/motion.luau"),
@@ -77,6 +78,10 @@ pub const KIT: [(&str, &str); 21] = [
     ),
     ("@choscormobile/more", include_str!("../../sdk/more.luau")),
     ("@choscormobile/steps", include_str!("../../sdk/steps.luau")),
+    (
+        "@choscormobile/widgets",
+        include_str!("../../sdk/widgets.luau"),
+    ),
     ("@choscormobile/ui", include_str!("../../sdk/ui.luau")),
     (RUNTIME, include_str!("../../sdk/runtime.luau")),
 ];
@@ -187,6 +192,7 @@ pub struct App {
     refused: Vec<u32>,
     given: BTreeSet<String>,
     gifts: u32,
+    notes: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -260,6 +266,7 @@ impl App {
             refused: Vec::new(),
             given: BTreeSet::new(),
             gifts: 0,
+            notes: String::new(),
         };
         let saved = pack(&app.saved);
         app.run("restore", &saved)?;
@@ -363,6 +370,16 @@ impl App {
         self.settle()
     }
 
+    pub fn add_frame(&mut self, name: &str, view: &[u8]) -> Result<(), WireError> {
+        self.screen.remove_frame(name);
+        self.screen.add_frame(name, read_frame(view)?);
+        Ok(())
+    }
+
+    pub fn remove_frame(&mut self, name: &str) {
+        self.screen.remove_frame(name);
+    }
+
     pub const fn saved(&self) -> &Saved {
         &self.saved
     }
@@ -392,8 +409,11 @@ impl App {
 
     fn note(&mut self, mut asked: &[u8]) -> Result<(), AppError> {
         while !asked.is_empty() {
-            let (request, rest) =
+            let (mut request, rest) =
                 read_request(asked).ok_or(AppError::Screen(WireError::CutShort))?;
+            if request.kind == WIDGETS {
+                request.data = self.check_widgets(&request.data);
+            }
             if request.kind == "forgetPicture" {
                 if self.given.remove(&request.text) {
                     self.screen.remove_picture(&request.text);
@@ -406,6 +426,22 @@ impl App {
             asked = rest;
         }
         Ok(())
+    }
+
+    fn check_widgets(&mut self, bytes: &[u8]) -> Vec<u8> {
+        let mut widgets = Widget::read_all(bytes).unwrap_or_default();
+        for widget in &mut widgets {
+            for face in &mut widget.faces {
+                face.moments.retain(|moment| {
+                    let problem = read_frame(&moment.view).err();
+                    if let Some(problem) = &problem {
+                        let _ = writeln!(self.notes, "the widget '{}': {problem}", widget.name);
+                    }
+                    problem.is_none()
+                });
+            }
+        }
+        Widget::write_all(&widgets)
     }
 
     fn has_room(&self, request: &Request) -> bool {
@@ -544,7 +580,9 @@ impl App {
     }
 
     pub fn take_log(&mut self) -> String {
-        self.engine.take_log()
+        let mut log = self.engine.take_log();
+        log.push_str(&core::mem::take(&mut self.notes));
+        log
     }
 
     #[must_use]

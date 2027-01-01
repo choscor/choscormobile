@@ -43,6 +43,7 @@ pub enum WireError {
     UnknownValue { property: u8, value: u8 },
     BadLength { property: u8 },
     BadText,
+    NotInFrame,
 }
 
 impl fmt::Display for WireError {
@@ -64,6 +65,9 @@ impl fmt::Display for WireError {
                 )
             }
             Self::BadText => formatter.write_str("text must be valid UTF-8"),
+            Self::NotInFrame => formatter.write_str(
+                "a widget can't hold scroll views, text fields, pictures or other widgets",
+            ),
         }
     }
 }
@@ -72,14 +76,18 @@ impl core::error::Error for WireError {}
 
 struct Reader<'a> {
     bytes: &'a [u8],
-    views: usize,
+    left: usize,
     steps: usize,
 }
 
 pub fn decode(bytes: &[u8]) -> Result<View, WireError> {
+    decode_few(bytes, MOST_VIEWS)
+}
+
+pub fn decode_few(bytes: &[u8], most: usize) -> Result<View, WireError> {
     let mut reader = Reader {
         bytes,
-        views: 0,
+        left: most,
         steps: 0,
     };
     let view = reader.view(0)?;
@@ -259,10 +267,7 @@ impl Reader<'_> {
         if depth >= DEEPEST_VIEW {
             return Err(WireError::TooDeep);
         }
-        self.views += 1;
-        if self.views > MOST_VIEWS {
-            return Err(WireError::TooManyViews);
-        }
+        self.left = self.left.checked_sub(1).ok_or(WireError::TooManyViews)?;
         let kind = match self.byte()? {
             1 => Kind::Column,
             2 => Kind::Row,
@@ -284,6 +289,7 @@ impl Reader<'_> {
                 Kind::Icon(Icon::named(&name).ok_or(WireError::UnknownIcon(name))?)
             }
             9 => Kind::Offstage,
+            14 => Kind::Frame(self.text()?),
             13 => Kind::First(self.choice(0, &[None, Some(Axis::Across), Some(Axis::Down)])?),
             12 => Kind::Picture(Shown {
                 name: self.text()?,

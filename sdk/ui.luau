@@ -13,6 +13,7 @@ local saved = require("@choscormobile/saved")
 local steps = require("@choscormobile/steps")
 local system = require("@choscormobile/system") :: any
 local view = require("@choscormobile/view")
+local widgets = require("@choscormobile/widgets")
 
 export type State<T> = reactive.State<T>
 export type Computed<T> = reactive.Computed<T>
@@ -444,6 +445,15 @@ export type SplitParts = { axis: "horizontal" | "vertical" }
 export type Limits = { min: number?, max: number?, step: number? }
 export type SliderLimits = { min: number?, max: number?, step: number?, label: string? }
 
+export type WidgetSize = "small" | "medium" | "large"
+export type WidgetEntry = { at: (Date | number)?, view: View, link: string? }
+export type WidgetOptions = {
+	title: string,
+	about: string?,
+	sizes: { WidgetSize }?,
+	views: (WidgetSize) -> View | { WidgetEntry },
+}
+
 type Ui = {
 	state: <T>(T) -> State<T>,
 	list: <T>({ T }) -> List<T>,
@@ -460,6 +470,7 @@ type Ui = {
 	announce: (text: string) -> (),
 	buzz: (("light" | "medium" | "strong" | "success" | "warning" | "failure")?) -> (),
 	saved: <T>(name: string, initial: T) -> State<T>,
+	widget: (name: string, WidgetOptions) -> (),
 	now: () -> Date,
 	clock: () -> number,
 	date: ({ year: number, month: number, day: number, hour: number?, minute: number?, second: number? }) -> Date,
@@ -599,6 +610,7 @@ local ui: { [string]: any } = {
 	announce = system.announce,
 	buzz = system.buzz,
 	saved = saved.saved,
+	widget = widgets.widget,
 	effect = function(action: () -> ())
 		view.effect(action)
 	end,
