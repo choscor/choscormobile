@@ -2,7 +2,7 @@ use crate::kernel::{Received, Slot, call};
 use crate::shared::Shared;
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_store_api::Operation;
-pub use choscormobile_store_api::{Answer, Client, WINDOW_BYTES};
+pub use choscormobile_store_api::{Answer, Client, MOST_DEPOSITED_BYTES, WINDOW_BYTES};
 
 pub struct StoreService {
     right: Slot,
@@ -79,6 +79,21 @@ impl StoreService {
         Ok((used, length))
     }
 
+    pub fn deposit(&mut self, contents: &[u8]) -> Result<(), Answer> {
+        self.send(Operation::Deposit, contents)
+    }
+
+    pub fn read_deposit(&self, index: u64, into: &mut [u8]) -> Result<usize, Answer> {
+        let (length, _) = self.ask(Operation::ReadDeposit, [index, 0, 0])?;
+        let length = usize::try_from(length).unwrap_or(0).min(into.len());
+        self.window.load(&mut into[..length]);
+        Ok(length)
+    }
+
+    pub fn clear_deposits(&self) -> Result<(), Answer> {
+        self.ask(Operation::ClearDeposits, [0; 3]).map(|_| ())
+    }
+
     pub fn create(&mut self, passcode: &[u8]) -> Result<(), Answer> {
         self.send(Operation::Create, passcode)
     }
@@ -110,7 +125,15 @@ impl StoreService {
     }
 
     pub fn grant(&self, app: u32, window: u8) -> Result<Slot, Answer> {
-        let words = [app.into(), window.into(), 0];
+        self.grant_with(app, window, false)
+    }
+
+    pub fn grant_with_deposits(&self, app: u32, window: u8) -> Result<Slot, Answer> {
+        self.grant_with(app, window, true)
+    }
+
+    fn grant_with(&self, app: u32, window: u8, deposits: bool) -> Result<Slot, Answer> {
+        let words = [app.into(), window.into(), deposits.into()];
         let received = self.call(Operation::Grant, words);
         check(&received)?;
         received.right().ok_or(Answer::OutOfMemory)

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt::{Arguments, Write as _};
 use std::io;
 
-use choscormobile_catalog::{Catalog, Offer};
+use choscormobile_catalog::{Catalog, Offer, free_file_name};
 use choscormobile_shell::{
     Alarms, AppId, Area, Attempt, CONTACTS, Edges, Effect, FILES, Guard, Outcome, PHOTOS, Phase,
     Report, Request, Shell, Slot, Surface, Touch as FingerTouch, is_passcode,
@@ -247,7 +247,7 @@ impl Phone {
         effects
     }
 
-    fn open_app(&self, id: AppId, is_picking: bool) -> Result<Host, AppError> {
+    fn open_app(&self, id: AppId, asker: Option<Slot>) -> Result<Host, AppError> {
         let Look { size, scale, .. } = self.look;
         let size = Size {
             width: size.width,
@@ -255,7 +255,9 @@ impl Phone {
         };
         let mut program = self.programs.get(&id.0).cloned().unwrap_or_default();
         program.clock = self.clock;
-        program.is_picking = is_picking;
+        program.is_picking = asker.is_some();
+        let offer = asker.and_then(|asker| self.offer_of(asker));
+        program.offered = offer.map(|offer| offer.text.clone());
         let mut app = App::open(&program, Screen::new(size, scale, self.look.theme))?;
         app.set_language(self.look.language)?;
         Ok(Host::new(app))
@@ -326,7 +328,7 @@ impl Phone {
             let more = match request.kind.as_str() {
                 _ if request.is_about_files() => self.use_files(surface, &request),
                 _ if request.picker().is_some() => self.pick(surface, request),
-                "picked" | "picked file" => self.finish_picking(surface, &request),
+                "picked" | "picked file" | "keep" => self.finish_picking(surface, &request),
                 kind => self.respond(surface, kind, &request.text),
             };
             effects.extend(more);
@@ -428,20 +430,31 @@ impl Phone {
         effects
     }
 
+    fn offer_of(&self, asker: Slot) -> Option<&Asked> {
+        let host = self.slots[usize::from(asker.0)].as_ref()?;
+        host.picking.as_ref().filter(|request| request.is_saving())
+    }
+
     fn finish_picking(&mut self, surface: Surface, request: &Asked) -> Vec<Effect> {
         let mut effects = Vec::new();
-        let picker = match surface {
-            Surface::App(slot) if self.shell.picks_for(slot).is_some() => self.shell.app_in(slot),
-            _ => None,
+        let Surface::App(slot) = surface else {
+            return effects;
         };
-        if let Some(picker) = picker {
+        if let (Some(asker), Some(picker)) = (self.shell.picks_for(slot), self.shell.app_in(slot)) {
+            let offered = self.offer_of(asker).cloned();
             let name = str::from_utf8(&request.data).unwrap_or_default();
             let files = self.files.get(&picker.0);
             let file = files.and_then(|files| files.get(name)).cloned();
-            self.picked = match (request.kind == "picked file", file) {
-                (true, None) => Default::default(),
-                (true, file) => (request.text.clone(), file),
-                (false, _) => (request.text.clone(), None),
+            self.picked = match (request.kind.as_str(), offered, file) {
+                ("keep", Some(offered), _) => {
+                    let kept = self.files.entry(picker.0).or_default();
+                    let name = free_file_name(&offered.text, |name| kept.contains_key(name));
+                    let is_kept = name.map(|name| kept.insert(name, offered.data.clone()));
+                    (is_kept.map_or_else(String::new, |_| "kept".into()), None)
+                }
+                ("picked", None, _) => (request.text.clone(), None),
+                ("picked file", None, Some(file)) => (request.text.clone(), Some(file)),
+                _ => Default::default(),
             };
             self.shell
                 .request(surface, Request::EndPick, |effect| effects.push(effect));
@@ -461,9 +474,9 @@ impl Phone {
         })
     }
 
-    fn start_app(&mut self, slot: Slot, id: AppId, is_picking: bool) -> Vec<Effect> {
+    fn start_app(&mut self, slot: Slot, id: AppId) -> Vec<Effect> {
         let outcome = self
-            .open_app(id, is_picking)
+            .open_app(id, self.shell.picks_for(slot))
             .map(|host| self.slots[usize::from(slot.0)] = Some(host));
         self.settle(Surface::App(slot), outcome)
     }
@@ -494,10 +507,10 @@ impl Phone {
 
     fn apply(&mut self, effect: Effect) -> Vec<Effect> {
         match effect {
-            Effect::Start(slot, id) => self.start_app(slot, id, false),
+            Effect::Start(slot, id) => self.start_app(slot, id),
             Effect::StartPicker(slot, id) => {
                 self.picked = Default::default();
-                self.start_app(slot, id, true)
+                self.start_app(slot, id)
             }
             Effect::PickEnded(asker) => self.end_pick(asker),
             Effect::Stop(slot) => {

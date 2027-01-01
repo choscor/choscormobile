@@ -2,12 +2,16 @@ use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString as _};
 use alloc::vec::Vec;
 
+use choscormobile_catalog::is_file_name;
+
 use crate::{App, AppError, Request};
 
-pub const LONGEST_FILE_NAME: usize = 59;
 pub const MOST_FILE_BYTES: usize = 4 << 20;
 
 const PICKS: [&str; 3] = ["pickContact", "pickPhotos", "pickFile"];
+const PHOTO: u8 = 1;
+const FILE: u8 = 2;
+const PICTURES: [&[u8]; 2] = [b"\x89PNG\r\n\x1a\n", b"\xFF\xD8\xFF"];
 const DONE: &[&[u8]] = &[b"done"];
 
 pub trait Files {
@@ -38,14 +42,19 @@ impl Files for BTreeMap<String, Vec<u8>> {
     }
 }
 
-#[must_use]
-pub fn is_file_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= LONGEST_FILE_NAME && !name.contains(char::is_control)
-}
-
 impl Request {
     #[must_use]
+    pub fn is_saving(&self) -> bool {
+        self.kind == "saveFile"
+    }
+
+    #[must_use]
     pub fn picker(&self) -> Option<u8> {
+        if self.is_saving() {
+            let fits = is_file_name(&self.text) && self.data.len() <= MOST_FILE_BYTES;
+            let is_picture = PICTURES.iter().any(|start| self.data.starts_with(start));
+            return fits.then_some(if is_picture { PHOTO } else { FILE });
+        }
         PICKS
             .iter()
             .position(|kind| *kind == self.kind)
@@ -67,6 +76,7 @@ impl App {
     ) -> Result<(), AppError> {
         let number = request.number;
         match (request.kind.as_str(), file) {
+            ("saveFile", _) if !picked.is_empty() => self.answer(number, DONE),
             ("pickPhotos", Some(photo)) => self.answer_with_pictures(number, &[photo]),
             ("pickFile", Some(file)) => self.answer(number, &[picked.as_bytes(), &file]),
             ("pickContact", None) if !picked.is_empty() => {

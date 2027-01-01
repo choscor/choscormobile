@@ -85,6 +85,7 @@ fn first_start(checks: &mut Checks, store: &mut StoreService) {
         store.save(b"letter", LETTER) == Ok(()) && store.save(b"large", LARGE) == Ok(()),
     );
     check_other_apps(checks, store);
+    check_deposits(checks, store);
     check_driver_stop(checks, store);
 }
 
@@ -117,6 +118,36 @@ fn check_other_apps(checks: &mut Checks, store: &mut StoreService) {
             && thief.wrong_tries() == Err(Answer::NotAllowed)
             && thief.remove_app(NOTES) == Err(Answer::NotAllowed)
             && thief.grant(NOTES, 1).err() == Some(Answer::NotAllowed),
+    );
+}
+
+fn check_deposits(checks: &mut Checks, store: &mut StoreService) {
+    let rights = (store.grant_with_deposits(NOTES, 1), store.grant(THIEF, 1));
+    let (Ok(notes), Ok(thief)) = rights else {
+        checks.record("the store hands out a right to deposit", false);
+        return;
+    };
+    let mut notes = StoreService::new(notes, OTHER_WINDOW);
+    let mut thief = StoreService::new(thief, OTHER_WINDOW);
+    let mut found = [0; 64];
+    let was_locked = store.lock() == Ok(());
+    checks.record(
+        "a locked store takes a deposit and doesn't give it back",
+        was_locked
+            && notes.deposit(LETTER) == Ok(())
+            && notes.read_deposit(0, &mut found) == Err(Answer::Locked),
+    );
+    checks.record(
+        "an app without the right can't deposit",
+        thief.deposit(LETTER) == Err(Answer::NotAllowed),
+    );
+    checks.record(
+        "the deposit can be read once the store opens",
+        store.unlock(PASSCODE) == Ok(())
+            && notes.read_deposit(0, &mut found) == Ok(LETTER.len())
+            && found.starts_with(LETTER)
+            && notes.clear_deposits() == Ok(())
+            && notes.read_deposit(0, &mut found) == Err(Answer::NotFound),
     );
 }
 

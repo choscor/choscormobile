@@ -16,10 +16,10 @@ use choscormobile_user::layout::SURFACES_TO_READ;
 use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
 use choscormobile_user::shell::{
     APPS, BAR, CANCEL_ALARM, CANT_OPEN, CLOSE, COPIED, DECLINE, DISMISS, DREW, END_PICK, Event,
-    GIVE, GO_HOME, Grant, INSTALL, KEEPER, LAUNCH, LISTED, LOCK, LONGEST_PICKED, MAKE_ROOM, NEXT,
-    NEXT_ORDER, Order, PICK, PICKING, PLACE_BYTES_PER_MESSAGE, Passcode, READ_PICKED, READ_PLACE,
-    READY, REMOVE, REPORT, SET_ALARM, SILENCE, STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES,
-    Ticket, UNLOCK, outcome_from,
+    GIVE, GIVES_FILE, GO_HOME, Grant, INSTALL, KEEPER, KEEPS_FILE, LAUNCH, LISTED, LOCK,
+    LONGEST_PICKED, MAKE_ROOM, NEXT, NEXT_ORDER, Order, PICK, PICKING, PLACE_BYTES_PER_MESSAGE,
+    Passcode, READ_OFFERED, READ_PICKED, READ_PLACE, READY, REMOVE, REPORT, SET_ALARM, SILENCE,
+    STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, Ticket, UNLOCK, outcome_from,
 };
 use choscormobile_user::touch::{Phase, TimedTouch, Touch, TouchService};
 use core::fmt::{self, Write as _};
@@ -59,11 +59,17 @@ struct Place {
     length: usize,
 }
 
+#[derive(Clone, Copy)]
+enum Pass {
+    Gives(AppId),
+    Keeps(AppId),
+}
+
 struct Picked {
     bytes: [u8; LONGEST_PICKED],
     length: usize,
     reader: Option<AppSlot>,
-    file_from: Option<AppId>,
+    passes: Option<Pass>,
 }
 
 struct Effects {
@@ -75,10 +81,7 @@ struct Effects {
 enum HandOver {
     #[default]
     Nothing,
-    Wanted {
-        from: u32,
-        to: u32,
-    },
+    Wanted(Order),
     Started,
 }
 
@@ -102,6 +105,8 @@ struct System {
     waiting: [Waiting; SURFACES],
     place: Place,
     picked: Picked,
+    offered: Picked,
+    offered_by: Option<AppSlot>,
     alarms: Alarms<ALARMS>,
     home_runs: bool,
     damage: Option<Area>,
@@ -168,9 +173,9 @@ impl Orders {
         if take(&mut self.must_check) {
             return Some(Order::Check);
         }
-        if let HandOver::Wanted { from, to } = self.copy {
+        if let HandOver::Wanted(order) = self.copy {
             self.copy = HandOver::Started;
-            return Some(Order::Copy { from, to });
+            return Some(order);
         }
         if let Some(change) = self.change.take() {
             return Some(change);
@@ -188,7 +193,7 @@ impl Picked {
         bytes: [0; LONGEST_PICKED],
         length: 0,
         reader: None,
-        file_from: None,
+        passes: None,
     };
 
     fn seen_by(&self, surface: Surface) -> &[u8] {
@@ -256,6 +261,8 @@ fn main(_: u64) {
             length: 0,
         },
         picked: Picked::EMPTY,
+        offered: Picked::EMPTY,
+        offered_by: None,
         alarms: Alarms::NONE,
         home_runs: true,
         damage: Some(edges.screen),
@@ -501,6 +508,10 @@ impl System {
                 reply(part_of(self.picked.seen_by(from), first));
                 return;
             }
+            READ_OFFERED => {
+                reply(part_of(self.offered.seen_by(from), first));
+                return;
+            }
             SET_ALARM | CANCEL_ALARM | SILENCE => {
                 let is_done = self.change_alarms(kind, from, first);
                 reply(Message([u64::from(is_done), 0, 0, 0]));
@@ -508,25 +519,14 @@ impl System {
             }
             GIVE => {
                 reply(Message::default());
-                if self.is_picker(from) {
-                    self.picked.take(first, [second, third]);
-                }
+                self.take_part(from, first, [second, third]);
                 return;
             }
             END_PICK => {
-                if let Surface::App(slot) = from
-                    && self.is_picker(from)
-                {
-                    self.picked.end(first);
-                    self.picked.file_from = self.shell.app_in(slot).filter(|_| second == 1);
-                }
+                self.end_pick(from, first, second);
                 Some(Request::EndPick)
             }
-            PICK => usize::try_from(first)
-                .ok()
-                .and_then(|wanted| PICKERS.get(wanted))
-                .filter(|_| matches!(self.orders.copy, HandOver::Nothing))
-                .map(|picker| Request::Pick(*picker)),
+            PICK => self.wanted_picker(from, first, second),
             MAKE_ROOM => Some(Request::MakeRoom),
             LAUNCH => app.map(Request::Open),
             CLOSE => app.map(Request::Close),
@@ -546,6 +546,10 @@ impl System {
         let [kind, first, second, _] = request.message.0;
         if kind == NEXT_ORDER {
             reply(Order::to_message(self.orders.next()));
+            return;
+        }
+        if kind == READ_OFFERED {
+            reply(part_of(&self.offered.bytes[..self.offered.length], first));
             return;
         }
         reply(Message::default());
@@ -586,6 +590,52 @@ impl System {
             self.forget_store(slot);
             self.stopped(surface);
         }
+    }
+
+    fn take_part(&mut self, from: Surface, place: u64, words: [u64; 2]) {
+        if self.is_picker(from) {
+            self.picked.take(place, words);
+        } else if let Surface::App(slot) = from
+            && self.shell.in_front() == from
+            && matches!(self.orders.copy, HandOver::Nothing)
+        {
+            if self.offered_by != Some(slot) {
+                self.offered = Picked::EMPTY;
+                self.offered_by = Some(slot);
+            }
+            self.offered.take(place, words);
+        }
+    }
+
+    fn wanted_picker(&mut self, from: Surface, picker: u64, offered: u64) -> Option<Request> {
+        let picker = *PICKERS.get(usize::try_from(picker).ok()?)?;
+        let is_busy = !matches!(self.orders.copy, HandOver::Nothing);
+        if is_busy || self.shell.in_front() != from || self.is_picker(from) {
+            return None;
+        }
+        self.offered.reader = None;
+        self.offered.end(offered);
+        let is_own = self.offered_by.map(Surface::App) == Some(from);
+        (offered == 0 || is_own && self.offered.length > 0).then_some(Request::Pick(picker))
+    }
+
+    fn end_pick(&mut self, from: Surface, length: u64, passes: u64) {
+        let Surface::App(slot) = from else { return };
+        if !self.is_picker(from) {
+            return;
+        }
+        let picker = self.shell.app_in(slot);
+        let passes = match (passes, self.offered.length > 0) {
+            (0, false) => None,
+            (GIVES_FILE, false) => picker.map(Pass::Gives),
+            (KEEPS_FILE, true) => picker.map(Pass::Keeps),
+            _ => {
+                self.picked.end(0);
+                return;
+            }
+        };
+        self.picked.end(length);
+        self.picked.passes = passes;
     }
 
     fn change_alarms(&mut self, kind: u64, from: Surface, value: u64) -> bool {
@@ -756,13 +806,28 @@ impl System {
     fn apply(&mut self, effect: Effect) {
         match effect {
             Effect::Start(slot, app) => self.start_app(slot, app, 0),
-            Effect::StartPicker(slot, app) => self.start_app(slot, app, PICKING),
+            Effect::StartPicker(slot, app) => {
+                self.offered.reader = Some(slot);
+                self.start_app(slot, app, PICKING);
+            }
             Effect::PickEnded(asker) => {
                 self.picked.reader = Some(asker);
-                if let Some(AppId(from)) = self.picked.file_from.take()
-                    && let Some(AppId(to)) = self.shell.app_in(asker)
-                {
-                    self.orders.copy = HandOver::Wanted { from, to };
+                let order = self.shell.app_in(asker).and_then(|AppId(asker)| {
+                    Some(match self.picked.passes.take()? {
+                        Pass::Gives(AppId(from)) => Order::Copy {
+                            from,
+                            to: asker,
+                            is_offer: false,
+                        },
+                        Pass::Keeps(AppId(to)) => Order::Copy {
+                            from: asker,
+                            to,
+                            is_offer: true,
+                        },
+                    })
+                });
+                if let Some(order) = order {
+                    self.orders.copy = HandOver::Wanted(order);
                     notify(KEEPER_ENDPOINT);
                 } else {
                     self.send(Surface::App(asker), Event::Picked);

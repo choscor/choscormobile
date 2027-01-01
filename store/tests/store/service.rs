@@ -2,23 +2,26 @@ use crate::simulated::{LIMITS, Numbers, QUICK, SharedDisk, pattern};
 use choscormobile_store::service::{Reply, Service, Window};
 use choscormobile_store_api::{Answer, Client, Operation, WINDOW_BYTES};
 
-const MANAGER: Client = Client {
+pub const MANAGER: Client = Client {
     app: 1,
     window: 0,
     manages: true,
+    deposits: false,
 };
-const NOTES: Client = Client {
+pub const NOTES: Client = Client {
     app: 7,
     window: 1,
     manages: false,
+    deposits: false,
 };
 const THIEF: Client = Client {
     app: 8,
     window: 2,
     manages: false,
+    deposits: false,
 };
 
-struct Memory(Vec<u8>);
+pub struct Memory(pub Vec<u8>);
 
 impl Window for Memory {
     fn copy_out(&self, into: &mut [u8]) {
@@ -34,14 +37,14 @@ impl Window for Memory {
     }
 }
 
-struct Phone {
-    disk: SharedDisk,
-    service: Service<SharedDisk, Numbers>,
-    window: Memory,
+pub struct Phone {
+    pub disk: SharedDisk,
+    pub service: Service<SharedDisk, Numbers>,
+    pub window: Memory,
 }
 
 impl Phone {
-    fn start(disk: SharedDisk) -> Self {
+    pub fn start(disk: SharedDisk) -> Self {
         Self {
             service: Service::new(disk.clone(), Numbers(4), QUICK, LIMITS),
             disk,
@@ -49,7 +52,7 @@ impl Phone {
         }
     }
 
-    fn with_store() -> Self {
+    pub fn with_store() -> Self {
         let mut phone = Self::start(SharedDisk::new(1500));
         assert_eq!(
             phone.send(MANAGER, Operation::Create, b"1234", [0; 2]),
@@ -58,7 +61,7 @@ impl Phone {
         phone
     }
 
-    fn send(
+    pub fn send(
         &mut self,
         client: Client,
         operation: Operation,
@@ -74,7 +77,7 @@ impl Phone {
         }
     }
 
-    fn number(
+    pub fn number(
         &mut self,
         client: Client,
         operation: Operation,
@@ -88,7 +91,7 @@ impl Phone {
         }
     }
 
-    fn save(&mut self, client: Client, name: &[u8], contents: &[u8]) -> Result<(), Answer> {
+    pub fn save(&mut self, client: Client, name: &[u8], contents: &[u8]) -> Result<(), Answer> {
         self.send(client, Operation::Start, b"", [0; 2])?;
         for part in contents.chunks(WINDOW_BYTES) {
             self.send(client, Operation::Append, part, [0; 2])?;
@@ -97,7 +100,7 @@ impl Phone {
             .map(|_| ())
     }
 
-    fn load(&mut self, client: Client, name: &[u8]) -> Result<Vec<u8>, Answer> {
+    pub fn load(&mut self, client: Client, name: &[u8]) -> Result<Vec<u8>, Answer> {
         let mut contents = Vec::new();
         loop {
             let wanted = [contents.len() as u64, WINDOW_BYTES as u64];
@@ -163,7 +166,7 @@ fn an_app_reaches_only_its_own_files() {
         Err(Answer::NotFound)
     );
     for operation in Operation::ALL {
-        if operation.needs_manager() {
+        if operation.needs_manager() || operation.needs_right_to_deposit() {
             assert_eq!(
                 phone.number(THIEF, operation, 7),
                 Err(Answer::NotAllowed),
@@ -197,7 +200,12 @@ fn a_right_for_an_app_never_manages() {
     assert_eq!(granted, NOTES);
     assert_eq!(Client::from_badge(granted.to_badge()), granted);
     assert_eq!(Client::from_badge(MANAGER.to_badge()), MANAGER);
-    for (app, window) in [(1 << 32, 0), (1, 256), (u64::MAX, u64::MAX)] {
+    for (app, window) in [
+        (1 << 32, 0),
+        (u64::from(u32::MAX), 0),
+        (1, 256),
+        (u64::MAX, u64::MAX),
+    ] {
         assert_eq!(grant(&mut phone, app, window), None);
     }
 }

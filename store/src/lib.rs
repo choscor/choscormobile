@@ -2,6 +2,7 @@
 
 extern crate alloc;
 
+pub mod deposits;
 pub mod disk;
 pub mod error;
 pub mod listing;

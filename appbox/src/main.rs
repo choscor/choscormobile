@@ -18,9 +18,9 @@ use choscormobile_user::layout::{
 use choscormobile_user::screen::{HEIGHT, Rectangle, SCALE_PERCENT, WIDTH};
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
-    BAR, CANCEL_ALARM, CLOSE, DECLINE, DISMISS, Event, GIVEN, GO_HOME, INSTALL, LAUNCH, LOCK,
-    LONGEST_PICKED, MAKE_ROOM, NO_APP, PICK, PICKING, REMOVE, SET_ALARM, SILENCE, STORE_CLOSED,
-    STRIP, ShellService, TAKEN, claim_store,
+    BAR, CANCEL_ALARM, CLOSE, DECLINE, DISMISS, Event, FILE, GIVEN, GIVES_FILE, GO_HOME, INSTALL,
+    KEEPS_FILE, LAUNCH, LOCK, LONGEST_PICKED, MAKE_ROOM, NO_APP, PICK, PICKING, REMOVE, SET_ALARM,
+    SILENCE, STORE_CLOSED, STRIP, ShellService, TAKEN, claim_store,
 };
 use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
@@ -43,7 +43,6 @@ const KEEPER: Slot = Slot(3);
 const LONGEST_WITHOUT_DRAWING: u64 = 50;
 const HOME: u64 = 0;
 const SAVED: &[u8] = b"saved";
-const FILE: &[u8] = b"file/";
 const MOST_SAVED_BYTES: u64 = 4 << 20;
 const MILLISECONDS_BEFORE_SAVING: u64 = 1000;
 const MILLISECONDS_PER_FRAME: u32 = 16;
@@ -273,6 +272,11 @@ fn open(argument: u64, is_picking: bool, saved: Saved) -> Result<(App, f32), App
     program.clock = clock();
     program.saved = saved;
     program.is_picking = is_picking;
+    if is_picking {
+        let mut name = Vec::new();
+        ShellService(SHELL).read_offered(|part| name.extend_from_slice(part));
+        program.offered = String::from_utf8(name).ok();
+    }
     let mut screen = Screen::new(size, scale, Theme::Light);
     if is_home {
         screen.set_insets(Insets {
@@ -315,7 +319,7 @@ impl Running {
                 continue;
             }
             if let Some(picker) = request.picker()
-                && self.shell.ask(PICK, picker.into())
+                && self.ask_picker(picker, &request)
             {
                 self.picking = Some(request);
                 continue;
@@ -391,6 +395,15 @@ impl Running {
         None
     }
 
+    fn ask_picker(&mut self, picker: u8, request: &Request) -> bool {
+        if !request.is_saving() {
+            return self.shell.ask(PICK, picker.into());
+        }
+        let store = self.store.as_mut().filter(|_| !self.is_picking);
+        store.is_some_and(|store| store.save(GIVEN, &request.data).is_ok())
+            && self.shell.offer(picker.into(), request.text.as_bytes())
+    }
+
     fn give(&mut self, request: &Request) -> bool {
         let (Some(store), Ok(name)) = (&mut self.store, str::from_utf8(&request.data)) else {
             return false;
@@ -416,14 +429,18 @@ impl Running {
             let picked = request.text.as_bytes();
             let fits = picked.len() <= LONGEST_PICKED;
             self.shell
-                .finish_picking(if fits { picked } else { &[] }, false);
+                .finish_picking(if fits { picked } else { &[] }, 0);
             return;
         }
         if request.kind == "picked file" {
             let picked = request.text.as_bytes();
             let is_given = self.is_picking && picked.len() <= LONGEST_PICKED && self.give(request);
             self.shell
-                .finish_picking(if is_given { picked } else { &[] }, is_given);
+                .finish_picking(if is_given { picked } else { &[] }, GIVES_FILE);
+            return;
+        }
+        if request.kind == "keep" {
+            self.shell.finish_picking(b"kept", KEEPS_FILE);
             return;
         }
         let kind = match request.kind.as_str() {

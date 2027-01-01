@@ -1341,8 +1341,8 @@ function runtime.seed(bytes: string): string
 	return answer("")
 end
 
-function runtime.pick(): string
-	system.startPicking()
+function runtime.pick(name: string): string
+	system.startPicking(name)
 	return answer("")
 end
 

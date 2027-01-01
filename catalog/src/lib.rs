@@ -3,7 +3,9 @@
 extern crate alloc;
 
 mod catalog;
+mod file_name;
 mod name;
 
 pub use catalog::{App, Catalog, FIRST_INSTALLED, MOST_INSTALLED, Offer, Refusal};
+pub use file_name::{LONGEST_FILE_NAME, free_file_name, is_file_name};
 pub use name::{LONGEST_NAME, is_name, looks_like};

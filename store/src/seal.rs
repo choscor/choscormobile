@@ -35,6 +35,15 @@ impl Key {
         &self.0
     }
 
+    #[must_use]
+    pub fn following(&self) -> Self {
+        let digest = Blake2s256::new()
+            .chain_update(b"choscormobile next deposit 1")
+            .chain_update(self.0)
+            .finalize();
+        Self(digest.into())
+    }
+
     pub fn seal(
         &self,
         nonce: [u8; NONCE_BYTES],

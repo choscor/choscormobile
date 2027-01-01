@@ -8,6 +8,7 @@ local asked: { string } = {}
 local waiting: { [number]: thread } = {}
 local asks = 0
 local isPicker = false
+local offered: string? = nil
 
 local function ask(kind: string, text: any, data: string?)
 	if type(text) ~= "string" then
@@ -80,6 +81,14 @@ end
 
 function phone.isPicking(): boolean
 	return isPicker
+end
+
+function phone.offeredFile(): string?
+	return offered
+end
+
+function phone.finishSaving(keep: boolean)
+	ask(if keep then "keep" else "picked", "")
 end
 
 function phone.finishPicking(picked: { name: string, phone: string?, file: string? }?)
@@ -175,8 +184,9 @@ end
 
 system.ask = ask
 
-function system.startPicking()
+function system.startPicking(name: string)
 	isPicker = true
+	offered = if name ~= "" then name else nil
 end
 
 function system.take(): string

@@ -38,6 +38,10 @@ pub const SET_ALARM: u64 = 23;
 pub const CANCEL_ALARM: u64 = 24;
 pub const SILENCE: u64 = 25;
 pub const MAKE_ROOM: u64 = 26;
+pub const READ_OFFERED: u64 = 27;
+pub const GIVES_FILE: u64 = 1;
+pub const KEEPS_FILE: u64 = 2;
+pub const FILE: &[u8] = b"file/";
 pub const GIVEN: &[u8] = b"given";
 pub const TAKEN: &[u8] = b"taken";
 pub const LONGEST_PICKED: usize = 256;
@@ -150,8 +154,20 @@ impl ShellService {
         answer.status == Status::Completed && answer.message.0[0] == 1
     }
 
-    pub fn finish_picking(&self, picked: &[u8], has_file: bool) {
-        for (place, part) in picked.chunks(GIVEN_WORDS * size_of::<u64>()).enumerate() {
+    pub fn finish_picking(&self, picked: &[u8], passes: u64) {
+        self.give(picked);
+        let length = picked.len() as u64;
+        call(self.0, Message([END_PICK, length, passes, 0]));
+    }
+
+    pub fn offer(&self, picker: u64, name: &[u8]) -> bool {
+        self.give(name);
+        let answer = call(self.0, Message([PICK, picker, name.len() as u64, 0]));
+        answer.status == Status::Completed && answer.message.0[0] == 1
+    }
+
+    fn give(&self, text: &[u8]) {
+        for (place, part) in text.chunks(GIVEN_WORDS * size_of::<u64>()).enumerate() {
             let mut words = [GIVE, place as u64, 0, 0];
             for (word, bytes) in words[2..].iter_mut().zip(part.chunks(size_of::<u64>())) {
                 let mut whole = [0; size_of::<u64>()];
@@ -160,8 +176,6 @@ impl ShellService {
             }
             call(self.0, Message(words));
         }
-        let length = picked.len() as u64;
-        call(self.0, Message([END_PICK, length, has_file.into(), 0]));
     }
 
     pub fn read_place(&self, take: impl FnMut(&[u8])) {
@@ -172,20 +186,28 @@ impl ShellService {
         self.read(READ_PICKED, take);
     }
 
-    fn read(&self, kind: u64, mut take: impl FnMut(&[u8])) {
-        let mut offset = 0;
-        loop {
-            let answer = call(self.0, Message([kind, offset, 0, 0]));
-            let [length, words @ ..] = answer.message.0;
-            if answer.status != Status::Completed || offset >= length {
-                return;
-            }
-            for word in words {
-                let left = usize::try_from(length - offset).unwrap_or(0);
-                let bytes = word.to_le_bytes();
-                take(&bytes[..left.min(bytes.len())]);
-                offset = length.min(offset + bytes.len() as u64);
-            }
+    pub fn read_offered(&self, take: impl FnMut(&[u8])) {
+        self.read(READ_OFFERED, take);
+    }
+
+    fn read(&self, kind: u64, take: impl FnMut(&[u8])) {
+        read(self.0, kind, take);
+    }
+}
+
+fn read(shell: Slot, kind: u64, mut take: impl FnMut(&[u8])) {
+    let mut offset = 0;
+    loop {
+        let answer = call(shell, Message([kind, offset, 0, 0]));
+        let [length, words @ ..] = answer.message.0;
+        if answer.status != Status::Completed || offset >= length {
+            return;
+        }
+        for word in words {
+            let left = usize::try_from(length - offset).unwrap_or(0);
+            let bytes = word.to_le_bytes();
+            take(&bytes[..left.min(bytes.len())]);
+            offset = length.min(offset + bytes.len() as u64);
         }
     }
 }
@@ -245,7 +267,7 @@ pub enum Order {
     Install,
     Decline,
     Remove(u32),
-    Copy { from: u32, to: u32 },
+    Copy { from: u32, to: u32, is_offer: bool },
 }
 
 impl Order {
@@ -270,7 +292,9 @@ impl Order {
             Some(Self::Install) => with(ORDER_INSTALL, [0; 3]),
             Some(Self::Decline) => with(ORDER_DECLINE, [0; 3]),
             Some(Self::Remove(app)) => with(ORDER_REMOVE, [app.into(), 0, 0]),
-            Some(Self::Copy { from, to }) => with(ORDER_COPY, [from.into(), to.into(), 0]),
+            Some(Self::Copy { from, to, is_offer }) => {
+                with(ORDER_COPY, [from.into(), to.into(), is_offer.into()])
+            }
         }
     }
 
@@ -294,6 +318,7 @@ impl Order {
             ORDER_COPY => Some(Self::Copy {
                 from: u32::try_from(first).ok()?,
                 to: u32::try_from(second).ok()?,
+                is_offer: third == 1,
             }),
             _ => None,
         }
@@ -323,6 +348,10 @@ impl KeeperService {
 
     pub fn cant_open(&self, slot: u8, ticket: Ticket) {
         call(self.0, Message([CANT_OPEN, slot.into(), ticket.0, 0]));
+    }
+
+    pub fn read_offered(&self, take: impl FnMut(&[u8])) {
+        read(self.0, READ_OFFERED, take);
     }
 
     pub fn copied(&self, is_done: bool) {

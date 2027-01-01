@@ -143,6 +143,8 @@ export type Phone = {
 	read pickContact: () -> { name: string, phone: string?, email: string? }?,
 	read setAlarm: (seconds: number?) -> (),
 	read isPicking: () -> boolean,
+	read offeredFile: () -> string?,
+	read finishSaving: (keep: boolean) -> (),
 	read finishPicking: (picked: { name: string, phone: string }? | { name: string, file: string }) -> (),
 	read getPicture: (address: string) -> string?,
 	read forgetPicture: (name: string) -> (),

@@ -1,0 +1,88 @@
+use crate::address::Address;
+use crate::journal::{Files, Journal};
+use crate::line::{Event, Kept, Line};
+use crate::outbox::State;
+use crate::pile::Text;
+use crate::service::{NotSent, Service};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Desk {
+    service: Option<Service>,
+}
+
+impl Desk {
+    fn is_locked(&self) -> bool {
+        self.service.as_ref().is_none_or(Service::is_locked)
+    }
+
+    pub fn lock(&mut self) {
+        if let Some(service) = &mut self.service {
+            service.lock();
+        }
+    }
+
+    pub fn unlock(&mut self, files: &mut impl Files) -> bool {
+        if !self.is_locked() {
+            return true;
+        }
+        let mut journal = Journal::new(files, true);
+        let Some(loaded) = journal.unlock() else {
+            return false;
+        };
+        match &mut self.service {
+            Some(service) => service.unlock(loaded, &mut journal),
+            None => self.service = Some(Service::start(loaded, &mut journal)),
+        }
+        true
+    }
+
+    pub fn work(&mut self, now: i64, line: &mut impl Line, files: &mut impl Files) {
+        let is_locked = self.is_locked();
+        if let Some(service) = &mut self.service {
+            service.work(now, line, &mut Journal::new(files, is_locked));
+            return;
+        }
+        while let Some(event) = line.next_event() {
+            if let Event::Arrived(arrival, _) = event {
+                line.acknowledge(arrival, Kept::NoRoom);
+            }
+        }
+    }
+
+    pub fn lost_the_line(&mut self, files: &mut impl Files) {
+        let is_locked = self.is_locked();
+        if let Some(service) = &mut self.service {
+            service.lost_the_line(&mut Journal::new(files, is_locked));
+        }
+    }
+
+    pub fn send(
+        &mut self,
+        to: Address,
+        text: &str,
+        files: &mut impl Files,
+    ) -> Result<u32, NotSent> {
+        let service = self.service.as_mut().ok_or(NotSent::Locked)?;
+        let is_locked = service.is_locked();
+        service.send(to, text, &mut Journal::new(files, is_locked))
+    }
+
+    pub fn state_of(&self, number: u32) -> Option<State> {
+        self.service.as_ref()?.state_of(number)
+    }
+
+    pub fn next_text(&self, now: i64) -> Option<Text> {
+        self.service.as_ref()?.next_text(now)
+    }
+
+    pub fn forget(&mut self, text: &Text, files: &mut impl Files) -> bool {
+        let is_locked = self.is_locked();
+        self.service
+            .as_mut()
+            .is_some_and(|service| service.forget(text, &mut Journal::new(files, is_locked)))
+    }
+
+    pub fn wakes_at(&self) -> Option<i64> {
+        self.service.as_ref()?.wakes_at()
+    }
+}

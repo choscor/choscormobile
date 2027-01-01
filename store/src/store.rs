@@ -169,6 +169,10 @@ impl<D: Disk, R: Randomness> Store<D, R> {
         })
     }
 
+    pub const fn blocks(&self) -> u32 {
+        self.space.blocks()
+    }
+
     pub const fn free_blocks(&self) -> u32 {
         self.space.free()
     }
