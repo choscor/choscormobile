@@ -1,12 +1,12 @@
 --!strict
 local form = require("./form")
+local list = require("./list")
 local look = require("./shared/look")
 local numbers = require("./shared/numbers")
 local people = require("./people")
 local say = require("./shared/words")
 local ui = require("@choscormobile/ui")
 
-type Entry = people.Entry
 type Person = people.Person
 
 local TINT: ui.Color = { light = "#2E7D5B", dark = "#7BD3AC" }
@@ -54,46 +54,12 @@ return function()
 		end
 	)
 
-	local function row(entry: Entry): ui.View
-		local person = entry.person
-		local name = people.shownName(person)
-		return ui.Row({
-			look.avatar(name, 40),
-			ui.Column({
-				ui.Text(name):lineLimit(1),
-				if person.company ~= "" and person.company ~= name
-					then ui.Text(person.company):font("footnote"):color("secondary"):lineLimit(1)
-					else false,
-			})
-				:align("leading")
-				:gap(2),
-			ui.Spacer(),
-			if person.favorite then ui.Icon("star"):font(16):color("accent") else false,
-		})
-			:gap(12)
-			:frame({ maxWidth = math.huge, align = "leading" })
-			:onTap(function()
-				path:add(entry.key)
-			end)
-			:describe({ role = "button" })
-	end
-
 	local function home(): ui.View
-		local found = people.find(words.value)
-		local body: ui.View
-		if people.count() == 0 then
-			body = ui.Notice(say({ en = "No contacts yet", vi = "Chưa có liên hệ" }), {
-				icon = "people",
-				message = say({ en = "Tap the plus button to add someone.", vi = "Chạm nút dấu cộng để thêm." }),
-			})
-		elseif #found == 0 then
-			body = ui.Notice(say({ en = "Nobody found", vi = "Không tìm thấy ai" }), { icon = "search" })
-		else
-			body = ui.List(found, function(entry)
-				return entry.key
-			end, row)
-		end
-		return ui.Screen(say({ en = "Contacts", vi = "Danh bạ" }), { body })
+		return ui.Screen(say({ en = "Contacts", vi = "Danh bạ" }), {
+			list(words.value, function(entry)
+				path:add(entry.key)
+			end),
+		})
 			:searchable(words, say({ en = "Name or number", vi = "Tên hoặc số" }))
 			:toolbar({
 				{

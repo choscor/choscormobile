@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use choscormobile_apphost::app::{App, Clock, Saved, open};
+use choscormobile_apphost::app::{App, Bundle, Clock, Saved, open};
 use choscormobile_apphost::folder;
 use choscormobile_ui::{KeyPress, Language, Point, Screen, Size, Spoken, Theme, Touch};
 
@@ -46,17 +46,29 @@ impl Person {
         size: Size,
         theme: Theme,
     ) -> Self {
+        let bundle = Self::bundle(name, None, saved, milliseconds);
+        Self::starts(name, &bundle, size, theme)
+    }
+
+    fn bundle(name: &str, main: Option<&str>, saved: Saved, milliseconds: u64) -> Bundle {
         let mut bundle = folder::read(&apps().join(name)).expect("the app's folder");
-        bundle.saved.clone_from(&saved);
+        if let Some(main) = main {
+            main.clone_into(&mut bundle.main);
+        }
+        bundle.saved = saved;
         bundle.clock = Clock {
             milliseconds,
             ..Clock::default()
         };
-        let app = open(&bundle, Screen::new(size, 2.0, theme)).expect("the app should start");
+        bundle
+    }
+
+    fn starts(name: &'static str, bundle: &Bundle, size: Size, theme: Theme) -> Self {
+        let app = open(bundle, Screen::new(size, 2.0, theme)).expect("the app should start");
         let mut person = Self {
             app,
             name,
-            kept: saved,
+            kept: bundle.saved.clone(),
         };
         person.waits(1000);
         person
@@ -335,6 +347,55 @@ fn a_contact_is_added_found_changed_and_deleted() {
     person.taps_all(&["Delete contact", "Delete", "Clear"]);
     let person = person.opens_it_again(DAY);
     assert!(person.sees("An Bình") && !person.sees("Đặng Thị Lan"));
+}
+
+const PICKING: &str = r#"
+local look = require("./shared/look")
+local picking = require("./picking")
+local ui = require("@choscormobile/ui")
+return function()
+	local answer = ui.state("")
+	local pick = picking(function(name, number)
+		answer.value = `picked {name} {number}`
+	end, function()
+		answer.value = "cancelled"
+	end)
+	return function()
+		return look.app(ui.Column({ ui.Text(answer.value), pick() }), "accent")
+	end
+end"#;
+
+#[test]
+fn picking_a_contact_gives_one_name_and_one_number() {
+    let mut person = Person::opens("contacts");
+    person.taps("New contact");
+    person.writes("Name", "Lan");
+    person.writes("Number", "0901234567");
+    person.taps_all(&["Save", "Back", "New contact"]);
+    person.writes("Name", "Minh");
+    person.writes("Number", "0911111111");
+    person.taps("Add a number");
+    person.writes("Number", "0922222222");
+    person.taps_all(&["Save", "Back"]);
+    let saved = person.app.take_saved().expect("saved contacts").clone();
+    let bundle = Person::bundle("contacts", Some(PICKING), saved, NEW_YEAR);
+    let mut person = Person::starts("contacts", &bundle, SIZE, Theme::Light);
+    person.taps("Lan");
+    assert!(
+        person.sees("picked Lan 0901234567"),
+        "{:#?}",
+        person.words()
+    );
+    person.taps("Minh");
+    assert!(!person.sees("picked Minh"), "{:#?}", person.words());
+    person.taps("Mobile: 0922 222 222");
+    assert!(
+        person.sees("picked Minh 0922222222"),
+        "{:#?}",
+        person.words()
+    );
+    person.taps("Cancel");
+    assert!(person.sees("cancelled"), "{:#?}", person.words());
 }
 
 #[test]
