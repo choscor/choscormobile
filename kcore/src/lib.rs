@@ -11,6 +11,7 @@ pub mod paging;
 pub mod queue;
 pub mod random;
 pub mod system;
+pub mod waits;
 
 #[cfg(kani)]
 mod proofs;

@@ -18,13 +18,13 @@ use choscormobile_kcore::paging::{
 };
 use choscormobile_kcore::random::Generator;
 use choscormobile_kcore::system::{Activity, Delivery, Message, Status, System};
+use choscormobile_kcore::waits::{NEVER, Waits};
 use core::fmt::{self, Write as _};
 use core::mem::size_of;
 
 const ENDPOINTS: usize = PROCESSES;
 const SLOTS: usize = 48;
 const NANOSECONDS_PER_SECOND: u64 = 1_000_000_000;
-const NEVER: u64 = u64::MAX;
 const MOST_PAGES_PER_CALL: u64 = 64;
 const USER_STACK_TOP: u64 = 0x7000_0000;
 const EXCEPTION_CLASS_SHIFT: u32 = 26;
@@ -119,9 +119,7 @@ pub struct Kernel {
     empty_user_root: Option<PhysicalPage>,
     current: ProcessId,
     slice_end: u64,
-    deadlines: [u64; PROCESSES],
-    notices: [bool; ENDPOINTS],
-    awaited: [Option<EndpointId>; PROCESSES],
+    waits: Waits<PROCESSES, ENDPOINTS>,
     randomness: Generator,
     unix_ns_at_start: u64,
 }
@@ -137,9 +135,7 @@ impl Kernel {
             empty_user_root: None,
             current: ProcessId(0),
             slice_end: 0,
-            deadlines: [NEVER; PROCESSES],
-            notices: [false; ENDPOINTS],
-            awaited: [None; PROCESSES],
+            waits: Waits::nobody(),
             randomness: Generator::WITHOUT_SEED,
             unix_ns_at_start: 0,
         }
@@ -385,34 +381,24 @@ impl Kernel {
 
     fn wake_receivers_past_their_deadline(&mut self) {
         let now = processor::clock_ticks();
-        for index in 0..PROCESSES {
-            if self.deadlines[index] <= now {
-                self.wake_waiting(ProcessId::from_index(index), Status::DeadlinePassed);
-            }
+        while let Some(process) = self.waits.past_deadline(now) {
+            self.waits.stop_waiting(process);
+            self.wake(process, Status::DeadlinePassed);
         }
     }
 
-    const fn wake_waiting(&mut self, process: ProcessId, reason: Status) {
-        self.deadlines[process.index()] = NEVER;
-        self.awaited[process.index()] = None;
+    const fn wake(&mut self, process: ProcessId, reason: Status) {
         self.system.stop_receiving(process, reason);
         self.system.resume(process, reason);
     }
 
-    fn notify(&mut self, endpoint: EndpointId) -> Option<ProcessId> {
-        let waiting = self.system.endpoints[endpoint.index()]
-            .receiver
-            .or_else(|| {
-                self.awaited
-                    .iter()
-                    .position(|awaited| *awaited == Some(endpoint))
-                    .map(ProcessId::from_index)
-            });
-        match waiting {
-            Some(process) => self.wake_waiting(process, Status::Notified),
-            None => self.notices[endpoint.index()] = true,
+    const fn notify(&mut self, endpoint: EndpointId) -> Option<ProcessId> {
+        let receiver = self.system.endpoints[endpoint.index()].receiver;
+        let woken = self.waits.notify(endpoint, receiver);
+        if let Some(process) = woken {
+            self.wake(process, Status::Notified);
         }
-        waiting
+        woken
     }
 
     fn wait_for_notice(&mut self, process: ProcessId, slot: u64, deadline: u64) -> Option<Status> {
@@ -423,7 +409,7 @@ impl Kernel {
             return Some(Status::Notified);
         }
         self.system.pause(process);
-        self.awaited[process.index()] = Some(endpoint);
+        self.waits.wait_for(process, endpoint);
         self.note_deadline(process, deadline);
         None
     }
@@ -460,19 +446,13 @@ impl Kernel {
 
     fn take_notice(&mut self, server: ProcessId, slot: u64) -> bool {
         match self.system.capability(server, slot) {
-            Capability::Receive { endpoint } => {
-                core::mem::take(&mut self.notices[endpoint.index()])
-            }
+            Capability::Receive { endpoint } => self.waits.take_notice(endpoint),
             _ => false,
         }
     }
 
-    fn earliest_deadline(&self) -> u64 {
-        self.deadlines.iter().copied().min().unwrap_or(NEVER)
-    }
-
     fn set_timer(&self, latest: u64) {
-        processor::interrupt_at(latest.min(self.earliest_deadline()));
+        processor::interrupt_at(latest.min(self.waits.earliest_deadline()));
     }
 
     fn note_deadline(&mut self, receiver: ProcessId, deadline: u64) {
@@ -481,7 +461,7 @@ impl Kernel {
             Activity::Receiving { .. } | Activity::Paused
         );
         if waiting && deadline != 0 {
-            self.deadlines[receiver.index()] = deadline;
+            self.waits.wait_until(receiver, deadline);
             self.wake_receivers_past_their_deadline();
             self.set_timer(self.slice_end);
         }
@@ -489,7 +469,7 @@ impl Kernel {
 
     fn sleep_until_a_process_is_ready(&mut self) -> ProcessId {
         loop {
-            processor::interrupt_at(self.earliest_deadline());
+            processor::interrupt_at(self.waits.earliest_deadline());
             processor::sleep_until_interrupt();
             board::handle_interrupt(|interrupt| {
                 self.handle_device(interrupt);
@@ -641,8 +621,9 @@ impl Kernel {
     }
 
     fn stop_supervised(&mut self, supervisor: ProcessId, slot: u64) -> Status {
-        let Capability::Supervise { process } = self.system.capability(supervisor, slot) else {
-            return Status::Denied;
+        let process = match self.system.supervised(supervisor, slot) {
+            Ok(process) => process,
+            Err(refused) => return refused,
         };
         if self.system.processes[process.index()].is_live() {
             self.stop(process, StopReason::Ordered);
@@ -669,8 +650,7 @@ impl Kernel {
         processor::forget_user_tables(stopped, empty_root);
         self.user_roots[stopped.index()] = None;
         self.contexts[stopped.index()] = Context::EMPTY;
-        self.deadlines[stopped.index()] = NEVER;
-        self.awaited[stopped.index()] = None;
+        self.waits.stop_waiting(stopped);
         self.system.stop(stopped);
         self.frames.release_all(stopped);
         debug_assert!(self.frames.is_consistent());
@@ -687,8 +667,7 @@ impl Kernel {
             self.system.processes[index].is_live()
                 || (self.user_roots[index].is_none()
                     && self.frames.held_by(ProcessId::from_index(index)) == 0
-                    && self.deadlines[index] == NEVER
-                    && self.awaited[index].is_none())
+                    && !self.waits.has_wait(ProcessId::from_index(index)))
         })
     }
 
@@ -717,7 +696,7 @@ impl Kernel {
             .expect("a switch is between two processes");
         VectorRegisters::save_and_load(save, load);
         *context = self.contexts[next.index()];
-        self.deadlines[next.index()] = NEVER;
+        self.waits.wait_until(next, NEVER);
         if let Some(delivery) = self.system.take_delivery(next) {
             context.deliver(delivery);
         }

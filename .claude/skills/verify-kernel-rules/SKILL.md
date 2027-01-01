@@ -14,13 +14,14 @@ Rules live in `kcore`, which allows no unsafe code. If `kcore` is missing from y
 | Kani proofs, for page tables and the small case of memory ownership | `kcore/src/proofs.rs` |
 | Verus proofs of the messaging design, for any number of processes | `proofs/messaging.rs` |
 | Verus proofs that the messaging code follows that design | `kcore/src/system.rs`, `kcore/src/queue.rs`, with their meaning in `kcore/src/model.rs` |
+| Verus proofs of deadlines and notices | `kcore/src/waits.rs` |
 | Every state of a small system | `kcore/tests/every_*_state.rs` |
 
 For each changed operation:
 
 1. Write the rule before the code, as an invariant or as a comparison of the state before and after.
 2. Add the operation to the steps taken in `kcore/tests/every_*_state.rs`. A new kernel call missing there is untested.
-3. For memory ownership, give the function in `kcore/src/frames.rs` an `ensures` and prove it with the lemmas in `kcore/src/ownership.rs`. For page tables, add a Kani proof named after the rule in plain words. Start from any valid state, not from a new system. Add a `kani::cover!` for each outcome that matters. Don't use Kani for messages and processes: Kani 0.69.0 misreads arrays of processes at an unknown index, so `every_valid_state.rs` is the check there.
+3. For memory ownership, give the function in `kcore/src/frames.rs` an `ensures` and prove it with the lemmas in `kcore/src/ownership.rs`. For deadlines and notices, do the same in `kcore/src/waits.rs`. For page tables, add a Kani proof named after the rule in plain words. Start from any valid state, not from a new system. Add a `kani::cover!` for each outcome that matters. Don't use Kani for messages and processes: Kani 0.69.0 misreads arrays of processes at an unknown index, so `every_valid_state.rs` is the check there.
 4. For messages, rights and process states, make the same change in `proofs/messaging.rs`, with a lemma that the system stays valid. Then give the function in `kcore/src/system.rs` an `ensures` that its result equals that step, and say there what gets delivered and which processes stay unchanged.
 5. Run the tests, and the proofs you touched:
    ```sh
