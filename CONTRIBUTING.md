@@ -372,8 +372,13 @@ was tapped.
 
 `./app.sh apps/walks.luau --widgets` shows an app's widgets and live cards on this computer. Each
 `--tap` goes to the app first. `package/src/widget.rs` has the format and
-`apphost/tests/widgets.rs` attacks it. The limits are tested, not proved. The phone doesn't collect
-or show any of these yet.
+`apphost/tests/widgets.rs` attacks it. The limits are tested, not proved.
+
+The phone keeps the widgets that an app described last and shows the ones that the person placed on the
+second page of the home screen, 12 at most. An app that hasn't been opened since it was installed offers
+none. Small, medium and large widgets can be placed, and a tap opens the app at the link of the entry
+on show. The phone doesn't collect or show live cards and quick controls yet. `catalog/src/board.rs` has
+the rules.
 
 ### Wait and limits
 
@@ -681,6 +686,7 @@ tools:
 | New texts | `cargo test --release -p choscormobile-shell --test new_texts --target <your computer>` | How the home and lock screens count new texts, that only Messages in front clears the count, and that the screens learn the number alone. The phone forgets the count when it restarts, except for texts that Messages hasn't taken |
 | Alarms | `cargo test --release -p choscormobile-shell --test alarms --test ringer --target <your computer>`, and `./sim.sh app` | Who can set and silence an alarm, that it rings on time and once, and that its sound ends after 10 minutes. On the real kernel in the emulator, a timer of one minute in Clock lights the dark phone, sounds until the power button mutes it, stays on the lock screen and is stopped there. That test doesn't check that Stop ends a sound that wasn't muted. It doesn't cover a wait of more than a minute on the kernel |
 | Settings | `cargo test --release -p choscormobile-shell --test preferences --target <your computer>`, and the phone test of the row below | Every choice comes back from its saved form, and only Settings in front can change one. On this computer the home screen and open apps follow a change at once, another app changes nothing, a new passcode needs the old one, only Settings learns which apps are installed, and an app it wants to remove stays until the person agrees. On the kernel, `./sim.sh app` checks that an app other than Settings is refused. Keeping the settings through a restart has no test there until Settings is built |
+| Widgets | `cargo test --release -p choscormobile-catalog --test board --target <your computer>`, and the phone test of the row below | What the phone keeps about widgets comes back from its saved form, damaged forms are refused, and a removed app takes its widgets along. On this computer a widget follows its app and the time, opens its app at its link, and no other app can place, remove or open one. On the kernel, `./sim.sh app` places one of Calendar, finds it after a restart with exactly the pixels drawn on this computer, sees only the lock while the phone is locked, and opens Calendar with a tap. Links, several widgets and the change at a later time have no test on the kernel |
 | Files and picking them | `cargo test --release -p choscormobile-apphost --test phone --target <your computer>` | On this computer: each app reaches only its own files, an app installed later finds none of a removed one, an app gets only the photo or file that the person picks, and a file is saved into Photos or Files only after a yes, without replacing another. On the kernel, `./sim.sh app` checks that the file of an installed app is there after a restart. An app also saves a photo of 12 million pixels in Photos there, gets it back when it is chosen, and Photos shows it. Files has no such test on the kernel |
 | Picking a contact | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a contact is typed in, Messages asks for one, and after a tap in Contacts both screens have exactly the pixels drawn on this computer. When the person asks again and leaves, Messages gets nothing. Cancelling and a Contacts that crashes are tested only on this computer |
 | Texting | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: two texts typed in Messages reach a number that answers, the second while the phone is locked. Both are delivered, the short sound is heard, the lock and home screens show one new text until Messages opens, Messages takes both answers, and after a restart the phone still knows what it sent. The network is simulated, so nothing here shows that a real modem works |

@@ -1363,3 +1363,172 @@ fn another_app_learns_nothing_about_apps_and_cannot_ask_to_remove_one() {
     assert_eq!(phone.take_log(), "nothing false false\n");
     assert!(is_open(&phone));
 }
+
+const WALKS: &str = r#"
+local ui = require("@choscormobile/ui")
+local count = ui.state(0)
+ui.widget("next", {
+	title = "Next walk",
+	sizes = { "small", "medium" },
+	views = function(size)
+		return {
+			{ at = ui.now(), view = ui.Text(`{size} {count.value}`), link = `walks/{size}` },
+			{ at = ui.add(ui.now(), { minutes = 2 }), view = ui.Text(`{size} later`) },
+		}
+	end,
+})
+ui.onLink(function(link) print("link", link) end)
+return function()
+	return function()
+		return ui.Text("Walks"):frame({ maxWidth = math.huge, maxHeight = math.huge }):onTap(function() count.value += 1 end)
+	end
+end"#;
+
+fn open_widgets(phone: &mut Phone) {
+    drag(
+        phone,
+        Point { x: 330.0, y: 300.0 },
+        Point { x: 30.0, y: 300.0 },
+    );
+    for _ in 0..3 {
+        settle(phone);
+    }
+}
+
+fn phone_with_widget() -> Phone {
+    let mut phone = locked_phone(&[("Honest", HONEST), ("Walks", WALKS)]);
+    open_widgets(&mut phone);
+    press(&mut phone, "Add");
+    assert!(says(&phone, "No app offers a widget yet"));
+    press(&mut phone, "Done");
+    drag(
+        &mut phone,
+        Point { x: 30.0, y: 300.0 },
+        Point { x: 330.0, y: 300.0 },
+    );
+    settle(&mut phone);
+    press(&mut phone, "Walks");
+    settle(&mut phone);
+    tap(&mut phone, STRIP);
+    open_widgets(&mut phone);
+    press(&mut phone, "Add");
+    assert!(says(&phone, "Next walk"));
+    save(&mut phone, "widgets-add.png");
+    press(&mut phone, "Small");
+    press(&mut phone, "Add");
+    press(&mut phone, "Medium");
+    save(&mut phone, "widgets.png");
+    phone
+}
+
+#[test]
+fn the_person_places_a_widget_and_it_opens_its_app_at_its_link() {
+    let mut phone = phone_with_widget();
+    phone.take_log();
+    press(&mut phone, "small 0");
+    assert!(is_open(&phone));
+    assert_eq!(phone.take_log(), "link walks/small\n");
+}
+
+#[test]
+fn a_widget_follows_its_app_and_the_time() {
+    let mut phone = phone_with_widget();
+    assert!(says(&phone, "small 0") && says(&phone, "medium 0"));
+    press(&mut phone, "small 0");
+    tap(&mut phone, MIDDLE);
+    tap(&mut phone, STRIP);
+    settle(&mut phone);
+    assert!(says(&phone, "small 1") && says(&phone, "medium 1"));
+    phone.advance(120_000).expect("time passes");
+    settle(&mut phone);
+    assert!(says(&phone, "small later") && says(&phone, "medium later"));
+}
+
+#[test]
+fn a_locked_phone_shows_no_widget() {
+    let mut phone = phone_with_widget();
+    drag(
+        &mut phone,
+        Point { x: 30.0, y: 500.0 },
+        Point { x: 330.0, y: 500.0 },
+    );
+    settle(&mut phone);
+    press(&mut phone, "Lock the phone");
+    settle(&mut phone);
+    for words in ["small", "medium", "Walks", "Widgets"] {
+        assert!(!says(&phone, words));
+    }
+    enter(&mut phone, "135790");
+    open_widgets(&mut phone);
+    assert!(says(&phone, "small 0") && says(&phone, "medium 0"));
+}
+
+#[test]
+fn a_widget_goes_away_when_the_person_removes_it() {
+    let mut phone = phone_with_widget();
+    hold(&mut phone, "small 0");
+    press(&mut phone, "Remove");
+    assert!(!says(&phone, "small") && says(&phone, "medium 0"));
+}
+
+#[test]
+fn an_app_cannot_touch_the_widgets_page() {
+    let hostile = r#"
+local system = require("@choscormobile/system") :: any
+local ui = require("@choscormobile/ui")
+return function()
+	return function()
+		return ui.Rectangle():onTap(function()
+			system.ask("place widget", "1 0 small")
+			system.ask("take widget", "1")
+			system.ask("open widget", "1 0 small")
+			system.ask("widgets", "", "nonsense")
+		end)
+	end
+end"#;
+    let mut phone = locked_phone(&[("Hostile", hostile), ("Walks", WALKS)]);
+    press(&mut phone, "Walks");
+    settle(&mut phone);
+    tap(&mut phone, STRIP);
+    press(&mut phone, "Hostile");
+    tap(&mut phone, MIDDLE);
+    let front = phone.shell().in_front();
+    tap(&mut phone, MIDDLE);
+    assert_eq!(phone.shell().in_front(), front, "no other app opened");
+    tap(&mut phone, STRIP);
+    open_widgets(&mut phone);
+    assert!(!says(&phone, "small"));
+}
+
+#[test]
+fn the_heaviest_widgets_leave_the_home_screen_running() {
+    let heavy = r#"
+local ui = require("@choscormobile/ui")
+for name = 1, 4 do
+	ui.widget(`heavy{name}`, {
+		title = `Heavy {name}`,
+		sizes = { "large" },
+		views = function()
+			local rows = {}
+			for index = 1, if name % 2 == 0 then 190 else 1 do
+				rows[index] = ui.Text(string.rep("ế W", if name % 2 == 0 then 2 else 600)):width(9000)
+			end
+			return { { at = ui.now(), view = ui.Column(rows) } }
+		end,
+	})
+end
+return function() return function() return ui.Text("Heavy") end end"#;
+    let mut phone = locked_phone(&[("Honest", HONEST), ("Heavy", heavy)]);
+    press(&mut phone, "Heavy");
+    settle(&mut phone);
+    tap(&mut phone, STRIP);
+    open_widgets(&mut phone);
+    for _ in 0..12 {
+        press(&mut phone, "Add");
+        assert!(says(&phone, "Heavy 1"));
+        press(&mut phone, "Large");
+    }
+    save(&mut phone, "widgets-heavy.png");
+    assert_eq!(phone.take_log(), "");
+    assert!(says(&phone, "Widgets") && says(&phone, "ế W"));
+}

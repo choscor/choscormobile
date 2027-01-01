@@ -3,23 +3,24 @@
 #![expect(clippy::float_arithmetic)]
 
 use choscormobile_app::{
-    App, AppError, Clock, Contact, Files, Hand, LONGEST_FILE_NAME, Package, Program, Request,
-    Saved, pack, unpack_all,
+    App, AppError, Clock, Contact, Extent, Files, Hand, LONGEST_FILE_NAME, Package, Program,
+    Request, Saved, Widget, pack, unpack_all,
 };
 use choscormobile_ui::{Insets, PixelRect, Point, Screen, Size, Theme};
 use choscormobile_user::clock::{VIETNAM_ZONE_MINUTES, ticks, ticks_per_second, ticks_to_ns};
 use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{Slot, random_words, receive, receive_until, unix_time_ns};
 use choscormobile_user::layout::{
-    LIST_BYTES, MOST_PACKAGE_BYTES, PACKAGE, PAGE_SIZE, STORE_WINDOW,
+    BOARD_BYTES, FACES_BYTES, LIST_BYTES, MOST_PACKAGE_BYTES, PACKAGE, PAGE_SIZE, STORE_WINDOW,
 };
 use choscormobile_user::screen::{HEIGHT, Rectangle, SCALE_PERCENT, WIDTH};
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
     ASK_TO_REMOVE, BAR, CANCEL_ALARM, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE, DARK_BARS, DECLINE,
     DISMISS, Event, FILE, GIVEN, GIVES_FILE, GO_HOME, INSTALL, KEEP_PASSCODE, KEEPS_FILE, LAUNCH,
-    LOCK, LONGEST_PICKED, MAKE_ROOM, NO_APP, PICK, PICKING, REMOVE, SET_ALARM, SILENCE,
-    STORE_CLOSED, STRIP, ShellService, TAKEN, Ticket, claim_store, read_about_apps,
+    LOCK, LONGEST_PICKED, MAKE_ROOM, NO_APP, OPEN_WIDGET, PICK, PICKING, PLACE_WIDGET, REMOVE,
+    SET_ALARM, SILENCE, STORE_CLOSED, STRIP, ShellService, TAKE_WIDGET, TAKEN, Ticket, WIDGETS,
+    claim_store, read_about_apps, tell_about_widgets,
 };
 use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
@@ -73,6 +74,8 @@ struct Running {
     about_texts: Vec<Request>,
     texts: Option<TextService>,
     ticket: Option<Ticket>,
+    new_widgets: Option<Vec<u8>>,
+    opened_widget: Option<(u64, u64)>,
     store: Option<StoreService>,
     unsaved_since: Option<u64>,
     did_not_save: bool,
@@ -107,6 +110,8 @@ fn main(argument: u64) {
                 about_texts: Vec::new(),
                 texts: opened.texts.filter(|_| !is_picking),
                 ticket: opened.ticket,
+                new_widgets: None,
+                opened_widget: opened.widget,
                 store: opened.store,
                 unsaved_since: None,
                 did_not_save: false,
@@ -127,12 +132,15 @@ struct Opened {
     store: Option<StoreService>,
     texts: Option<TextService>,
     ticket: Option<Ticket>,
+    widget: Option<(u64, u64)>,
 }
 
 fn open_store(shell: &ShellService, console: &mut Console) -> (Opened, Saved, bool) {
     let mut is_paused = false;
+    let mut widget = None;
     loop {
         match shell.next_event() {
+            Some(Event::Widget { index, extent }) => widget = Some((index, extent)),
             Some(Event::Pause) => is_paused = true,
             Some(Event::Resume) => is_paused = false,
             Some(Event::Storage(ticket)) => {
@@ -157,6 +165,7 @@ fn open_store(shell: &ShellService, console: &mut Console) -> (Opened, Saved, bo
                     store: Some(store),
                     texts,
                     ticket: Some(ticket),
+                    widget,
                 };
                 return (opened, saved, is_paused);
             }
@@ -272,11 +281,15 @@ fn program(is_home: bool) -> Result<Program, AppError> {
 }
 
 fn handed_over(most: usize) -> Vec<u8> {
+    handed_over_at(0, most)
+}
+
+fn handed_over_at(offset: usize, most: usize) -> Vec<u8> {
     let mut length = [0; size_of::<u64>()];
-    Shared::new(PACKAGE, length.len()).load(&mut length);
+    Shared::new(PACKAGE + offset, length.len()).load(&mut length);
     let length = usize::try_from(u64::from_le_bytes(length)).unwrap_or(0);
     let mut bytes = vec![0; length.min(most)];
-    Shared::new(PACKAGE + PAGE_SIZE, most).load(&mut bytes);
+    Shared::new(PACKAGE + offset + PAGE_SIZE, most).load(&mut bytes);
     bytes
 }
 
@@ -349,6 +362,10 @@ impl Running {
                 self.about_texts.push(request);
                 continue;
             }
+            if request.kind == "widgets" {
+                self.new_widgets = (!self.is_picking).then_some(request.data);
+                continue;
+            }
             if request.is_about_settings() {
                 self.use_settings(&request)?;
                 has_answered = true;
@@ -365,6 +382,8 @@ impl Running {
                 self.unanswered.push(request.number);
             }
         }
+        self.open_widget()?;
+        self.hand_over_widgets();
         let is_answered = self.use_files()? | self.use_texts()? | has_answered;
         let saves_in = self.keep_saved();
         let waits = match self.app.next_change() {
@@ -379,6 +398,40 @@ impl Running {
         let wakes = started + u64::from(waits) * ticks_per_second() / 1000;
         receive_until(WAKES, wakes);
         Ok(())
+    }
+
+    fn open_widget(&mut self) -> Result<(), AppError> {
+        let Some(store) = self.store.as_mut() else {
+            return Ok(());
+        };
+        let Some((index, extent)) = self.opened_widget.take() else {
+            return Ok(());
+        };
+        let minute = self.app.minute();
+        let link = read_whole(store, WIDGETS).ok().and_then(|bytes| {
+            let mut widgets = Widget::read_all(&bytes)?.into_iter();
+            let widget = widgets.nth(usize::try_from(index).ok()?)?;
+            let mut faces = widget.faces.iter();
+            let face = faces.find(|face| face.extent as u64 == extent)?;
+            Some(face.at(minute)?.link.clone())
+        });
+        match link {
+            Some(link) if !link.is_empty() => self.app.open_link(&link),
+            _ => Ok(()),
+        }
+    }
+
+    fn hand_over_widgets(&mut self) {
+        let (Some(store), Some(ticket)) = (self.store.as_mut(), self.ticket) else {
+            return;
+        };
+        let Some(widgets) = self.new_widgets.take() else {
+            return;
+        };
+        let is_known = read_whole(store, WIDGETS).is_ok_and(|known| known == widgets);
+        if is_known || store.save(WIDGETS, &widgets).is_ok() {
+            tell_about_widgets(KEEPER, ticket);
+        }
     }
 
     fn use_settings(&mut self, request: &Request) -> Result<(), AppError> {
@@ -524,6 +577,17 @@ impl Running {
             self.shell.unlock(request.text.as_bytes());
             return;
         }
+        let about_widgets = match request.kind.as_str() {
+            "place widget" => Some(PLACE_WIDGET),
+            "take widget" => Some(TAKE_WIDGET),
+            "open widget" => Some(OPEN_WIDGET),
+            _ => None,
+        };
+        if let Some(kind) = about_widgets {
+            self.shell
+                .ask_about_widget(kind, widget_words(&request.text));
+            return;
+        }
         if request.kind == "picked" {
             let picked = request.text.as_bytes();
             let fits = picked.len() <= LONGEST_PICKED;
@@ -593,10 +657,18 @@ impl Running {
                 }
                 Ok(())
             }
+            Event::Widget { index, extent } => {
+                self.opened_widget = Some((index, extent));
+                Ok(())
+            }
             Event::Settings(settings) => self.app.set_preferences(settings),
             Event::List => {
                 let list = handed_over(LIST_BYTES - PAGE_SIZE);
-                self.app.tell("apps", &String::from_utf8_lossy(&list))
+                self.app.tell("apps", &String::from_utf8_lossy(&list))?;
+                let board = handed_over_at(LIST_BYTES, BOARD_BYTES - PAGE_SIZE);
+                let faces = handed_over_at(LIST_BYTES + BOARD_BYTES, FACES_BYTES - PAGE_SIZE);
+                self.app.show_widgets(&faces);
+                self.app.tell("widgets", &String::from_utf8_lossy(&board))
             }
             Event::Picked => {
                 let mut picked = Vec::new();
@@ -675,4 +747,14 @@ fn visible(damage: PixelRect) -> Option<Rectangle> {
         bottom: side(damage.bottom, bottom),
     };
     (area.left < area.right && area.top < area.bottom).then_some(area)
+}
+
+fn widget_words(text: &str) -> [u64; 3] {
+    let mut words = [NO_APP; 3];
+    for (word, part) in words.iter_mut().zip(text.split(' ')) {
+        let mut extents = Extent::HOME.iter();
+        let extent = extents.find(|extent| extent.name() == part);
+        *word = extent.map_or_else(|| part.parse().unwrap_or(NO_APP), |extent| *extent as u64);
+    }
+    words
 }

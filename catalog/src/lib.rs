@@ -2,11 +2,13 @@
 
 extern crate alloc;
 
+mod board;
 mod catalog;
 mod change;
 mod file_name;
 mod name;
 
+pub use board::{Board, MOST_PLACED};
 pub use catalog::{App, Catalog, FIRST_INSTALLED, MOST_INSTALLED, Offer, Placed, Refusal, Spot};
 pub use change::{Shelf, Stopped};
 pub use file_name::{LONGEST_FILE_NAME, free_file_name, is_file_name};
