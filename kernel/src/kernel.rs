@@ -4,8 +4,9 @@ use crate::manifest::{
     DISK_ENDPOINT, MANIFEST, PROCESSES, Region, SCREEN_PIXELS, SHARED_REGIONS, TOUCH_ENDPOINT,
     URGENCIES,
 };
-use crate::memory::{PhysicalMemory, clear_page, fill_frame, frame_page, kernel_address};
+use crate::memory::{PhysicalMemory, clear_page, constant_page, fill_frame, frame_page};
 use crate::processor;
+use crate::programs::{PROGRAMS, Segment};
 use crate::screen;
 use crate::touch;
 use crate::vectors::VectorRegisters;
@@ -167,6 +168,10 @@ impl Kernel {
     }
 
     pub fn start_every_process(&mut self) {
+        let segments = PROGRAMS.iter().flat_map(|program| program.segments);
+        for code in segments.filter(|segment| segment.access == UserAccess::Execute) {
+            processor::publish_code(code.stored.as_ptr(), code.stored.len());
+        }
         let promised: usize = MANIFEST.iter().map(|entry| usize::from(entry.quota)).sum();
         assert!(
             promised <= FRAME_POOL_FRAMES,
@@ -199,20 +204,20 @@ impl Kernel {
             .expect("the quota covers the program");
         self.user_roots[process.index()] = Some(root);
         for segment in entry.program.segments {
-            self.load_segment(
-                process,
-                segment.address,
-                segment.size,
-                segment.access,
-                segment.contents,
-            );
+            if segment.is_shared() {
+                self.share_segment(process, segment);
+            } else {
+                self.copy_segment(process, segment);
+            }
         }
-        self.load_segment(
+        self.copy_segment(
             process,
-            USER_STACK_TOP - (entry.stack_pages * PAGE_BYTES) as u64,
-            entry.stack_pages * PAGE_BYTES,
-            UserAccess::ReadWrite,
-            &[],
+            &Segment {
+                address: USER_STACK_TOP - (entry.stack_pages * PAGE_BYTES) as u64,
+                size: entry.stack_pages * PAGE_BYTES,
+                access: UserAccess::ReadWrite,
+                stored: &[],
+            },
         );
         if let Some(window) = &entry.device {
             let page = UserPage::new(window.address).expect("the manifest uses user addresses");
@@ -241,25 +246,29 @@ impl Kernel {
         context.program_counter = entry.program.entry;
     }
 
-    fn load_segment(
-        &mut self,
-        process: ProcessId,
-        start: u64,
-        size: usize,
-        access: UserAccess,
-        contents: &[u8],
-    ) {
-        for offset in (0..size).step_by(PAGE_BYTES) {
-            let page = UserPage::new(start + offset as u64).expect("programs use user addresses");
+    fn share_segment(&mut self, process: ProcessId, segment: &Segment) {
+        for (offset, contents) in (0..)
+            .step_by(PAGE_BYTES)
+            .zip(segment.stored.chunks(PAGE_BYTES))
+        {
+            let page =
+                UserPage::new(segment.address + offset).expect("programs use user addresses");
+            self.map(process, page, constant_page(contents), segment.access)
+                .expect("segments do not overlap and the quota covers their tables");
+        }
+    }
+
+    fn copy_segment(&mut self, process: ProcessId, segment: &Segment) {
+        assert_eq!(segment.access, UserAccess::ReadWrite);
+        for offset in (0..segment.size).step_by(PAGE_BYTES) {
+            let page = UserPage::new(segment.address + offset as u64)
+                .expect("programs use user addresses");
             let frame = self
                 .new_frame(process)
                 .expect("the quota covers the program");
-            let stored = contents.get(offset..).unwrap_or_default();
+            let stored = segment.stored.get(offset..).unwrap_or_default();
             fill_frame(frame, 0, &stored[..stored.len().min(PAGE_BYTES)]);
-            if access == UserAccess::Execute {
-                processor::publish_code(kernel_address(frame.address()), PAGE_BYTES);
-            }
-            self.map(process, page, frame, access)
+            self.map(process, page, frame, UserAccess::ReadWrite)
                 .expect("segments do not overlap");
         }
     }

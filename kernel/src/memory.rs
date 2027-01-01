@@ -71,6 +71,14 @@ fn is_kernel_table(page: PhysicalPage) -> bool {
     (start..start + KERNEL_TABLES as u64 * PAGE_SIZE).contains(&page.address())
 }
 
+pub fn constant_page(contents: &'static [u8]) -> PhysicalPage {
+    let constants = addr_of!(__text_end)..addr_of!(__rodata_end);
+    let page = contents.as_ptr_range();
+    assert!(constants.start <= page.start && page.end <= constants.end);
+    assert_eq!(contents.len(), PAGE_BYTES);
+    page_at(physical_address(page.start))
+}
+
 pub fn clear_page(page: PhysicalPage) {
     assert!(is_frame(page) || is_shared(page));
     unsafe { kernel_address(page.address()).write_bytes(0, PAGE_BYTES) };
