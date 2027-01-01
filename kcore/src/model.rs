@@ -1,7 +1,7 @@
 use crate::capability::{Capability, ProcessId};
 use crate::messaging::{self, Right};
 use crate::queue::WaitQueue;
-use crate::system::{Activity, Message, Process, System};
+use crate::system::{Activity, Message, Process, System, Urgency};
 use vstd::prelude::*;
 
 verus! {
@@ -106,6 +106,7 @@ impl View for Activity {
             Activity::WaitingForStop { process } => messaging::Activity::WaitingForStop {
                 process: process.0 as nat,
             },
+            Activity::Paused => messaging::Activity::Paused,
             Activity::Stopped => messaging::Activity::Stopped,
         }
     }
@@ -567,6 +568,39 @@ pub open spec fn all_known(granted: Seq<Capability>, processes: nat, endpoints: 
 
 pub open spec fn is_between(p: int, previous: int, passed: int, processes: int) -> bool {
     0 <= p < processes && (previous < p <= previous + passed || p + processes <= previous + passed)
+}
+
+pub open spec fn comes_first<const SLOTS: usize>(
+    processes: Seq<Process<SLOTS>>,
+    urgencies: Seq<Urgency>,
+    chosen: int,
+    previous: int,
+) -> bool {
+    forall|p: int|
+        0 <= p < processes.len() && is_sooner(p, chosen, previous)
+            && (#[trigger] processes[p]).activity is Ready ==> urgencies[p].0 < urgencies[chosen].0
+}
+
+pub open spec fn is_sooner(p: int, chosen: int, previous: int) -> bool {
+    if chosen > previous {
+        previous < p < chosen
+    } else {
+        p > previous || p < chosen
+    }
+}
+
+impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize> System<
+    PROCESSES,
+    ENDPOINTS,
+    SLOTS,
+> {
+    pub open spec fn is_most_urgent(&self, chosen: int, urgencies: Seq<Urgency>) -> bool {
+        &&& 0 <= chosen < PROCESSES
+        &&& self.processes@[chosen].activity is Ready
+        &&& forall|p: int|
+            0 <= p < PROCESSES && (#[trigger] self.processes@[p]).activity is Ready
+                ==> urgencies[p].0 <= urgencies[chosen].0
+    }
 }
 
 pub open spec fn got<const SLOTS: usize>(

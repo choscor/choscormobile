@@ -1,24 +1,46 @@
 use crate::board;
-use crate::programs::{CONSOLE, DISPLAY, Program, TOUCH_DRIVER};
+use crate::programs::{CONSOLE, DISK_DRIVER, DISPLAY, Program, TOUCH_DRIVER};
 use crate::screen;
+use choscormobile_disk::layout as disk_layout;
 use choscormobile_kcore::capability::{Badge, Capability, EndpointId};
 use choscormobile_kcore::paging::{PAGE_SIZE, PhysicalPage, UserAccess};
+use choscormobile_kcore::system::Urgency;
 
 #[cfg(feature = "app")]
 mod app;
-#[cfg(not(feature = "app"))]
+#[cfg(not(any(feature = "app", feature = "storage")))]
 mod checks;
+#[cfg(all(feature = "storage", not(feature = "app")))]
+mod storage;
 
 #[cfg(feature = "app")]
 pub use app::{MANIFEST, PROCESSES, SHARED_REGIONS};
-#[cfg(not(feature = "app"))]
+#[cfg(not(any(feature = "app", feature = "storage")))]
 pub use checks::{MANIFEST, PROCESSES, SHARED_REGIONS};
+#[cfg(all(feature = "storage", not(feature = "app")))]
+pub use storage::{MANIFEST, PROCESSES, SHARED_REGIONS};
 
 const CONSOLE_PROCESS: usize = 0;
 const DISPLAY_PROCESS: usize = 1;
 const TOUCH_PROCESS: usize = 2;
-const SERVICES: usize = 3;
+const DISK_PROCESS: usize = 3;
+const SERVICES: usize = 4;
 const OWNER_PROCESS: usize = PROCESSES - 1;
+
+const URGENCY_OF_APPS: Urgency = Urgency(0);
+const URGENCY_OF_SERVICES: Urgency = Urgency(2);
+
+pub static URGENCIES: [Urgency; PROCESSES] = every_urgency();
+
+const fn every_urgency() -> [Urgency; PROCESSES] {
+    let mut urgencies = [URGENCY_OF_APPS; PROCESSES];
+    let mut process = 0;
+    while process < PROCESSES {
+        urgencies[process] = MANIFEST[process].urgency;
+        process += 1;
+    }
+    urgencies
+}
 
 const CONSOLE_DEVICE_ADDRESS: u64 = 0x1000_0000;
 const SMALL_QUOTA: u16 = 32;
@@ -85,6 +107,7 @@ pub struct View {
     pub address: u64,
     pub region: Region,
     pub access: ViewAccess,
+    pub is_cleared_on_start: bool,
 }
 
 const DRAWING: Region = Region::first(SCREEN_PAGES);
@@ -92,28 +115,53 @@ pub const SCREEN_PIXELS: Region = Region::after(DRAWING, SCREEN_PAGES);
 pub const TOUCH_EVENTS: Region = Region::after(SCREEN_PIXELS, 1);
 pub const TOUCH_RECYCLED: Region = Region::after(TOUCH_EVENTS, 1);
 pub const TOUCH_DESCRIPTORS: Region = Region::after(TOUCH_RECYCLED, 1);
+pub const DISK_REQUESTS: Region = Region::after(TOUCH_DESCRIPTORS, 1);
+pub const DISK_RESULTS: Region = Region::after(DISK_REQUESTS, 1);
+pub const DISK_DESCRIPTORS: Region = Region::after(DISK_RESULTS, 1);
+pub const DISK_DATA: Region = Region::after(DISK_DESCRIPTORS, disk_layout::SLOTS as u64);
+pub const DISK_ENDPOINT: EndpointId = endpoint_of(DISK_PROCESS);
 pub const TOUCH_ENDPOINT: EndpointId = endpoint_of(TOUCH_PROCESS);
 const TOUCH_EVENTS_ADDRESS: u64 = 0x6300_0000;
 const TOUCH_RECYCLED_ADDRESS: u64 = 0x6300_1000;
 const SCREEN_PAGES: u64 = screen::BYTES.div_ceil(PAGE_SIZE);
+const DISK_REQUESTS_ADDRESS: u64 = 0x6400_0000;
+const DISK_RESULTS_ADDRESS: u64 = 0x6400_1000;
 const DRAWING_ADDRESS: u64 = 0x6100_0000;
 const SCREEN_PIXELS_ADDRESS: u64 = 0x6200_0000;
 
+#[cfg(any(feature = "app", not(feature = "storage")))]
 const DRAWING_TO_WRITE: View = View {
     address: DRAWING_ADDRESS,
     region: DRAWING,
     access: ViewAccess::ReadWrite,
+    is_cleared_on_start: false,
 };
 static VIEWS_OF_DISPLAY: [View; 2] = [
     View {
         address: DRAWING_ADDRESS,
         region: DRAWING,
         access: ViewAccess::ReadOnly,
+        is_cleared_on_start: false,
     },
     View {
         address: SCREEN_PIXELS_ADDRESS,
         region: SCREEN_PIXELS,
         access: ViewAccess::ReadWrite,
+        is_cleared_on_start: false,
+    },
+];
+static VIEWS_OF_DISK: [View; 2] = [
+    View {
+        address: DISK_REQUESTS_ADDRESS,
+        region: DISK_REQUESTS,
+        access: ViewAccess::ReadWrite,
+        is_cleared_on_start: false,
+    },
+    View {
+        address: DISK_RESULTS_ADDRESS,
+        region: DISK_RESULTS,
+        access: ViewAccess::ReadOnly,
+        is_cleared_on_start: false,
     },
 ];
 static VIEWS_OF_TOUCH: [View; 2] = [
@@ -121,26 +169,33 @@ static VIEWS_OF_TOUCH: [View; 2] = [
         address: TOUCH_EVENTS_ADDRESS,
         region: TOUCH_EVENTS,
         access: ViewAccess::ReadOnly,
+        is_cleared_on_start: false,
     },
     View {
         address: TOUCH_RECYCLED_ADDRESS,
         region: TOUCH_RECYCLED,
         access: ViewAccess::ReadWrite,
+        is_cleared_on_start: false,
     },
 ];
 static RIGHTS_OF_TOUCH: [Capability; 2] = [receive_at(TOUCH_PROCESS), send_to(OWNER_PROCESS)];
 static RIGHTS_OF_CONSOLE: [Capability; 1] = [receive_at(CONSOLE_PROCESS)];
+static RIGHTS_OF_DISK: [Capability; 1] = [receive_at(DISK_PROCESS)];
 static RIGHTS_OF_DISPLAY: [Capability; 1] = [receive_at(DISPLAY_PROCESS)];
 
 pub struct Entry {
     pub name: &'static str,
     pub program: &'static Program,
     pub argument: u64,
+    pub urgency: Urgency,
     pub quota: u16,
     pub stack_pages: usize,
     pub device: Option<DeviceWindow>,
     pub views: &'static [View],
     pub granted: &'static [Capability],
+    pub uses_disk: bool,
+    pub starts_stopped: bool,
+    pub reports_to: Option<EndpointId>,
 }
 
 const fn console() -> Entry {
@@ -160,6 +215,14 @@ const fn display() -> Entry {
     }
 }
 
+const fn disk() -> Entry {
+    Entry {
+        views: &VIEWS_OF_DISK,
+        uses_disk: true,
+        ..service("disk", &DISK_DRIVER, &RIGHTS_OF_DISK)
+    }
+}
+
 const fn touch() -> Entry {
     Entry {
         views: &VIEWS_OF_TOUCH,
@@ -176,11 +239,15 @@ const fn service(
         name,
         program,
         argument: 0,
+        urgency: URGENCY_OF_SERVICES,
         quota: SMALL_QUOTA,
         stack_pages: SMALL_STACK_PAGES,
         device: None,
         views: &[],
         granted,
+        uses_disk: false,
+        starts_stopped: false,
+        reports_to: None,
     }
 }
 

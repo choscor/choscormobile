@@ -1,0 +1,533 @@
+use core::mem::take;
+use std::collections::VecDeque;
+use std::fmt::{Arguments, Write as _};
+use std::io;
+
+use choscormobile_shell::{
+    AppId, Area, Edges, Effect, Phase, Report, Request, Shell, Slot, Surface, Touch as FingerTouch,
+};
+use choscormobile_ui::{
+    Canvas, Insets, KeyPress, Language, PixelRect, Point, Screen, Size, Theme, Touch,
+};
+
+use crate::app::{App, AppError, Bundle, Clock, HOME_KIT, KIT, Program, build};
+use crate::device::Device;
+
+pub const SLOTS: usize = 6;
+const BAR: f32 = 32.0;
+const STRIP: f32 = 24.0;
+const LONGEST_CATCH_UP: u32 = 61_000;
+
+pub struct Installed {
+    pub name: String,
+    pub icon: String,
+    pub color: String,
+    pub bundle: Bundle,
+}
+
+#[derive(Clone, Copy)]
+pub struct Look {
+    pub size: Size,
+    pub scale: f32,
+    pub theme: Theme,
+    pub language: Language,
+}
+
+pub struct Phone {
+    shell: Shell<SLOTS>,
+    look: Look,
+    installed: Vec<(Installed, Program)>,
+    home_program: Program,
+    home: Option<Host>,
+    slots: [Option<Host>; SLOTS],
+    fingers: [Option<Point>; 2],
+    clock: Clock,
+    clipboard: String,
+    canvas: Canvas,
+    damage: Area,
+    log: String,
+}
+
+struct Host {
+    app: App,
+    hand: Hand,
+    idle: u32,
+    unanswered: Vec<u32>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Hand {
+    first: Option<u8>,
+    second: Option<u8>,
+}
+
+impl Hand {
+    fn follow(&mut self, touch: FingerTouch, place: Point) -> Option<Touch> {
+        let finger = Some(touch.finger);
+        match touch.phase {
+            Phase::Down if self.first.is_none() => {
+                self.first = finger;
+                Some(Touch::Down(place))
+            }
+            Phase::Down if self.second.is_none() => {
+                self.second = finger;
+                Some(Touch::Second(place))
+            }
+            Phase::Move if self.first == finger => Some(Touch::Move(place)),
+            Phase::Move if self.second == finger => Some(Touch::Second(place)),
+            Phase::Up if self.first == finger => {
+                *self = Self::default();
+                Some(Touch::Up(place))
+            }
+            Phase::Cancel if self.first == finger => {
+                *self = Self::default();
+                Some(Touch::Cancel)
+            }
+            Phase::Up | Phase::Cancel if self.second == finger => {
+                self.second = None;
+                Some(Touch::SecondUp)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Phone {
+    pub fn start(
+        home: &Bundle,
+        installed: Vec<Installed>,
+        look: Look,
+        clock: Clock,
+    ) -> Result<Self, AppError> {
+        let Size { width, height } = look.size;
+        let canvas = Canvas::new(pixels(width, look.scale), pixels(height, look.scale));
+        let edges = Edges::new(
+            canvas.bounds().width(),
+            canvas.bounds().height(),
+            pixels(BAR, look.scale),
+            pixels(STRIP, look.scale),
+        );
+        let kit: Vec<_> = [HOME_KIT].into_iter().chain(KIT).collect();
+        let installed = installed
+            .into_iter()
+            .map(|app| {
+                let program = build(&app.bundle, &KIT)?;
+                Ok((app, program))
+            })
+            .collect::<Result<Vec<_>, AppError>>()?;
+        let count = u8::try_from(installed.len()).unwrap_or(u8::MAX);
+        let mut phone = Self {
+            shell: Shell::new(edges, count),
+            look,
+            installed,
+            home_program: build(home, &kit)?,
+            home: None,
+            slots: [const { None }; SLOTS],
+            fingers: [None; 2],
+            clock,
+            clipboard: String::new(),
+            canvas,
+            damage: edges.screen,
+            log: String::new(),
+        };
+        phone.home = Some(phone.open_home()?);
+        phone.carry_out(vec![Effect::Report]);
+        Ok(phone)
+    }
+
+    #[must_use]
+    pub const fn shell(&self) -> &Shell<SLOTS> {
+        &self.shell
+    }
+
+    #[must_use]
+    pub fn app(&self, surface: Surface) -> Option<&App> {
+        let host = match surface {
+            Surface::Home => self.home.as_ref(),
+            Surface::App(slot) => self.slots.get(usize::from(slot.0))?.as_ref(),
+        };
+        host.map(|host| &host.app)
+    }
+
+    pub fn take_log(&mut self) -> String {
+        take(&mut self.log)
+    }
+
+    fn note(&mut self, line: Arguments<'_>) {
+        let _ = writeln!(self.log, "{line}");
+    }
+
+    fn open_home(&self) -> Result<Host, AppError> {
+        let Look { size, scale, .. } = self.look;
+        let mut program = self.home_program.clone();
+        program.clock = self.clock;
+        let mut screen = Screen::new(size, scale, self.look.theme);
+        screen.set_insets(Insets {
+            top: BAR,
+            bottom: STRIP,
+            ..Insets::default()
+        });
+        let mut app = App::open(&program, screen)?;
+        app.set_language(self.look.language)?;
+        app.tell("apps", &list(self.installed.iter().map(|(app, _)| app)))?;
+        Ok(Host::new(app))
+    }
+
+    fn open_app(&self, id: AppId) -> Result<Host, AppError> {
+        let Look { size, scale, .. } = self.look;
+        let size = Size {
+            width: size.width,
+            height: size.height - BAR - STRIP,
+        };
+        let (_, program) = &self.installed[usize::from(id.0)];
+        let mut program = program.clone();
+        program.clock = self.clock;
+        let mut app = App::open(&program, Screen::new(size, scale, self.look.theme))?;
+        app.set_language(self.look.language)?;
+        Ok(Host::new(app))
+    }
+
+    fn host(&mut self, surface: Surface) -> Option<&mut Host> {
+        match surface {
+            Surface::Home => self.home.as_mut(),
+            Surface::App(slot) => self.slots.get_mut(usize::from(slot.0))?.as_mut(),
+        }
+    }
+
+    fn ask(
+        &mut self,
+        surface: Surface,
+        work: impl FnOnce(&mut Host) -> Result<(), AppError>,
+    ) -> Vec<Effect> {
+        let Some(host) = self.host(surface) else {
+            return Vec::new();
+        };
+        let outcome = work(host);
+        self.settle(surface, outcome)
+    }
+
+    fn settle(&mut self, surface: Surface, outcome: Result<(), AppError>) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        if let Err(error) = outcome {
+            self.note(format_args!("{surface:?} stopped: {error}"));
+            match surface {
+                Surface::Home => self.home = None,
+                Surface::App(slot) => self.slots[usize::from(slot.0)] = None,
+            }
+            self.shell.stopped(surface, |effect| effects.push(effect));
+            return effects;
+        }
+        self.shell.answered(surface);
+        let Some(host) = self.host(surface) else {
+            return effects;
+        };
+        let (log, requests, damage) = (
+            host.app.take_log(),
+            host.app.take_requests(),
+            host.app.take_damage(),
+        );
+        let numbers = requests.iter().map(|request| request.number);
+        host.unanswered
+            .extend(numbers.filter(|&number| number != 0));
+        let saved = host.app.take_saved().cloned();
+        self.log.push_str(&log);
+        if let (Surface::App(slot), Some(saved)) = (surface, saved)
+            && let Some(id) = self.shell.app_in(slot)
+        {
+            self.installed[usize::from(id.0)].1.saved = saved;
+        }
+        if !damage.is_empty() {
+            let changed = Area {
+                left: damage.left,
+                top: damage.top,
+                right: damage.right,
+                bottom: damage.bottom,
+            };
+            self.shell
+                .drew(surface, changed, |effect| effects.push(effect));
+        }
+        for request in requests {
+            effects.extend(self.respond(surface, &request.kind, &request.text));
+        }
+        effects
+    }
+
+    fn respond(&mut self, surface: Surface, kind: &str, text: &str) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        let app = text.parse().map(AppId).ok();
+        let wanted = match kind {
+            "launch" => app.map(Request::Open),
+            "close" => app.map(Request::Close),
+            "home" => Some(Request::GoHome),
+            "dismiss" => Some(Request::Dismiss),
+            _ => None,
+        };
+        if let Some(wanted) = wanted {
+            let is_allowed = self
+                .shell
+                .request(surface, wanted, |effect| effects.push(effect));
+            if !is_allowed {
+                self.note(format_args!("{surface:?} may not ask for {wanted:?}"));
+            }
+        } else if self.shell.in_front() != surface {
+            self.note(format_args!("{surface:?} may not ask for {kind} now"));
+        } else if kind == "copy" {
+            text.clone_into(&mut self.clipboard);
+        } else if kind == "paste" {
+            let copied = self.clipboard.clone();
+            effects = self.ask(surface, |host| host.app.paste(&copied));
+        } else {
+            self.note(format_args!("The app asks: {kind} {text}"));
+        }
+        effects
+    }
+
+    fn carry_out(&mut self, effects: Vec<Effect>) {
+        let mut waiting = VecDeque::from(effects);
+        while let Some(effect) = waiting.pop_front() {
+            let more = self.apply(effect);
+            waiting.extend(more);
+        }
+    }
+
+    fn apply(&mut self, effect: Effect) -> Vec<Effect> {
+        match effect {
+            Effect::Start(slot, id) => match self.open_app(id) {
+                Ok(host) => {
+                    self.slots[usize::from(slot.0)] = Some(host);
+                    self.settle(Surface::App(slot), Ok(()))
+                }
+                Err(error) => self.settle(Surface::App(slot), Err(error)),
+            },
+            Effect::Stop(slot) => {
+                self.slots[usize::from(slot.0)] = None;
+                Vec::new()
+            }
+            Effect::Pause(slot) => self.ask(Surface::App(slot), |host| host.app.set_active(false)),
+            Effect::Resume(slot) => self.resume(slot),
+            Effect::Touch(surface, touch) => {
+                let scale = self.look.scale;
+                self.ask(surface, |host| {
+                    #[expect(clippy::cast_precision_loss)]
+                    let place = Point {
+                        x: touch.x as f32 / scale,
+                        y: touch.y as f32 / scale,
+                    };
+                    match host.hand.follow(touch, place) {
+                        Some(touch) => host.app.touch(touch),
+                        None => Ok(()),
+                    }
+                })
+            }
+            Effect::StopHome => {
+                self.home = None;
+                Vec::new()
+            }
+            Effect::StartHome => match self.open_home() {
+                Ok(home) => {
+                    self.home = Some(home);
+                    self.settle(Surface::Home, Ok(()))
+                }
+                Err(error) => self.settle(Surface::Home, Err(error)),
+            },
+            Effect::Report => {
+                let report = Report(&self.shell).to_string();
+                self.ask(Surface::Home, |host| host.app.tell("place", &report))
+            }
+            Effect::Draw(area) => {
+                self.damage = self.damage.union(&area);
+                Vec::new()
+            }
+        }
+    }
+
+    fn resume(&mut self, slot: Slot) -> Vec<Effect> {
+        let clock = self.clock;
+        self.ask(Surface::App(slot), |host| {
+            let idle = take(&mut host.idle);
+            host.app.advance(idle.min(LONGEST_CATCH_UP))?;
+            host.app.set_clock(clock)?;
+            host.app.set_active(true)
+        })
+    }
+
+    fn finger(&mut self, finger: u8, phase: Phase, place: Point) {
+        let touch = FingerTouch {
+            finger,
+            phase,
+            x: pixels(place.x, self.look.scale),
+            y: pixels(place.y, self.look.scale),
+        };
+        self.fingers[usize::from(finger)] =
+            matches!(phase, Phase::Down | Phase::Move).then_some(place);
+        let mut effects = Vec::new();
+        self.shell.touch(touch, |effect| effects.push(effect));
+        self.carry_out(effects);
+    }
+
+    fn lift(&mut self, finger: u8, phase: Phase) {
+        if let Some(place) = self.fingers[usize::from(finger)] {
+            self.finger(finger, phase, place);
+        }
+    }
+
+    fn compose(&mut self) {
+        let blank = match self.look.theme {
+            Theme::Light => 0xFFFF_FFFF,
+            Theme::Dark => 0xFF00_0000,
+        };
+        let home = self.home.as_ref().map(|host| host.app.canvas());
+        let apps = self
+            .slots
+            .each_ref()
+            .map(|host| host.as_ref().map(|host| host.app.canvas()));
+        let canvas = &mut self.canvas;
+        self.shell.compose(
+            self.damage,
+            blank,
+            |surface, x, y| {
+                let picture = match surface {
+                    Surface::Home => home,
+                    Surface::App(slot) => apps[usize::from(slot.0)],
+                };
+                picture.map_or(blank, |picture| picture.pixel(x, y))
+            },
+            |x, y, color| {
+                if let Some(pixel) = canvas.pixel_mut(x, y) {
+                    *pixel = color;
+                }
+            },
+        );
+    }
+}
+
+impl Device for Phone {
+    fn touch(&mut self, touch: Touch) -> Result<(), AppError> {
+        match touch {
+            Touch::Down(place) => self.finger(0, Phase::Down, place),
+            Touch::Move(place) => self.finger(0, Phase::Move, place),
+            Touch::Up(place) => {
+                self.finger(0, Phase::Up, place);
+                self.lift(1, Phase::Cancel);
+            }
+            Touch::Second(place) if self.fingers[1].is_none() => {
+                self.finger(1, Phase::Down, place);
+            }
+            Touch::Second(place) => self.finger(1, Phase::Move, place),
+            Touch::SecondUp => self.lift(1, Phase::Up),
+            Touch::Cancel => {
+                self.lift(0, Phase::Cancel);
+                self.lift(1, Phase::Cancel);
+            }
+        }
+        Ok(())
+    }
+
+    fn type_key(&mut self, key: &KeyPress) -> Result<(), AppError> {
+        let effects = self.ask(self.shell.in_front(), |host| host.app.type_key(key));
+        self.carry_out(effects);
+        Ok(())
+    }
+
+    fn press(&mut self, keys: &str) -> Result<(), AppError> {
+        let effects = self.ask(self.shell.in_front(), |host| host.app.press(keys));
+        self.carry_out(effects);
+        Ok(())
+    }
+
+    fn advance(&mut self, milliseconds: u32) -> Result<(), AppError> {
+        self.clock.milliseconds += u64::from(milliseconds);
+        let front = self.shell.in_front();
+        for (number, host) in (0_u8..).zip(&mut self.slots) {
+            if let Some(host) = host
+                && front != Surface::App(Slot(number))
+            {
+                host.idle = host.idle.saturating_add(milliseconds);
+            }
+        }
+        let clock = self.clock;
+        let pass = |host: &mut Host| {
+            host.app.advance(milliseconds.min(LONGEST_CATCH_UP))?;
+            if milliseconds > LONGEST_CATCH_UP {
+                host.app.set_clock(clock)?;
+            }
+            for number in take(&mut host.unanswered) {
+                host.app.answer(number, &[])?;
+            }
+            Ok(())
+        };
+        let mut effects = self.ask(Surface::Home, pass);
+        if front != Surface::Home {
+            effects.extend(self.ask(front, pass));
+        }
+        self.shell
+            .advance(milliseconds, |effect| effects.push(effect));
+        self.carry_out(effects);
+        Ok(())
+    }
+
+    fn next_change(&self) -> Option<u32> {
+        let front = match self.shell.in_front() {
+            Surface::Home => None,
+            Surface::App(slot) => self.slots[usize::from(slot.0)].as_ref(),
+        };
+        [front, self.home.as_ref()]
+            .into_iter()
+            .filter_map(|host| {
+                let waits = !host?.unanswered.is_empty();
+                let change = host?.app.next_change();
+                if waits { Some(0) } else { change }
+            })
+            .chain(self.shell.next_change())
+            .min()
+    }
+
+    fn take_damage(&mut self) -> PixelRect {
+        self.compose();
+        let damage = take(&mut self.damage);
+        PixelRect {
+            left: damage.left,
+            top: damage.top,
+            right: damage.right,
+            bottom: damage.bottom,
+        }
+    }
+
+    fn canvas(&self) -> &Canvas {
+        &self.canvas
+    }
+
+    fn finish(&mut self) -> io::Result<()> {
+        print!("{}", self.take_log());
+        Ok(())
+    }
+}
+
+impl Host {
+    fn new(app: App) -> Self {
+        Self {
+            app,
+            hand: Hand::default(),
+            idle: 0,
+            unanswered: Vec::new(),
+        }
+    }
+}
+
+fn pixels(length: f32, scale: f32) -> i32 {
+    #[expect(clippy::cast_possible_truncation)]
+    let pixels = (length * scale).round() as i32;
+    pixels
+}
+
+pub fn list<'a>(installed: impl Iterator<Item = &'a Installed>) -> String {
+    let clean = |text: &str| text.replace(char::is_control, " ");
+    let lines: Vec<String> = installed
+        .enumerate()
+        .map(|(id, app)| {
+            let (icon, color, name) = (clean(&app.icon), clean(&app.color), clean(&app.name));
+            format!("{id}\t{icon}\t{color}\t{name}")
+        })
+        .collect();
+    lines.join("\n")
+}

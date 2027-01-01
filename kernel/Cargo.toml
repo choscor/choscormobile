@@ -7,8 +7,11 @@ publish = false
 
 [features]
 app = []
+intruder = ["app"]
+storage = []
 
 [dependencies]
+choscormobile-disk = { path = "../disk" }
 choscormobile-kcore = { path = "../kcore" }
 choscormobile-touch = { path = "../touch" }
 

@@ -39,6 +39,6 @@ every_cover_is_reached() {
     --crate-name choscormobile_kcore kcore/src/lib.rs
 
 [[ "$(cargo +stable kani --version 2>/dev/null)" =~ (^|[[:space:]])"$KANI_VERSION"([[:space:]]|$) ]] || install_kani
-cargo +stable kani -p choscormobile-kcore -p choscormobile-touch --output-format terse -j "$(getconf _NPROCESSORS_ONLN)" | tee "$LOG"
+cargo +stable kani -p choscormobile-disk -p choscormobile-kcore -p choscormobile-store -p choscormobile-touch --output-format terse -j "$(getconf _NPROCESSORS_ONLN)" | tee "$LOG"
 every_cover_is_reached || die 'a proof never reached the case it is about'
 echo 'Every proof passed'

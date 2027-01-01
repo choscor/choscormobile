@@ -1,7 +1,7 @@
 use choscormobile_kcore::capability::{Badge, Capability, EndpointId, ProcessId};
 use choscormobile_kcore::invariants::Violation;
 use choscormobile_kcore::system::{
-    Activity, Delivery, Message, ReceivedRight, SetupError, Status, System,
+    Activity, Delivery, Message, ReceivedRight, SetupError, Status, System, Urgency,
 };
 
 type TestSystem = System<4, 2, 2>;
@@ -234,14 +234,31 @@ fn received_rights_survive_the_trip_through_a_register() {
 #[test]
 fn ready_processes_take_turns() {
     let (mut system, server, first, second) = server_and_two_clients();
-    assert_eq!(system.next_ready_after(server), Some(first));
-    assert_eq!(system.next_ready_after(first), Some(second));
-    assert_eq!(system.next_ready_after(second), Some(server));
+    let equal = [Urgency(3); 4];
+    assert_eq!(system.next_to_run_after(server, &equal), Some(first));
+    assert_eq!(system.next_to_run_after(first, &equal), Some(second));
+    assert_eq!(system.next_to_run_after(second, &equal), Some(server));
     system.receive(server, 0);
-    assert_eq!(system.next_ready_after(second), Some(first));
+    assert_eq!(system.next_to_run_after(second, &equal), Some(first));
     system.stop(first);
     system.stop(second);
-    assert_eq!(system.next_ready_after(second), None);
+    assert_eq!(system.next_to_run_after(second, &equal), None);
+}
+
+#[test]
+fn the_most_urgent_ready_process_runs() {
+    let (mut system, server, first, second) = server_and_two_clients();
+    let urgencies = [Urgency(2), Urgency(1), Urgency(1), Urgency(9)];
+    for previous in [server, first, second] {
+        assert_eq!(system.next_to_run_after(previous, &urgencies), Some(server));
+    }
+    assert!(system.may_run(server, &urgencies));
+    assert!(!system.may_run(first, &urgencies));
+    system.receive(server, 0);
+    assert!(!system.may_run(server, &urgencies));
+    assert!(system.may_run(first, &urgencies) && system.may_run(second, &urgencies));
+    assert_eq!(system.next_to_run_after(first, &urgencies), Some(second));
+    assert_eq!(system.next_to_run_after(second, &urgencies), Some(first));
 }
 
 #[test]

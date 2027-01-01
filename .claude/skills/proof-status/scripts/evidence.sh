@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 CORE=kcore
-HOST_CRATES='kcore luau ui apphost'
+HOST_CRATES='kcore store luau ui shell apphost'
 LOGS=target/evidence
 failed=0
 

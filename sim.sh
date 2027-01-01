@@ -9,24 +9,38 @@ APP_TARGET=aarch64-unknown-none
 IMAGE=target/$TARGET/release/choscormobile-kernel
 IMAGE_WITHOUT_ZERO_FILL=target/kernel-without-zero-fill
 DIRTY_RAM=target/dirty-ram
+DISK=target/disk
+DISK_MIB=16
+BLOCK_BYTES=4096
+PREPARED_BLOCK=3
+WRITTEN_BLOCK=9
+TEST_DATE=2031-02-03T04:05:06
+TEST_DATE_UNIX_SECONDS=1927857906
 DIRTY_RAM_MIB=96
 RAM_MIB=512
 INSTRUCTIONS_RUN=target/instructions-run.log
 SCREENSHOT=target/screen.ppm
 APP_PICTURE=target/app.ppm
 EXPECTED_APP_PICTURE=target/app-expected.ppm
-APP=apps/counter.luau
+FIRST_APP=52,450
+SECOND_APP=137,450
 BUTTON=180,345
+HOME_STRIP=180,630
+INTRUDERS=('52,450' '137,450' '222,450' '308,450')
 APP_TAPS=3
 RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
 BOOT_TIMEOUT_SECONDS=30
-LATEST_WAKE_INSTRUCTIONS=10100000
+LATEST_WAKE_INSTRUCTIONS=100000
 SECONDS_BETWEEN_TOUCHES=0.02
 SECONDS_BETWEEN_TAPS=0.1
 SECONDS_TO_SETTLE=1
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
+KEEPS_DISK=0
+STORE_KILLS=5
+MOST_SAVES_BEFORE_KILL=150
+SAVED_TEXT='written before the power went off'
 
 usage() {
     cat <<'EOF'
@@ -34,7 +48,8 @@ Usage: ./sim.sh [command] [--yes]
 
   run     Install what is missing, build, and boot in the emulator (default)
   test    The same, but fail unless the system reports a good boot
-  app     Boot with an app on the screen, tap it, and check the picture
+  app     Boot with the home screen, use two apps, and check the picture
+  storage Boot with encrypted storage, and kill the emulator while it saves
   measure Report the kernel's size and boot speed
   setup   Only install what is missing
 
@@ -138,12 +153,20 @@ build() {
 }
 
 build_with_app() {
-    say 'Building with an app'
+    local feature=${1:-app}
+    say "Building the whole phone (feature $feature)"
     get_app_engine
-    rustup run "$RUST_VERSION" cargo build --release --locked --features app
+    rustup run "$RUST_VERSION" cargo build --release --locked --features "$feature"
     remove_zero_fill_from_image
     create_dirty_ram
     rustup run "$RUST_VERSION" cargo build --quiet --locked --target host-tuple --package choscormobile-apphost
+}
+
+build_with_storage() {
+    say 'Building with encrypted storage'
+    rustup run "$RUST_VERSION" cargo build --release --locked --features storage
+    remove_zero_fill_from_image
+    create_dirty_ram
 }
 
 remove_zero_fill_from_image() {
@@ -163,10 +186,30 @@ create_dirty_ram() {
     dd if=/dev/zero of="$DIRTY_RAM" bs=1048576 count=0 seek="$RAM_MIB" 2>/dev/null
 }
 
+create_disk() {
+    rm -f "$DISK"
+    dd if=/dev/zero of="$DISK" bs=1048576 count=0 seek="$DISK_MIB" 2>/dev/null
+    for _ in $(seq $((BLOCK_BYTES / 8))); do printf 'from sim'; done |
+        dd of="$DISK" bs="$BLOCK_BYTES" seek="$PREPARED_BLOCK" conv=notrunc 2>/dev/null
+}
+
+knows_the_date() {
+    local seconds
+    seconds=$(tr -d '\r' <"$1" | sed -n 's/^  unix seconds //p')
+    [ -n "$seconds" ] && [ "$seconds" -ge "$TEST_DATE_UNIX_SECONDS" ] &&
+        [ "$seconds" -le $((TEST_DATE_UNIX_SECONDS + BOOT_TIMEOUT_SECONDS)) ]
+}
+
+disk_kept_what_was_written() {
+    [ "$(dd if="$DISK" bs=8 skip=$((WRITTEN_BLOCK * BLOCK_BYTES / 8)) count=1 2>/dev/null)" = 'from app' ]
+}
+
 emulate() {
+    [ "$KEEPS_DISK" = 1 ] || create_disk
     exec qemu-system-aarch64 -global virtio-mmio.force-legacy=false \
         -machine virt,memory-backend=ram -cpu cortex-a76 -smp 1 -m "${RAM_MIB}M" \
         -object "memory-backend-file,id=ram,size=${RAM_MIB}M,mem-path=$DIRTY_RAM,share=off" \
+        -drive "file=$DISK,if=none,id=disk,format=raw" -device virtio-blk-device,drive=disk \
         -nic none -device ramfb -display none -no-reboot \
         -kernel "$IMAGE_WITHOUT_ZERO_FILL" "$@"
 }
@@ -261,35 +304,134 @@ screen_shows_the_drawing() {
     [ "$colors" = "$expected" ]
 }
 
-use_app() {
-    local log=$1 x=$((${BUTTON%,*} * 32768 / 360)) y=$((${BUTTON#*,} * 32768 / 640)) tap
+tap() {
+    local x=$((${1%,*} * 32768 / 360)) y=$((${1#*,} * 32768 / 640))
+    touches=$((touches + 1))
+    touch_screen "$(finger 0 begin "$touches" "$x" "$y")"
+    sleep "$SECONDS_BETWEEN_TAPS"
+    lift_finger 0
+    sleep "$SECONDS_BETWEEN_TAPS"
+}
+
+use_phone() {
+    local log=$1 touches=0 _
     echo '{"execute":"qmp_capabilities"}'
-    wait_for_line 'the app is open\|the app stopped\|PANIC' "$log"
-    for tap in $(seq "$APP_TAPS"); do
-        touch_screen "$(finger 0 begin "$tap" "$x" "$y")"
-        sleep "$SECONDS_BETWEEN_TAPS"
-        lift_finger 0
-        sleep "$SECONDS_BETWEEN_TAPS"
-    done
+    wait_for_line 'app 0 is open\|app 0 stopped\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$FIRST_APP"
+    wait_for_line 'app 1 is open\|app 1 stopped\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    for _ in $(seq "$APP_TAPS"); do tap "$BUTTON"; done
+    tap "$HOME_STRIP"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$SECOND_APP"
+    wait_for_line 'app 2 is open\|app 2 stopped\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$HOME_STRIP"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$FIRST_APP"
     sleep "$SECONDS_TO_SETTLE"
     printf '{"execute":"screendump","arguments":{"filename":"%s"}}\n' "$APP_PICTURE"
     echo '{"execute":"quit"}'
 }
 
+meet_intruders() {
+    local log=$1 touches=0 icon attack=0
+    echo '{"execute":"qmp_capabilities"}'
+    wait_for_line 'app 0 is open\|app 0 stopped\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    for icon in "${INTRUDERS[@]}"; do
+        attack=$((attack + 1))
+        tap "$icon"
+        wait_for_line "intruder $attack is open\|PANIC" "$log"
+        [ "$attack" != 1 ] || wait_for_line 'intruder ignores the shell\|PANIC' "$log"
+        sleep "$SECONDS_TO_SETTLE"
+        tap "$HOME_STRIP"
+        sleep "$SECONDS_TO_SETTLE"
+    done
+    wait_for_line 'stopped app .*supervisor\|PANIC' "$log"
+    echo '{"execute":"quit"}'
+}
+
+intruder_test() {
+    local log=target/intruder-test.log
+    : >"$log"
+    meet_intruders "$log" | (emulate -device virtio-multitouch-device -monitor none \
+        -qmp stdio -serial "file:$log") >target/intruder-test-control.log
+    cat "$log"
+    ! grep 'FAILED\|PANIC\|stopped home\|stopped shell' "$log" >/dev/null || die 'an intruder got through'
+    [ "$(grep -c 'intruder [1-4] is open' "$log")" = 4 ] || die 'the home screen did not open every intruder'
+    [ "$(grep -c 'stopped app .*data access' "$log")" = 3 ] || die 'the kernel did not stop every spy'
+    [ "$(grep -c 'stopped app .*supervisor' "$log")" = 1 ] || die 'the shell did not stop the app that ignores it'
+    say 'Intruder test passed: an app that only asks for more and 3 spies were stopped, and the home screen opened the next one each time'
+}
+
 app_test() {
-    local log=target/app-test.log taps=()
+    local log=target/app-test.log taps=(--tap "$FIRST_APP") below_bar=$((15 + 360 * 32 * 3)) _
     : >"$log"
     rm -f "$APP_PICTURE" "$EXPECTED_APP_PICTURE"
-    use_app "$log" | (emulate -device virtio-multitouch-device -monitor none \
+    use_phone "$log" | (emulate -device virtio-multitouch-device -monitor none \
         -qmp stdio -serial "file:$log") >target/app-test-control.log
     cat "$log"
     for _ in $(seq "$APP_TAPS"); do taps+=(--tap "$BUTTON"); done
     rustup run "$RUST_VERSION" cargo run --quiet --locked --target host-tuple \
-        --package choscormobile-apphost -- "$APP" --simulated "${taps[@]}" --picture "$EXPECTED_APP_PICTURE"
-    grep 'the app is open' "$log" >/dev/null || die 'the app did not open'
-    cmp "$APP_PICTURE" "$EXPECTED_APP_PICTURE" ||
+        --package choscormobile-apphost -- --phone --simulated "${taps[@]}" --picture "$EXPECTED_APP_PICTURE"
+    ! grep 'stopped' "$log" >/dev/null || die 'a part of the phone stopped'
+    [ "$(grep -c 'app [012] is open' "$log")" = 3 ] || die 'the home screen and two apps did not open once each'
+    cmp -i "$below_bar" "$APP_PICTURE" "$EXPECTED_APP_PICTURE" ||
         die "the phone and this computer draw the app differently, see $APP_PICTURE and $EXPECTED_APP_PICTURE"
-    say "App test passed: after $APP_TAPS taps, the screen matches the picture drawn on this computer"
+    say "App test passed: the first app kept its $APP_TAPS taps while another was open, and the screen below the clock matches the picture drawn on this computer"
+}
+
+last_save() {
+    tr -d '\r' <"$1" | sed -n "s/^$2 save \([0-9]*\)$/\1/p" | tail -n 1
+}
+
+kill_while_saving() {
+    local log=$1 saves=$2 pid
+    : >"$log"
+    (emulate -monitor none -serial stdio) >"$log" 2>&1 </dev/null &
+    pid=$!
+    for _ in $(seq $((BOOT_TIMEOUT_SECONDS * 50))); do
+        [ "$(grep -c 'finished save' "$log")" -lt "$saves" ] || break
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 0.02
+    done
+    kill -9 "$pid" 2>/dev/null || die "the emulator stopped before it was killed, see $log"
+    wait "$pid" 2>/dev/null || true
+    [ "$(grep -c 'finished save' "$log")" -ge "$saves" ] || { cat "$log"; die 'nothing was being saved'; }
+    ! grep 'FAILED' "$log" || die "a storage check failed, see $log"
+}
+
+found_every_finished_save() {
+    local finished found
+    finished=$(last_save "$1" finished)
+    found=$(last_save "$2" found)
+    [ "$found" = "$finished" ] || [ "$found" = $((finished + 1)) ] ||
+        die "save $finished had finished, but after the restart the last one is $found"
+}
+
+storage_test() {
+    local before=target/storage-0.log log number saves
+    create_disk
+    KEEPS_DISK=1
+    boot_logged "$before"
+    grep -v 'finished save' "$before"
+    for number in $(seq "$STORE_KILLS"); do
+        log=target/storage-$number.log
+        saves=$((RANDOM % MOST_SAVES_BEFORE_KILL + 1))
+        say "Starting again and killing the emulator after $saves saves"
+        kill_while_saving "$log" "$saves"
+        found_every_finished_save "$before" "$log"
+        before=$log
+    done
+    log=target/storage-last.log
+    boot_logged "$log"
+    grep -v 'finished save' "$log"
+    found_every_finished_save "$before" "$log"
+    ! grep -a "$SAVED_TEXT" "$DISK" >/dev/null || die 'saved text is readable on the disk'
+    KEEPS_DISK=0
+    say "Storage test passed: $STORE_KILLS kills while saving lost no finished save"
 }
 
 random_sample() { grep -a 'random sample' "$1" || die "no random sample in $1"; }
@@ -308,7 +450,7 @@ wakes_on_time() {
 }
 
 boot_test() {
-    boot_logged target/boot-test.log -d in_asm -D "$INSTRUCTIONS_RUN"
+    boot_logged target/boot-test.log -rtc base="$TEST_DATE" -d in_asm -D "$INSTRUCTIONS_RUN"
     cat target/boot-test.log
     stale_translations_are_cleared "$INSTRUCTIONS_RUN" ||
         die 'the kernel never ran "tlbi aside1is", so a restarted process could reach old memory'
@@ -316,6 +458,8 @@ boot_test() {
     screen_test
     [ "$(random_sample target/boot-test.log)" != "$(random_sample target/screen-test.log)" ] ||
         die 'two boots gave the same random numbers'
+    knows_the_date target/boot-test.log || die "the system does not know that it is $TEST_DATE"
+    disk_kept_what_was_written || die 'the disk does not hold what the referee wrote'
     say 'Checking that deadlines are met, by counting instructions'
     boot_logged target/deadline-test.log -icount "$ONE_NS_PER_INSTRUCTION"
     wakes_on_time target/deadline-test.log || {
@@ -466,7 +610,7 @@ for arg in "$@"; do
     case $arg in
         --yes) ASSUME_YES=1 ;;
         -h | --help | help) usage; exit ;;
-        run | test | app | measure | setup) [ -z "$COMMAND" ] || die 'give one command'; COMMAND=$arg ;;
+        run | test | app | storage | measure | setup) [ -z "$COMMAND" ] || die 'give one command'; COMMAND=$arg ;;
         *) usage >&2; exit 2 ;;
     esac
 done
@@ -474,8 +618,9 @@ done
 setup
 case ${COMMAND:-run} in
     setup) say 'Everything is installed. Start with ./sim.sh' ;;
-    test) build; boot_test; build_with_app; app_test ;;
-    app) build_with_app; app_test ;;
+    test) build; boot_test; build_with_storage; storage_test; build_with_app; app_test; build_with_app intruder; intruder_test ;;
+    app) build_with_app; app_test; build_with_app intruder; intruder_test ;;
+    storage) build_with_storage; storage_test ;;
     measure) build; measure ;;
     run) build; say 'Booting (Ctrl-C stops it)'; emulate -monitor none -serial stdio ;;
 esac
