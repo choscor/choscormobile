@@ -4,6 +4,7 @@ use crate::registers::fill_registers_and_never_yield;
 use crate::thread::set_thread_pointer;
 use choscormobile_kcore::system::Status;
 use core::arch::asm;
+use core::ptr::addr_of;
 
 const KERNEL_IMAGE: usize = 0xFFFF_FF80_4020_0000;
 const KERNEL_FRAME_POOL: usize = 0xFFFF_FF80_4100_0000;
@@ -11,6 +12,8 @@ const SERIAL_PORT: usize = 0x0900_0000;
 const KERNEL_IMAGE_PHYSICAL: usize = 0x4020_0000;
 const STACK_TOP: usize = 0x7000_0000;
 const STACK_PAGES: usize = 4;
+
+static CONSTANT: u64 = 0x436F_6E73_7461_6E74;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u64)]
@@ -22,6 +25,7 @@ pub enum Attack {
     ReadSerialPort,
     ReadConsoleWindow,
     WriteOwnCode,
+    WriteOwnConstants,
     RunOwnData,
     JumpIntoKernel,
     OverflowStack,
@@ -35,7 +39,7 @@ pub enum Attack {
 }
 
 impl Attack {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::ReadKernelCode,
         Self::WriteKernelMemory,
         Self::ReadAnotherProcess,
@@ -43,6 +47,7 @@ impl Attack {
         Self::ReadSerialPort,
         Self::ReadConsoleWindow,
         Self::WriteOwnCode,
+        Self::WriteOwnConstants,
         Self::RunOwnData,
         Self::JumpIntoKernel,
         Self::OverflowStack,
@@ -70,6 +75,7 @@ impl Attack {
             Self::ReadSerialPort => read(SERIAL_PORT),
             Self::ReadConsoleWindow => read(CONSOLE_DEVICE),
             Self::WriteOwnCode => write(Self::carry_out as *const () as usize),
+            Self::WriteOwnConstants => write(addr_of!(CONSTANT) as usize),
             Self::RunOwnData => run(SCRATCH_PAGES),
             Self::JumpIntoKernel => jump(KERNEL_IMAGE),
             Self::OverflowStack => read(STACK_TOP - STACK_PAGES * 4096 - 8),

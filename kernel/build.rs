@@ -38,6 +38,7 @@ const LOADABLE: u32 = 1;
 const EXECUTABLE: u32 = 1;
 const WRITABLE: u32 = 2;
 const PROGRAM_HEADER_SIZE: usize = 56;
+const PAGE_SIZE: usize = 4096;
 
 fn main() {
     let kernel_folder = PathBuf::from(variable("CARGO_MANIFEST_DIR"));
@@ -77,7 +78,13 @@ fn main() {
         }
         build_programs(workspace, &output, packages, &packed)
     };
-    let mut source = String::new();
+    let mut source = if only_linting {
+        String::new()
+    } else {
+        format!(
+            "#[repr(C, align({PAGE_SIZE}))]\nstruct PageAligned<const BYTES: usize>([u8; BYTES]);\n"
+        )
+    };
     for &name in SERVICES.iter().chain(own) {
         if only_linting {
             let name = constant_name(name);
@@ -92,6 +99,17 @@ fn main() {
             .expect("cargo built the program");
         describe_program(name, &file, &output, &mut source);
     }
+    let every: Vec<String> = SERVICES
+        .iter()
+        .chain(own)
+        .map(|name| format!("&{}", constant_name(name)))
+        .collect();
+    writeln!(
+        source,
+        "pub static PROGRAMS: &[&Program] = &[{}];",
+        every.join(", ")
+    )
+    .expect("writing to a string works");
     fs::write(output.join("programs.rs"), source).expect("the output folder is writable");
 }
 
@@ -162,11 +180,13 @@ fn describe_program(name: &str, file: &[u8], output: &Path, source: &mut String)
         let address = literal(number(header, 16, 8));
         let access = access_name(name, number(header, 4, 4));
         let contents = output.join(format!("{name}-{position}.bin"));
-        fs::write(&contents, &file[start..start + stored]).expect("the output folder is writable");
+        let mut pages = file[start..start + stored].to_vec();
+        pages.resize(stored.next_multiple_of(PAGE_SIZE), 0);
+        fs::write(&contents, &pages).expect("the output folder is writable");
         write!(
             segments,
             "Segment {{ address: {address}, size: {size}, access: UserAccess::{access}, \
-             contents: include_bytes!(\"{}\") }}, ",
+             stored: &PageAligned(*include_bytes!(\"{}\")).0 }}, ",
             contents.display()
         )
         .expect("writing to a string works");

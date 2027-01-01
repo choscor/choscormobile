@@ -10,7 +10,7 @@ use choscormobile_kcore::system::Urgency;
 
 pub const PROCESSES: usize = FIRST_ATTACKER_PROCESS + ATTACKERS + 1;
 
-const ATTACKERS: usize = 17;
+const ATTACKERS: usize = 18;
 const ECHO_PROCESS: usize = SERVICES;
 const SPARE_PROCESS: usize = SERVICES + 1;
 const FIRST_ATTACKER_PROCESS: usize = SERVICES + 2;

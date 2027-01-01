@@ -53,6 +53,8 @@ LATEST_WAKE_AFTER_SLEEP=10100000
 SECONDS_BETWEEN_TOUCHES=0.02
 SECONDS_BETWEEN_TAPS=0.1
 SECONDS_TO_SETTLE=1
+IDLE_SECONDS=15
+MOST_IDLE_KERNEL_ENTRIES=3
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
 KEEPS_DISK=0
@@ -502,6 +504,31 @@ meet_intruders() {
     echo '{"execute":"quit"}'
 }
 
+entries_into_kernel() { grep -ac '^Taking exception ' "$1" || true; }
+
+idle_test() {
+    local log=target/idle-test.log record=target/idle-exceptions.log pid before entries
+    : >"$log"
+    : >"$record"
+    (emulate -device virtio-multitouch-device -monitor none -serial "file:$log" \
+        -rtc base="$TEST_DATE" -d int -D "$record") >/dev/null 2>&1 </dev/null &
+    pid=$!
+    trap 'kill -9 "$pid" 2>/dev/null || true' EXIT
+    wait_for_line 'app 0 is open\|app 0 stopped\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    before=$(entries_into_kernel "$record")
+    [ "$before" -gt 0 ] || die 'nothing was recorded while the phone started'
+    sleep "$IDLE_SECONDS"
+    entries=$(($(entries_into_kernel "$record") - before))
+    kill -0 "$pid" 2>/dev/null || die 'the emulator stopped while the phone was idle'
+    kill -9 "$pid"
+    wait "$pid" 2>/dev/null || true
+    trap - EXIT
+    [ "$entries" -le "$MOST_IDLE_KERNEL_ENTRIES" ] ||
+        die "programs on the idle phone entered the kernel $entries times in $IDLE_SECONDS seconds, see $record"
+    say "Idle test passed: with the home screen open, programs entered the kernel $entries times in $IDLE_SECONDS seconds"
+}
+
 intruder_test() {
     local log=target/intruder-test.log
     draw_expected
@@ -787,8 +814,8 @@ done
 setup
 case ${COMMAND:-run} in
     setup) say 'Everything is installed. Start with ./sim.sh' ;;
-    test) build; boot_test; build_with_storage; storage_test; build_with_app; app_test; build_with_app intruder; intruder_test ;;
-    app) build_with_app; app_test; build_with_app intruder; intruder_test ;;
+    test) build; boot_test; build_with_storage; storage_test; build_with_app; app_test; idle_test; build_with_app intruder; intruder_test ;;
+    app) build_with_app; app_test; idle_test; build_with_app intruder; intruder_test ;;
     storage) build_with_storage; storage_test ;;
     storm) build_storm; storm ;;
     measure) build; measure ;;
