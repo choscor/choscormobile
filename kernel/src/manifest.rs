@@ -10,6 +10,7 @@ use choscormobile_kcore::system::Urgency;
 mod app;
 #[cfg(not(any(feature = "app", feature = "storage", feature = "storm")))]
 mod checks;
+mod rules;
 #[cfg(all(feature = "storage", not(feature = "app")))]
 mod storage;
 #[cfg(all(feature = "storm", not(any(feature = "app", feature = "storage"))))]
