@@ -155,6 +155,12 @@ pub struct Border {
     pub width: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Facing {
+    Stays,
+    Flips,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Style {
     pub padding: Insets,
@@ -206,6 +212,8 @@ pub struct Style {
     pub snap: Snap,
     pub stick: Stick,
     pub turn: f32,
+    pub is_mirrored: Option<bool>,
+    pub facing: Facing,
     pub theme: Option<Theme>,
     pub tint: Option<Color>,
     pub shift: Point,
@@ -524,6 +532,8 @@ impl Style {
         snap: Snap::Free,
         stick: Stick::Moves,
         turn: 0.0,
+        is_mirrored: None,
+        facing: Facing::Stays,
         theme: None,
         tint: None,
         shift: Point { x: 0.0, y: 0.0 },

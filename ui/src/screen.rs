@@ -681,6 +681,18 @@ impl Screen {
                     };
                     let now = self.scrolled.get(&key).copied().unwrap_or(0.0);
                     let hidden = axis.along(found.origin) - axis.along(target.area.origin);
+                    let is_mirrored = matches!(
+                        target.wants,
+                        Use::Scroll {
+                            is_mirrored: true,
+                            ..
+                        }
+                    );
+                    let hidden = if is_mirrored {
+                        length(viewport) - length(found.size) - hidden
+                    } else {
+                        hidden
+                    };
                     now + hidden - (length(viewport) - length(found.size)) * share
                 }
             };
@@ -949,11 +961,13 @@ impl Screen {
                     axis,
                     furthest,
                     uses,
+                    is_mirrored,
                 },
             ..
         }) = held.scroll
         {
             let step = axis.along(held.last) - axis.along(point);
+            let step = if is_mirrored { -step } else { step };
             let offset = self.scrolled.entry(key).or_insert(0.0);
             let refreshes = uses.includes(TouchUse::REFRESHES);
             let lowest = if refreshes { -FURTHEST_PULL } else { 0.0 };
