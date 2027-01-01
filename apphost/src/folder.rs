@@ -51,7 +51,7 @@ fn collect(folder: &Path, prefix: &str, depth: u32, bundle: &mut Bundle) -> io::
         } else if kind.is_file() {
             match path.extension().and_then(|extension| extension.to_str()) {
                 Some("luau") => bundle.modules.push((name, fs::read_to_string(&path)?)),
-                Some("png") => bundle.pictures.push((name, fs::read(&path)?)),
+                Some("png" | "jpg" | "jpeg") => bundle.pictures.push((name, fs::read(&path)?)),
                 _ => {}
             }
         }

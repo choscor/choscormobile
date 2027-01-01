@@ -203,7 +203,7 @@ a matrix. `:corner("concentric")` rounds a view to fit the card around it.
 a picture.
 
 An app can also be a folder: `main.luau`, more files that it loads with
-`require("./name")`, and `.png` pictures that it shows with `ui.Picture("name")`. When a folder
+`require("./name")`, and `.png` or `.jpg` pictures that it shows with `ui.Picture("name")`. When a folder
 called `shared` lies next to the app's folder, its files are copied into the app too, and load
 with `require("./shared/name")`.
 
@@ -339,7 +339,7 @@ smallest first. The names are:
 | `about:name` | The app's name, 1 to 24 characters |
 | `source:app` | The main file |
 | `source:app/NAME` | Another file that the app loads |
-| `picture:NAME` | A PNG picture |
+| `picture:NAME` | A PNG or JPEG picture |
 
 The three `about:` entries come together or not at all. The system reads only them, without
 looking at the rest of the package.
