@@ -118,11 +118,12 @@ pub struct Field {
     pub keyboard: Keyboard,
     pub submit: Submit,
     pub capitals: Capitals,
+    pub plain: bool,
 }
 
 impl Field {
     pub const fn takes_words(&self) -> bool {
-        matches!(self.keyboard, Keyboard::Letters) && !self.secure
+        matches!(self.keyboard, Keyboard::Letters) && !self.secure && !self.plain
     }
 }
 
@@ -355,6 +356,8 @@ pub struct Meaning {
     pub label: String,
     pub value: String,
     pub hint: String,
+    pub language: String,
+    pub group: String,
     pub role: Role,
     pub chosen: bool,
     pub hidden: bool,
@@ -576,6 +579,7 @@ impl TouchUse {
     pub const FIRST: Self = Self(1 << 19);
     pub const ALONG: Self = Self(1 << 20);
     pub const WATCHES: Self = Self(1 << 21);
+    pub const LISTENS: Self = Self(1 << 22);
 
     #[must_use]
     pub const fn only(self, wanted: Self) -> Self {
@@ -583,7 +587,7 @@ impl TouchUse {
     }
 
     pub fn from_bits(bits: u32) -> Option<Self> {
-        (bits < 1 << 22).then_some(Self(bits))
+        (bits < 1 << 23).then_some(Self(bits))
     }
 
     #[must_use]

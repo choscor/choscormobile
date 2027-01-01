@@ -524,6 +524,7 @@ local TextField = component(function(props)
 		field.board = view.use(controls.keyboardKey)
 		field.submitLabel = view.use(controls.submitLabelKey)
 		field.capitals = view.use(controls.capitalsKey)
+		field.plain = view.use(controls.plainKey)
 		field
 			:onText(function(words)
 				value.value = words
@@ -552,6 +553,7 @@ end, { focusing = true })
 controls.keyboardKey = view.key("keyboard", "default")
 controls.submitLabelKey = view.key("submit label", "return")
 controls.capitalsKey = view.key("capitals", "never")
+controls.plainKey = view.key("plain", false)
 controls.submitKey = view.key("submit", function() end)
 
 function modifiers.keyboard(self, kind)
@@ -564,6 +566,31 @@ end
 
 function modifiers.capitals(self, name)
 	return self:provide(controls.capitalsKey, name)
+end
+
+function modifiers.autocorrect(self, corrects)
+	return self:provide(controls.plainKey, corrects == false)
+end
+
+local CONTENTS: { [string]: { board: string?, capitals: string?, plain: boolean? } } = {
+	name = { capitals = "words" },
+	email = { board = "email" },
+	phone = { board = "phone" },
+	webAddress = { board = "address" },
+	streetAddress = { capitals = "words" },
+	username = { plain = true },
+	password = { plain = true },
+	code = { board = "digits" },
+}
+
+function modifiers.contentType(self, kind)
+	local content = CONTENTS[kind]
+	if not content then
+		error(`there is no content type '{kind}'`, 2)
+	end
+	return self:provide(controls.keyboardKey, content.board or "default")
+		:provide(controls.capitalsKey, content.capitals or "never")
+		:provide(controls.plainKey, content.plain or false)
 end
 
 function modifiers.focused(self, state, value)

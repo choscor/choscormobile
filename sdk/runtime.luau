@@ -11,7 +11,7 @@ local view = require("@choscormobile/view")
 local widgets = require("@choscormobile/widgets")
 
 type Environment = { key: any, value: any, parent: Environment? }
-type Entry = { id: number, visit: number, style: any, changing: any, moving: any, movedAt: number, pace: string?, waiting: thread?, thread: thread?, gone: boolean? }
+type Entry = { id: number, visit: number, style: any, changing: any, moving: any, movedAt: number, pace: string?, heard: boolean?, waiting: thread?, thread: thread?, gone: boolean? }
 type Scope = reactive.Reader & {
 	setup: any,
 	body: () -> any,
@@ -477,6 +477,8 @@ local writers: { [string]: (any) -> number? } = {
 		writeText(value.label or "")
 		writeText(tostring(value.value or ""))
 		writeText(value.hint or "")
+		writeText(value.language or "")
+		writeText(value.group or "")
 		writeByte(ROLES[value.role or "plain"] or error(`there is no role '{value.role}'`, 0))
 		writeByte(if value.chosen then 1 else 0)
 		writeByte(if value.hidden then 1 else 0)
@@ -533,7 +535,7 @@ local writers: { [string]: (any) -> number? } = {
 	end,
 }
 
-local HANDLERS = { "onTap", "onPress", "onDrag", "onLongPress", "onPinch", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "onRefresh", "onResize", "onVisible", "onScroll", "onScrollPhase", "onAdjust", "task", "animate" }
+local HANDLERS = { "onTap", "onPress", "onDrag", "onLongPress", "onPinch", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "onRefresh", "onResize", "onVisible", "onScroll", "onScrollPhase", "onAdjust", "onHeard", "task", "animate" }
 
 local function call(action: ((...any) -> ())?, ...: any)
 	if action ~= nil then
@@ -558,7 +560,7 @@ local function hasLook(made: any): boolean
 		return true
 	end
 	for name in made.look do
-		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" or name == "onLongPress" or name == "onPinch" or name == "onResize" or name == "onVisible" or name == "onAdjust" or name == "animate" or name == "touchable" then
+		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" or name == "onLongPress" or name == "onPinch" or name == "onResize" or name == "onVisible" or name == "onAdjust" or name == "onHeard" or name == "animate" or name == "touchable" then
 			return true
 		end
 	end
@@ -620,6 +622,15 @@ local function track(made: any, scope: Scope, path: string): Entry
 		entry.movedAt = frames
 	end
 	entry.moving = animate
+	if style.wantsReader ~= nil then
+		if style.wantsReader and not entry.heard then
+			local id = entry.id
+			table.insert(afterwards, function()
+				system.ask("listen", tostring(id))
+			end)
+		end
+		entry.heard = style.wantsReader
+	end
 	entry.style = style
 	entry.visit = visit
 	entries[entry.id] = entry
@@ -664,6 +675,7 @@ local function writeEntry(entry: Entry): number
 		+ (if style.onRefresh then 512 else 0)
 		+ (if style.onResize then 1024 else 0)
 		+ (if style.onVisible then 2097152 else 0)
+		+ (if style.onHeard then 4194304 else 0)
 		+ (if style.onScroll or style.onScrollPhase then 2048 else 0)
 		+ (if style.onAdjust then 8192 else 0)
 		+ (if style.scroll then scrollUses(style.scroll) else 0)
@@ -679,7 +691,9 @@ end
 
 local function invalidate(scope: any)
 	scope.dirty = true
-	if scope.widget then
+	if scope.widget and not scope.widget.name then
+		return
+	elseif scope.widget then
 		widgets.invalidate(scope.widget)
 	else
 		stale = true
@@ -1005,7 +1019,7 @@ local function writePlain(made: any, scope: Scope, path: string): number
 	if made.takes then
 		takeProps(made)
 	end
-	if drawn and NOT_IN_WIDGETS[kind] then
+	if drawn and drawn.name and NOT_IN_WIDGETS[kind] then
 		error(`a widget can't hold {NOT_IN_WIDGETS[kind]}`, 0)
 	end
 	local entry = if not drawn and handles(made) then track(made, scope, path) else nil
@@ -1052,6 +1066,7 @@ local function writePlain(made: any, scope: Scope, path: string): number
 		writeByte(KEYBOARDS[made.board] or error(`there is no keyboard '{made.board}'`, 0))
 		writeByte(SUBMITS[made.submitLabel] or error(`there is no submit label '{made.submitLabel}'`, 0))
 		writeByte(CAPITALS[made.capitals] or error(`there are no capitals '{made.capitals}'`, 0))
+		writeByte(if made.plain then 1 else 0)
 	end
 	writeStyle(made, entry)
 	local children = reserve(4)
@@ -1189,6 +1204,8 @@ local function describeWidget(widget: any): { any }
 end
 
 local function writeWidget(widget: any, made: any): string
+	local outerBytes, outerLength = bytes, length
+	bytes = buffer.create(1024)
 	local work = afterwards
 	afterwards = {}
 	drawn = widget
@@ -1202,7 +1219,22 @@ local function writeWidget(widget: any, made: any): string
 	table.clear(visited)
 	drawn = nil
 	afterwards = work
-	return buffer.readstring(bytes, 0, length)
+	local written = buffer.readstring(bytes, 0, length)
+	bytes, length = outerBytes, outerLength
+	return written
+end
+
+function view.render(made: any, size: any): string?
+	if type(made) ~= "table" or not rawget(made, "kind") or type(size) ~= "table" then
+		error("render needs a view and a size with a width and a height", 2)
+	end
+	local picture: any = {}
+	drawn = picture
+	picture.scope = newScope(nil, nil)
+	drawn = nil
+	local written = writeWidget(picture, made)
+	dispose(picture.scope)
+	return system.render(size, written)
 end
 
 local function answer(drawing: string): string
@@ -1406,6 +1438,11 @@ function runtime.receive(message: string): string
 			call(style.onScrollPhase, place.phase, before)
 		end
 		call(style.onScroll, place)
+	elseif kind == 15 then
+		if entry then
+			entry.heard = buffer.readu8(event, 5) == 1
+		end
+		call(style.onHeard, buffer.readu8(event, 5) == 1)
 	elseif kind == 14 then
 		call(style.onVisible, buffer.readu8(event, 5) == 1)
 	elseif kind == 13 then

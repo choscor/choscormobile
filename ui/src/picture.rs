@@ -2,7 +2,7 @@ use alloc::rc::Rc;
 use alloc::vec::Vec;
 use core::fmt;
 
-use crate::canvas::mix;
+use crate::canvas::{Canvas, mix};
 use crate::color::Rgba;
 use crate::geometry::{Point, Size};
 use crate::inflate::inflate;
@@ -96,12 +96,30 @@ impl Picture {
             height: side(header.height)?,
             pixels,
         };
+        Ok(Self::of(first))
+    }
+
+    #[must_use]
+    pub fn drawn(canvas: &Canvas) -> Self {
+        let bounds = canvas.bounds();
+        let pixels = canvas.pixels().iter().map(|pixel| {
+            let [alpha, red, green, blue] = pixel.to_be_bytes();
+            [red, green, blue, alpha]
+        });
+        Self::of(Level {
+            width: bounds.width(),
+            height: bounds.height(),
+            pixels: pixels.collect(),
+        })
+    }
+
+    fn of(first: Level) -> Self {
         let mut levels = Vec::new();
         levels.push(first);
         while let Some(smaller) = levels.last().and_then(Level::half) {
             levels.push(smaller);
         }
-        Ok(Self(levels.into()))
+        Self(levels.into())
     }
 
     #[must_use]

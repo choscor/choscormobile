@@ -198,6 +198,37 @@ function panels.Arrange(children: { any }, place: any): any
 	return Arrange({ children = children, place = place })
 end
 
+local Letters = component(function(props)
+	return function()
+		local letters: { string } = {}
+		for _, code in utf8.codes(props.words) do
+			local isMark = code >= 0x300 and code <= 0x36F
+			if isMark and #letters > 0 then
+				letters[#letters] ..= utf8.char(code)
+			else
+				table.insert(letters, utf8.char(code))
+			end
+		end
+		local lines, word = {}, {}
+		for index, letter in letters do
+			local isSpace = letter == " "
+			table.insert(word, props.draw(text(if isSpace then "\u{A0}" else letter):id(index), index, #letters))
+			if isSpace or index == #letters then
+				table.insert(lines, controls.Row(word):id(index))
+				word = {}
+			end
+		end
+		return panels.Flow(lines, 0):describe({ label = props.words })
+	end
+end)
+
+function panels.Letters(words: string, draw: (any, number, number) -> any): any
+	if type(words) ~= "string" or not utf8.len(words) or type(draw) ~= "function" then
+		error("Letters needs a text and a function that changes one letter", 2)
+	end
+	return Letters({ words = words, draw = draw })
+end
+
 function panels.Flow(children: { any }, gap: number?): any
 	local space = gap or 8
 	return Arrange({

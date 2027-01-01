@@ -75,6 +75,11 @@ function phone.getPicture(address: string): string?
 	return found and found[1]
 end
 
+function system.render(size: any, view: string): string?
+	local found = request("render", `{size.width} {size.height}`, view)
+	return found and found[1]
+end
+
 function phone.forgetPicture(name: string)
 	ask("forgetPicture", name)
 end

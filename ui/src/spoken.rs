@@ -10,6 +10,9 @@ pub struct Spoken {
     pub label: String,
     pub value: String,
     pub hint: String,
+    pub language: String,
+    pub group: String,
+    pub listens: Option<Key>,
     pub role: Role,
     pub area: Rect,
     pub is_chosen: bool,
@@ -31,6 +34,9 @@ impl Spoken {
             label: label.into(),
             value: String::new(),
             hint: String::new(),
+            language: String::new(),
+            group: String::new(),
+            listens: None,
             role: Role::Plain,
             area,
             is_chosen: false,
@@ -130,6 +136,8 @@ fn describe(item: &mut Spoken, meaning: &Meaning) {
     change(&mut item.label, &meaning.label);
     change(&mut item.value, &meaning.value);
     change(&mut item.hint, &meaning.hint);
+    change(&mut item.language, &meaning.language);
+    change(&mut item.group, &meaning.group);
     item.source = Source::Words;
     if meaning.role != Role::Plain {
         item.role = meaning.role;
@@ -138,6 +146,15 @@ fn describe(item: &mut Spoken, meaning: &Meaning) {
 }
 
 pub fn finish(view: &View, area: Rect, is_disabled: bool, start: usize, speech: &mut Speech) {
+    gather(view, area, is_disabled, start, speech);
+    if view.style.touch.includes(TouchUse::LISTENS)
+        && let Some(first) = speech.items.get_mut(start.saturating_sub(speech.dropped))
+    {
+        first.listens = view.style.key;
+    }
+}
+
+fn gather(view: &View, area: Rect, is_disabled: bool, start: usize, speech: &mut Speech) {
     let start = start.saturating_sub(speech.dropped);
     let Speech {
         items: spoken,
