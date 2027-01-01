@@ -4,7 +4,8 @@ local ui = require("@choscormobile/ui")
 export type File = { name: string, bytes: number }
 export type Shown = { read state: "loading" | "ready" | "failed", read name: string }
 
-local LARGEST_BYTES = 1024 * 1024
+local MAY_NEED_ROOM = 256 * 1024
+local LONGER_THAN_SHOWN = 4 / 3
 local LOADING: Shown = table.freeze({ state = "loading" :: "loading", name = "" })
 local FAILED: Shown = table.freeze({ state = "failed" :: "failed", name = "" })
 
@@ -29,13 +30,22 @@ return function(width: number, height: number)
 	local isOpenLoaded = true
 	local isWorking = false
 
-	local function read(name: string): string?
-		return if (bytes[name] or 0) <= LARGEST_BYTES then ui.files.picture(name) else nil
+	local function makeRoom()
+		for _, shot in shots do
+			if shot.value.state == "ready" then
+				forget(shot.value)
+				shot.value = LOADING
+			end
+		end
 	end
 
 	local function loadWhole(name: string)
 		isOpenLoaded = true
-		local picture = read(name)
+		local picture = ui.files.picture(name)
+		if not picture then
+			makeRoom()
+			picture = ui.files.picture(name)
+		end
 		if open == name then
 			whole.value = if picture then ready(picture) else FAILED
 		elseif picture then
@@ -44,7 +54,12 @@ return function(width: number, height: number)
 	end
 
 	local function loadSmall(name: string)
-		local picture = read(name)
+		local side = math.ceil(math.max(width, height) * ui.env.scale * LONGER_THAN_SHOWN)
+		local picture = ui.files.picture(name, side)
+		if not picture and (bytes[name] or 0) > MAY_NEED_ROOM then
+			makeRoom()
+			picture = ui.files.picture(name, side)
+		end
 		local drawn = picture and ui.render(ui.Picture(picture, { fit = "cover" }):frame(small):clip(), size)
 		if picture then
 			ui.phone.forgetPicture(picture)

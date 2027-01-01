@@ -730,6 +730,24 @@ fn hundreds_of_photos_can_be_scrolled_and_opened() {
 }
 
 #[test]
+fn a_large_photo_opens_beside_a_full_grid() {
+    let names: Vec<String> = (0..30).map(|number| format!("{number:02}.png")).collect();
+    let small = photo(300, 300, RED);
+    let mut files: Vec<_> = names
+        .iter()
+        .map(|name| (name.as_str(), small.clone()))
+        .collect();
+    files.push(("00 large.png", photo(4000, 3480, GREEN)));
+    let mut person = opens_with_files("photos", &files, AskedBy::Nobody);
+    person.taps("00 large");
+    person.waits(1000);
+    assert!(area_of(&person, GREEN) > 90_000, "the whole photo");
+    person.taps("Back");
+    person.waits(1000);
+    assert!(area_of(&person, RED) > 200_000, "the grid is there again");
+}
+
+#[test]
 fn another_app_gets_the_one_photo_or_file_that_was_chosen() {
     let files = [
         ("ant.png", photo(4, 4, RED)),
