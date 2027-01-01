@@ -1,19 +1,13 @@
 #include "lua.h"
-#include "luacode.h"
 #include "lualib.h"
 
-#include <initializer_list>
+#include "text.h"
+
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 
 using Print = void (*)(void* context, const char* text, size_t length);
-
-struct Text
-{
-    const char* start;
-    size_t length;
-};
+using Move = void* (*)(void* block, size_t old_size, size_t new_size);
 
 struct Engine
 {
@@ -21,6 +15,7 @@ struct Engine
     size_t memory_used;
     size_t memory_limit;
     uint64_t steps_left;
+    Move move;
     Print print;
     void* context;
 };
@@ -30,6 +25,27 @@ namespace
 
 constexpr const char* kModules = "choscormobile.modules";
 constexpr const char* kResults = "choscormobile.results";
+
+struct Library
+{
+    const char* name;
+    lua_CFunction open;
+};
+
+constexpr const char* kRemoved[] = {"getfenv", "setfenv", "newproxy", "gcinfo", "collectgarbage"};
+
+constexpr Library kLibraries[] = {
+    {"", luaopen_base},
+    {LUA_COLIBNAME, luaopen_coroutine},
+    {LUA_TABLIBNAME, luaopen_table},
+    {LUA_STRLIBNAME, luaopen_string},
+    {LUA_MATHLIBNAME, luaopen_math},
+    {LUA_DBLIBNAME, luaopen_debug},
+    {LUA_UTF8LIBNAME, luaopen_utf8},
+    {LUA_BITLIBNAME, luaopen_bit32},
+    {LUA_BUFFERLIBNAME, luaopen_buffer},
+    {LUA_VECLIBNAME, luaopen_vector},
+};
 
 struct AddRequest
 {
@@ -55,13 +71,13 @@ void* allocate(void* context, void* block, size_t old_size, size_t new_size)
     const size_t others = engine.memory_used - old_size;
     if (new_size == 0)
     {
-        free(block);
+        engine.move(block, old_size, 0);
         engine.memory_used = others;
         return nullptr;
     }
     if (new_size > old_size && (others > engine.memory_limit || new_size > engine.memory_limit - others))
         return nullptr;
-    void* moved = realloc(block, new_size);
+    void* moved = engine.move(block, old_size, new_size);
     if (moved)
         engine.memory_used = others + new_size;
     return moved;
@@ -100,8 +116,57 @@ int print(lua_State* state)
     return 0;
 }
 
+void resolve(lua_State* state)
+{
+    const char* wanted = luaL_checkstring(state, 1);
+    if (wanted[0] != '.')
+        return;
+    lua_Debug caller = {};
+    lua_getinfo(state, 1, "s", &caller);
+    const char* from = caller.source ? caller.source : "";
+    if (*from == '=')
+        ++from;
+    const char* cut = strrchr(from, '/');
+    size_t length = cut ? size_t(cut - from) : strlen(from);
+    char path[256];
+    const char* rest = wanted;
+    bool fits = length < sizeof(path);
+    if (fits)
+        memcpy(path, from, length);
+    while (fits && *rest)
+    {
+        size_t step = strcspn(rest, "/");
+        if (step == 2 && rest[0] == '.' && rest[1] == '.')
+        {
+            while (length > 0 && path[length - 1] != '/')
+                --length;
+            if (length == 0)
+                luaL_error(state, "'%s' is outside the app", wanted);
+            --length;
+        }
+        else if (!(step == 1 && rest[0] == '.'))
+        {
+            fits = length + step + 1 < sizeof(path);
+            if (fits)
+            {
+                path[length++] = '/';
+                memcpy(path + length, rest, step);
+                length += step;
+            }
+        }
+        rest += step;
+        if (*rest == '/')
+            ++rest;
+    }
+    if (!fits)
+        luaL_error(state, "the module name is too long");
+    lua_pushlstring(state, path, length);
+    lua_replace(state, 1);
+}
+
 int require(lua_State* state)
 {
+    resolve(state);
     const char* name = luaL_checkstring(state, 1);
     lua_settop(state, 1);
     lua_getfield(state, LUA_REGISTRYINDEX, kResults);
@@ -132,12 +197,17 @@ int require(lua_State* state)
 
 int prepare(lua_State* state)
 {
-    luaL_openlibs(state);
+    for (const Library& library : kLibraries)
+    {
+        lua_pushcfunction(state, library.open, nullptr);
+        lua_pushstring(state, library.name);
+        lua_call(state, 1, 0);
+    }
     lua_pushcfunction(state, print, "print");
     lua_setglobal(state, "print");
     lua_pushcfunction(state, require, "require");
     lua_setglobal(state, "require");
-    for (const char* name : {"getfenv", "setfenv", "newproxy", "gcinfo", "collectgarbage"})
+    for (const char* name : kRemoved)
     {
         lua_pushnil(state);
         lua_setglobal(state, name);
@@ -205,15 +275,15 @@ extern "C" void choscormobile_engine_free(Engine* engine)
 {
     if (engine->state)
         lua_close(engine->state);
-    free(engine);
+    engine->move(engine, sizeof(Engine), 0);
 }
 
-extern "C" Engine* choscormobile_engine_new(size_t memory_limit, Print print_line, void* context)
+extern "C" Engine* choscormobile_engine_new(size_t memory_limit, Move move, Print print_line, void* context)
 {
-    Engine* engine = static_cast<Engine*>(malloc(sizeof(Engine)));
+    Engine* engine = static_cast<Engine*>(move(nullptr, 0, sizeof(Engine)));
     if (!engine)
         return nullptr;
-    *engine = {nullptr, 0, memory_limit, UINT64_MAX, print_line, context};
+    *engine = {nullptr, 0, memory_limit, UINT64_MAX, move, print_line, context};
     engine->state = lua_newstate(allocate, engine);
     if (engine->state)
     {
@@ -228,22 +298,10 @@ extern "C" Engine* choscormobile_engine_new(size_t memory_limit, Print print_lin
     return nullptr;
 }
 
-extern "C" bool choscormobile_engine_add(Engine* engine, Text name, Text source, Text* output)
+extern "C" bool choscormobile_engine_load(Engine* engine, Text name, Text bytecode, Text* output)
 {
-    lua_CompileOptions options = {};
-    options.optimizationLevel = 1;
-    options.debugLevel = 1;
-    size_t length = 0;
-    char* bytecode = luau_compile(source.start, source.length, &options, &length);
-    if (!bytecode)
-    {
-        *output = {"", 0};
-        return false;
-    }
-    AddRequest request = {name, {bytecode, length}};
-    const bool succeeded = run(*engine, add, &request, UINT64_MAX, output);
-    free(bytecode);
-    return succeeded;
+    AddRequest request = {name, bytecode};
+    return run(*engine, add, &request, UINT64_MAX, output);
 }
 
 extern "C" bool choscormobile_engine_call(Engine* engine, Text module, Text entry, Text argument, uint64_t steps, Text* output)

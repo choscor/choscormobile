@@ -5,22 +5,31 @@ const LARGEST_BLOCK: usize = 65_535;
 
 #[must_use]
 pub fn encode(canvas: &Canvas) -> Vec<u8> {
-    let (width, height) = (canvas.bounds().width(), canvas.bounds().height());
+    let width = usize::try_from(canvas.bounds().width()).unwrap_or(0);
+    let pixels: Vec<[u8; 3]> = canvas
+        .pixels()
+        .iter()
+        .map(|pixel| {
+            let [_, red, green, blue] = pixel.to_be_bytes();
+            [red, green, blue]
+        })
+        .collect();
+    encode_pixels(width, &pixels)
+}
+
+#[must_use]
+pub fn encode_pixels(width: usize, pixels: &[[u8; 3]]) -> Vec<u8> {
+    let lines = pixels.chunks(width.max(1));
+    let side = |length: usize| u32::try_from(length).unwrap_or(0).to_be_bytes();
     let mut header = Vec::new();
-    header.extend(width.to_be_bytes());
-    header.extend(height.to_be_bytes());
+    header.extend(side(width));
+    header.extend(side(lines.len()));
     header.extend([8, 2, 0, 0, 0]);
 
     let mut rows = Vec::new();
-    for row in canvas
-        .pixels()
-        .chunks(usize::try_from(width).unwrap_or(0).max(1))
-    {
+    for line in lines {
         rows.push(0);
-        rows.extend(row.iter().flat_map(|pixel| {
-            let [_, red, green, blue] = pixel.to_be_bytes();
-            [red, green, blue]
-        }));
+        rows.extend(line.iter().flatten());
     }
 
     let mut file = SIGNATURE.to_vec();

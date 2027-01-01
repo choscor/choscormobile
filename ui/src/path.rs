@@ -1,7 +1,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::geometry::{PixelRect, Point};
+use crate::geometry::{PixelRect, Point, Rect, Size};
 use crate::num::{ceil, count_to_f32, coverage, floor, index, square_root, to_f32};
 
 const CURVE_STEPS: usize = 10;
@@ -113,6 +113,120 @@ impl Path {
         });
     }
 
+    pub fn close(&mut self) {
+        if let Some(&first) = self.contours.last().and_then(|contour| contour.first()) {
+            self.line_to(first);
+            self.move_to(first);
+        }
+    }
+
+    pub fn rounded(area: Rect, corner: f32) -> Self {
+        let size = area.size;
+        let corner = corner.clamp(0.0, size.width.min(size.height) * 0.5);
+        Self::with_corners(
+            area,
+            Size {
+                width: corner,
+                height: corner,
+            },
+        )
+    }
+
+    pub fn ellipse(area: Rect) -> Self {
+        let size = Size {
+            width: area.size.width * 0.5,
+            height: area.size.height * 0.5,
+        };
+        Self::with_corners(area, size)
+    }
+
+    fn with_corners(area: Rect, corner: Size) -> Self {
+        let origin = area.origin;
+        let (width, height) = (area.size.width, area.size.height);
+        let (across, down) = (corner.width, corner.height);
+        let (inner_across, inner_down) =
+            (across * (1.0 - CIRCLE_HANDLE), down * (1.0 - CIRCLE_HANDLE));
+        let at = |x: f32, y: f32| Point {
+            x: origin.x + x,
+            y: origin.y + y,
+        };
+        let mut path = Self::default();
+        path.move_to(at(across, 0.0));
+        path.line_to(at(width - across, 0.0));
+        path.turn_to(
+            at(width - inner_across, 0.0),
+            at(width, inner_down),
+            at(width, down),
+        );
+        path.line_to(at(width, height - down));
+        path.turn_to(
+            at(width, height - inner_down),
+            at(width - inner_across, height),
+            at(width - across, height),
+        );
+        path.line_to(at(across, height));
+        path.turn_to(
+            at(inner_across, height),
+            at(0.0, height - inner_down),
+            at(0.0, height - down),
+        );
+        path.line_to(at(0.0, down));
+        path.turn_to(at(0.0, inner_down), at(inner_across, 0.0), at(across, 0.0));
+        path
+    }
+
+    fn turn_to(&mut self, first: Point, second: Point, end: Point) {
+        if self.current() != end {
+            self.curve_to(first, second, end);
+        }
+    }
+
+    pub fn map(&self, place: impl Fn(Point) -> Point) -> Self {
+        let mut mapped = Self::default();
+        mapped.append(self, place);
+        mapped
+    }
+
+    pub fn trim(&self, from: f32, to: f32) -> Self {
+        let length = |from: &Point, to: &Point| {
+            let (x, y) = (to.x - from.x, to.y - from.y);
+            square_root(x * x + y * y)
+        };
+        let pairs = |contour: &[Point]| {
+            let next = contour.iter().skip(1).copied();
+            contour.iter().copied().zip(next).collect::<Vec<_>>()
+        };
+        let lines: Vec<_> = self.contours.iter().map(|contour| pairs(contour)).collect();
+        let total: f32 = lines
+            .iter()
+            .flatten()
+            .map(|(from, to)| length(from, to))
+            .sum();
+        let (start, end) = (total * from, total * to);
+        let mut trimmed = Self::default();
+        let mut at = 0.0;
+        for line in &lines {
+            let mut drawing = false;
+            for (from, to) in line {
+                let step = length(from, to);
+                let (first, last) = ((start - at).max(0.0), (end - at).min(step));
+                if step > 0.0 && first < last {
+                    if !drawing {
+                        trimmed.move_to(between(*from, *to, first / step));
+                        drawing = true;
+                    }
+                    trimmed.line_to(between(*from, *to, last / step));
+                }
+                at += step;
+            }
+        }
+        trimmed
+    }
+
+    pub fn bounds(&self) -> PixelRect {
+        bounds_of(&self.contours)
+    }
+
     pub fn append(&mut self, other: &Self, place: impl Fn(Point) -> Point) {
         for contour in &other.contours {
             self.contours
@@ -137,14 +251,13 @@ impl Path {
     }
 
     pub fn rasterize(&self, place: impl Fn(Point) -> Point) -> Mask {
-        let contours: Vec<Vec<Point>> = self
-            .contours
-            .iter()
-            .map(|contour| contour.iter().map(|&point| place(point)).collect())
-            .collect();
-        let bounds = bounds_of(&contours);
+        let placed = self.map(place);
+        placed.rasterize_within(placed.bounds())
+    }
+
+    pub fn rasterize_within(&self, bounds: PixelRect) -> Mask {
         let mut raster = Raster::new(bounds);
-        for contour in &contours {
+        for contour in &self.contours {
             let ends = contour.iter().skip(1).chain(contour.first());
             for (&from, &to) in contour.iter().zip(ends) {
                 raster.edge(from, to);
@@ -224,12 +337,31 @@ impl Raster {
             return;
         }
         let slope = (lower.x - upper.x) / (bottom - top);
-        let mut x = upper.x - origin.x;
-        for row in floor(top)..ceil(bottom) {
-            let height = bottom.min(to_f32(row) + 1.0) - top.max(to_f32(row));
-            let next = x + slope * height;
-            self.span(row, x.min(next), x.max(next), height * direction);
-            x = next;
+        let rows = floor(top).max(0)..ceil(bottom).min(self.bounds.height());
+        for row in rows {
+            let (start, end) = (top.max(to_f32(row)), bottom.min(to_f32(row) + 1.0));
+            let x = upper.x - origin.x + slope * (start - top);
+            let next = x + slope * (end - start);
+            self.cut(row, x.min(next), x.max(next), (end - start) * direction);
+        }
+    }
+
+    fn cut(&mut self, row: i32, left: f32, right: f32, amount: f32) {
+        let edge = count_to_f32(self.width - 1);
+        if right <= 0.0 {
+            self.add(row, 0, amount);
+        } else if left < 0.0 {
+            let outside = -left / (right - left);
+            self.add(row, 0, amount * outside);
+            self.cut(row, 0.0, right, amount * (1.0 - outside));
+        } else if right > edge {
+            if left >= edge {
+                return;
+            }
+            let inside = (edge - left) / (right - left);
+            self.span(row, left, edge, amount * inside);
+        } else {
+            self.span(row, left, right, amount);
         }
     }
 

@@ -1,0 +1,18 @@
+#pragma once
+
+namespace std
+{
+
+template<typename T>
+struct numeric_limits;
+
+template<>
+struct numeric_limits<double>
+{
+    static constexpr double quiet_NaN()
+    {
+        return __builtin_nan("");
+    }
+};
+
+}

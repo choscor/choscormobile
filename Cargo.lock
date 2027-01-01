@@ -3,12 +3,25 @@
 version = 4
 
 [[package]]
-name = "choscormobile-apphost"
+name = "choscormobile-app"
 version = "0.0.0"
 dependencies = [
  "choscormobile-luau",
  "choscormobile-ui",
 ]
+
+[[package]]
+name = "choscormobile-apphost"
+version = "0.0.0"
+dependencies = [
+ "choscormobile-app",
+ "choscormobile-luau",
+ "choscormobile-ui",
+]
+
+[[package]]
+name = "choscormobile-clib"
+version = "0.0.0"
 
 [[package]]
 name = "choscormobile-kcore"
@@ -24,6 +37,9 @@ dependencies = [
 [[package]]
 name = "choscormobile-luau"
 version = "0.0.0"
+dependencies = [
+ "choscormobile-clib",
+]
 
 [[package]]
 name = "choscormobile-ui"

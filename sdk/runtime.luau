@@ -1,12 +1,15 @@
 --!strict
 
 local reactive = require("@choscormobile/reactive")
+local env = require("@choscormobile/env")
 local motion = require("@choscormobile/motion")
+local saved = require("@choscormobile/saved")
+local system = require("@choscormobile/system")
 local task = require("@choscormobile/task")
 local view = require("@choscormobile/view")
 
 type Environment = { key: any, value: any, parent: Environment? }
-type Entry = { id: number, visit: number, style: any, changing: any, moving: any, movedAt: number, thread: thread?, gone: boolean? }
+type Entry = { id: number, visit: number, style: any, changing: any, moving: any, movedAt: number, pace: string?, waiting: thread?, thread: thread?, gone: boolean? }
 type Scope = reactive.Reader & {
 	setup: any,
 	body: () -> any,
@@ -14,6 +17,9 @@ type Scope = reactive.Reader & {
 	props: any,
 	children: { [string]: Scope },
 	entries: { [string]: Entry },
+	effects: { reactive.Reader },
+	heard: { [string]: { any } },
+	gone: boolean?,
 	number: number,
 	environment: Environment?,
 	used: { [any]: any },
@@ -22,7 +28,10 @@ type Scope = reactive.Reader & {
 	visit: number,
 }
 
-local KINDS = { Column = 1, Row = 2, Stack = 3, Text = 4, Spacer = 5, Scroll = 6, Field = 7, Icon = 8, Offstage = 9 }
+local pictures: { [string]: boolean } = {}
+local FITS: { [string]: number } = { natural = 0, inside = 1, cover = 2, stretch = 3 }
+local KINDS = { Column = 1, Row = 2, Stack = 3, Text = 4, Spacer = 5, Scroll = 6, Field = 7, Icon = 8, Offstage = 9, Shape = 10, Grid = 11, Picture = 12, First = 13 }
+local TAP_PAUSE = 0.3
 local MOST_PASSES = 16
 local MOST_NAMES = 20000
 local LARGEST = 10000000
@@ -39,7 +48,9 @@ local FONTS = places({ "largeTitle", "title", "heading", "body", "callout", "foo
 local ALIGNS = places({
 	"center", "top", "bottom", "leading", "trailing", "topLeading", "topTrailing", "bottomLeading", "bottomTrailing",
 })
-local KEYBOARDS = places({ "default", "number" })
+local KEYBOARDS = places({ "default", "number", "digits", "phone", "email", "address" })
+local SUBMITS = places({ "return", "done", "go", "next", "search", "send" })
+local CAPITALS = places({ "never", "words", "sentences", "always" })
 local COLORS = places({
 	"text", "secondary", "tertiary", "accent", "danger", "warning", "success", "surface", "background",
 	"separator", "placeholder", "white", "black", "clear",
@@ -97,19 +108,43 @@ local function writeText(text: string)
 	buffer.writestring(bytes, at, text)
 end
 
+local function readHex(hex: string): number
+	local digits = string.match(hex, "^#(%x+)$")
+	if not digits or (#digits ~= 6 and #digits ~= 8) then
+		error(`'{hex}' is not a color like #RRGGBB or #RRGGBBAA`, 0)
+	end
+	local opacity = if #digits == 8 then string.sub(digits, 7) else "ff"
+	return tonumber(opacity .. string.sub(digits, 1, 6), 16) :: number
+end
+
+local function colorNumber(name: string): number
+	return COLORS[name] or error(`there is no color '{name}'`, 0)
+end
+
+local function fadeHex(hex: string, opacity: number): number
+	local value = readHex(hex)
+	return math.round(value // 0x1000000 * opacity) * 0x1000000 + value % 0x1000000
+end
+
 local function writeColor(color: any)
 	if type(color) == "string" then
 		writeByte(0)
-		writeByte(COLORS[color] or error(`there is no color '{color}'`, 0))
-		return
+		writeByte(colorNumber(color))
+	elseif color.hex then
+		writeByte(1)
+		writeWhole(readHex(color.hex))
+	elseif color.light then
+		writeByte(2)
+		writeWhole(readHex(color.light))
+		writeWhole(readHex(color.dark))
+	elseif type(color.color) == "table" then
+		writeByte(1)
+		writeWhole(fadeHex(color.color.hex, color.opacity))
+	else
+		writeByte(3)
+		writeByte(math.round(color.opacity * 255))
+		writeByte(colorNumber(color.color))
 	end
-	local digits = string.match(color.hex, "^#(%x+)$")
-	if not digits or (#digits ~= 6 and #digits ~= 8) then
-		error(`'{color.hex}' is not a color like #RRGGBB or #RRGGBBAA`, 0)
-	end
-	local opacity = if #digits == 8 then string.sub(digits, 7) else "ff"
-	writeByte(1)
-	writeWhole(tonumber(opacity .. string.sub(digits, 1, 6), 16) :: number)
 end
 
 local function choice(property: number, choices: { [string]: number }, name: string)
@@ -153,15 +188,90 @@ local function writeCurve(curve: any)
 		writeLength(curve.stiffness)
 		writeLength(curve.damping)
 	end
+	writeWhole(curve.delay)
+	writeWhole(curve.repeats)
+	writeByte(if curve.reverses then 1 else 0)
 end
+
+local function writePoint(point: any)
+	writeLength(point.x)
+	writeLength(point.y)
+end
+
+local function writeInsets(value: any)
+	writeLength(value.top or 0)
+	writeLength(value.trailing or 0)
+	writeLength(value.bottom or 0)
+	writeLength(value.leading or 0)
+end
+
+local function writePose(pose: any)
+	for _, value in { pose.acrossShare, pose.downShare, pose.x, pose.y, pose.scale, pose.opacity, pose.blur } do
+		writeLength(value)
+	end
+end
+
+local function poses(property: number): (any) -> number
+	return function(value)
+		writeByte(property)
+		writePose(value[1])
+		writePose(value[2])
+		return 1
+	end
+end
+
+local flights: { [any]: number } = {}
+local flown = 0
+
+local function writeGradient(gradient: any)
+	writeByte(gradient.spread)
+	for _, place in gradient.places do
+		writeLength(place)
+	end
+	writeByte(#gradient.stops)
+	for _, stop in gradient.stops do
+		writeLength(stop.at)
+		writeColor(stop.color)
+	end
+end
+
+local function writeShape(made: any)
+	writeByte(made.outline)
+	if made.steps then
+		writeLength(made.room.width)
+		writeLength(made.room.height)
+		writeWhole(#made.steps)
+		for _, step in made.steps do
+			writeByte(step[1])
+			for index = 2, #step do
+				writeLength(step[index])
+			end
+		end
+	end
+	writeLength(made.line)
+	writeLength(made.from)
+	writeLength(made.to)
+end
+
+local function switch(property: number): (any) -> number
+	return function(value)
+		writeByte(property)
+		writeByte(if value then 1 else 0)
+		return 1
+	end
+end
+
+local ROLES = { plain = 0, button = 1, toggle = 2, slider = 3, heading = 4, picture = 5, field = 6, link = 7, tab = 8 }
+local BLENDINGS = {}
+for number, name in { "normal", "multiply", "screen", "overlay", "darken", "lighten", "colorDodge", "colorBurn", "softLight", "hardLight", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "atop", "behind", "erase", "darker", "lighter" } do
+	BLENDINGS[name] = number - 1
+end
+local seeking: { id: any, at: number }? = nil
 
 local writers: { [string]: (any) -> number? } = {
 	padding = function(value)
 		writeByte(1)
-		writeLength(value.top or 0)
-		writeLength(value.trailing or 0)
-		writeLength(value.bottom or 0)
-		writeLength(value.leading or 0)
+		writeInsets(value)
 		return 1
 	end,
 	gap = measure(2),
@@ -208,14 +318,137 @@ local writers: { [string]: (any) -> number? } = {
 	end,
 	transition = function(value)
 		writeByte(24)
-		writeByte(value.pose)
+		writePose(value.enter)
+		writePose(value.leave)
 		writeCurve(value.curve)
+		return 1
+	end,
+	spills = function(value)
+		writeByte(61)
+		writeByte(value)
+		return 1
+	end,
+	margins = function(value)
+		writeByte(62)
+		writeInsets(value)
+		return 1
+	end,
+	swap = poses(59),
+	near = poses(60),
+	shared = function(value)
+		if not flights[value] then
+			flown += 1
+			if flown % MOST_NAMES == 0 then
+				table.clear(flights)
+			end
+			flights[value] = flown
+		end
+		writeByte(58)
+		writeWhole(flights[value])
 		return 1
 	end,
 	offset = function(value)
 		writeByte(26)
-		writeLength(value.x)
-		writeLength(value.y)
+		writePoint(value)
+		return 1
+	end,
+	gradient = function(value)
+		writeByte(30)
+		writeGradient(value)
+		return 1
+	end,
+	shadow = function(value)
+		writeByte(31)
+		writeColor(value.color)
+		writeLength(value.radius)
+		writePoint(value)
+		return 1
+	end,
+	clip = function(value)
+		writeByte(32)
+		writeByte(if value then 1 else 0)
+		return 1
+	end,
+	effects = function(value)
+		writeByte(55)
+		writeLength(value.blur or 0)
+		writeLength(value.brightness or 0)
+		writeLength(value.contrast or 1)
+		writeLength(value.saturation or 1)
+		writeLength(value.hueRotate or 0)
+		writeByte(if value.invert then 1 else 0)
+		if value.multiply then
+			writeByte(1)
+			writeColor(value.multiply)
+		else
+			writeByte(0)
+		end
+		writeByte(BLENDINGS[value.blend or "normal"] or error(`there is no blending '{value.blend}'`, 0))
+		return 1
+	end,
+	material = choice(56, { thin = 0, regular = 1, thick = 2 }, "material"),
+	rotation = measure(33),
+	theme = choice(34, { light = 0, dark = 1 }, "theme"),
+	tint = paint(35),
+	hidden = function(value)
+		writeByte(36)
+		writeByte(if value then 1 else 0)
+		return 1
+	end,
+	aspectRatio = function(value)
+		writeByte(37)
+		writeLength(value.ratio)
+		writeByte(if value.covers then 1 else 0)
+		return 1
+	end,
+	fixedSize = function(value)
+		writeByte(38)
+		writeByte(if value.across then 1 else 0)
+		writeByte(if value.down then 1 else 0)
+		return 1
+	end,
+	layoutPriority = measure(39),
+	zIndex = measure(40),
+	describe = function(value)
+		writeByte(43)
+		writeText(value.label or "")
+		writeText(tostring(value.value or ""))
+		writeText(value.hint or "")
+		writeByte(ROLES[value.role or "plain"] or error(`there is no role '{value.role}'`, 0))
+		writeByte(if value.chosen then 1 else 0)
+		writeByte(if value.hidden then 1 else 0)
+		return 1
+	end,
+	snaps = choice(52, { free = 0, pages = 1, views = 2 }, "snapping"),
+	pinned = switch(53),
+	underline = switch(44),
+	strikethrough = switch(45),
+	lineSpacing = measure(46),
+	letterSpacing = measure(47),
+	truncate = choice(48, { ["end"] = 0, start = 1, middle = 2 }, "truncation"),
+	shrinkText = measure(49),
+	textCase = choice(50, { normal = 0, upper = 1, lower = 2 }, "text case"),
+	evenDigits = switch(51),
+	redacted = switch(54),
+	selectable = switch(57),
+	focused = function(value)
+		writeByte(42)
+		writeByte(if value then 1 else 0)
+		return 1
+	end,
+	scroller = function(jump)
+		writeByte(41)
+		writeWhole(jump.number)
+		writeByte(if jump.glides then 1 else 0)
+		if jump.id == nil then
+			writeByte(0)
+			writeLength(jump.offset)
+		else
+			writeByte(1)
+			seeking = { id = jump.id, at = length }
+			writeWhole(0)
+			writeLength(jump.share)
+		end
 		return 1
 	end,
 	scale = measure(27),
@@ -237,7 +470,7 @@ local writers: { [string]: (any) -> number? } = {
 	end,
 }
 
-local HANDLERS = { "onTap", "onPress", "onDrag", "onLongPress", "onPinch", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "onRefresh", "task", "animate" }
+local HANDLERS = { "onTap", "onPress", "onDrag", "onLongPress", "onPinch", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "onRefresh", "onResize", "onScroll", "onScrollPhase", "onAdjust", "task", "animate" }
 
 local function call(action: ((...any) -> ())?, ...: any)
 	if action ~= nil then
@@ -246,7 +479,7 @@ local function call(action: ((...any) -> ())?, ...: any)
 end
 
 local function handles(made: any): boolean
-	if made.kind == "Scroll" or made.kind == "Field" then
+	if made.look.touchable == false or made.kind == "Scroll" or made.kind == "Field" then
 		return true
 	end
 	for _, name in HANDLERS do
@@ -262,7 +495,7 @@ local function hasLook(made: any): boolean
 		return true
 	end
 	for name in made.look do
-		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" or name == "onLongPress" or name == "onPinch" or name == "animate" then
+		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" or name == "onLongPress" or name == "onPinch" or name == "onResize" or name == "onAdjust" or name == "animate" or name == "touchable" then
 			return true
 		end
 	end
@@ -304,13 +537,15 @@ local function track(made: any, scope: Scope, path: string): Entry
 	elseif entry.visit == visit then
 		error(`two views have the id '{made.name}'`, 0)
 	end
-	local change, before = style.onChange, entry.changing
-	if change and before and change.value ~= before.value then
-		table.insert(afterwards, function()
-			change.action(change.value)
-		end)
+	for index, change in style.onChange or {} do
+		local before = entry.changing and entry.changing[index]
+		if before and change.value ~= before.value then
+			table.insert(afterwards, function()
+				change.action(change.value)
+			end)
+		end
 	end
-	entry.changing = change
+	entry.changing = style.onChange
 	local running, job = entry.style.task, style.task
 	if entry.visit ~= visit and (running and running.id) ~= (job and job.id) then
 		stopTask(entry)
@@ -337,14 +572,21 @@ local function leave(entry: Entry)
 	end
 end
 
-local DRAG_USES: { [string]: number } = { any = 4, horizontal = 64, vertical = 128 }
+local DRAG_USES: { [string]: number } = { any = 4, horizontal = 64, vertical = 128, held = 262144 }
+
+local function scrollUses(options: any): number
+	return (if options.start == "bottom" then 16384 else 0)
+		+ (if options.enabled == false then 32768 else 0)
+		+ (if options.keyboard == "closes" then 65536 else 0)
+		+ (if options.bars == false then 131072 else 0)
+end
 
 local function writeEntry(entry: Entry): number
 	writeByte(11)
 	writeWhole(entry.id)
 	local style = entry.style
 	local count = 1
-	if style.animate and entry.movedAt == frames then
+	if style.animate and entry.movedAt == frames and not motion.quiet then
 		writeByte(25)
 		writeCurve(style.animate.curve)
 		count += 1
@@ -357,6 +599,12 @@ local function writeEntry(entry: Entry): number
 		+ (if style.onDrag then DRAG_USES[style.onDrag.along] else 0)
 		+ (if style.onPinch then 256 else 0)
 		+ (if style.onRefresh then 512 else 0)
+		+ (if style.onResize then 1024 else 0)
+		+ (if style.onScroll or style.onScrollPhase then 2048 else 0)
+		+ (if style.onAdjust then 8192 else 0)
+		+ (if style.scroll then scrollUses(style.scroll) else 0)
+		+ (if style.touchable == false then 4096 else 0)
+		+ (if style.touches == "first" then 524288 elseif style.touches == "along" then 1048576 else 0)
 	if uses == 0 then
 		return count
 	end
@@ -396,6 +644,8 @@ local function newScope(setup: any, props: any): Scope
 		props = props,
 		children = {},
 		entries = {},
+		effects = {},
+		heard = {},
 		number = scopes,
 		environment = nil,
 		used = {},
@@ -405,6 +655,30 @@ local function newScope(setup: any, props: any): Scope
 		visit = 0,
 	}
 	return scope
+end
+
+function view.effect(action: () -> ())
+	local scope: Scope = view.starting
+	if not scope or reactive.reader() then
+		error("effect belongs at the start of a component, before its body", 2)
+	end
+	local waiting = true
+	local reader: any = { sources = {}, acts = true }
+	local function run()
+		waiting = false
+		if not scope.gone then
+			reactive.watch(reader, action :: () -> any)
+		end
+	end
+	function reader.invalidate()
+		if not waiting then
+			waiting = true
+			stale = true
+			table.insert(afterwards, run)
+		end
+	end
+	table.insert(scope.effects, reader)
+	table.insert(afterwards, run)
 end
 
 local function begin(scope: Scope, setup: any, props: any): () -> any
@@ -419,6 +693,10 @@ local function begin(scope: Scope, setup: any, props: any): () -> any
 end
 
 local function dispose(scope: Scope)
+	scope.gone = true
+	for _, reader in scope.effects do
+		reactive.forget(reader)
+	end
 	reactive.forget(scope)
 	for _, entry in scope.entries do
 		leave(entry)
@@ -562,6 +840,11 @@ local function writeChildren(made: any, scope: Scope, path: string): number
 			local place = if child.name then `{path}/{type(child.name)}:{child.name}` else `{path}/{index}`
 			if child.name or made.kind == "Group" then
 				slot = nameFor(scope, place)
+				local sought = seeking
+				if sought and sought.id == child.name then
+					buffer.writeu32(bytes, sought.at, slot :: number)
+					seeking = nil
+				end
 			elseif index ~= emitted + 1 then
 				order = index
 			end
@@ -608,6 +891,46 @@ local function takeProps(made: any)
 	made.props = props
 end
 
+local reported: { [any]: { any } } = {}
+
+local function gather(reporting: { [any]: any }): { [any]: { any } }
+	local before = {}
+	for key in reporting do
+		before[key] = reported[key]
+		reported[key] = {}
+	end
+	return before
+end
+
+local function isSame(one: { any }?, other: { any }): boolean
+	if not one or #one ~= #other then
+		return false
+	end
+	for index, value in other do
+		if one[index] ~= value then
+			return false
+		end
+	end
+	return true
+end
+
+local function deliver(reporting: { [any]: any }, before: { [any]: { any } }, scope: Scope, path: string)
+	for key, action in reporting :: { [any]: ({ any }) -> () } do
+		local values = reported[key]
+		reported[key] = before[key]
+		if before[key] then
+			table.move(values, 1, #values, #before[key] + 1, before[key])
+		end
+		local name = `{path}/{key.name}`
+		if not isSame(scope.heard[name], values) then
+			scope.heard[name] = values
+			table.insert(afterwards, function()
+				(action :: any)(table.freeze(table.clone(values)))
+			end)
+		end
+	end
+end
+
 local function writePlain(made: any, scope: Scope, path: string): number
 	local kind = made.kind
 	if made.takes then
@@ -625,6 +948,25 @@ local function writePlain(made: any, scope: Scope, path: string): number
 	writeByte(KINDS[if kind == "Component" then "Stack" else kind])
 	if kind == "Text" or kind == "Icon" then
 		writeText(made.text)
+	elseif kind == "Picture" then
+		if not pictures[made.text] then
+			error(`there is no picture '{made.text}'`, 0)
+		end
+		writeText(made.text)
+		writeByte(FITS[made.fit] or error(`a picture can't be '{made.fit}'`, 0))
+		writeLength(made.density)
+	elseif kind == "Shape" then
+		writeShape(made)
+	elseif kind == "Grid" then
+		if type(made.columns) == "number" then
+			writeByte(0)
+			writeWhole(made.columns)
+		else
+			writeByte(1)
+			writeLength(made.columns.min)
+		end
+	elseif kind == "First" then
+		writeByte(if made.axis == "horizontal" then 1 elseif made.axis == "vertical" then 2 else 0)
 	elseif kind == "Scroll" then
 		writeByte(if made.axis == "horizontal" then 1 else 0)
 	elseif kind == "Field" then
@@ -636,17 +978,31 @@ local function writePlain(made: any, scope: Scope, path: string): number
 		writeByte(if made.secure then 1 else 0)
 		writeByte(if made.multiline then 1 else 0)
 		writeByte(KEYBOARDS[made.board] or error(`there is no keyboard '{made.board}'`, 0))
+		writeByte(SUBMITS[made.submitLabel] or error(`there is no submit label '{made.submitLabel}'`, 0))
+		writeByte(CAPITALS[made.capitals] or error(`there are no capitals '{made.capitals}'`, 0))
 	end
 	writeStyle(made, entry)
 	local children = reserve(4)
 	local outer = emitted
 	emitted = 0
+	local gathered = if made.reporting then gather(made.reporting) else nil
 	local written = if kind == "Component"
 		then writeComponent(made, scope, path)
 		else writeChildren(made, scope, path)
 	if made.layers then
 		for index, layer in made.layers do
 			written += writeViews(layer, scope, `{path}/layer:{index}`)
+		end
+	end
+	if gathered then
+		deliver(made.reporting, gathered, scope, path)
+	end
+	if made.reports then
+		for key, value in made.reports do
+			local list = reported[key]
+			if list then
+				table.insert(list, value)
+			end
 		end
 	end
 	emitted = outer + 1
@@ -679,6 +1035,7 @@ end
 local function writeAll(scope: Scope, curve: any)
 	visit += 1
 	length = 0
+	seeking = nil
 	emitted = 0
 	slot, order = nil, nil
 	environment = nil
@@ -709,18 +1066,23 @@ local runtime = {}
 local NEVER = 0xFFFFFFFF
 
 local function answer(drawing: string): string
-	local head = buffer.create(4)
-	buffer.writeu32(head, 0, math.min(task.nextWake() or NEVER, NEVER))
-	return buffer.tostring(head) .. drawing
+	local changes = saved.take()
+	local asked = system.take()
+	local head = buffer.create(8)
+	local soonest = math.min(task.nextWake() or NEVER, NEVER)
+	buffer.writeu32(head, 0, if stale then math.min(soonest, 1) else soonest)
+	buffer.writeu32(head, 4, #changes)
+	return buffer.tostring(head) .. changes .. string.pack("<s4", asked) .. drawing
 end
 
 local function frame(): string
 	local scope = root
 	if not stale or not scope then
+		motion.take()
 		return answer("")
 	end
 	frames += 1
-	local curve: any = motion.take()
+	local curve: any = if motion.quiet then nil else motion.take()
 	for _ = 1, MOST_PASSES do
 		stale = false
 		writeAll(scope, curve)
@@ -729,15 +1091,21 @@ local function frame(): string
 		for _, run in work do
 			task.run(run)
 		end
-		curve = motion.take() or curve
-		if not stale then
+		if not stale or motion.pending then
+			motion.quiet = false
+			if not stale then
+				motion.take()
+			end
 			return answer(buffer.readstring(bytes, 0, length))
 		end
 	end
 	error("the screen keeps changing itself; look for an onAppear or onChange that never settles", 0)
 end
 
-function runtime.start(): string
+function runtime.start(names: string): string
+	for name in string.gmatch(names, "[^\n]+") do
+		pictures[name] = true
+	end
 	local load: any = require
 	local setup: () -> any = load("app")
 	if type(setup :: any) ~= "function" then
@@ -749,6 +1117,7 @@ function runtime.start(): string
 	return frame()
 end
 
+local PACES = { "idle", "dragging", "coasting", "moving" }
 local PHASES = { "began", "moved", "ended", "cancelled" }
 
 local drags: { [number]: any } = {}
@@ -787,9 +1156,46 @@ local function readPinch(event: buffer): (any, boolean)
 	}, buffer.readu8(event, 5) >= 2
 end
 
+function runtime.restore(text: string): string
+	saved.restore(text)
+	return answer("")
+end
+
+function runtime.surround(text: string): string
+	env.update(text)
+	return frame()
+end
+
 function runtime.wake(elapsed: string): string
 	task.wake(buffer.readu32(buffer.fromstring(elapsed), 0))
 	return frame()
+end
+
+local function tap(entry: Entry?, count: number)
+	local taps = entry and entry.style.onTap
+	if not entry or not taps then
+		return
+	end
+	local waiting = entry.waiting
+	if waiting then
+		task.cancel(waiting)
+		entry.waiting = nil
+	end
+	local turn = (count - 1) % taps.most + 1
+	local action = taps[turn]
+	local goesOn = false
+	for more in taps do
+		goesOn = goesOn or type(more) == "number" and more > turn
+	end
+	if not goesOn or not action then
+		call(action)
+		return
+	end
+	entry.waiting = task.run(function()
+		task.wait(TAP_PAUSE)
+		entry.waiting = nil
+		call(action)
+	end)
 end
 
 function runtime.receive(message: string): string
@@ -799,14 +1205,30 @@ function runtime.receive(message: string): string
 	local entry = entries[id]
 	local style = if entry then entry.style else {}
 	if kind == 1 then
-		local tap = style.onTap
-		if tap and buffer.readu8(event, 5) % tap.count == 0 then
-			call(tap.action)
-		end
+		tap(entry, buffer.readu8(event, 5))
 	elseif kind == 2 then
 		call(style.onPress, buffer.readu8(event, 5) == 1)
 	elseif kind == 3 then
 		call(style.onDrag and style.onDrag.action, readDrag(id, event))
+	elseif kind == 11 then
+		call(style.onResize, {
+			x = buffer.readf32(event, 5),
+			y = buffer.readf32(event, 9),
+			width = buffer.readf32(event, 13),
+			height = buffer.readf32(event, 17),
+		})
+	elseif kind == 12 then
+		local place = { offset = buffer.readf32(event, 5), furthest = buffer.readf32(event, 9), phase = PACES[buffer.readu8(event, 13) + 1] }
+		local before = entry and entry.pace or "idle"
+		if entry then
+			entry.pace = place.phase
+		end
+		if before ~= place.phase then
+			call(style.onScrollPhase, place.phase, before)
+		end
+		call(style.onScroll, place)
+	elseif kind == 13 then
+		call(style.onAdjust, buffer.readu8(event, 5) == 1)
 	elseif kind == 10 then
 		call(style.onRefresh)
 	elseif kind == 8 then

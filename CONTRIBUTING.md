@@ -143,9 +143,69 @@ end)
 `:transition("bottom")` says how a view arrives and leaves. A new change during a movement
 continues from where things are.
 
+`:transition` also takes `"blur"`, `"push"`, `"slide"`, your own values such as
+`{ y = 40, opacity = 0 }`, or a different way to `enter` and `leave`. Give two views the same
+`:shared` name, and the one that appears flies from the place of the one that goes. `ui.Phases`
+steps through a list of looks, `ui.Keyframes` moves several numbers on their own timelines, and
+`:contentTransition` animates a text or icon when its content changes. `:scrollTransition` changes
+views near the ends of a scroll view.
+
 Views take `:onTap` (also for two taps), `:onLongPress`, `:onDrag`, `:onPinch`, and
 `:swipeActions` inside a list. In the browser, hold Alt while dragging to pinch with a
-mirrored second finger. `apps/inbox.luau` shows them together.
+mirrored second finger. `apps/inbox.luau` shows them together. `:touches("first")` lets a view
+hear a tap before the views inside it, and `:touches("along")` together with them.
+
+### More parts
+
+`apps/shapes.luau` shows drawing: shapes, your own paths, gradients, shadows, `:clip`,
+`:rotation`, grids, and parts of a screen with their own theme or tint.
+
+An app can also be a folder: `main.luau`, more files that it loads with
+`require("./name")`, and `.png` pictures that it shows with `ui.Picture("name")`.
+
+`ui.Text` takes words or a list that mixes words with other texts, each with its own weight,
+color, underline or `:onTap`. `:lineSpacing`, `:letterSpacing`, `:truncate`, `:shrinkText`,
+`:textCase` and `:evenDigits` change every text inside a view.
+
+Sizes come from the views themselves. `:aspectRatio`, `:fixedSize` and `:layoutPriority` change
+how a view shares space, `ui.Measured` builds a view from the space it gets, and `:onResize`
+reports where a view ended up. `ui.scroller()` scrolls to a row or a place, `:onScroll` reports
+the place, and `ui.env` holds the theme, screen size and text size. A screen that reads a value
+from `ui.env` changes with it. `ui.effect` runs an action again whenever a state it read changes.
+
+`ui.saved("name", value)` is a state that comes back when the app opens again. Run an app with
+`--keep FILE` to keep those values between runs. An app can save up to 1 MiB. `ui.now`,
+`ui.add` and `ui.formatDate` work with dates, `:focused` opens the keyboard from a state, and
+`apps/planner.luau` shows them with menus, choices and the date picker.
+
+Built-in controls describe themselves to a screen reader, and `:describe` changes the words.
+Add `--speak` to print what a screen reader would read. `ui.copy`, `ui.openLink`, `ui.share`,
+`ui.announce` and `ui.buzz` ask the phone for something. The simulator only prints these.
+
+`ui.Pages` turns pages sideways, `:snaps` makes any scroll view stop at pages or views, and
+`:pinned` keeps a header at the top of one. A sheet follows the finger, closes when it is
+pulled down, and can rest at several `sizes`. `:keyboard`, `:submitLabel` and `:capitals` fit
+the keyboard to a text field.
+
+Lists take `:selection` for one or many chosen rows, and rows take `:badge` and `:row`.
+`:scroll({ start = "bottom" })` suits a chat, `:bar` keeps a view at the top or bottom,
+`:popover` opens a small panel beside a view, `:redacted` hides words that are not ready, and
+`ui.FitFirst` shows the first view that fits.
+
+Hold a word in a text field to cut, copy or paste it. `:selectable` allows copying from other
+text. Lists take `:onMove` to reorder rows after a long press. `ui.Flow` wraps views like words,
+`ui.Arrange` places them where a function says, and `:report` passes values to the views outside.
+
+`:blur`, `:saturation`, `:mask` and `:blend` change how a view is drawn, and
+`:background({ material = "thin" })` shows what is behind it, out of focus.
+
+Screens keep clear of the camera cut-out and the rounded corners, while backgrounds and scrolled
+rows still reach the edge. `:ignoreSafeArea` fills the edge with the whole view, and
+`:safeAreaInset` keeps a bar in view while the content scrolls behind it.
+
+The keyboard writes Vietnamese with Telex after a press on its `EN` key.
+
+### Wait and limits
 
 Any action can pause with `ui.wait(seconds)` without stopping the screen. `:task` runs an
 action for as long as its view is there, and `:refreshable` runs one when a list is pulled
@@ -262,7 +322,9 @@ What this leaves open:
 | `sdk/` | What apps are written with: `ui.luau` is the public part |
 | `ui/` | Layout, text and drawing, without unsafe code or outside crates |
 | `luau/` | The safe Rust side of the Luau engine, with its memory and time limits |
-| `third_party/luau/` | The Luau engine itself, in C++. The only other C++ is its small wrapper, `luau/src/shim.cpp` |
+| `third_party/luau/` | The Luau engine itself, in C++. The only other C++ is two small files around it, in `luau/src/` |
+| `app/` | One running app: its engine, its screen, what it saved and what it asks for. Works without a system library |
+| `clib/` | The few C library functions that the engine needs on the phone, written in Rust |
 | `apphost/` | Runs an app in a browser page on a computer |
 | `sim.sh` | Installs, builds, boots, tests and measures |
 | `.claude/skills/` | How Claude proves, tests and measures each part, and reports what is not proved |
@@ -273,6 +335,6 @@ What this leaves open:
 | `kernel/src/manifest.rs` | The fixed list of processes, and what each may do |
 | `kernel/src/memory.rs`, `processor.rs` | Access to physical memory and processor registers |
 | `kernel/src/board.rs` | Everything specific to the simulated board |
-| `kernel/src/boot.s`, `exceptions.s`, `copy.s` | All the handwritten assembly files: startup, entering and leaving the kernel, and copying memory |
+| `kernel/src/boot.s`, `exceptions.s`, `copy.s` | All the handwritten assembly files: startup, entering and leaving the kernel, and copying memory. Jumping out of an error in the app engine takes a few more lines, in `clib/src/jump.rs` |
 | `kernel/build.rs`, `link.ld` | Builds the processes into the image, and where it sits in memory |
 | `user/` | The processes: console, echo, attacker and the referee that checks the result |

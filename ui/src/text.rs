@@ -2,11 +2,11 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::font::{Face, GlyphId};
-use crate::geometry::{Point, Size};
+use crate::geometry::{Point, Rect, Size};
 use crate::icon::Icon;
 use crate::num::{count_to_f32, index, round, to_f32};
-use crate::path::Mask;
-use crate::view::Weight;
+use crate::path::{Mask, Path};
+use crate::view::{Cut, Weight};
 
 const REGULAR: &[u8] = include_bytes!("../fonts/BeVietnamPro-Regular.ttf");
 const SEMIBOLD: &[u8] = include_bytes!("../fonts/BeVietnamPro-SemiBold.ttf");
@@ -31,18 +31,52 @@ pub struct Glyph {
     pub origin: Point,
 }
 
+impl Glyph {
+    #[must_use]
+    pub fn zoomed(&self, zoom: f32) -> Self {
+        Self {
+            key: GlyphKey {
+                pixels_per_em: round(to_f32(self.key.pixels_per_em) * zoom),
+                ..self.key
+            },
+            origin: Point {
+                x: self.origin.x * zoom,
+                y: self.origin.y * zoom,
+            },
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Typography {
     pub points: f32,
     pub weight: Weight,
     pub leading_share: f32,
     pub line_limit: Option<u32>,
+    pub line_gap: f32,
+    pub letter_gap: f32,
+    pub cut: Cut,
+    pub even_digits: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Words<'a> {
+    pub text: &'a str,
+    pub weights: &'a [(usize, Weight)],
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextBlock {
     pub size: Size,
     pub glyphs: Vec<Glyph>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Span {
+    pub at: usize,
+    pub line: usize,
+    pub from: f32,
+    pub to: f32,
 }
 
 pub struct Typesetter {
@@ -56,16 +90,44 @@ pub struct Typesetter {
 struct Line {
     start: usize,
     end: usize,
-    glyphs: Vec<(GlyphId, f32)>,
+    letters: Vec<Letter>,
     width: f32,
 }
 
+#[derive(Clone, Copy)]
+struct Letter {
+    glyph: GlyphId,
+    weight: Weight,
+    at: usize,
+    x: f32,
+    advance: f32,
+    nudge: f32,
+    is_space: bool,
+}
+
 struct Setting<'a> {
+    faces: &'a Typesetter,
     face: &'a Face<'static>,
+    words: Words<'a>,
     lines: Vec<Line>,
     line_height: f32,
+    digit: f32,
     width: f32,
+    is_cut: bool,
     style: Typography,
+}
+
+impl<'a> From<&'a str> for Words<'a> {
+    fn from(text: &'a str) -> Self {
+        Self { text, weights: &[] }
+    }
+}
+
+impl Words<'_> {
+    fn weight(&self, at: usize) -> Option<Weight> {
+        let mut runs = self.weights.iter();
+        runs.find(|(end, _)| at < *end).map(|(_, weight)| *weight)
+    }
 }
 
 impl TextBlock {
@@ -81,7 +143,38 @@ impl TextBlock {
     }
 }
 
+impl TextBlock {
+    pub fn is_small(&self, pixels_per_em: f32) -> bool {
+        self.glyphs
+            .iter()
+            .all(|glyph| to_f32(glyph.key.pixels_per_em) <= pixels_per_em)
+    }
+}
+
 impl Typesetter {
+    pub fn path(&self, block: &TextBlock, place: impl Fn(Point) -> Point) -> Path {
+        let mut path = Path::default();
+        for glyph in &block.glyphs {
+            let size = to_f32(glyph.key.pixels_per_em);
+            if let Some(outline) = self.outline(glyph.key) {
+                path.append(&outline, |point| {
+                    place(Point {
+                        x: glyph.origin.x * self.scale + point.x * size,
+                        y: glyph.origin.y * self.scale + point.y * size,
+                    })
+                });
+            }
+        }
+        path
+    }
+
+    fn outline(&self, key: GlyphKey) -> Option<Path> {
+        Some(match key.outline {
+            Outline::Letter(weight, glyph) => self.face(weight)?.outline(glyph),
+            Outline::Icon(icon) => icon.outline(),
+        })
+    }
+
     pub fn new(scale: f32) -> Self {
         Self {
             regular: Face::parse(REGULAR),
@@ -91,78 +184,124 @@ impl Typesetter {
         }
     }
 
-    pub fn measure(&self, text: &str, style: Typography, width: f32) -> Size {
-        self.arrange(text, style, width)
+    pub fn measure(&self, words: Words<'_>, style: Typography, width: f32) -> Size {
+        self.arrange(words, style, width)
             .map_or_else(Size::default, |setting| setting.size())
     }
 
-    pub fn set(&self, text: &str, style: Typography, width: f32) -> TextBlock {
-        let Some(setting) = self.arrange(text, style, width) else {
-            return TextBlock::default();
+    pub fn is_cut(&self, words: Words<'_>, style: Typography, width: f32) -> bool {
+        self.arrange(words, style, width)
+            .is_some_and(|setting| setting.is_cut)
+    }
+
+    pub fn set(&self, words: Words<'_>, style: Typography, width: f32) -> (TextBlock, Vec<Span>) {
+        let Some(setting) = self.arrange(words, style, width) else {
+            return (TextBlock::default(), Vec::new());
         };
         let pixels_per_em = round(style.points * self.scale);
         let mut glyphs = Vec::new();
+        let mut spans = Vec::new();
         for (number, line) in setting.lines.iter().enumerate() {
-            let y = count_to_f32(number) * setting.line_height + setting.face.ascent * style.points;
+            let y = setting.line_top(number) + setting.face.ascent * style.points;
             let start = setting.line_start(line);
-            glyphs.extend(line.glyphs.iter().map(|&(glyph, x)| Glyph {
-                key: GlyphKey {
-                    outline: Outline::Letter(style.weight, glyph),
-                    pixels_per_em,
-                },
-                origin: Point { x: start + x, y },
-            }));
+            for letter in line.letters.iter().filter(|letter| !letter.is_space) {
+                let from = start + letter.x;
+                glyphs.push(Glyph {
+                    key: GlyphKey {
+                        outline: Outline::Letter(letter.weight, letter.glyph),
+                        pixels_per_em,
+                    },
+                    origin: Point {
+                        x: from + letter.nudge,
+                        y,
+                    },
+                });
+                spans.push(Span {
+                    at: letter.at,
+                    line: number,
+                    from,
+                    to: from + letter.advance,
+                });
+            }
         }
-        TextBlock {
-            size: setting.size(),
-            glyphs,
-        }
+        let size = setting.size();
+        (TextBlock { size, glyphs }, spans)
     }
 
-    pub fn caret(&self, text: &str, style: Typography, width: f32, place: usize) -> Point {
-        let Some(setting) = self.arrange(text, style, width) else {
+    pub fn line_top(&self, style: Typography, line: usize) -> f32 {
+        count_to_f32(line) * (self.line_height(style) + style.line_gap)
+    }
+
+    pub fn caret(&self, words: Words<'_>, style: Typography, width: f32, place: usize) -> Point {
+        let Some(setting) = self.arrange(words, style, width) else {
             return Point::default();
         };
-        let number = setting
-            .lines
-            .iter()
-            .rposition(|line| line.start <= place)
-            .unwrap_or(0);
+        let number = setting.line_of(place);
         let Some(line) = setting.lines.get(number) else {
             return Point::default();
         };
-        let before = text
-            .get(line.start..place.min(line.end))
-            .unwrap_or_default();
-        let x: f32 = before.chars().map(|letter| setting.advance(letter)).sum();
         Point {
-            x: (setting.line_start(line) + x).min(width),
-            y: count_to_f32(number) * setting.line_height,
+            x: (setting.line_start(line) + line.reach(place)).min(width),
+            y: setting.line_top(number),
         }
     }
 
-    pub fn place_at(&self, text: &str, style: Typography, width: f32, point: Point) -> usize {
-        let Some(setting) = self.arrange(text, style, width) else {
+    pub fn bands(
+        &self,
+        words: Words<'_>,
+        style: Typography,
+        width: f32,
+        (from, to): (usize, usize),
+    ) -> Vec<Rect> {
+        let Some(setting) = self.arrange(words, style, width) else {
+            return Vec::new();
+        };
+        let (first, last) = (setting.line_of(from), setting.line_of(to));
+        let lines = setting.lines.iter().enumerate();
+        lines
+            .skip(first)
+            .take(last + 1 - first)
+            .map(|(number, line)| {
+                let start = setting.line_start(line);
+                let left = start + line.reach(from.max(line.start));
+                let right = start + line.reach(to.min(line.end));
+                let goes_on = number < last;
+                let right = if goes_on {
+                    right.max(left + 4.0)
+                } else {
+                    right
+                };
+                Rect {
+                    origin: Point {
+                        x: left,
+                        y: setting.line_top(number),
+                    },
+                    size: Size {
+                        width: (right.min(width) - left).max(0.0),
+                        height: setting.line_height,
+                    },
+                }
+            })
+            .collect()
+    }
+
+    pub fn place_at(&self, words: Words<'_>, style: Typography, width: f32, point: Point) -> usize {
+        let Some(setting) = self.arrange(words, style, width) else {
             return 0;
         };
         let last = setting.lines.len().saturating_sub(1);
-        let number = index(crate::num::floor(point.y / setting.line_height)).min(last);
+        let number = index(crate::num::floor(
+            point.y / (setting.line_height + style.line_gap),
+        ))
+        .min(last);
         let Some(line) = setting.lines.get(number) else {
             return 0;
         };
-        let mut pen = setting.line_start(line);
-        for (offset, letter) in text
-            .get(line.start..line.end)
-            .unwrap_or_default()
-            .char_indices()
-        {
-            let advance = setting.advance(letter);
-            if point.x < pen + advance * 0.5 {
-                return line.start + offset;
-            }
-            pen += advance;
-        }
-        line.end
+        let x = point.x - setting.line_start(line);
+        let mut letters = line.letters.iter();
+        letters
+            .find(|letter| x < letter.x + letter.advance * 0.5)
+            .map_or(line.end, |letter| letter.at)
     }
 
     pub fn line_height(&self, style: Typography) -> f32 {
@@ -188,10 +327,7 @@ impl Typesetter {
                 self.masks.clear();
             }
             let size = to_f32(key.pixels_per_em);
-            let outline = match key.outline {
-                Outline::Letter(weight, glyph) => self.face(weight)?.outline(glyph),
-                Outline::Icon(icon) => icon.outline(),
-            };
+            let outline = self.outline(key)?;
             let mask = outline.rasterize(|point| Point {
                 x: point.x * size,
                 y: point.y * size,
@@ -201,16 +337,26 @@ impl Typesetter {
         self.masks.get(&key)
     }
 
-    fn arrange(&self, text: &str, style: Typography, width: f32) -> Option<Setting<'_>> {
+    fn arrange<'a>(
+        &'a self,
+        words: Words<'a>,
+        style: Typography,
+        width: f32,
+    ) -> Option<Setting<'a>> {
         let face = self.face(style.weight)?;
+        let digits = ('0'..='9').map(|digit| face.advance(face.glyph(digit)));
         let mut setting = Setting {
+            faces: self,
             face,
+            words,
             lines: Vec::new(),
             line_height: (face.ascent + face.descent) * style.points,
+            digit: digits.fold(0.0, f32::max) * style.points,
             width: 0.0,
+            is_cut: false,
             style,
         };
-        setting.break_lines(text, width);
+        setting.break_lines(width);
         setting.limit_lines(width);
         setting.width = setting
             .lines
@@ -227,25 +373,63 @@ impl Typesetter {
     }
 }
 
+impl Line {
+    fn reach(&self, place: usize) -> f32 {
+        let next = self.letters.iter().find(|letter| letter.at >= place);
+        let last = self.letters.last();
+        next.map_or_else(
+            || last.map_or(0.0, |letter| letter.x + letter.advance),
+            |letter| letter.x,
+        )
+    }
+}
+
 impl Setting<'_> {
+    fn line_of(&self, place: usize) -> usize {
+        let mut lines = self.lines.iter();
+        lines.rposition(|line| line.start <= place).unwrap_or(0)
+    }
+
     fn size(&self) -> Size {
+        let count = self.lines.len();
         Size {
             width: self.width,
-            height: self.line_height * count_to_f32(self.lines.len()),
+            height: self.line_top(count.saturating_sub(1)) + self.line_height,
         }
+    }
+
+    fn line_top(&self, number: usize) -> f32 {
+        count_to_f32(number) * (self.line_height + self.style.line_gap)
     }
 
     fn line_start(&self, line: &Line) -> f32 {
         (self.width - line.width) * self.style.leading_share
     }
 
-    fn advance(&self, letter: char) -> f32 {
-        self.face.advance(self.face.glyph(letter)) * self.style.points
+    fn letter(&self, letter: char, at: usize) -> Letter {
+        let weight = self.words.weight(at).unwrap_or(self.style.weight);
+        let face = self.faces.face(weight).unwrap_or(self.face);
+        let glyph = face.glyph(letter);
+        let natural = face.advance(glyph) * self.style.points;
+        let width = if self.style.even_digits && letter.is_ascii_digit() {
+            natural.max(self.digit)
+        } else {
+            natural
+        };
+        Letter {
+            glyph,
+            weight,
+            at,
+            x: 0.0,
+            advance: (width + self.style.letter_gap).max(0.0),
+            nudge: (width - natural) * 0.5,
+            is_space: letter == ' ',
+        }
     }
 
-    fn break_lines(&mut self, text: &str, limit: f32) {
+    fn break_lines(&mut self, limit: f32) {
         let mut at = 0;
-        for paragraph in text.split('\n') {
+        for paragraph in self.words.text.split('\n') {
             let mut line = Line {
                 start: at,
                 end: at,
@@ -253,26 +437,28 @@ impl Setting<'_> {
             };
             let mut pen = 0.0_f32;
             for word in paragraph.split_inclusive(' ') {
-                let visible = word.trim_end_matches(' ');
-                let width: f32 = visible.chars().map(|letter| self.advance(letter)).sum();
-                if pen + width > limit && !line.glyphs.is_empty() {
+                let width: f32 = word
+                    .trim_end_matches(' ')
+                    .char_indices()
+                    .map(|(offset, letter)| self.letter(letter, at + offset).advance)
+                    .sum();
+                if pen + width > limit && line.width > 0.0 {
                     self.lines.push(core::mem::take(&mut line));
                     line.start = at;
                     pen = 0.0;
                 }
                 for letter in word.chars() {
-                    let glyph = self.face.glyph(letter);
-                    let advance = self.face.advance(glyph) * self.style.points;
-                    if letter != ' ' {
-                        if pen + advance > limit && !line.glyphs.is_empty() {
+                    let set = self.letter(letter, at);
+                    if !set.is_space {
+                        if pen + set.advance > limit && line.width > 0.0 {
                             self.lines.push(core::mem::take(&mut line));
                             line.start = at;
                             pen = 0.0;
                         }
-                        line.glyphs.push((glyph, pen));
-                        line.width = pen + advance;
+                        line.width = pen + set.advance;
                     }
-                    pen += advance;
+                    line.letters.push(Letter { x: pen, ..set });
+                    pen += set.advance;
                     at += letter.len_utf8();
                     line.end = at;
                 }
@@ -291,18 +477,64 @@ impl Setting<'_> {
         let Some(most) = most.filter(|&most| most > 0 && most < self.lines.len()) else {
             return;
         };
-        self.lines.truncate(most);
-        let ellipsis = self.face.glyph(ELLIPSIS);
-        let extra = self.face.advance(ellipsis) * self.style.points;
-        if let Some(line) = self.lines.last_mut() {
-            while line.width + extra > limit {
-                let Some((_, x)) = line.glyphs.pop() else {
-                    break;
-                };
-                line.width = x;
-            }
-            line.glyphs.push((ellipsis, line.width));
-            line.width += extra;
+        self.is_cut = true;
+        let start = self.lines.get(most - 1).map_or(0, |line| line.start);
+        self.lines.truncate(most - 1);
+        let rest = self.words.text.get(start..).unwrap_or_default();
+        let letters: Vec<Letter> = rest
+            .char_indices()
+            .map(|(offset, letter)| {
+                let letter = if letter == '\n' { ' ' } else { letter };
+                self.letter(letter, start + offset)
+            })
+            .collect();
+        let mark = self.letter(ELLIPSIS, start);
+        let room = (limit - mark.advance).max(0.0);
+        let share = match self.style.cut {
+            Cut::End => 1.0,
+            Cut::Middle => 0.5,
+            Cut::Start => 0.0,
+        };
+        let front = fitting(letters.iter(), room * share);
+        let used: f32 = letters
+            .iter()
+            .take(front)
+            .map(|letter| letter.advance)
+            .sum();
+        let back = if share < 1.0 {
+            let after = letters.iter().skip(front).rev();
+            fitting(after, room - used)
+        } else {
+            0
+        };
+        let first = letters.iter().take(front);
+        let ending = first.clone().rev().take_while(|letter| letter.is_space);
+        let first = first.take(front - ending.count());
+        let last = letters.iter().skip(letters.len() - back);
+        let last = last.skip_while(|letter| letter.is_space);
+        let mut line = Line {
+            start,
+            end: self.words.text.len(),
+            ..Line::default()
+        };
+        let place = first.clone().next_back().map_or(start, |letter| letter.at);
+        for letter in first.chain([&Letter { at: place, ..mark }]).chain(last) {
+            line.letters.push(Letter {
+                x: line.width,
+                ..*letter
+            });
+            line.width += letter.advance;
         }
+        self.lines.push(line);
     }
+}
+
+fn fitting<'a>(letters: impl Iterator<Item = &'a Letter>, room: f32) -> usize {
+    let mut used = 0.0;
+    letters
+        .take_while(|letter| {
+            used += letter.advance;
+            used <= room
+        })
+        .count()
 }

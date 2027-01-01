@@ -1,16 +1,30 @@
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::color::Rgba;
-use crate::geometry::{PixelRect, Point, Rect};
+use crate::effect::{Finish, blur_reach};
+use crate::geometry::{Insets, PixelRect, Point, Rect};
 use crate::motion::Sight;
-use crate::text::Glyph;
-use crate::view::{Axis, Key, TouchUse};
+use crate::num::to_f32;
+use crate::paint::Pattern;
+use crate::path::Path;
+use crate::spoken::Speech;
+use crate::text::{Glyph, Typesetter, Typography, Words};
+use crate::view::{Axis, Key, TouchUse, Weight};
+
+const TOUCHING: f32 = 0.5;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shape {
     Fill { corner: i32 },
     Border { corner: i32, width: i32 },
     Glyphs { origin: Point, glyphs: Vec<Glyph> },
+    Path(Path),
+    Shadow { corner: i32, blur: i32 },
+    Frost { corner: i32, blur: i32 },
+    Open { reach: i32 },
+    Cut,
+    Close(Finish),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -19,6 +33,14 @@ pub struct Mark {
     pub area: PixelRect,
     pub visible: PixelRect,
     pub color: Rgba,
+    pub pattern: Option<Pattern>,
+    pub clip: Option<Clip>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clip {
+    pub area: PixelRect,
+    pub corner: i32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,32 +62,150 @@ pub struct Target {
     pub wants: Use,
 }
 
+#[derive(Clone, Debug)]
+pub struct Passage {
+    pub key: Key,
+    pub text: String,
+    pub weights: Vec<(usize, Weight)>,
+    pub style: Typography,
+    pub width: f32,
+    pub origin: Point,
+    pub visible: Rect,
+    pub raw_length: usize,
+    pub raw_places: Vec<usize>,
+    pub is_field: bool,
+    pub is_secret: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Scene {
     pub marks: Vec<Mark>,
     pub targets: Vec<Target>,
     pub sight: Option<Sight>,
+    pub landmark: Option<Rect>,
+    pub spoken: Option<Speech>,
+    pub writings: Vec<Passage>,
+    pub chosen: Option<Rect>,
+    pub window: Option<(Rect, Axis)>,
+    pub edges: Edges,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Edges {
+    pub safe: Rect,
+    pub whole: Rect,
+}
+
+impl Edges {
+    pub fn beyond(&self, area: Rect) -> Insets {
+        let ends = |rect: Rect| {
+            let Rect { origin, size } = rect;
+            (
+                origin.x,
+                origin.y,
+                origin.x + size.width,
+                origin.y + size.height,
+            )
+        };
+        let (left, top, right, bottom) = ends(area);
+        let (safe_left, safe_top, safe_right, safe_bottom) = ends(self.safe);
+        let (whole_left, whole_top, whole_right, whole_bottom) = ends(self.whole);
+        let extra = |at: f32, safe: f32, more: f32| {
+            if (at - safe).abs() < TOUCHING {
+                more.max(0.0)
+            } else {
+                0.0
+            }
+        };
+        Insets {
+            top: extra(top, safe_top, safe_top - whole_top),
+            trailing: extra(right, safe_right, whole_right - safe_right),
+            bottom: extra(bottom, safe_bottom, whole_bottom - safe_bottom),
+            leading: extra(left, safe_left, safe_left - whole_left),
+        }
+    }
+}
+
+impl Passage {
+    pub fn place_at(&self, type_setter: &Typesetter, point: Point) -> usize {
+        let point = Point {
+            x: point.x - self.origin.x,
+            y: point.y - self.origin.y,
+        };
+        let words = Words {
+            text: &self.text,
+            weights: &self.weights,
+        };
+        type_setter.place_at(words, self.style, self.width, point)
+    }
+
+    pub fn raw_place(&self, shown: usize) -> usize {
+        if self.is_secret {
+            let letter = self
+                .text
+                .get(..shown)
+                .map_or(0, |text| text.chars().count());
+            let raw = self.raw_places.get(letter).copied();
+            return raw.unwrap_or(self.raw_length);
+        }
+        shown
+    }
+}
+
+impl Mark {
+    pub fn bare(shape: Shape) -> Self {
+        Self {
+            shape,
+            area: PixelRect::default(),
+            visible: PixelRect::default(),
+            color: Rgba::from_hex(0xFFFF_FFFF),
+            pattern: None,
+            clip: None,
+        }
+    }
+}
+
+fn spread(marks: &[Mark], is_changed: impl Fn(usize) -> bool) -> PixelRect {
+    let mut reaches = Vec::new();
+    let mut changed = PixelRect::default();
+    for (place, mark) in marks.iter().enumerate() {
+        if let Shape::Open { reach } = mark.shape {
+            reaches.push(reach);
+        }
+        if is_changed(place) {
+            let reach: i32 = reaches.iter().sum();
+            changed = changed.union(mark.visible.shrink(-reach));
+        }
+        if matches!(mark.shape, Shape::Close(_)) {
+            reaches.pop();
+        }
+    }
+    changed
 }
 
 impl Scene {
     pub fn changed_area(&self, next: &Self) -> PixelRect {
-        let shared = self.marks.len().min(next.marks.len());
-        let moved = self
-            .marks
-            .iter()
-            .zip(&next.marks)
-            .filter(|(old, new)| old != new);
-        let replaced = moved.flat_map(|(old, new)| [old.visible, new.visible]);
-        let removed = self.marks.iter().skip(shared).map(|mark| mark.visible);
-        let added = next.marks.iter().skip(shared).map(|mark| mark.visible);
-        replaced
-            .chain(removed)
-            .chain(added)
-            .fold(PixelRect::default(), PixelRect::union)
+        let is_changed = |place: usize| self.marks.get(place) != next.marks.get(place);
+        let mut changed = spread(&self.marks, is_changed).union(spread(&next.marks, is_changed));
+        loop {
+            let before = changed;
+            for mark in &next.marks {
+                let Shape::Frost { blur, .. } = mark.shape else {
+                    continue;
+                };
+                let needed = mark.visible.shrink(-blur_reach(to_f32(blur)));
+                if !needed.intersect(changed).is_empty() {
+                    changed = changed.union(needed);
+                }
+            }
+            if changed == before {
+                return changed;
+            }
+        }
     }
 
     pub fn touched(&self, point: Point) -> Option<&Target> {
-        self.under(point).find(|target| match target.wants {
+        self.best(point, |target| match target.wants {
             Use::Touch(uses) => uses.includes(TouchUse::DIRECT),
             Use::Field => true,
             Use::Scroll { .. } => false,
@@ -73,8 +213,10 @@ impl Scene {
     }
 
     pub fn wanting(&self, point: Point, wanted: TouchUse) -> Option<&Target> {
-        self.under(point)
-            .find(|target| matches!(target.wants, Use::Touch(uses) if uses.includes(wanted)))
+        self.best(
+            point,
+            |target| matches!(target.wants, Use::Touch(uses) if uses.includes(wanted)),
+        )
     }
 
     pub fn mover(&self, point: Point, axis: Axis) -> Option<&Target> {
@@ -82,15 +224,36 @@ impl Scene {
             Axis::Across => TouchUse::SLIDES_ACROSS,
             Axis::Down => TouchUse::SLIDES_DOWN,
         };
-        self.under(point).find(|target| match target.wants {
-            Use::Touch(uses) => uses.includes(slides),
+        self.best(point, |target| match target.wants {
+            Use::Touch(uses) => uses.includes(slides.and(TouchUse::DRAGS)),
             Use::Field => false,
+            Use::Scroll { uses, .. } if uses.includes(TouchUse::STILL) => false,
             Use::Scroll {
                 axis: along,
                 furthest,
                 uses,
             } => along == axis && (furthest > 0.0 || uses.includes(TouchUse::REFRESHES)),
         })
+    }
+
+    fn best(&self, point: Point, fits: impl Fn(&Target) -> bool) -> Option<&Target> {
+        let is_first = |target: &&Target| matches!(target.wants, Use::Touch(uses) if uses.includes(TouchUse::FIRST));
+        let fitting = || self.under(point).filter(|target| fits(target));
+        fitting()
+            .filter(is_first)
+            .last()
+            .or_else(|| fitting().next())
+    }
+
+    pub fn along(&self, point: Point, tapped: Key) -> impl Iterator<Item = Key> {
+        let wants = |target: &&Target| {
+            matches!(target.wants, Use::Touch(uses)
+                if uses.includes(TouchUse::ALONG) && uses.includes(TouchUse::TAPS))
+        };
+        self.under(point)
+            .filter(wants)
+            .map(|target| target.key)
+            .filter(move |&key| key != tapped)
     }
 
     fn under(&self, point: Point) -> impl Iterator<Item = &Target> {
