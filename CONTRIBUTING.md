@@ -17,6 +17,8 @@ These rules apply to the project's own changes:
   `tools/check`, also run `./check.sh planted`.
 - In the description, say which parts are proved and which are only tested.
 - The automated checks are the required review.
+- When a pull request is ready, turn on auto-merge. GitHub merges it when `gate` passes. Merge main
+  into the branch only when GitHub reports a conflict.
 
 ## Source of truth
 
@@ -48,7 +50,7 @@ BOOT OK
 ```
 
 `./sim.sh test` does the same but fails unless the system reports a good boot, so it can be
-used in automation. `./sim.sh app` boots the whole phone instead, with the home screen,
+used in automation. `./sim.sh boot` is the part of it that checks the kernel, in under a minute. `./sim.sh app` boots the whole phone instead, with the home screen,
 uses two apps and saves the picture in `target/app.ppm`. `./sim.sh --help` lists the rest.
 
 `./sim.sh storage` boots with encrypted storage, kills the emulator five times while it saves, and

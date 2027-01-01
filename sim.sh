@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
+HOST_BUILD=target/inside-kernel/host
 KERNEL_SOURCES='kernel/src kcore/src'
 ONE_NS_PER_INSTRUCTION='shift=0,sleep=on'
 TARGET=aarch64-unknown-none-softfloat
@@ -72,6 +73,7 @@ Usage: ./sim.sh [command] [--yes]
 
   run     Install what is missing, build, and boot in the emulator (default)
   test    The same, but fail unless the system reports a good boot
+  boot    Only the part of test that checks the kernel
   app     Boot with the home screen, use two apps, and check the picture
   storage Boot with encrypted storage, and kill the emulator while it saves
   measure Report the kernel's size and boot speed
@@ -192,7 +194,8 @@ build_with_app() {
     rustup run "$RUST_VERSION" cargo build --release --locked --features "$feature"
     remove_zero_fill_from_image
     create_dirty_ram
-    rustup run "$RUST_VERSION" cargo build --quiet --locked --target host-tuple --package choscormobile-apphost
+    rustup run "$RUST_VERSION" cargo build --quiet --locked --target host-tuple --target-dir "$HOST_BUILD" \
+        --package choscormobile-apphost
 }
 
 build_with_storage() {
@@ -379,7 +382,7 @@ wait_for_phone() {
 draw_here() {
     local picture=$1
     shift
-    rustup run "$RUST_VERSION" cargo run --quiet --locked --target host-tuple \
+    rustup run "$RUST_VERSION" cargo run --quiet --locked --target host-tuple --target-dir "$HOST_BUILD" \
         --package choscormobile-apphost -- --phone --lock --simulated "$@" --picture "$picture" >&2
 }
 
@@ -837,7 +840,7 @@ for arg in "$@"; do
     case $arg in
         --yes) ASSUME_YES=1 ;;
         -h | --help | help) usage; exit ;;
-        run | test | app | storage | storm | measure | setup) [ -z "$COMMAND" ] || die 'give one command'; COMMAND=$arg ;;
+        run | test | boot | app | storage | storm | measure | setup) [ -z "$COMMAND" ] || die 'give one command'; COMMAND=$arg ;;
         *) usage >&2; exit 2 ;;
     esac
 done
@@ -846,6 +849,7 @@ setup
 case ${COMMAND:-run} in
     setup) say 'Everything is installed. Start with ./sim.sh' ;;
     test) build; boot_test; build_with_storage; storage_test; build_with_app; app_test; idle_test; build_with_app intruder; intruder_test ;;
+    boot) build; boot_test ;;
     app) build_with_app; app_test; idle_test; build_with_app intruder; intruder_test ;;
     storage) build_with_storage; storage_test ;;
     storm) build_storm; storm ;;
