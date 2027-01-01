@@ -207,7 +207,7 @@ fn damaged_messages_never_crash() {
         4, 3, 0, 0, 0, b'a', b' ', b'b', 2, 8, 0, 1, 9, 0, 3, 0, 0, 0, 0,
     ]);
     message.extend([
-        7, 2, 0, 0, 0, b'o', b'k', 0, 0, 0, 0, 0, 1, 4, 3, 2, 1, 11, 1, 0, 0, 0, 0, 0, 0, 0,
+        7, 2, 0, 0, 0, b'o', b'k', 0, 0, 0, 0, 0, 1, 4, 3, 2, 1, 1, 11, 1, 0, 0, 0, 0, 0, 0, 0,
     ]);
     message.extend([5, 2, 3, 0, 0, 200, 66, 6, 0, 3, 0, 0, 0, 0]);
     message.extend([6, 0, 1, 11, 2, 0, 0, 0, 1, 0, 0, 0]);
@@ -245,7 +245,9 @@ fn damaged_messages_never_crash() {
     message.extend([
         40, 0, 0, 128, 191, 41, 1, 0, 0, 0, 0, 1, 9, 0, 0, 0, 0, 0, 0, 63,
     ]);
-    message.extend([42, 1, 43, 1, 0, 0, 0, b'a', 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0]);
+    message.extend([42, 1, 43, 1, 0, 0, 0, b'a']);
+    message.extend([0; 16]);
+    message.extend([1, 1, 0]);
     message.extend([44, 1, 46, 0, 0, 128, 63, 47, 0, 0, 128, 63, 48, 2]);
     message.extend([49, 0, 0, 0, 63, 50, 1, 51, 1, 52, 2, 0, 0, 0, 0]);
     decode(&message).expect("sound");

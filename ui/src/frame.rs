@@ -89,7 +89,11 @@ impl Count {
 }
 
 const fn said(meaning: &Meaning) -> usize {
-    meaning.label.len() + meaning.value.len() + meaning.hint.len()
+    meaning.label.len()
+        + meaning.value.len()
+        + meaning.hint.len()
+        + meaning.language.len()
+        + meaning.group.len()
 }
 
 fn costs(view: &View) -> usize {

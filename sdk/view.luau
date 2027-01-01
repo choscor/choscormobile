@@ -48,6 +48,7 @@ end
 
 view.starting = nil :: any
 view.effect = nil :: any
+view.render = nil :: any
 view.Overlay = nil :: any
 view.disabledKey = view.key("disabled", false)
 view.directionKey = view.key("direction", "leftToRight")
@@ -95,7 +96,7 @@ setter("grow", "number", 1)
 setter("align", "string")
 setter("textAlign", "string")
 setter("bold", "boolean", true)
-for _, name in { "onPress", "onRefresh", "onResize", "onVisible", "onScroll", "onScrollPhase", "onAdjust", "onLongPress", "onPinch", "onSubmit", "onText" } do
+for _, name in { "onPress", "onRefresh", "onResize", "onVisible", "onScroll", "onScrollPhase", "onAdjust", "onHeard", "onLongPress", "onPinch", "onSubmit", "onText" } do
 	setter(name, "function")
 end
 setter("blocks", "boolean", true)
@@ -669,6 +670,23 @@ function modifiers.describe(self, words)
 	end
 	self.look.describe = all
 	return self
+end
+
+function modifiers.language(self, code)
+	if type(code) ~= "string" or not string.match(code, "^%l%l$") then
+		error("language needs two small letters, such as 'vi'", 2)
+	end
+	return self:describe({ language = code })
+end
+
+function modifiers.screenReaderFocus(self, state)
+	if type(state) ~= "table" or type(state.value) ~= "boolean" then
+		error("screenReaderFocus needs a state that holds true or false", 2)
+	end
+	self.look.wantsReader = state.value
+	return self:onHeard(function(on)
+		state.value = on
+	end)
 end
 
 function modifiers.fixedSize(self, axis)

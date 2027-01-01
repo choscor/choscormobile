@@ -225,6 +225,8 @@ text and more contrast by itself. `ui.effect` runs an action again whenever a st
 `apps/planner.luau` shows them with menus, choices and the date picker.
 
 Built-in controls describe themselves to a screen reader, and `:describe` changes the words.
+`:describe({ group = "Unread" })` puts a view in a group that the person can jump through,
+`:language("vi")` says how to read a text, and `:screenReaderFocus` moves to a view from a state.
 Add `--speak` to print what a screen reader would read. `ui.copy`, `ui.openLink`, `ui.share`,
 `ui.announce` and `ui.buzz` ask the phone for something. The simulator only prints these.
 
@@ -250,7 +252,8 @@ An app's folder can have a `previews.luau` that returns functions by name, each 
 `ui.Pages` turns pages sideways, `:snaps` makes any scroll view stop at pages or views, and
 `:pinned` keeps a header at the top of one. A sheet follows the finger, closes when it is
 pulled down, and can rest at several `sizes`. `:keyboard`, `:submitLabel` and `:capitals` fit
-the keyboard to a text field.
+the keyboard to a text field. `:contentType("email")` chooses all of that from what belongs in the
+field, and `:autocorrect(false)` keeps Telex out of it.
 
 Lists take `:selection` for one or many chosen rows, and rows take `:badge` and `:row`.
 `:scroll({ start = "bottom" })` suits a chat, `:bar` keeps a view at the top or bottom,
@@ -259,6 +262,7 @@ Lists take `:selection` for one or many chosen rows, and rows take `:badge` and 
 
 Hold a word in a text field to cut, copy or paste it. `:selectable` allows copying from other
 text. Lists take `:onMove` to reorder rows after a long press. `ui.Flow` wraps views like words,
+`ui.Letters` changes a text letter by letter, `ui.render` turns a view into a picture,
 `ui.Arrange` places them where a function says, and `:report` passes values to the views outside.
 
 `:blur`, `:saturation`, `:mask` and `:blend` change how a view is drawn, and

@@ -40,6 +40,7 @@ const SLOWEST: f32 = 0.02;
 const LONGEST_STEP: u32 = 64;
 const STALE_MOVE: u32 = 60;
 const LONGEST_TEXT: usize = 100_000;
+const LARGEST_RENDER: f32 = 4_000_000.0;
 const FIELD_MARGIN: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,6 +68,7 @@ pub enum Event {
     Refresh(Key),
     Measured(Key, Rect),
     Visible(Key, bool),
+    Heard(Key, bool),
     Scrolled {
         key: Key,
         offset: f32,
@@ -180,6 +182,7 @@ pub struct Screen {
     frames: BTreeMap<String, View>,
     measured: BTreeMap<Key, Rect>,
     watched: BTreeSet<Key>,
+    heard: Option<Key>,
     tracked: BTreeMap<Key, (f32, f32, Pace)>,
     jumps: BTreeMap<Key, u32>,
     wishes: BTreeMap<Key, bool>,
@@ -255,6 +258,7 @@ impl Screen {
             frames: BTreeMap::new(),
             measured: BTreeMap::new(),
             watched: BTreeSet::new(),
+            heard: None,
             tracked: BTreeMap::new(),
             jumps: BTreeMap::new(),
             wishes: BTreeMap::new(),
@@ -273,6 +277,20 @@ impl Screen {
 
     pub fn add_picture(&mut self, name: &str, picture: Picture) {
         self.pictures.insert(name.into(), picture);
+    }
+
+    #[must_use]
+    pub fn render(&self, view: View, size: Size) -> Option<Picture> {
+        let area = size.width * size.height * self.scale * self.scale;
+        if !(1.0..=LARGEST_RENDER).contains(&area) {
+            return None;
+        }
+        let mut other = Self::new(size, self.scale, self.theme);
+        other.pictures.clone_from(&self.pictures);
+        other.text_scale = self.text_scale;
+        other.comfort = self.comfort;
+        other.show(view);
+        Some(Picture::drawn(&other.canvas))
     }
 
     pub fn remove_picture(&mut self, name: &str) {
@@ -352,6 +370,16 @@ impl Screen {
             .collect()
     }
 
+    pub fn listen(&mut self, key: Option<Key>) -> Vec<Event> {
+        let before = core::mem::replace(&mut self.heard, key);
+        if before == key {
+            return Vec::new();
+        }
+        let left = before.map(|key| Event::Heard(key, false));
+        let came = key.map(|key| Event::Heard(key, true));
+        left.into_iter().chain(came).collect()
+    }
+
     pub const fn is_typing(&self) -> bool {
         self.focus.is_some()
     }
@@ -377,6 +405,7 @@ impl Screen {
         self.reported.retain(|key, _| keys.contains(key));
         self.measured.retain(|key, _| keys.contains(key));
         self.watched.retain(|key| keys.contains(key));
+        self.heard = self.heard.filter(|key| keys.contains(key));
         self.tracked.retain(|key, _| keys.contains(key));
         self.jumps.retain(|key, _| keys.contains(key));
         self.restore(&anchors);

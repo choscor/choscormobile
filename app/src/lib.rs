@@ -192,6 +192,7 @@ pub struct App {
     given: BTreeSet<String>,
     gifts: u32,
     notes: String,
+    drawn: Vec<(u32, Option<Picture>)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -266,6 +267,7 @@ impl App {
             given: BTreeSet::new(),
             gifts: 0,
             notes: String::new(),
+            drawn: Vec::new(),
         };
         let saved = pack(&app.saved);
         app.run("restore", &saved)?;
@@ -411,6 +413,11 @@ impl App {
         self.deliver(&events)
     }
 
+    pub fn listen(&mut self, place: Option<Key>) -> Result<(), AppError> {
+        let events = self.screen.listen(place);
+        self.deliver(&events)
+    }
+
     pub fn adjust(&mut self, key: Key, up: bool) -> Result<(), AppError> {
         let events = self.screen.adjust(key, up);
         self.deliver(&events)
@@ -436,7 +443,10 @@ impl App {
                 }
                 _ => {}
             }
-            if request.kind == "forgetPicture" {
+            if request.kind == "render" {
+                let picture = self.render(&request.text, &request.data)?;
+                self.drawn.push((request.number, picture));
+            } else if request.kind == "forgetPicture" {
                 if self.given.remove(&request.text) {
                     self.screen.remove_picture(&request.text);
                 }
@@ -508,18 +518,52 @@ impl App {
             let Ok(picture) = Picture::decode(file) else {
                 continue;
             };
-            if self.given.len() >= MOST_GIVEN {
+            let Some(name) = self.keep_picture(picture)? else {
                 break;
-            }
-            self.gifts = self.gifts.wrapping_add(1);
-            let name = format!("given picture {}", self.gifts);
-            self.screen.add_picture(&name, picture);
-            self.run("know", name.as_bytes())?;
-            self.given.insert(name.clone());
+            };
             names.push(name);
         }
         let parts: Vec<&[u8]> = names.iter().map(String::as_bytes).collect();
         self.answer(number, &parts)
+    }
+
+    fn keep_picture(&mut self, picture: Picture) -> Result<Option<String>, AppError> {
+        if self.given.len() >= MOST_GIVEN {
+            return Ok(None);
+        }
+        self.gifts = self.gifts.wrapping_add(1);
+        let name = format!("given picture {}", self.gifts);
+        self.screen.add_picture(&name, picture);
+        self.run("know", name.as_bytes())?;
+        self.given.insert(name.clone());
+        Ok(Some(name))
+    }
+
+    fn render(&self, size: &str, view: &[u8]) -> Result<Option<Picture>, AppError> {
+        let view = choscormobile_ui::decode(view)?;
+        let size = size.split_once(' ').and_then(|(width, height)| {
+            Some(Size {
+                width: width.parse().ok()?,
+                height: height.parse().ok()?,
+            })
+        });
+        Ok(size.and_then(|size| self.screen.render(view, size)))
+    }
+
+    fn give_drawn(&mut self) -> Result<(), AppError> {
+        for (number, picture) in core::mem::take(&mut self.drawn) {
+            let name = match picture {
+                Some(picture) => self.keep_picture(picture)?,
+                None => None,
+            };
+            let mut answered = number.to_le_bytes().to_vec();
+            if let Some(name) = name {
+                answered.extend(u32::try_from(name.len()).unwrap_or(0).to_le_bytes());
+                answered.extend(name.as_bytes());
+            }
+            self.run("answer", &answered)?;
+        }
+        Ok(())
     }
 
     pub fn type_key(&mut self, key: &KeyPress) -> Result<(), AppError> {
@@ -651,8 +695,9 @@ impl App {
             for number in core::mem::take(&mut self.refused) {
                 self.run("answer", &number.to_le_bytes())?;
             }
+            self.give_drawn()?;
             let reports = self.screen.take_reports();
-            if reports.is_empty() && self.refused.is_empty() {
+            if reports.is_empty() && self.refused.is_empty() && self.drawn.is_empty() {
                 break;
             }
             for report in &reports {

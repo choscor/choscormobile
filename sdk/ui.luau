@@ -39,6 +39,8 @@ export type Words = {
 	label: string?,
 	value: (string | number)?,
 	hint: string?,
+	language: string?,
+	group: string?,
 	role: ("plain" | "button" | "toggle" | "slider" | "heading" | "picture" | "field" | "link" | "tab")?,
 	chosen: boolean?,
 	hidden: boolean?,
@@ -203,6 +205,8 @@ export type View = {
 	textAlign: (self: View, "leading" | "center" | "trailing") -> View,
 	keyboard: (self: View, "default" | "number" | "digits" | "phone" | "email" | "address") -> View,
 	submitLabel: (self: View, "return" | "done" | "go" | "next" | "search" | "send") -> View,
+	autocorrect: (self: View, boolean) -> View,
+	contentType: (self: View, "name" | "email" | "phone" | "webAddress" | "streetAddress" | "username" | "password" | "code") -> View,
 	capitals: (self: View, "never" | "words" | "sentences" | "always") -> View,
 	snaps: (self: View, "free" | "pages" | "views") -> View,
 	pinned: (self: View, boolean?) -> View,
@@ -248,6 +252,8 @@ export type View = {
 	onResize: (self: View, (Rect) -> ()) -> View,
 	onAdjust: (self: View, (up: boolean) -> ()) -> View,
 	describe: (self: View, Words) -> View,
+	language: (self: View, code: string) -> View,
+	screenReaderFocus: (self: View, State<boolean>) -> View,
 	onScroll: (self: View, ({ offset: number, furthest: number, phase: ScrollPhase }) -> ()) -> View,
 	onScrollPhase: (self: View, (now: ScrollPhase, before: ScrollPhase) -> ()) -> View,
 	scroller: (self: View, Scroller) -> View,
@@ -474,6 +480,7 @@ type Ui = {
 	liveCard: (name: string, { title: string, about: string?, views: ("compact" | "expanded") -> View? }) -> (),
 	quickControl: (name: string, { title: string, icon: string, on: (() -> boolean)?, run: () -> () }) -> (),
 	onLink: ((link: string) -> ()) -> (),
+	render: (View, Size) -> string?,
 	now: () -> Date,
 	clock: () -> number,
 	date: ({ year: number, month: number, day: number, hour: number?, minute: number?, second: number? }) -> Date,
@@ -503,6 +510,7 @@ type Ui = {
 	Empty: () -> View,
 	Arrange: ({ View }, (sizes: { Size }, room: Size) -> ({ Point }, Size)) -> View,
 	Flow: ({ View }, gap: number?) -> View,
+	Letters: (words: string, (letter: View, index: number, count: number) -> View) -> View,
 	FitFirst: (({ View }) -> View) & (("horizontal" | "vertical", { View }) -> View),
 	Measured: ((Size) -> View) -> View,
 	Divider: () -> View,
@@ -617,6 +625,9 @@ local ui: { [string]: any } = {
 	liveCard = widgets.liveCard,
 	quickControl = widgets.quickControl,
 	onLink = widgets.onLink,
+	render = function(made: any, size: any): string?
+		return view.render(made, size)
+	end,
 	effect = function(action: () -> ())
 		view.effect(action)
 	end,
