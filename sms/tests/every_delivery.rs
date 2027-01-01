@@ -241,7 +241,7 @@ impl World {
 
     fn work(&mut self) {
         let now = self.desk.wakes_at().unwrap_or(NOW);
-        self.reach(|desk, reach| desk.work(now, &mut Reach(reach.0), reach));
+        assert!(!self.reach(|desk, reach| desk.work(now, &mut Reach(reach.0), reach)));
     }
 
     fn answer(&mut self, answer: Answer) -> bool {

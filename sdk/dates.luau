@@ -103,8 +103,12 @@ function dates.clock(): number
 	return (clock.at + task.clock - clock.since) / 1000
 end
 
+function dates.fromClock(seconds: number): Date
+	return fromSeconds(seconds + env.clock.zone * 60)
+end
+
 function dates.now(): Date
-	return fromSeconds(dates.clock() + env.clock.zone * 60)
+	return dates.fromClock(dates.clock())
 end
 
 function dates.weekday(date: Date): number

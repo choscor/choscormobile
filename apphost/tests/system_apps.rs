@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use choscormobile_apphost::app::{App, Bundle, Clock, KIT, Request, Saved, Widget, build, open};
+use choscormobile_apphost::texts::SimulatedTexts;
 use choscormobile_apphost::{folder, png};
 use choscormobile_ui::{KeyPress, Language, Point, Screen, Size, Spoken, Theme, Touch};
 
@@ -34,10 +35,17 @@ fn apps() -> PathBuf {
 
 struct Person {
     app: App,
+    texts: Option<Network>,
     name: &'static str,
     kept: Saved,
     files: BTreeMap<String, Vec<u8>>,
     asked: Vec<Request>,
+}
+
+struct Network {
+    now: u64,
+    texts: SimulatedTexts,
+    has_news: bool,
 }
 
 impl Person {
@@ -73,6 +81,7 @@ impl Person {
         let app = open(bundle, Screen::new(size, 2.0, theme)).expect("the app should start");
         let mut person = Self {
             app,
+            texts: None,
             name,
             kept: bundle.saved.clone(),
             files: BTreeMap::new(),
@@ -110,6 +119,30 @@ impl Person {
 
     fn waits(&mut self, milliseconds: u32) {
         self.app.advance(milliseconds).expect("time passes");
+        self.answer_about_files();
+        let Some(mut network) = self.texts.take() else {
+            return;
+        };
+        network.now += u64::from(milliseconds);
+        network.has_news |= network.texts.pass_time(network.now);
+        loop {
+            let next = self.asked.iter().position(|request| {
+                request.is_about_texts() && (network.has_news || !request.waits_for_texts())
+            });
+            let Some(next) = next else {
+                break;
+            };
+            let request = self.asked.remove(next);
+            network.has_news &= !request.waits_for_texts();
+            self.app
+                .answer_about_texts(&request, &mut network.texts)
+                .expect("an answer");
+            self.answer_about_files();
+        }
+        self.texts = Some(network);
+    }
+
+    fn answer_about_files(&mut self) {
         for _ in 0..MOST_ANSWERS {
             let (files, others): (Vec<_>, Vec<_>) = self
                 .app
@@ -126,6 +159,15 @@ impl Person {
             }
         }
         panic!("{} never stops asking for files", self.name);
+    }
+
+    fn joins_the_network(&mut self) {
+        self.texts = Some(Network {
+            now: NEW_YEAR,
+            texts: SimulatedTexts::new(NEW_YEAR),
+            has_news: true,
+        });
+        self.waits(0);
     }
 
     fn words(&self) -> Vec<String> {
@@ -575,6 +617,7 @@ fn opens_with_files(name: &'static str, files: &[(&str, Vec<u8>)], asked_by: Ask
         .map(|(name, file)| ((*name).to_owned(), file.clone()));
     let mut person = Person {
         app,
+        texts: None,
         name,
         kept: Saved::new(),
         files: files.collect(),
@@ -760,7 +803,7 @@ fn messages_stay_and_are_never_called_sent() {
     starts_message(&mut person, "0901234567");
     person.writes("Message", "Chào bạn");
     assert!(person.sees("8/70"), "{:#?}", person.words());
-    person.taps("Keep this message");
+    person.taps("Send");
     assert!(person.sees("Not sent"), "{:#?}", person.words());
     person.writes("Message", "wait");
     assert!(person.sees("4/160"), "{:#?}", person.words());
@@ -775,6 +818,39 @@ fn messages_stay_and_are_never_called_sent() {
     person.taps_all(&["Delete conversation", "Delete"]);
     let person = person.opens_it_again(DAY);
     assert!(person.sees("No messages yet"), "{:#?}", person.words());
+}
+
+#[test]
+fn a_message_is_sent_delivered_and_answered() {
+    let mut person = Person::opens("messages");
+    person.joins_the_network();
+    starts_message(&mut person, "0900000001");
+    person.writes("Message", "Chào bạn");
+    person.taps("Send");
+    assert!(person.sees("· Sen"), "{:#?}", person.words());
+    for _ in 0..5 {
+        person.waits(1000);
+    }
+    assert!(person.sees("Delivered"), "{:#?}", person.words());
+    let echoes = |person: &Person| {
+        let words = person.words();
+        words.iter().filter(|word| *word == "Chào bạn").count()
+    };
+    assert_eq!(echoes(&person), 2, "{:#?}", person.words());
+    let person = person.opens_it_again(DAY);
+    assert!(!person.sees(", New"), "{:#?}", person.words());
+    assert!(person.sees("Chào bạn"), "{:#?}", person.words());
+}
+
+#[test]
+fn a_message_to_nobody_is_called_not_sent() {
+    let mut person = Person::opens("messages");
+    person.joins_the_network();
+    starts_message(&mut person, "0900000002");
+    person.writes("Message", "a");
+    person.taps("Send");
+    person.waits(2000);
+    assert!(person.sees("Not sent"), "{:#?}", person.words());
 }
 
 #[test]

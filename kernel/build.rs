@@ -13,13 +13,15 @@ const SERVICES: [&str; 6] = [
     "touch-driver",
 ];
 const CHECKS: [&str; 3] = ["attacker", "echo", "referee"];
-const APP: [&str; 6] = [
+const APP: [&str; 8] = [
     "appbox",
     "hoarder",
     "intruder",
     "keeper",
+    "modembox",
     "shell-service",
     "storebox",
+    "textbox",
 ];
 const STORAGE: [&str; 2] = ["storebox", "store-checks"];
 const SOURCES: [&str; 7] = [
@@ -32,7 +34,7 @@ const SOURCES: [&str; 7] = [
     "touch/src",
 ];
 const STORM: [&str; 2] = ["watcher", "wild"];
-const SOURCES_OF_APP: [&str; 15] = [
+const SOURCES_OF_APP: [&str; 18] = [
     "app",
     "appbox",
     "apphost/src",
@@ -40,11 +42,14 @@ const SOURCES_OF_APP: [&str; 15] = [
     "clib",
     "keeper",
     "luau",
+    "modem/src",
     "package/src",
     "sdk",
+    "sms/src",
     "store",
     "storebox",
     "system",
+    "textbox",
     "third_party/luau",
     "ui",
     "Cargo.lock",
@@ -71,7 +76,7 @@ fn main() {
     let (own, packages, sources): (&[&str], &[&str], &[&str]) = if runs_app {
         (
             &APP,
-            &["user", "appbox", "keeper", "storebox"],
+            &["user", "appbox", "keeper", "storebox", "textbox"],
             &SOURCES_OF_APP,
         )
     } else if env::var_os("CARGO_FEATURE_STORAGE").is_some() {

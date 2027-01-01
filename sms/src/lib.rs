@@ -6,6 +6,7 @@ extern crate alloc;
 pub mod address;
 pub mod alphabet;
 pub mod body;
+pub mod client;
 pub mod coding;
 pub mod desk;
 mod header;

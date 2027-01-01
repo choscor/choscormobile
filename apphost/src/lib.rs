@@ -6,3 +6,4 @@ pub mod phone;
 pub mod png;
 pub mod ppm;
 pub mod server;
+pub mod texts;

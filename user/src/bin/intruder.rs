@@ -3,15 +3,16 @@
 
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_shell::Outcome;
-use choscormobile_user::kernel::{Slot, call, exit, is_stopped, stop};
+use choscormobile_user::kernel::{Slot, call, exit, is_stopped, receive, stop};
 use choscormobile_user::layout::{DRAWING, PACKAGE, PACKAGE_BYTES, SURFACE, SURFACES_TO_READ};
 use choscormobile_user::screen::{DESCRIBE, HEIGHT, Rectangle, WIDTH};
 use choscormobile_user::shell::{
-    CANT_OPEN, CLOSE, COPIED, DECLINE, DISMISS, END_PICK, GIVE, GO_HOME, INSTALL, KeeperService,
-    LAUNCH, LISTED, LOCK, NEXT_ORDER, READ_PICKED, READ_PLACE, REMOVE, SILENCE, SURFACE_SPACING,
-    ShellService, Ticket, claim_store,
+    CANT_OPEN, CLOSE, COPIED, DECLINE, DISMISS, END_PICK, Event, GIVE, GO_HOME, INSTALL,
+    KeeperService, LAUNCH, LISTED, LOCK, NEXT_ORDER, READ_PICKED, READ_PLACE, REMOVE, SILENCE,
+    SURFACE_SPACING, ShellService, Ticket, claim_store,
 };
 use choscormobile_user::text::Console;
+use choscormobile_user::texts::claim_texts;
 use core::fmt::Write as _;
 
 const CONSOLE: Slot = Slot(0);
@@ -75,6 +76,10 @@ fn freeze(console: &mut Console) {
     if (0..GUESSES).any(|guess| claim_store(KEEPER, Ticket(guess)).is_some()) {
         let _ = writeln!(console, "FAILED an app opened the store without a ticket");
     }
+    let ticket = wait_for_ticket(&shell);
+    if claim_texts(KEEPER, ticket.0).is_some() {
+        let _ = writeln!(console, "FAILED an app other than Messages can use SMS");
+    }
     KeeperService(SHELL).report(Outcome::Failed, 0);
     for slot in (0..SLOTS).map(Slot) {
         let is_known = [CONSOLE.0, SHELL.0, OWN_REQUESTS.0, KEEPER.0].contains(&slot.0);
@@ -86,6 +91,18 @@ fn freeze(console: &mut Console) {
     let _ = writeln!(console, "intruder ignores the shell");
     loop {
         ask_for_everything(&mut shell, console);
+    }
+}
+
+fn wait_for_ticket(shell: &ShellService) -> Ticket {
+    loop {
+        match shell.next_event() {
+            Some(Event::Storage(ticket)) => return ticket,
+            Some(_) => {}
+            None => {
+                receive(OWN_REQUESTS);
+            }
+        }
     }
 }
 
