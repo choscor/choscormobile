@@ -9,6 +9,7 @@ use crate::keyboard::{Board, Press as Stroke};
 use crate::layout::{FURTHEST_PULL, Focus, Layout};
 use crate::motion::Motion;
 use crate::num::round;
+use crate::picture::Picture;
 use crate::scene::{Scene, Target, Use};
 use crate::text::Typesetter;
 use crate::view::{Axis, Field, Key, Kind, TouchUse, View};
@@ -132,6 +133,7 @@ pub struct Screen {
     tapped: Option<Tapped>,
     waiting: Vec<Event>,
     pulled: Option<Key>,
+    pictures: BTreeMap<String, Picture>,
 }
 
 #[derive(PartialEq)]
@@ -182,9 +184,14 @@ impl Screen {
             tapped: None,
             waiting: Vec::new(),
             pulled: None,
+            pictures: BTreeMap::new(),
         };
         screen.refresh();
         screen
+    }
+
+    pub fn add_picture(&mut self, name: &str, picture: Picture) {
+        self.pictures.insert(name.into(), picture);
     }
 
     pub const fn canvas(&self) -> &Canvas {
@@ -750,6 +757,7 @@ impl Screen {
             scrolled: &self.scrolled,
             focus: self.focus,
             motion: &self.motion,
+            pictures: &self.pictures,
         }
     }
 

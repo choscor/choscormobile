@@ -4,7 +4,7 @@ use alloc::vec::Vec;
 use crate::color::Rgba;
 use crate::geometry::{PixelRect, Point};
 use crate::num::{coverage, index, round, square_root, to_f32};
-use crate::paint::Blend;
+use crate::paint::Pattern;
 use crate::path::{Mask, Path};
 use crate::scene::{Scene, Shape};
 use crate::text::{Glyph, Typesetter};
@@ -18,7 +18,7 @@ pub struct Canvas {
 
 struct Ink<'a> {
     color: Rgba,
-    blend: Option<&'a Blend>,
+    pattern: Option<&'a Pattern>,
     clip: Option<&'a RoundedRect>,
 }
 
@@ -77,7 +77,7 @@ impl Canvas {
                 .map(|clip| RoundedRect::new(clip.area, clip.corner));
             let ink = Ink {
                 color: mark.color,
-                blend: mark.blend.as_ref(),
+                pattern: mark.pattern.as_ref(),
                 clip: rounded.as_ref(),
             };
             match &mark.shape {
@@ -159,9 +159,9 @@ impl Canvas {
 
 impl Ink<'_> {
     fn at(&self, x: i32, y: i32, coverage: u8) -> (Rgba, u8) {
-        let color = self
-            .blend
-            .map_or(self.color, |blend| blend.at(x, y).faded(self.color.alpha));
+        let color = self.pattern.map_or(self.color, |pattern| {
+            pattern.at(x, y).faded(self.color.alpha)
+        });
         let clip = self.clip.map_or(u8::MAX, |clip| clip.coverage(x, y));
         (color, mix(0, coverage, clip))
     }

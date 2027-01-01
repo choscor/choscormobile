@@ -135,6 +135,9 @@ mirrored second finger. `apps/inbox.luau` shows them together.
 `apps/shapes.luau` shows drawing: shapes, your own paths, gradients, shadows, `:clip`,
 `:rotation`, grids, and parts of a screen with their own theme or tint.
 
+An app can also be a folder: `main.luau`, more files that it loads with
+`require("./name")`, and `.png` pictures that it shows with `ui.Picture("name")`.
+
 Any action can pause with `ui.wait(seconds)` without stopping the screen. `:task` runs an
 action for as long as its view is there, and `:refreshable` runs one when a list is pulled
 down.

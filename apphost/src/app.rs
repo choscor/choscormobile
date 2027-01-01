@@ -2,7 +2,9 @@ use std::fmt;
 use std::time::Duration;
 
 use choscormobile_luau::{Engine, Limits};
-use choscormobile_ui::{Canvas, Event, KeyPress, PixelRect, Screen, Touch, WireError};
+use choscormobile_ui::{
+    Canvas, Event, KeyPress, Picture, PictureError, PixelRect, Screen, Touch, WireError,
+};
 
 const LIMITS: Limits = Limits {
     memory: 64 << 20,
@@ -34,6 +36,13 @@ const KIT: [(&str, &str); 8] = [
     (RUNTIME, include_str!("../../sdk/runtime.luau")),
 ];
 
+#[derive(Clone, Debug, Default)]
+pub struct Bundle {
+    pub main: String,
+    pub modules: Vec<(String, String)>,
+    pub pictures: Vec<(String, Vec<u8>)>,
+}
+
 pub struct App {
     engine: Engine,
     screen: Screen,
@@ -45,6 +54,7 @@ pub struct App {
 pub enum AppError {
     Code(choscormobile_luau::Error),
     Screen(WireError),
+    Picture(String, PictureError),
 }
 
 impl fmt::Display for AppError {
@@ -52,6 +62,7 @@ impl fmt::Display for AppError {
         match self {
             Self::Code(error) => error.fmt(formatter),
             Self::Screen(error) => error.fmt(formatter),
+            Self::Picture(name, error) => write!(formatter, "{name}: {error}"),
         }
     }
 }
@@ -72,18 +83,37 @@ impl From<WireError> for AppError {
 
 impl App {
     pub fn start(source: &str, screen: Screen) -> Result<Self, AppError> {
+        let bundle = Bundle {
+            main: source.into(),
+            ..Bundle::default()
+        };
+        Self::open(&bundle, screen)
+    }
+
+    pub fn open(bundle: &Bundle, mut screen: Screen) -> Result<Self, AppError> {
         let mut engine = Engine::new(LIMITS)?;
         for (name, source) in KIT {
             engine.add(name, source)?;
         }
-        engine.add("app", source)?;
+        engine.add("app", &bundle.main)?;
+        for (name, source) in &bundle.modules {
+            engine.add(&format!("app/{name}"), source)?;
+        }
+        let mut names = String::new();
+        for (name, file) in &bundle.pictures {
+            let picture =
+                Picture::decode(file).map_err(|error| AppError::Picture(name.clone(), error))?;
+            screen.add_picture(name, picture);
+            names.push_str(name);
+            names.push('\n');
+        }
         let mut app = Self {
             engine,
             screen,
             unseen: 0,
             sleeps: None,
         };
-        app.run("start", &[])?;
+        app.run("start", names.as_bytes())?;
         app.settle()?;
         Ok(app)
     }

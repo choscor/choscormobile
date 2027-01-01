@@ -1,9 +1,11 @@
 use std::env;
 use std::error::Error;
 use std::fs;
+use std::path::Path;
 use std::process::ExitCode;
 
 use choscormobile_apphost::app::App;
+use choscormobile_apphost::folder;
 use choscormobile_apphost::png;
 use choscormobile_apphost::server::Server;
 use choscormobile_ui::{Point, Screen, Size, Theme, Touch};
@@ -14,9 +16,10 @@ const SIZE: Size = Size {
 };
 const SETTLED: u32 = 5000;
 const SCALE: f32 = 2.0;
-const HELP: &str = "Usage: ./app.sh APP.luau [options]
+const HELP: &str = "Usage: ./app.sh APP [options]
 
-Runs an app in a browser tab on this computer.
+Runs an app in a browser tab on this computer. APP is a .luau file, or a folder
+with main.luau, more .luau files and .png pictures.
 
   --dark               use the dark colors
   --port NUMBER        use this port instead of a free one
@@ -48,9 +51,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         println!("{HELP}");
         return Ok(());
     };
-    let source =
-        fs::read_to_string(&options.app).map_err(|error| format!("{}: {error}", options.app))?;
-    let mut app = App::start(&source, Screen::new(SIZE, SCALE, options.theme))?;
+    let bundle = folder::read(Path::new(&options.app))
+        .map_err(|error| format!("{}: {error}", options.app))?;
+    let mut app = App::open(&bundle, Screen::new(SIZE, SCALE, options.theme))?;
     for &point in &options.taps {
         app.advance(SETTLED)?;
         app.touch(Touch::Down(point))?;

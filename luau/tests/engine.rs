@@ -142,3 +142,37 @@ fn keeps_what_apps_print() {
     assert_eq!(engine.take_log(), "hi 3 nil\n");
     assert_eq!(engine.take_log(), "");
 }
+
+#[test]
+fn modules_are_found_beside_the_one_that_asks() {
+    let mut engine = Engine::new(LIMITS).expect("engine");
+    let add = |engine: &mut Engine, name: &str, source: &str| {
+        engine.add(name, source).expect("module");
+    };
+    add(
+        &mut engine,
+        "app",
+        "return { run = function() return require('./parts/row').name end }",
+    );
+    add(
+        &mut engine,
+        "app/parts/row",
+        "return { name = require('./cell').name .. require('../words').name }",
+    );
+    add(&mut engine, "app/parts/cell", "return { name = 'cell ' }");
+    add(&mut engine, "app/words", "return { name = 'words' }");
+    assert_eq!(engine.call("app", "run", b"").expect("run"), b"cell words");
+    for (name, problem) in [
+        ("../../secret", "outside the app"),
+        ("./missing", "there is no module 'bad/missing'"),
+    ] {
+        let source = format!("return {{ run = function() return require('{name}') end }}");
+        let mut engine = Engine::new(LIMITS).expect("engine");
+        add(&mut engine, "bad", &source);
+        let error = engine
+            .call("bad", "run", b"")
+            .expect_err("refused")
+            .to_string();
+        assert!(error.contains(problem), "{error}");
+    }
+}

@@ -6,7 +6,6 @@ use core::ops::Range;
 use crate::color::Rgba;
 use crate::geometry::{Point, Size};
 use crate::num::{ceil, round, to_f32};
-use crate::paint::Blend;
 use crate::scene::{Clip, Mark, Shape};
 use crate::view::Kind;
 
@@ -534,10 +533,10 @@ fn moved(mark: &Mark, by: Point, opacity: f32, scale: f32) -> Mark {
             alpha: u8::try_from(alpha).unwrap_or(u8::MAX),
             ..mark.color
         },
-        blend: mark.blend.as_ref().map(|blend| Blend {
-            spread: blend.spread.map(slide, 1.0, 0.0),
-            stops: blend.stops.clone(),
-        }),
+        pattern: mark
+            .pattern
+            .as_ref()
+            .map(|pattern| pattern.moved(to_f32(across), to_f32(down))),
         clip: mark.clip.map(|clip| Clip {
             area: clip.area.translate(across, down),
             ..clip

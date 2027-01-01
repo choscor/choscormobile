@@ -11,8 +11,8 @@ use crate::motion::{Curve, Pose, Timing, Transition};
 use crate::paint::{Gradient, Spread};
 use crate::screen::{Event, Press};
 use crate::view::{
-    Align, Axis, Border, Columns, Field, Font, Key, Keyboard, Kind, Layer, Shadow, Style, TouchUse,
-    View, Weight,
+    Align, Axis, Border, Columns, Field, Fit, Font, Key, Keyboard, Kind, Layer, Shadow, Shown,
+    Style, TouchUse, View, Weight,
 };
 
 const DEEPEST_VIEW: usize = 64;
@@ -248,6 +248,11 @@ impl Reader<'_> {
                 Kind::Icon(Icon::named(&name).ok_or(WireError::UnknownIcon(name))?)
             }
             9 => Kind::Offstage,
+            12 => Kind::Picture(Shown {
+                name: self.text()?,
+                fit: self.choice(0, &[Fit::Natural, Fit::Inside, Fit::Cover, Fit::Stretch])?,
+                density: self.length(0)?.max(0.1),
+            }),
             10 => Kind::Shape(self.drawing()?),
             11 => Kind::Grid(if self.choice(0, &[false, true])? {
                 Columns::AtLeast(self.length(0)?)

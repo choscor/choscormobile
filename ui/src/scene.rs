@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use crate::color::Rgba;
 use crate::geometry::{PixelRect, Point, Rect};
 use crate::motion::Sight;
-use crate::paint::Blend;
+use crate::paint::Pattern;
 use crate::path::Path;
 use crate::text::Glyph;
 use crate::view::{Axis, Key, TouchUse};
@@ -23,7 +23,7 @@ pub struct Mark {
     pub area: PixelRect,
     pub visible: PixelRect,
     pub color: Rgba,
-    pub blend: Option<Blend>,
+    pub pattern: Option<Pattern>,
     pub clip: Option<Clip>,
 }
 

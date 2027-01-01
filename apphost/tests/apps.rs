@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use choscormobile_apphost::app::App;
+use choscormobile_apphost::folder;
 use choscormobile_apphost::png;
 use choscormobile_ui::{KeyPress, Point, Screen, Size, Theme, Touch};
 
@@ -842,4 +843,56 @@ fn wrong_drawings_are_explained() {
         ));
         assert!(found.contains(expected), "{found}");
     }
+}
+
+fn paint(width: usize, height: usize, color: impl Fn(usize, usize) -> [u8; 3]) -> Vec<u8> {
+    let pixels = (0..height).flat_map(|y| (0..width).map(move |x| (x, y)));
+    let pixels: Vec<[u8; 3]> = pixels.map(|(x, y)| color(x, y)).collect();
+    png::encode_pixels(width, &pixels)
+}
+
+#[test]
+fn an_app_can_be_a_folder_with_pictures() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gallery");
+    fs::create_dir_all(folder.join("parts")).expect("folder");
+    let write = |name: &str, body: &[u8]| fs::write(folder.join(name), body).expect("file");
+    let sunset = paint(200, 100, |x, y| {
+        let ring = (x / 20 + y / 20) % 2 == 0;
+        let level = u8::try_from(x).expect("x");
+        if ring {
+            [255, level, 60]
+        } else {
+            [40, 40, level]
+        }
+    });
+    write("parts/sunset.png", &sunset);
+    write(
+        "parts/frame.luau",
+        b"local ui = require('@choscormobile/ui')
+        return function(options) return ui.Picture('parts/sunset', options) end",
+    );
+    write(
+        "main.luau",
+        b"local ui = require('@choscormobile/ui')
+        local frame = require('./parts/frame')
+        return function() return function() return ui.Column {
+            frame(),
+            frame({ density = 2 }):corner(12),
+            frame({ fit = 'inside' }):frame({ width = 120, height = 120 }):border('danger'),
+            frame({ fit = 'cover' }):frame({ width = 120, height = 120 }):corner(60),
+            frame({ density = 2 }):rotation(30):opacity(0.5),
+            frame({ density = 10 }),
+        }:gap(24) end end",
+    );
+    let bundle = folder::read(&folder).expect("folder");
+    let size = Size {
+        width: 360.0,
+        height: 800.0,
+    };
+    let app = App::open(&bundle, Screen::new(size, 2.0, Theme::Light)).expect("app");
+    looks_like(&app, "pictures", 0x00E3_5CDE_629E_F631);
+    assert!(
+        problem("return function() return function() return ui.Picture('x') end end")
+            .contains("there is no picture 'x'")
+    );
 }

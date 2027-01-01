@@ -154,6 +154,7 @@ type Ui = {
 	Scroll: ("vertical" | "horizontal", { Child }) -> View,
 	Each: <T>({ read T }, key: (T) -> string | number, (T) -> View) -> View,
 	Grid: (columns: number | { min: number }, { Child }) -> View,
+	Picture: (name: string, { fit: ("natural" | "inside" | "cover" | "stretch")?, density: number? }?) -> View,
 	Rectangle: () -> View,
 	Circle: () -> View,
 	Capsule: () -> View,

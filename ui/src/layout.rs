@@ -8,13 +8,14 @@ use crate::geometry::{Insets, Point, Rect, Size};
 use crate::icon::Icon;
 use crate::motion::{Look, Motion, Seen, Sight, Timing, child_id};
 use crate::num::{ceil, cosine, count_to_f32, floor, index, round, sine, to_f32};
-use crate::paint::{Blend, Gradient};
+use crate::paint::{Blend, Gradient, Pattern};
 use crate::path::Path;
+use crate::picture::Picture;
 use crate::scene::{Clip, Mark, Scene, Shape, Target, Use};
 use crate::text::{TextBlock, Typesetter, Typography};
 use crate::view::{
-    Align, Axis, Columns, Field, Font, Key, Kind, Layer, Limits, Shadow, Style, TouchUse, View,
-    Weight,
+    Align, Axis, Columns, Field, Fit, Font, Key, Kind, Layer, Limits, Shadow, Shown, Style,
+    TouchUse, View, Weight,
 };
 
 const ENDLESS: f32 = 1_000_000_000.0;
@@ -78,6 +79,7 @@ pub struct Layout<'a> {
     pub scrolled: &'a BTreeMap<Key, f32>,
     pub focus: Option<Focus>,
     pub motion: &'a Motion,
+    pub pictures: &'a BTreeMap<String, Picture>,
 }
 
 impl Axis {
@@ -296,7 +298,7 @@ fn growth(view: &View, axis: Axis) -> Option<f32> {
             .iter()
             .filter(|child| child.kind != Kind::Spacer || own_axis == Some(axis))
             .any(|child| growth(child, axis).is_some()),
-        Kind::Text(_) | Kind::Field(_) | Kind::Icon(_) | Kind::Offstage => false,
+        Kind::Picture(_) | Kind::Text(_) | Kind::Field(_) | Kind::Icon(_) | Kind::Offstage => false,
     };
     style.grow.or_else(|| flexes().then_some(1.0))
 }
@@ -485,6 +487,7 @@ impl Layout<'_> {
                     height: fill(inner.height),
                 }
             }
+            Kind::Picture(shown) => self.measure_picture(shown, inner),
             Kind::Spacer | Kind::Offstage => Size::default(),
         };
         let natural = content.expand(style.padding);
@@ -634,6 +637,88 @@ impl Layout<'_> {
             color: paint(Some(inherited.color)),
             border: paint(style.border.map(|border| border.color)),
         }
+    }
+
+    fn measure_picture(&self, shown: &Shown, room: Size) -> Size {
+        let natural = self
+            .pictures
+            .get(&shown.name)
+            .map_or_else(Size::default, Picture::size);
+        let limit = |offer: f32, natural: f32| if offer < ENDLESS { offer } else { natural };
+        match shown.fit {
+            Fit::Natural => Size {
+                width: natural.width / shown.density,
+                height: natural.height / shown.density,
+            },
+            Fit::Inside => {
+                let share = (room.width / natural.width.max(1.0))
+                    .min(room.height / natural.height.max(1.0));
+                Size {
+                    width: natural.width * share,
+                    height: natural.height * share,
+                }
+            }
+            Fit::Cover | Fit::Stretch => Size {
+                width: limit(room.width, natural.width),
+                height: limit(room.height, natural.height),
+            },
+        }
+    }
+
+    fn place_picture(&self, shown: &Shown, style: &Style, room: Place, scene: &mut Scene) {
+        let Some(picture) = self.pictures.get(&shown.name) else {
+            return;
+        };
+        let size = match shown.fit {
+            Fit::Cover | Fit::Stretch => room.area.size,
+            Fit::Natural | Fit::Inside => self.measure_picture(shown, room.area.size),
+        };
+        let area = aligned(size, room.area, style.align);
+        let natural = picture.size();
+        let whole = if shown.fit == Fit::Cover {
+            let share = (area.size.width / natural.width).max(area.size.height / natural.height);
+            let size = Size {
+                width: natural.width * share,
+                height: natural.height * share,
+            };
+            aligned(size, area, Align::Center)
+        } else {
+            area
+        };
+        let on_screen = |x: f32, y: f32| {
+            let point = room.map.point(Point {
+                x: whole.origin.x + x,
+                y: whole.origin.y + y,
+            });
+            Point {
+                x: point.x * self.scale,
+                y: point.y * self.scale,
+            }
+        };
+        let origin = on_screen(0.0, 0.0);
+        let axis = |end: Point| Point {
+            x: end.x - origin.x,
+            y: end.y - origin.y,
+        };
+        let sampler = picture.clone().sampler(
+            origin,
+            axis(on_screen(whole.size.width, 0.0)),
+            axis(on_screen(0.0, whole.size.height)),
+        );
+        let place = Place { area, ..room };
+        let shape = self.placed(
+            Shape::Fill {
+                corner: self.pixels(style.corner, room.map),
+            },
+            &place,
+        );
+        self.push(
+            shape,
+            place,
+            Color::White,
+            Some(Pattern::Picture(sampler)),
+            scene,
+        );
     }
 
     fn pixels(&self, length: f32, map: Map) -> i32 {
@@ -829,6 +914,7 @@ impl Layout<'_> {
                 );
             }
             Kind::Grid(columns) => self.place_grid(view, inner, *columns, scene),
+            Kind::Picture(shown) => self.place_picture(shown, style, inner, scene),
             Kind::Spacer | Kind::Offstage => {}
         }
     }
@@ -1112,6 +1198,31 @@ impl Layout<'_> {
         self.push(shape, Place { area, ..place }, color, None, scene);
     }
 
+    fn placed(&self, shape: Shape, place: &Place) -> Shape {
+        let on_screen = |point: Point| {
+            let point = place.map.point(point);
+            Point {
+                x: point.x * self.scale,
+                y: point.y * self.scale,
+            }
+        };
+        let length =
+            |pixels: i32| to_f32(pixels) / (place.map.zoom * self.scale).max(f32::MIN_POSITIVE);
+        match shape {
+            Shape::Path(path) => Shape::Path(path.map(on_screen)),
+            Shape::Fill { corner } if !place.map.is_upright() => {
+                Shape::Path(Path::rounded(place.area, length(corner)).map(on_screen))
+            }
+            Shape::Border { corner, width } if !place.map.is_upright() => {
+                let half = length(width) * 0.5;
+                let middle =
+                    Path::rounded(place.area.shrink(Insets::all(half)), length(corner) - half);
+                Shape::Path(middle.stroke(half).map(on_screen))
+            }
+            shape => shape,
+        }
+    }
+
     fn mark(
         &self,
         shape: Shape,
@@ -1127,37 +1238,25 @@ impl Layout<'_> {
                 y: point.y * self.scale,
             }
         };
-        let length =
-            |pixels: i32| to_f32(pixels) / (place.map.zoom * self.scale).max(f32::MIN_POSITIVE);
-        let shape = match shape {
-            Shape::Path(path) => Shape::Path(path.map(on_screen)),
-            Shape::Fill { corner } if !place.map.is_upright() => {
-                Shape::Path(Path::rounded(place.area, length(corner)).map(on_screen))
-            }
-            Shape::Border { corner, width } if !place.map.is_upright() => {
-                let half = length(width) * 0.5;
-                let middle =
-                    Path::rounded(place.area.shrink(Insets::all(half)), length(corner) - half);
-                Shape::Path(middle.stroke(half).map(on_screen))
-            }
-            shape => shape,
-        };
-        let blend = gradient.map(|gradient| Blend {
-            spread: gradient.spread.map(
-                |share| {
-                    on_screen(Point {
-                        x: place.area.origin.x + share.x * place.area.size.width,
-                        y: place.area.origin.y + share.y * place.area.size.height,
-                    })
-                },
-                place.map.zoom * self.scale,
-                place.map.degrees,
-            ),
-            stops: gradient
-                .stops
-                .iter()
-                .map(|&(at, color)| (at, self.resolve(color, &place.inherited)))
-                .collect(),
+        let shape = self.placed(shape, &place);
+        let blend = gradient.map(|gradient| {
+            Pattern::Blend(Blend {
+                spread: gradient.spread.map(
+                    |share| {
+                        on_screen(Point {
+                            x: place.area.origin.x + share.x * place.area.size.width,
+                            y: place.area.origin.y + share.y * place.area.size.height,
+                        })
+                    },
+                    place.map.zoom * self.scale,
+                    place.map.degrees,
+                ),
+                stops: gradient
+                    .stops
+                    .iter()
+                    .map(|&(at, color)| (at, self.resolve(color, &place.inherited)))
+                    .collect(),
+            })
         });
         self.push(shape, place, color, blend, scene);
     }
@@ -1167,7 +1266,7 @@ impl Layout<'_> {
         shape: Shape,
         place: Place,
         color: Color,
-        blend: Option<Blend>,
+        pattern: Option<Pattern>,
         scene: &mut Scene,
     ) {
         let area = place.map.rect(place.area).to_pixels(self.scale);
@@ -1176,7 +1275,7 @@ impl Layout<'_> {
             _ => area,
         };
         let visible = bounds.intersect(place.visible.to_pixels(self.scale));
-        let color = if blend.is_some() {
+        let color = if pattern.is_some() {
             Rgba::from_hex(0xFFFF_FFFF)
         } else {
             self.resolve(color, &place.inherited)
@@ -1188,7 +1287,7 @@ impl Layout<'_> {
                 area,
                 visible,
                 color,
-                blend,
+                pattern,
                 clip: place.clip,
             });
         }

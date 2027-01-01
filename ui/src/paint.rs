@@ -4,6 +4,7 @@ use crate::canvas::mix;
 use crate::color::{Color, Rgba};
 use crate::geometry::Point;
 use crate::num::{angle, round, square_root, to_f32};
+use crate::picture::Sampler;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Spread {
@@ -22,6 +23,39 @@ pub struct Gradient {
 pub struct Blend {
     pub spread: Spread,
     pub stops: Vec<(f32, Rgba)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pattern {
+    Blend(Blend),
+    Picture(Sampler),
+}
+
+impl Pattern {
+    pub fn at(&self, x: i32, y: i32) -> Rgba {
+        match self {
+            Self::Blend(blend) => blend.at(x, y),
+            Self::Picture(sampler) => sampler.at(x, y),
+        }
+    }
+
+    #[must_use]
+    pub fn moved(&self, across: f32, down: f32) -> Self {
+        match self {
+            Self::Blend(blend) => Self::Blend(Blend {
+                spread: blend.spread.map(
+                    |point| Point {
+                        x: point.x + across,
+                        y: point.y + down,
+                    },
+                    1.0,
+                    0.0,
+                ),
+                stops: blend.stops.clone(),
+            }),
+            Self::Picture(sampler) => Self::Picture(sampler.moved(across, down)),
+        }
+    }
 }
 
 fn blend_colors(from: Rgba, to: Rgba, amount: f32) -> Rgba {

@@ -82,6 +82,7 @@ pub enum Kind {
     Icon(Icon),
     Shape(Drawing),
     Grid(Columns),
+    Picture(Shown),
     Offstage,
 }
 
@@ -138,6 +139,21 @@ pub struct Style {
 pub enum Columns {
     Count(u32),
     AtLeast(f32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fit {
+    Natural,
+    Inside,
+    Cover,
+    Stretch,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shown {
+    pub name: String,
+    pub fit: Fit,
+    pub density: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

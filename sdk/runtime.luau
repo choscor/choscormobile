@@ -22,7 +22,9 @@ type Scope = reactive.Reader & {
 	visit: number,
 }
 
-local KINDS = { Column = 1, Row = 2, Stack = 3, Text = 4, Spacer = 5, Scroll = 6, Field = 7, Icon = 8, Offstage = 9, Shape = 10, Grid = 11 }
+local pictures: { [string]: boolean } = {}
+local FITS: { [string]: number } = { natural = 0, inside = 1, cover = 2, stretch = 3 }
+local KINDS = { Column = 1, Row = 2, Stack = 3, Text = 4, Spacer = 5, Scroll = 6, Field = 7, Icon = 8, Offstage = 9, Shape = 10, Grid = 11, Picture = 12 }
 local MOST_PASSES = 16
 local MOST_NAMES = 20000
 local LARGEST = 10000000
@@ -706,6 +708,13 @@ local function writePlain(made: any, scope: Scope, path: string): number
 	writeByte(KINDS[if kind == "Component" then "Stack" else kind])
 	if kind == "Text" or kind == "Icon" then
 		writeText(made.text)
+	elseif kind == "Picture" then
+		if not pictures[made.text] then
+			error(`there is no picture '{made.text}'`, 0)
+		end
+		writeText(made.text)
+		writeByte(FITS[made.fit] or error(`a picture can't be '{made.fit}'`, 0))
+		writeLength(made.density)
 	elseif kind == "Shape" then
 		writeShape(made)
 	elseif kind == "Grid" then
@@ -828,7 +837,10 @@ local function frame(): string
 	error("the screen keeps changing itself; look for an onAppear or onChange that never settles", 0)
 end
 
-function runtime.start(): string
+function runtime.start(names: string): string
+	for name in string.gmatch(names, "[^\n]+") do
+		pictures[name] = true
+	end
 	local load: any = require
 	local setup: () -> any = load("app")
 	if type(setup :: any) ~= "function" then

@@ -29,6 +29,15 @@ local function icon(name: string): any
 	return made
 end
 
+function controls.Picture(name: string, options: any): any
+	local given = options or {}
+	local made = new("Picture")
+	made.text = tostring(name)
+	made.fit = given.fit or "natural"
+	made.density = given.density or 1
+	return made
+end
+
 local function spacer(): any
 	return new("Spacer")
 end

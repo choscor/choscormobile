@@ -9,12 +9,14 @@ mod drawing;
 mod font;
 mod geometry;
 mod icon;
+mod inflate;
 mod keyboard;
 mod layout;
 mod motion;
 mod num;
 mod paint;
 mod path;
+mod picture;
 mod scene;
 mod screen;
 mod text;
@@ -29,6 +31,7 @@ pub use icon::Icon;
 pub use keyboard::Press as KeyPress;
 pub use motion::{Curve, Pose, Timing, Transition};
 pub use paint::{Gradient, Spread};
+pub use picture::{Picture, PictureError};
 pub use screen::{Event, Press, Screen, Touch};
 pub use view::{
     Align, Axis, Border, Field, Font, Key, Keyboard, Kind, Limits, Style, TouchUse, View, Weight,

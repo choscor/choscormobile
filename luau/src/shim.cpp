@@ -100,8 +100,57 @@ int print(lua_State* state)
     return 0;
 }
 
+void resolve(lua_State* state)
+{
+    const char* wanted = luaL_checkstring(state, 1);
+    if (wanted[0] != '.')
+        return;
+    lua_Debug caller = {};
+    lua_getinfo(state, 1, "s", &caller);
+    const char* from = caller.source ? caller.source : "";
+    if (*from == '=')
+        ++from;
+    const char* cut = strrchr(from, '/');
+    size_t length = cut ? size_t(cut - from) : strlen(from);
+    char path[256];
+    const char* rest = wanted;
+    bool fits = length < sizeof(path);
+    if (fits)
+        memcpy(path, from, length);
+    while (fits && *rest)
+    {
+        size_t step = strcspn(rest, "/");
+        if (step == 2 && rest[0] == '.' && rest[1] == '.')
+        {
+            while (length > 0 && path[length - 1] != '/')
+                --length;
+            if (length == 0)
+                luaL_error(state, "'%s' is outside the app", wanted);
+            --length;
+        }
+        else if (!(step == 1 && rest[0] == '.'))
+        {
+            fits = length + step + 1 < sizeof(path);
+            if (fits)
+            {
+                path[length++] = '/';
+                memcpy(path + length, rest, step);
+                length += step;
+            }
+        }
+        rest += step;
+        if (*rest == '/')
+            ++rest;
+    }
+    if (!fits)
+        luaL_error(state, "the module name is too long");
+    lua_pushlstring(state, path, length);
+    lua_replace(state, 1);
+}
+
 int require(lua_State* state)
 {
+    resolve(state);
     const char* name = luaL_checkstring(state, 1);
     lua_settop(state, 1);
     lua_getfield(state, LUA_REGISTRYINDEX, kResults);
