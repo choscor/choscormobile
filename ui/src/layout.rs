@@ -1020,7 +1020,10 @@ impl Layout<'_> {
             && style.turn.abs() <= 0.0
             && style.shadow.is_none()
             && style.shift == Point::default();
-        !steady || !room.map.rect(area).intersect(room.visible).is_empty()
+        let mut shown = room.map.rect(area);
+        shown.size.width = shown.size.width.max(ROUNDING);
+        shown.size.height = shown.size.height.max(ROUNDING);
+        !steady || !shown.intersect(room.visible).is_empty()
     }
 
     fn place_layers(&self, view: &View, layer: Layer, place: Place, scene: &mut Scene) {

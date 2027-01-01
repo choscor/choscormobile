@@ -29,6 +29,8 @@ function view.new(kind: string, children: { any }?): any
 		layers = false,
 		swipe = false,
 		rowOptions = false,
+		reports = false,
+		reporting = false,
 	}, viewRules)
 end
 
@@ -262,12 +264,32 @@ function modifiers.task(self, action, id)
 	return self
 end
 
+function modifiers.report(self, key, value)
+	if type(key) ~= "table" or key.name == nil then
+		error("report needs a ui.key and a value", 2)
+	end
+	local reports = self.reports or {}
+	reports[key] = value
+	self.reports = reports
+	return self
+end
+
+function modifiers.onReport(self, key, action)
+	if type(key) ~= "table" or type(action) ~= "function" then
+		error("onReport needs a ui.key and a function", 2)
+	end
+	local reporting = self.reporting or {}
+	reporting[key] = action
+	self.reporting = reporting
+	return self
+end
+
 function modifiers.onDrag(self, action, along)
 	local direction = along or "any"
 	if type(action) ~= "function" then
 		error("onDrag needs a function", 2)
-	elseif direction ~= "any" and direction ~= "horizontal" and direction ~= "vertical" then
-		error("a drag goes 'horizontal', 'vertical' or 'any' way", 2)
+	elseif direction ~= "any" and direction ~= "horizontal" and direction ~= "vertical" and direction ~= "held" then
+		error("a drag goes 'horizontal', 'vertical', 'held' or 'any' way", 2)
 	end
 	self.look.onDrag = { action = action, along = direction }
 	return self

@@ -564,7 +564,66 @@ function modifiers.row(self, options)
 	return self
 end
 
+function modifiers.onMove(self, action)
+	if type(action) ~= "function" then
+		error("onMove needs a function", 2)
+	end
+	self.look.move = action
+	return self
+end
+
+local function movable(window: any, lifted: any, index: number, drawn: any, move: any): any
+	local now = lifted.value
+	local shift = 0
+	local isLifted = now and now.from == index
+	if isLifted then
+		shift = now.by
+	elseif now then
+		local height = heightOf(window, window.names[now.from])
+		if index > now.from and index <= now.to then
+			shift = -height
+		elseif index < now.from and index >= now.to then
+			shift = height
+		end
+	end
+	local function landing(by: number): number
+		local to = index
+		local left = math.abs(by)
+		local step = if by > 0 then 1 else -1
+		while window.names[to + step] ~= nil do
+			local height = heightOf(window, window.names[to + step])
+			if left < height / 2 then
+				break
+			end
+			left -= height
+			to += step
+		end
+		return to
+	end
+	local content = stack({ drawn }):frame(FILL):offset(0, shift)
+	if isLifted then
+		content:background("surface")
+	elseif now then
+		content:animate("snappy", shift)
+	end
+	return stack({ content })
+		:frame(FILL)
+		:zIndex(if isLifted then 1 else 0)
+		:onDrag(function(drag, ended)
+			local to = landing(drag.moved.y)
+			if not ended then
+				lifted.value = { from = index, by = drag.moved.y, to = to }
+				return
+			end
+			lifted.value = false
+			if to ~= index then
+				move(index, to)
+			end
+		end, "held")
+end
+
 local List = component(function(props)
+	local lifted = reactive.state(false :: any)
 	local window = newWindow()
 	local refreshing = reactive.state(false)
 	local function refresh()
@@ -629,7 +688,10 @@ local List = component(function(props)
 			if content.swipe then
 				drawn = SwipeRow({ content = drawn, actions = content.swipe })
 			end
-			rows[#rows + 1] = stack({ drawn }):frame(FILL):id(names[index])
+			if props.move then
+				drawn = movable(window, lifted, index, drawn, props.move)
+			end
+			rows[#rows + 1] = stack({ drawn }):frame(FILL):zIndex(if lifted.value and lifted.value.from == index then 1 else 0):id(names[index])
 		end
 		rows[#rows + 1] = stack({}):height(after):id("after")
 		local scroll = controls.Scroll("vertical", rows)
@@ -657,7 +719,7 @@ local List = component(function(props)
 		end
 		return scroll
 	end
-end, { refresh = true, scroller = true, onScroll = true, scroll = true, choice = true })
+end, { refresh = true, scroller = true, onScroll = true, scroll = true, choice = true, move = true })
 
 function modifiers.refreshable(self, action)
 	if type(action) ~= "function" then

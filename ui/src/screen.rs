@@ -379,8 +379,15 @@ impl Screen {
         {
             release(held, Press::Cancelled, Point::default(), &mut self.waiting);
             held.target = None;
-            held.drag = None;
-            self.waiting.push(Event::Hold(key));
+            let target = self.scene.target(key).copied();
+            held.drag = target.filter(|target| target.takes(TouchUse::LIFTS));
+            if let Some(target) = held.drag {
+                let began = target.drag(Press::Began, held.last, Point::default());
+                self.waiting.push(began);
+            }
+            if target.is_some_and(|target| target.takes(TouchUse::HOLDS)) {
+                self.waiting.push(Event::Hold(key));
+            }
         }
     }
 
@@ -682,7 +689,9 @@ impl Screen {
         self.since_move = 0;
         self.held_for = 0;
         let target = self.scene.touched(point).copied().filter(|_| !was_moving);
-        let hold = self.scene.wanting(point, TouchUse::HOLDS);
+        let hold = self
+            .scene
+            .wanting(point, TouchUse::HOLDS.and(TouchUse::LIFTS));
         let drag = target.filter(|target| target.takes(TouchUse::DRAGS));
         if let Some(target) = target.filter(|target| target.takes(TouchUse::PRESSES)) {
             events.push(Event::Press(target.key, true));
@@ -734,6 +743,12 @@ impl Screen {
     }
 
     fn start_moving(&mut self, held: &mut Held, axis: Axis, events: &mut Vec<Event>) {
+        let is_lifted = held
+            .drag
+            .is_some_and(|target| target.takes(TouchUse::LIFTS));
+        if is_lifted && held.hold.is_none() {
+            return;
+        }
         held.hold = None;
         if held.drag.is_some() {
             return;

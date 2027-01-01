@@ -1613,3 +1613,75 @@ fn changes_can_skip_their_animation() {
     tap(&mut app, at(180.0, 400.0));
     assert!(!app.is_moving());
 }
+
+#[test]
+fn views_can_be_arranged_by_the_app() {
+    let mut app = screen(
+        "local words = ui.state({ 'Hà Nội', 'Huế', 'Đà Nẵng', 'Hội An', 'Đà Lạt', 'Cần Thơ', 'Sapa' })
+            return function()
+                local tags = {}
+                for index, word in words.value do
+                    tags[index] = ui.Text(word):padding(12):border('separator'):id(word)
+                end
+                return ui.Column {
+                    ui.Flow(tags):onTap(function() words.value = { 'Sapa', 'Huế' } end),
+                    ui.Text('After'),
+                    ui.Arrange({ ui.Text('A'), ui.Text('B'), ui.Text('C') }, function(sizes, room)
+                        local places = {}
+                        for index in sizes do places[index] = { x = index * 40, y = index * 30 } end
+                        return places, { width = room.width, height = 150 }
+                    end):background('surface'),
+                }:gap(16):padding(16):frame({ maxWidth = math.huge, maxHeight = math.huge, align = 'top' })
+            end",
+    );
+    looks_like(&app, "arranged", 0xB722_0FC8_FA85_5310);
+    tap(&mut app, at(40.0, 40.0));
+    looks_like(&app, "arranged-less", 0xFD34_5998_4F3A_B6B6);
+}
+
+#[test]
+fn values_travel_up_to_the_views_outside() {
+    let mut app = screen(
+        "local height = ui.key('height', 0)
+            local count = ui.state(2)
+            local Child = ui.component(function(props)
+                return function() return ui.Text('row'):report(height, props.value) end
+            end)
+            return function()
+                local rows = {}
+                for index = 1, count.value do rows[index] = Child({ value = index * 10 }) end
+                return ui.Column {
+                    ui.Column(rows):onReport(height, function(all) print('inner', table.concat(all, ',')) end),
+                    ui.Text('last'):report(height, 5),
+                }:frame({ maxWidth = math.huge, maxHeight = math.huge })
+                    :onTap(function() count.value += 1 end)
+                    :onReport(height, function(all) print('outer', table.concat(all, ',')) end)
+            end",
+    );
+    assert_eq!(app.take_log(), "inner 10,20\nouter 10,20,5\n");
+    tap(&mut app, TAP);
+    assert_eq!(app.take_log(), "inner 10,20,30\nouter 10,20,30,5\n");
+}
+
+#[test]
+fn rows_move_after_a_long_press() {
+    let mut app = screen(
+        "local items = ui.list({ 'one', 'two', 'three', 'four' })
+            return function()
+                return ui.List(items.items, function(item) return item end, function(item)
+                    return ui.Text(item)
+                end):onMove(function(from, to) items:move(from, to) print(table.concat(items.items, ' ')) end)
+            end",
+    );
+    let start = at(60.0, 20.0);
+    app.touch(Touch::Down(start)).expect("down");
+    app.advance(600).expect("hold");
+    app.touch(Touch::Move(at(60.0, 60.0))).expect("move");
+    app.touch(Touch::Move(at(60.0, 110.0))).expect("move");
+    app.advance(1000).expect("shift");
+    looks_like(&app, "row-lifted", 0x2EDD_BA45_EF4C_6B23);
+    app.touch(Touch::Up(at(60.0, 110.0))).expect("up");
+    assert_eq!(app.take_log(), "two three one four\n");
+    flick(&mut app, start, at(60.0, 110.0));
+    assert_eq!(app.take_log(), "");
+}

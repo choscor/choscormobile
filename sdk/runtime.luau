@@ -18,6 +18,7 @@ type Scope = reactive.Reader & {
 	children: { [string]: Scope },
 	entries: { [string]: Entry },
 	effects: { reactive.Reader },
+	heard: { [string]: { any } },
 	gone: boolean?,
 	number: number,
 	environment: Environment?,
@@ -500,7 +501,7 @@ local function leave(entry: Entry)
 	end
 end
 
-local DRAG_USES: { [string]: number } = { any = 4, horizontal = 64, vertical = 128 }
+local DRAG_USES: { [string]: number } = { any = 4, horizontal = 64, vertical = 128, held = 262144 }
 
 local function scrollUses(options: any): number
 	return (if options.start == "bottom" then 16384 else 0)
@@ -572,6 +573,7 @@ local function newScope(setup: any, props: any): Scope
 		children = {},
 		entries = {},
 		effects = {},
+		heard = {},
 		number = scopes,
 		environment = nil,
 		used = {},
@@ -817,6 +819,46 @@ local function takeProps(made: any)
 	made.props = props
 end
 
+local reported: { [any]: { any } } = {}
+
+local function gather(reporting: { [any]: any }): { [any]: { any } }
+	local before = {}
+	for key in reporting do
+		before[key] = reported[key]
+		reported[key] = {}
+	end
+	return before
+end
+
+local function isSame(one: { any }?, other: { any }): boolean
+	if not one or #one ~= #other then
+		return false
+	end
+	for index, value in other do
+		if one[index] ~= value then
+			return false
+		end
+	end
+	return true
+end
+
+local function deliver(reporting: { [any]: any }, before: { [any]: { any } }, scope: Scope, path: string)
+	for key, action in reporting :: { [any]: ({ any }) -> () } do
+		local values = reported[key]
+		reported[key] = before[key]
+		if before[key] then
+			table.move(values, 1, #values, #before[key] + 1, before[key])
+		end
+		local name = `{path}/{key.name}`
+		if not isSame(scope.heard[name], values) then
+			scope.heard[name] = values
+			table.insert(afterwards, function()
+				(action :: any)(table.freeze(table.clone(values)))
+			end)
+		end
+	end
+end
+
 local function writePlain(made: any, scope: Scope, path: string): number
 	local kind = made.kind
 	if made.takes then
@@ -871,12 +913,24 @@ local function writePlain(made: any, scope: Scope, path: string): number
 	local children = reserve(4)
 	local outer = emitted
 	emitted = 0
+	local gathered = if made.reporting then gather(made.reporting) else nil
 	local written = if kind == "Component"
 		then writeComponent(made, scope, path)
 		else writeChildren(made, scope, path)
 	if made.layers then
 		for index, layer in made.layers do
 			written += writeViews(layer, scope, `{path}/layer:{index}`)
+		end
+	end
+	if gathered then
+		deliver(made.reporting, gathered, scope, path)
+	end
+	if made.reports then
+		for key, value in made.reports do
+			local list = reported[key]
+			if list then
+				table.insert(list, value)
+			end
 		end
 	end
 	emitted = outer + 1

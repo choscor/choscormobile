@@ -143,6 +143,80 @@ function panels.Gauge(label: any, value: number, options: any): any
 	})
 end
 
+local Arrange = component(function(props)
+	local room = reactive.state(false :: any)
+	local sizes = reactive.state({} :: { any })
+	return function()
+		local known, space = sizes.value, room.value
+		local count = #props.children
+		local isReady = space ~= false
+		for index = 1, count do
+			isReady = isReady and known[index] ~= nil
+		end
+		local places, whole = {}, nil
+		if isReady then
+			places, whole = props.place(table.move(known, 1, count, 1, {}), space)
+		end
+		local views = {}
+		for index, child in props.children do
+			local place = places[index] or { x = 0, y = 0 }
+			views[index] = controls
+				.Stack({ child })
+				:fixedSize()
+				:offset(place.x, place.y)
+				:opacity(if isReady then 1 else 0)
+				:onResize(function(area)
+					local before = sizes.value[index]
+					if before and before.width == area.width and before.height == area.height then
+						return
+					end
+					local after = table.clone(sizes.value)
+					after[index] = { width = area.width, height = area.height }
+					sizes.value = after
+				end)
+		end
+		local made = controls.Stack({ controls.Stack(views):align("topLeading"):width(0):height(0) })
+			:align("topLeading")
+			:frame(FILL)
+			:onResize(function(area)
+				if not room.value or room.value.width ~= area.width then
+					room.value = { width = area.width, height = area.height }
+				end
+			end)
+		if whole then
+			made:height(whole.height)
+		end
+		return made
+	end
+end)
+
+function panels.Arrange(children: { any }, place: any): any
+	if type(place) ~= "function" then
+		error("Arrange needs views and a function that returns their places", 2)
+	end
+	return Arrange({ children = children, place = place })
+end
+
+function panels.Flow(children: { any }, gap: number?): any
+	local space = gap or 8
+	return Arrange({
+		children = children,
+		place = function(sizes: { any }, room: any): ({ any }, any)
+			local places = {}
+			local x, y, tallest = 0, 0, 0
+			for index, size in sizes do
+				if x > 0 and x + size.width > room.width then
+					x, y, tallest = 0, y + tallest + space, 0
+				end
+				places[index] = { x = x, y = y }
+				x += size.width + space
+				tallest = math.max(tallest, size.height)
+			end
+			return places, { width = room.width, height = y + tallest }
+		end,
+	})
+end
+
 local Timeline = component(function(props)
 	local now = reactive.state(dates.now())
 	return function()
