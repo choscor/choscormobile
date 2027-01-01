@@ -158,6 +158,19 @@ stale_translations_are_cleared() {
     grep -Eq '^OBJD-T: ([0-9a-f]{8})*[45][0-9a-f]8308d5|d50883[45][0-9a-f]' "$1"
 }
 
+lateness() {
+    tr -d '\r' <"$1" | sed -n "s/^METRIC $2_ns .*$3=\([0-9]*\) .*/\1/p"
+}
+
+wakes_on_time() {
+    local log=$1 busy asleep
+    busy=$(lateness "$log" late_while_busy max)
+    asleep=$(lateness "$log" late_after_sleep min)
+    [ -n "$busy" ] && [ -n "$asleep" ] || return 1
+    [ "$busy" -le "$LATEST_WAKE_INSTRUCTIONS" ] || return 1
+    [ "$(uname -s)" = Darwin ] || [ "$asleep" -le "$LATEST_WAKE_INSTRUCTIONS" ]
+}
+
 boot_test() {
     boot_logged target/boot-test.log -d in_asm -D "$INSTRUCTIONS_RUN"
     cat target/boot-test.log
