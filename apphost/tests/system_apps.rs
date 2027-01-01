@@ -274,7 +274,7 @@ fn the_stopwatch_goes_on_while_the_app_is_closed() {
     );
     person.taps("Stop");
     person.taps("Reset");
-    assert!(person.sees("00:00"), "{:#?}", person.words());
+    assert!(person.sees("00:00.0"), "{:#?}", person.words());
 }
 
 #[test]

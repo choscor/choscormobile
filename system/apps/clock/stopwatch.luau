@@ -10,7 +10,7 @@ local NEW: Watch = table.freeze({ before = 0, since = false :: number | false, l
 local MOST_LAPS = 200
 
 local function elapsed(watch: Watch): number
-	return watch.before + (if watch.since then math.max(lengths.clock() - watch.since, 0) else 0)
+	return watch.before + (if watch.since then math.max(ui.clock() - watch.since, 0) else 0)
 end
 
 return function(): () -> ui.View
@@ -20,7 +20,7 @@ return function(): () -> ui.View
 		local now = watch.value
 		watch.value = table.freeze({
 			before = elapsed(now),
-			since = (if now.since then false else lengths.clock()) :: number | false,
+			since = (if now.since then false else ui.clock()) :: number | false,
 			laps = now.laps,
 		})
 	end
@@ -36,7 +36,7 @@ return function(): () -> ui.View
 	end
 
 	local function time(): ui.View
-		return ui.Text(lengths.show(elapsed(watch.value))):font(72):weight("light"):evenDigits():lineLimit(1):shrinkText(0.5)
+		return ui.Text(lengths.exact(elapsed(watch.value))):font(64):weight("light"):evenDigits():lineLimit(1):shrinkText(0.5)
 	end
 
 	local function laps(): ui.View
@@ -44,7 +44,7 @@ return function(): () -> ui.View
 		local all = watch.value.laps
 		for index = #all, 1, -1 do
 			local length = all[index] - (all[index - 1] or 0)
-			rows[#rows + 1] = ui.Value(say({ en = `Lap {index}`, vi = `Vòng {index}` }), lengths.show(length)):evenDigits():id(index)
+			rows[#rows + 1] = ui.Value(say({ en = `Lap {index}`, vi = `Vòng {index}` }), lengths.exact(length)):evenDigits():id(index)
 		end
 		return if #rows == 0 then ui.Spacer() else ui.Form({ ui.Section({}, rows) }):frame({ maxHeight = math.huge })
 	end
@@ -53,7 +53,7 @@ return function(): () -> ui.View
 		local now = watch.value
 		local isNew = not now.since and now.before == 0
 		return ui.Screen(say({ en = "Stopwatch", vi = "Bấm giờ" }), {
-			ui.Stack({ if now.since and ui.env.phase == "active" then ui.Timeline(1, time) else time() })
+			ui.Stack({ if now.since and ui.env.phase == "active" then ui.Timeline(0.1, time) else time() })
 				:height(math.min(200, ui.env.height * 0.28))
 				:padding({ leading = 24, trailing = 24 }),
 			ui.Row({

@@ -31,7 +31,7 @@ const SETTLED: u32 = 5000;
 const SCALE: f32 = 2.0;
 const HOME: &str = "system/home.luau";
 const INSTALLED: [(&str, &str, &str, &str); 6] = [
-    ("calculator", "Calculator", "add", "#A8572A"),
+    ("calculator", "Calculator", "calculator", "#A8572A"),
     ("clock", "Clock", "clock", "#2F6F8C"),
     ("notes", "Notes", "edit", "#C98A12"),
     ("contacts", "Contacts", "people", "#3F8F6B"),
