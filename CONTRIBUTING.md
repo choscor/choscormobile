@@ -182,6 +182,13 @@ screen and who gets each touch:
   name, and it answers with `ui.phone.finishSaving(true)` or `false`. Only after a yes does the
   keeper copy the file there, under a name that is still free. The app that saves learns only yes or
   no.
+- `ui.settings.read()` gives every app the language, colors, text size, bold text, contrast, motion,
+  transparency and screen time that the person chose. `ui.settings.change({ colors = "dark" })` is
+  true once the home screen and every open app follow it. `ui.settings.textSizes` and `screenTimes`
+  list what can be chosen, and `automatic` colors are dark from 18:00 to 6:00.
+  `ui.settings.changePasscode()` locks the phone, and the lock screen asks for the old passcode and
+  then for a new one. Only built-in number 8, Settings, can change anything, and only while it is
+  in front. No app sees a passcode.
 - An app that asks for what was copied gets nothing, because the phone
   can't do that yet. `--give` works only for an app that runs alone.
 
@@ -545,9 +552,10 @@ Drivers and services are ordinary processes, and so is the serial console.
   chooses the addresses it writes to. The touch process can't see or change them.
 - A button process owns the simulator's power button, tells another process about each press,
   and counts the presses until they are collected.
-- The screen goes dark when the button is pressed, or after 30 seconds without a touch, even while
-  someone reads. That locks the phone if it has a passcode, and only the button or an alarm lights the
-  screen again. Touches in the dark do nothing. The screen stays black until the home screen has drawn the
+- The screen goes dark when the button is pressed, or after 30 seconds without a touch, or the
+  15 seconds to 5 minutes that the person chose, even while someone reads. That locks the phone if
+  it has a passcode, and only the button or an alarm lights the screen again. Touches in the dark do
+  nothing. The screen stays black until the home screen has drawn the
   lock with the right time, so if the home screen can't start, the phone stays dark.
 - The display can go dark and refuses drawings until it is turned on again. In the simulator that
   only makes the picture black.
@@ -600,6 +608,9 @@ app, and it can't change that name.
 - **Wrong tries.** Each try of a passcode is counted on the disk before it is checked, and the right
   passcode clears the count. The process with the manager right can read it while the store is
   locked, so that a wait after wrong tries can outlast a restart. The store itself makes nobody wait.
+- **Settings.** The language, colors and other settings are stored next to that count without
+  encryption, because the lock screen needs them before the passcode is typed. Only the process with
+  the manager right can read or change them there.
 - **While locked.** One process can hold the right to leave short messages, at most 256 of them, for
   texts that arrive on a locked phone. They get a place of their own at the end of the disk. The store
   encrypts each with a key that it replaces afterwards, so what is saved can't be read again before
@@ -613,7 +624,8 @@ What it doesn't protect against:
 - A weak passcode. The simulator has no security chip, so someone with a copy of the disk can guess
   as fast as their computers allow. A six-digit code falls quickly. A phone has to add a key that
   never leaves its hardware.
-- Resetting the count of wrong tries. Anyone who can write to the disk can change it.
+- Resetting the count of wrong tries, or reading and changing the settings. Anyone who can write to
+  the disk can change both.
 - Putting back an older copy of the whole disk. Noticing that needs a counter in hardware.
 - Recovering deleted data. Old encrypted blocks stay until they are written over, and anyone with
   the passcode could still read them. Flash storage may also keep copies that no software can

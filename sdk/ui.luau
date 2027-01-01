@@ -171,6 +171,33 @@ export type Texts = {
 	read keep: (key: number) -> boolean,
 	read change: () -> boolean,
 }
+export type Settings = {
+	read language: "en" | "vi",
+	read colors: "light" | "dark" | "automatic",
+	read textSize: number,
+	read boldText: boolean,
+	read moreContrast: boolean,
+	read reduceMotion: boolean,
+	read reduceTransparency: boolean,
+	read screenOffAfter: number,
+}
+export type SettingsChange = {
+	read language: ("en" | "vi")?,
+	read colors: ("light" | "dark" | "automatic")?,
+	read textSize: number?,
+	read boldText: boolean?,
+	read moreContrast: boolean?,
+	read reduceMotion: boolean?,
+	read reduceTransparency: boolean?,
+	read screenOffAfter: number?,
+}
+export type SystemSettings = {
+	read textSizes: { number },
+	read screenTimes: { number },
+	read read: () -> Settings?,
+	read change: (changes: SettingsChange) -> boolean,
+	read changePasscode: () -> boolean,
+}
 export type PictureOptions = { fit: ("natural" | "inside" | "cover" | "stretch")?, density: number? }
 export type RemoteOptions = PictureOptions & { placeholder: View?, failed: View? }
 export type Child = View | false
@@ -496,6 +523,7 @@ type Ui = {
 	phone: Phone,
 	files: Files,
 	texts: Texts,
+	settings: SystemSettings,
 	query: <T>(List<T> | State<{ T }>, { where: ((T) -> boolean)?, sort: (string | (T, T) -> boolean)?, most: number? }) -> Computed<{ T }>,
 	parts: (View) -> { View },
 	computed: <T>(() -> T) -> Computed<T>,

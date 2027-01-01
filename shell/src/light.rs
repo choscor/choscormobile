@@ -1,4 +1,3 @@
-pub const WAIT_FOR_TOUCH: u32 = 30_000;
 const ANSWERS_UNTIL_DRAWN: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -9,9 +8,6 @@ pub enum Light {
 }
 
 impl Light {
-    pub const NEW: Self = Self::On {
-        left: WAIT_FOR_TOUCH,
-    };
     const WAKING: Self = Self::Waking {
         answers_left: ANSWERS_UNTIL_DRAWN,
     };
@@ -29,9 +25,9 @@ impl Light {
         }
     }
 
-    pub const fn touched(&mut self) {
+    pub const fn touched(&mut self, stays_on: u32) {
         if self.is_on() {
-            *self = Self::NEW;
+            *self = Self::On { left: stays_on };
         }
     }
 
@@ -53,13 +49,13 @@ impl Light {
         }
     }
 
-    pub const fn home_answered(&mut self) -> bool {
+    pub const fn home_answered(&mut self, stays_on: u32) -> bool {
         let Self::Waking { answers_left } = self else {
             return false;
         };
         *answers_left = answers_left.saturating_sub(1);
         if *answers_left == 0 {
-            *self = Self::NEW;
+            *self = Self::On { left: stays_on };
         }
         true
     }

@@ -19,6 +19,7 @@ impl<const SLOTS: usize, const ALARMS: usize> Display for Report<'_, SLOTS, ALAR
             let lock = match guard.key() {
                 Key::Unknown | Key::Open | Key::Unused => "wait",
                 Key::Missing => "new",
+                Key::Renewing => "renew",
                 Key::Closed => "closed",
                 Key::Checking => "checking",
                 Key::Failed => "failed",
@@ -26,6 +27,9 @@ impl<const SLOTS: usize, const ALARMS: usize> Display for Report<'_, SLOTS, ALAR
             write!(formatter, "view=lock lock={lock}")?;
             let seconds = guard.rests().div_ceil(1000);
             write!(formatter, " wrong={} rest={seconds}", guard.wrong_tries())?;
+            if guard.will_renew() {
+                formatter.write_str(" renews=1")?;
+            }
             return write_notices(alarms, texts, formatter);
         }
         match shell.view() {

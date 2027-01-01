@@ -4,22 +4,23 @@
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_shell::{
     Alarms, AppId, Area, Attempt, CONTACTS, Edges, Effect, FILES, Guard, Light, MESSAGES, NewTexts,
-    Outcome, PHOTOS, Phase as Contact, Report, Request, Ringer, Shell, Slot as AppSlot, Surface,
-    Touch as Contacted, is_passcode,
+    Outcome, PHOTOS, Phase as Contact, Preferences, Report, Request, Ringer, Shell,
+    Slot as AppSlot, Surface, Touch as Contacted, is_passcode,
 };
 use choscormobile_user::button::ButtonService;
-use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
+use choscormobile_user::clock::{minute_of_day, ticks, ticks_per_second, ticks_to_ns};
 use choscormobile_user::kernel::{
     Received, Slot, is_stopped, notify, random_words, receive_until, reply, restart, stop,
 };
 use choscormobile_user::layout::SURFACES_TO_READ;
 use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
 use choscormobile_user::shell::{
-    APPS, BAR, CANCEL_ALARM, CANT_OPEN, CLOSE, COPIED, DARK_BARS, DECLINE, DISMISS, DREW, END_PICK,
-    Event, GIVE, GIVES_FILE, GO_HOME, Grant, INSTALL, KEEPER, KEEPS_FILE, LAUNCH, LISTED, LOCK,
-    LONGEST_PICKED, MAKE_ROOM, NEXT, NEXT_ORDER, Order, PICK, PICKING, PLACE_BYTES_PER_MESSAGE,
-    Passcode, READ_OFFERED, READ_PICKED, READ_PLACE, READY, REMOVE, REPORT, SET_ALARM, SILENCE,
-    STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, TEXTS, Ticket, UNLOCK, outcome_from,
+    APPS, BAR, CANCEL_ALARM, CANT_OPEN, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE, COPIED, DARK_BARS,
+    DECLINE, DISMISS, DREW, END_PICK, Event, GIVE, GIVES_FILE, GO_HOME, Grant, INSTALL,
+    KEEP_PASSCODE, KEEPER, KEEPS_FILE, KNOWN_SETTINGS, LAUNCH, LISTED, LOCK, LONGEST_PICKED,
+    MAKE_ROOM, NEXT, NEXT_ORDER, Order, PICK, PICKING, PLACE_BYTES_PER_MESSAGE, Passcode,
+    READ_OFFERED, READ_PICKED, READ_PLACE, READ_SETTINGS, READY, REMOVE, REPORT, SET_ALARM,
+    SILENCE, STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, TEXTS, Ticket, UNLOCK, outcome_from,
 };
 use choscormobile_user::sound::{SpeakerService, Tone};
 use choscormobile_user::touch::{Phase, TimedTouch, Touch, TouchService};
@@ -36,6 +37,7 @@ const KEEPER_PROCESS: Slot = Slot(KEEPER_ENDPOINT.0 + 1);
 const BUTTON: Slot = Slot(KEEPER_PROCESS.0 + 1);
 const SPEAKER: Slot = Slot(BUTTON.0 + 1);
 const BLANK: u32 = 0xFFFF_FFFF;
+const DARK_PAPER: u32 = 0xFF00_0000;
 const LONGEST_SLEEP: u32 = 60_000;
 const LONGEST_DARKNESS: u32 = 3_600_000;
 const MILLISECONDS_PER_FRAME: u32 = 16;
@@ -91,6 +93,7 @@ enum HandOver {
 struct Orders {
     must_lock: bool,
     must_check: bool,
+    settings: Option<u64>,
     attempt: Option<(Attempt, Passcode)>,
     must_list: bool,
     change: Option<Order>,
@@ -101,6 +104,7 @@ struct Orders {
 struct System {
     guard: Guard,
     light: Light,
+    preferences: Preferences,
     orders: Orders,
     tickets: [Option<Ticket>; APPS],
     shell: Shell<APPS>,
@@ -133,12 +137,30 @@ impl Waiting {
         {
             return true;
         }
+        if let Event::Settings(_) = event
+            && self.replaced_settings(event)
+        {
+            return true;
+        }
         if self.count == WAITING_EVENTS {
             return false;
         }
         self.events[(self.first + self.count) % WAITING_EVENTS] = Some(event);
         self.count += 1;
         true
+    }
+
+    const fn replaced_settings(&mut self, event: Event) -> bool {
+        let mut nth = 0;
+        while nth < self.count {
+            let place = &mut self.events[(self.first + nth) % WAITING_EVENTS];
+            if matches!(place, Some(Event::Settings(_))) {
+                *place = Some(event);
+                return true;
+            }
+            nth += 1;
+        }
+        false
     }
 
     const fn ignores(&mut self, touch: Touch) -> bool {
@@ -173,10 +195,14 @@ impl Orders {
             return Some(match attempt {
                 Attempt::Create => Order::Create(passcode),
                 Attempt::Unlock => Order::Unlock(passcode),
+                Attempt::Renew => Order::Renew(passcode),
             });
         }
         if take(&mut self.must_check) {
             return Some(Order::Check);
+        }
+        if let Some(word) = self.settings.take() {
+            return Some(Order::KeepSettings(word));
         }
         if let HandOver::Wanted(order) = self.copy {
             self.copy = HandOver::Started;
@@ -256,7 +282,10 @@ fn main(_: u64) {
     let edges = Edges::new(side(WIDTH), side(HEIGHT), side(BAR), side(STRIP));
     let mut system = System {
         guard: Guard::NEW,
-        light: Light::NEW,
+        light: Light::On {
+            left: Preferences::NEW.screen_time(),
+        },
+        preferences: Preferences::NEW,
         orders: Orders::default(),
         tickets: [None; APPS],
         shell: Shell::new(edges).locked(),
@@ -472,7 +501,7 @@ impl System {
     }
 
     fn must_draw_again(&mut self) -> bool {
-        if !self.light.home_answered() {
+        if !self.light.home_answered(self.preferences.screen_time()) {
             return false;
         }
         let is_drawn = self.light.is_on();
@@ -526,6 +555,11 @@ impl System {
                     self.unlock([first, second, third])
                 };
                 reply(Message([u64::from(is_done), 0, 0, 0]));
+                return;
+            }
+            READ_SETTINGS | CHANGE_SETTINGS | CHANGE_PASSCODE | KEEP_PASSCODE => {
+                let answer = self.use_settings(from, kind, first);
+                reply(Message([answer, 0, 0, 0]));
                 return;
             }
             STORE_CLOSED => {
@@ -595,6 +629,14 @@ impl System {
             && let Some(outcome) = outcome_from(first)
         {
             self.learn(outcome, u8::try_from(second).unwrap_or(u8::MAX));
+            return;
+        }
+        if kind == KNOWN_SETTINGS {
+            if let Some(preferences) = Preferences::from_word(first)
+                && self.orders.settings.is_none()
+            {
+                self.follow(preferences);
+            }
             return;
         }
         if kind == LISTED {
@@ -684,6 +726,55 @@ impl System {
         self.picked.passes = passes;
     }
 
+    fn use_settings(&mut self, from: Surface, kind: u64, word: u64) -> u64 {
+        match kind {
+            READ_SETTINGS => self.preferences.to_word(),
+            CHANGE_SETTINGS => u64::from(self.change_settings(from, word)),
+            CHANGE_PASSCODE => u64::from(self.change_passcode(from)),
+            _ => u64::from(self.keep_passcode(from)),
+        }
+    }
+
+    fn change_settings(&mut self, from: Surface, word: u64) -> bool {
+        let wanted = Preferences::from_word(word);
+        let Some(wanted) = wanted.filter(|_| self.shell.may_change_settings(from)) else {
+            return false;
+        };
+        if wanted != self.preferences {
+            self.follow(wanted);
+            self.orders.settings = Some(word);
+            notify(KEEPER_ENDPOINT);
+        }
+        true
+    }
+
+    fn follow(&mut self, preferences: Preferences) {
+        self.preferences = preferences;
+        self.light.touched(preferences.screen_time());
+        self.send(Surface::Home, Event::Settings(preferences));
+        for slot in (0..).map(AppSlot).take(APPS) {
+            if self.shell.app_in(slot).is_some() {
+                self.send(Surface::App(slot), Event::Settings(preferences));
+            }
+        }
+    }
+
+    fn change_passcode(&mut self, from: Surface) -> bool {
+        let is_allowed = self.shell.may_change_settings(from) && self.guard.renew();
+        if is_allowed {
+            self.hide_everything();
+        }
+        is_allowed
+    }
+
+    fn keep_passcode(&mut self, from: Surface) -> bool {
+        let is_kept = from == Surface::Home && self.guard.keep_passcode();
+        if is_kept {
+            self.show_everything();
+        }
+        is_kept
+    }
+
     fn change_alarms(&mut self, kind: u64, from: Surface, value: u64) -> bool {
         self.pass_time();
         let value = u32::try_from(value).ok();
@@ -760,11 +851,24 @@ impl System {
     fn lock(&mut self) -> bool {
         let is_done = self.guard.close();
         if is_done {
-            self.orders.must_lock = true;
-            notify(KEEPER_ENDPOINT);
-            self.change(|shell, effects| shell.lock(|effect| effects.push(effect)));
+            self.hide_everything();
         }
         is_done
+    }
+
+    fn hide_everything(&mut self) {
+        self.orders.must_lock = true;
+        notify(KEEPER_ENDPOINT);
+        self.change(|shell, effects| shell.lock(|effect| effects.push(effect)));
+    }
+
+    fn show_everything(&mut self) {
+        self.change(|shell, effects| shell.unlock(|effect| effects.push(effect)));
+        for slot in (0..).take(APPS) {
+            if let Some(app) = self.shell.app_in(AppSlot(slot)) {
+                self.order_store(slot, app, false);
+            }
+        }
     }
 
     fn unlock(&mut self, words: [u64; 3]) -> bool {
@@ -787,15 +891,10 @@ impl System {
         let was_open = self.guard.is_open();
         self.guard.learn(outcome);
         self.guard.recall(wrong_tries);
-        if self.guard.is_open() && !self.light.is_on() {
+        if self.guard.has_opened_store() && !self.light.is_on() {
             self.lock();
         } else if self.guard.is_open() && !was_open {
-            self.change(|shell, effects| shell.unlock(|effect| effects.push(effect)));
-            for slot in (0..).take(APPS) {
-                if let Some(app) = self.shell.app_in(AppSlot(slot)) {
-                    self.order_store(slot, app, false);
-                }
-            }
+            self.show_everything();
         } else if was_open && !self.guard.is_open() {
             self.change(|shell, effects| shell.lock(|effect| effects.push(effect)));
         } else {
@@ -822,7 +921,7 @@ impl System {
             if !self.light.is_on() {
                 continue;
             }
-            self.light.touched();
+            self.light.touched(self.preferences.screen_time());
             let contact = Contacted {
                 finger: touch.finger,
                 phase: match touch.phase {
@@ -967,7 +1066,12 @@ impl System {
         self.damage = None;
         self.drawn_at = self.now;
         let mut screen = Screen(DISPLAY);
-        self.shell.compose(damage, BLANK, pixel, |x, y, color| {
+        let paper = if self.preferences.colors.are_dark(minute_of_day()) {
+            DARK_PAPER
+        } else {
+            BLANK
+        };
+        self.shell.compose(damage, paper, pixel, |x, y, color| {
             if let (Ok(column), Ok(row)) = (usize::try_from(x), usize::try_from(y)) {
                 screen.draw(column, row, color);
             }

@@ -68,8 +68,20 @@ pub fn exists(disk: &mut impl Disk) -> Result<bool, StoreError> {
 }
 
 pub fn wrong_tries(disk: &mut impl Disk) -> Result<u64, StoreError> {
+    Ok(tries(disk)?.wrong)
+}
+
+pub fn open_word(disk: &mut impl Disk) -> Result<u64, StoreError> {
+    Ok(tries(disk)?.open_word)
+}
+
+pub fn keep_open_word(disk: &mut impl Disk, word: u64) -> Result<(), StoreError> {
+    tries(disk)?.keep(disk, word).map(|_| ())
+}
+
+fn tries(disk: &mut impl Disk) -> Result<Tries, StoreError> {
     if exists(disk)? {
-        Ok(Tries::load(disk)?.wrong)
+        Tries::load(disk)
     } else {
         Err(StoreError::NoStore)
     }
@@ -103,7 +115,7 @@ impl<D: Disk, R: Randomness> Store<D, R> {
             return Err(StoreError::DiskTooSmall);
         }
         erase(&mut disk)?;
-        Tries::load(&mut disk)?.save(&mut disk, 0)?;
+        Tries::load(&mut disk)?.count(&mut disk, 0)?;
         let master = Key::new(random.bytes());
         let lock = Lock::new(&master, passcode, effort, &mut random)?;
         let space = Space::new(FIRST_FREE_BLOCK, blocks, FIRST_FREE_BLOCK)?;
@@ -486,10 +498,10 @@ fn unlock_counted(
         return Err(StoreError::NoStore);
     }
     let before = Tries::load(disk)?;
-    let counted = before.save(disk, before.wrong.saturating_add(1))?;
+    let counted = before.count(disk, before.wrong.saturating_add(1))?;
     let unlocked = unlock_newest(found, passcode);
     if matches!(unlocked, Ok(_) | Err(StoreError::Damaged)) {
-        counted.save(disk, 0)?;
+        counted.count(disk, 0)?;
     }
     unlocked
 }

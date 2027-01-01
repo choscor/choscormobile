@@ -86,6 +86,7 @@ dependencies = [
  "choscormobile-catalog",
  "choscormobile-luau",
  "choscormobile-package",
+ "choscormobile-shell",
  "choscormobile-ui",
 ]
 

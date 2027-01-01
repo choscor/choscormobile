@@ -107,6 +107,14 @@ impl StoreService {
             .map(|(wrong, _)| wrong)
     }
 
+    pub fn open_word(&self) -> Result<u64, Answer> {
+        self.ask(Operation::OpenWord, [0; 3]).map(|(word, _)| word)
+    }
+
+    pub fn keep_open_word(&self, word: u64) -> Result<(), Answer> {
+        self.ask(Operation::KeepOpenWord, [word, 0, 0]).map(|_| ())
+    }
+
     pub fn lock(&self) -> Result<(), Answer> {
         self.ask(Operation::Lock, [0; 3]).map(|_| ())
     }

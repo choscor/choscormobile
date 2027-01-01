@@ -3,7 +3,7 @@ use std::thread;
 
 use choscormobile_shell::{
     AppId, Area, Attempt, Edges, Effect, FREE_TRIES, Guard, Key, Light, Outcome, Phase, Request,
-    Shell, Slot, Surface, Touch, View, WAIT_FOR_ANSWER, WAIT_FOR_TOUCH,
+    Shell, Slot, Surface, Touch, View, WAIT_FOR_ANSWER,
 };
 
 const SLOTS: usize = 2;
@@ -454,6 +454,7 @@ fn only_a_checked_passcode_opens_the_phone() {
             next.learn(outcome);
             let was_checked = guard.key() == Key::Checking && outcome == Outcome::Opened;
             assert!(!next.is_open() || guard.is_open() || was_checked);
+            assert!(!next.has_opened_store() || guard.has_opened_store() || was_checked);
             found.push(next);
         }
         for wrong in 0..=FREE_TRIES + 1 {
@@ -476,10 +477,21 @@ fn only_a_checked_passcode_opens_the_phone() {
                 "only a new phone gets a passcode"
             );
         }
+        if attempt == Some(Attempt::Renew) {
+            assert_eq!(guard.key(), Key::Renewing, "the old passcode comes first");
+        }
+        found.push(next);
+        let mut next = guard;
+        assert_eq!(next.renew(), guard.key() == Key::Open);
+        assert!(next == guard || next.key() == Key::Closed && next.will_renew());
+        found.push(next);
+        let mut next = guard;
+        assert_eq!(next.keep_passcode(), guard.key() == Key::Renewing);
+        assert!(next == guard || next.is_open());
         found.push(next);
         let mut next = guard;
         next.close();
-        assert!(!next.is_open());
+        assert!(!next.is_open() && !next.has_opened_store() && !next.will_renew());
         found.push(next);
         let mut next = guard;
         next.advance(u32::MAX);
@@ -497,26 +509,27 @@ fn only_a_checked_passcode_opens_the_phone() {
 
 #[test]
 fn the_screen_lights_up_only_after_home_drew_what_it_was_told() {
-    let mut light = Light::NEW;
-    assert!(!light.advance(WAIT_FOR_TOUCH - 1));
-    light.touched();
-    assert!(!light.advance(WAIT_FOR_TOUCH - 1));
+    let wait = 30_000;
+    let mut light = Light::On { left: wait };
+    assert!(!light.advance(wait - 1));
+    light.touched(wait);
+    assert!(!light.advance(wait - 1));
     assert!(light.advance(1), "nobody touched it for long enough");
     light.darken();
-    light.touched();
-    assert!(!light.home_answered());
+    light.touched(wait);
+    assert!(!light.home_answered(wait));
     assert!(!light.advance(u32::MAX));
     assert_eq!(light, Light::Off, "only waking ends the darkness");
     assert_eq!(light.next_change(), None, "a dark screen waits for nothing");
     assert!(light.wake());
     assert!(!light.wake(), "a phone that wakes is not woken again");
     for _ in 0..3 {
-        assert!(light.home_answered() && !light.is_on());
+        assert!(light.home_answered(wait) && !light.is_on());
         light.home_has_news();
     }
-    assert!(light.home_answered() && !light.is_on());
-    assert!(light.home_answered() && light.is_on());
-    assert!(!light.home_answered());
+    assert!(light.home_answered(wait) && !light.is_on());
+    assert!(light.home_answered(wait) && light.is_on());
+    assert!(!light.home_answered(wait));
     assert!(!light.wake(), "a lit phone needs no waking");
 }
 

@@ -78,7 +78,11 @@ fn main(_: u64) {
     };
     let _ = keeper.store.lock();
     keeper.list();
-    keeper.report(keeper.state());
+    let state = keeper.state();
+    if let Ok(word) = keeper.store.open_word() {
+        keeper.shell.knows_settings(word);
+    }
+    keeper.report(state);
     loop {
         while let Some(order) = keeper.shell.next_order() {
             keeper.carry_out(order);
@@ -208,11 +212,23 @@ impl Keeper {
                 let opened = self.store.unlock(passcode.bytes());
                 self.open(opened);
             }
-            Order::Lock => {
-                let _ = self.store.lock();
-                self.forget_installed();
-                notify(TEXTS);
+            Order::Renew(passcode) => {
+                let outcome = match self.store.change_passcode(passcode.bytes()) {
+                    Ok(()) => Outcome::Opened,
+                    Err(problem) => {
+                        note("the passcode was not changed", problem);
+                        self.lock();
+                        Outcome::Closed
+                    }
+                };
+                self.report(outcome);
             }
+            Order::KeepSettings(word) => {
+                if let Err(problem) = self.store.keep_open_word(word) {
+                    note("the settings were not saved", problem);
+                }
+            }
+            Order::Lock => self.lock(),
             Order::Check => self.report(self.state()),
             Order::Grant(grant) => self.grant(&grant),
             Order::List => self.list(),
@@ -243,6 +259,12 @@ impl Keeper {
                 self.list();
             }
         }
+    }
+
+    fn lock(&mut self) {
+        let _ = self.store.lock();
+        self.forget_installed();
+        notify(TEXTS);
     }
 
     fn open(&mut self, answer: Result<(), Answer>) {

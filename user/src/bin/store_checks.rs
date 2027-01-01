@@ -116,6 +116,8 @@ fn check_other_apps(checks: &mut Checks, store: &mut StoreService) {
         thief.erase() == Err(Answer::NotAllowed)
             && thief.unlock(PASSCODE) == Err(Answer::NotAllowed)
             && thief.wrong_tries() == Err(Answer::NotAllowed)
+            && thief.open_word() == Err(Answer::NotAllowed)
+            && thief.keep_open_word(1) == Err(Answer::NotAllowed)
             && thief.remove_app(NOTES) == Err(Answer::NotAllowed)
             && thief.grant(NOTES, 1).err() == Some(Answer::NotAllowed),
     );
