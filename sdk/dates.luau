@@ -98,9 +98,13 @@ function dates.date(parts: any): Date
 	})
 end
 
-function dates.now(): Date
+function dates.clock(): number
 	local clock = env.clock
-	return fromSeconds((clock.at + task.clock - clock.since) / 1000 + clock.zone * 60)
+	return (clock.at + task.clock - clock.since) / 1000
+end
+
+function dates.now(): Date
+	return fromSeconds(dates.clock() + env.clock.zone * 60)
 end
 
 function dates.weekday(date: Date): number

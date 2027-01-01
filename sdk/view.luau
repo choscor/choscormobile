@@ -712,7 +712,7 @@ end
 
 function modifiers.present(self, overlay)
 	local presents = self.presents or {}
-	table.insert(presents, overlay)
+	table.insert(presents, { view = overlay, before = table.clone(self.look) })
 	self.presents = presents
 	return self
 end

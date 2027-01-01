@@ -3320,6 +3320,91 @@ fn words_sliders_and_jumps_follow_the_direction() {
     assert!((three - 20.0).abs() < 1.0, "{three}");
 }
 
+#[test]
+fn what_is_presented_keeps_the_look_around_it() {
+    let source = |around: &str, before: &str, kind: &str| {
+        format!(
+            "local on = ui.state(true)
+            local function inside() return ui.Text('Seen'):color('accent'):padding(20) end
+            return function()
+                return ui.Column {{ ui.Column {{}}{before}:{kind}(on, inside) }}{around}
+            end"
+        )
+    };
+    let red = ":tint({ hex = '#FF0000' })";
+    for kind in ["cover", "sheet"] {
+        let has_red = |around: &str, before: &str| {
+            let app = screen(&source(around, before, kind));
+            app.canvas().pixels().contains(&0xFFFF_0000)
+        };
+        assert!(has_red(red, ""), "{kind}");
+        assert!(!has_red("", red), "{kind}");
+        assert!(!has_red("", ""), "{kind}");
+    }
+    let same = screen(
+        "local on = ui.state(true)
+        return function()
+            return ui.Stack {}:cover(on, function() return ui.Text('Seen'):color('accent') end)
+                :tint({ hex = '#FF0000' }):theme('dark'):font('largeTitle')
+        end",
+    );
+    looks_like(&same, "presented-look", 0xB240_A085_BA20_5EB5);
+}
+
+#[test]
+fn spaces_at_the_end_never_cut_a_text() {
+    let seen = |words: &str| {
+        fingerprint(&screen(&format!(
+            "return function() return ui.Column {{ ui.Text('{words}'):lineLimit(1) }} end"
+        )))
+    };
+    assert_eq!(seen("12:50"), seen("12:50  "));
+    assert_eq!(seen("12:50"), seen("12:50     "));
+    assert_ne!(seen("12:50"), seen("12:51"));
+}
+
+#[test]
+fn a_stopwatch_shows_parts_of_a_second() {
+    let source = app("return function()
+            local started = ui.clock()
+            return function()
+                return ui.Column {
+                    ui.Timeline(0.1, function() return ui.Text(string.format('%.1f', ui.clock() - started)) end),
+                    ui.Text(string.format('since 1970: %.3f', started)),
+                }
+            end
+        end");
+    let bundle = Bundle {
+        main: source,
+        clock: Clock {
+            milliseconds: 1_798_807_921_250,
+            zone_minutes: 420,
+        },
+        ..Bundle::default()
+    };
+    let mut app = open(&bundle, Screen::new(SIZE, 1.0, Theme::Light)).expect("open");
+    assert_eq!(labels(&app), "0.0\nsince 1970: 1798807921.250\n");
+    for _ in 0..25 {
+        app.advance(50).expect("wait");
+    }
+    let shown = labels(&app);
+    assert!(
+        shown.starts_with("1.2\n") || shown.starts_with("1.3\n"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn clock_and_calculator_icons_are_drawn() {
+    let app = screen(
+        "return function()
+            return ui.Row { ui.Icon('stopwatch'), ui.Icon('timer'), ui.Icon('pin'), ui.Icon('calculator') }
+                :gap(20):font(60)
+        end",
+    );
+    looks_like(&app, "clock-icons", 0x9D24_8DFC_8728_B4F6);
+}
+
 const BENT: &str = "local open = ui.state(false)
     local taps = ui.state(0)
     local function card(name)

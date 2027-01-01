@@ -8,7 +8,7 @@ const HALF_STROKE: f32 = 1.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Icon(usize);
 
-const ICONS: [(&str, &str); 48] = [
+const ICONS: [(&str, &str); 52] = [
     ("add", "M12 5 L12 19 M5 12 L19 12"),
     (
         "archive",
@@ -24,6 +24,10 @@ const ICONS: [(&str, &str); 48] = [
         "M5 17 Q7 15 7 10 Q7 5 12 5 Q17 5 17 10 Q17 15 19 17 Z M10 20 Q12 21.5 14 20 M12 3 L12 5",
     ),
     ("bluetooth", "M7 8 L17 16 L12 20 L12 4 L17 8 L7 16"),
+    (
+        "calculator",
+        "M4 3 L20 3 L20 21 L4 21 Z M8 7.5 L16 7.5 O8 12.5 0.2 O12 12.5 0.2 O16 12.5 0.2 O8 17 0.2 O12 17 0.2 O16 17 0.2",
+    ),
     (
         "calendar",
         "M4 6 L20 6 L20 20 L4 20 Z M4 11 L20 11 M8 3 L8 7 M16 3 L16 7",
@@ -102,6 +106,10 @@ const ICONS: [(&str, &str); 48] = [
         "picture",
         "M3 5 L21 5 L21 19 L3 19 Z M3 16 L9 11 L14 16 L17 13.5 L21 17 O16 9 1",
     ),
+    (
+        "pin",
+        "M8 4 L16 4 M9.5 4 L9.5 10 L6.5 14 L17.5 14 L14.5 10 L14.5 4 M12 14 L12 21",
+    ),
     ("play", "M7 4.5 L19 12 L7 19.5 Z"),
     (
         "refresh",
@@ -125,6 +133,14 @@ const ICONS: [(&str, &str); 48] = [
     (
         "star",
         "M12 3.5 L14.6 9 L20.6 9.8 L16.2 14 L17.3 20 L12 17.1 L6.7 20 L7.8 14 L3.4 9.8 L9.4 9 Z",
+    ),
+    (
+        "stopwatch",
+        "O12 14 7.5 M12 14 L12 9.5 M10 3 L14 3 M12 3 L12 6.5 M18 7.5 L19.5 6",
+    ),
+    (
+        "timer",
+        "M6 3 L18 3 M6 21 L18 21 M7.5 3 L7.5 6.5 L12 12 L16.5 6.5 L16.5 3 M7.5 21 L7.5 17.5 L12 12 L16.5 17.5 L16.5 21",
     ),
     ("up", "M5 15 L12 8 L19 15"),
     (

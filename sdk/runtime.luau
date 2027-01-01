@@ -64,6 +64,8 @@ local nextId = 1
 local root: Scope? = nil
 local environment: Environment? = nil
 local overlays: { any } = {}
+local INHERITED = { "tint", "theme", "font", "bold", "textSizes", "direction" }
+local surroundings: { look: any, parent: any }? = nil
 local scopes = 0
 local names: { [string]: number } = {}
 local nameCount = 0
@@ -1068,8 +1070,42 @@ local function writePlain(made: any, scope: Scope, path: string): number
 	return 1
 end
 
+local function surround(made: any)
+	for _, name in INHERITED do
+		if made.look[name] ~= nil then
+			surroundings = { look = made.look, parent = surroundings }
+			return
+		end
+	end
+end
+
+local function inherited(own: any, before: any, parent: any): any
+	local look: any = {}
+	for _, name in INHERITED do
+		if own[name] ~= before[name] then
+			look[name] = own[name]
+		end
+		local place = parent
+		while look[name] == nil and place do
+			look[name] = place.look[name]
+			place = place.parent
+		end
+	end
+	return look
+end
+
+local function around(overlay: any): any
+	if next(overlay.look) == nil then
+		return overlay.view
+	end
+	local made = view.new("Stack", { overlay.view })
+	made.look = overlay.look
+	return made
+end
+
 function writeViews(made: any, scope: Scope, path: string): number
-	local outer = environment
+	local outer, outside = environment, surroundings
+	surround(made)
 	if made.provided then
 		for key, value in made.provided do
 			environment = { key = key, value = value, parent = environment }
@@ -1079,14 +1115,15 @@ function writeViews(made: any, scope: Scope, path: string): number
 	if made.presents then
 		for index, overlay in made.presents do
 			table.insert(overlays, {
-				view = overlay,
+				view = overlay.view,
+				look = inherited(made.look, overlay.before, outside),
 				scope = scope,
 				path = `{path}/overlay:{index}`,
 				environment = environment,
 			})
 		end
 	end
-	environment = outer
+	environment, surroundings = outer, outside
 	return count
 end
 
@@ -1096,7 +1133,7 @@ local function writeAll(scope: Scope, curve: any)
 	seeking = nil
 	emitted = 0
 	slot, order = nil, nil
-	environment = nil
+	environment, surroundings = nil, nil
 	table.clear(overlays)
 	table.clear(visited)
 	writeByte(KINDS.Stack)
@@ -1111,7 +1148,7 @@ local function writeAll(scope: Scope, curve: any)
 	local written = writeScope(scope)
 	for _, overlay in overlays do
 		environment = overlay.environment
-		written += writeViews(overlay.view, overlay.scope, overlay.path)
+		written += writeViews(around(overlay), overlay.scope, overlay.path)
 	end
 	buffer.writeu32(bytes, children, written)
 	for _, seen in visited do
