@@ -1,9 +1,11 @@
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
 
+use crate::bend::{Bend, Matrix};
 use crate::color::{Color, Rgba, Theme};
 use crate::comfort::Comfort;
 use crate::drawing::Stroke;
@@ -41,6 +43,16 @@ const SMALL_SHAPE: f32 = 10.0;
 const LARGEST_MASK: f32 = 400.0;
 const NAMED: u64 = 1 << 40;
 const ROUNDING: f32 = 0.01;
+const LIMITLESS: Rect = Rect {
+    origin: Point {
+        x: -ENDLESS,
+        y: -ENDLESS,
+    },
+    size: Size {
+        width: 2.0 * ENDLESS,
+        height: 2.0 * ENDLESS,
+    },
+};
 
 #[derive(Clone, Copy)]
 struct Inherited {
@@ -52,6 +64,7 @@ struct Inherited {
     opacity: f32,
     full: f32,
     disabled: bool,
+    is_bent: bool,
     theme: Option<Theme>,
     tint: Option<Color>,
     text_scale: f32,
@@ -212,6 +225,19 @@ impl Map {
         }
     }
 
+    fn bend(self, area: Rect, bend: &Bend) -> Option<(Matrix, Matrix)> {
+        let Point { x, y } = self.turn;
+        let Point { x: right, y: down } = self.point(area.origin);
+        let here = Matrix([
+            [x * self.zoom, -y * self.zoom, right],
+            [y * self.zoom, x * self.zoom, down],
+            [0.0, 0.0, 1.0],
+        ]);
+        let matrix = bend.matrix(area.size);
+        let back = matrix.inverse()?;
+        Some((matrix.seen_from(&here)?, back.seen_from(&here)?))
+    }
+
     fn inside(self, area: Rect, look: &Look, drift: Point) -> Self {
         let center = Point {
             x: area.origin.x + look.size.width * 0.5,
@@ -272,6 +298,7 @@ impl Inherited {
         opacity: 1.0,
         full: 1.0,
         disabled: false,
+        is_bent: false,
         theme: None,
         tint: None,
         text_scale: 1.0,
@@ -289,6 +316,7 @@ impl Inherited {
             opacity: self.opacity * style.opacity.unwrap_or(1.0),
             full: self.full * style.opacity.unwrap_or(1.0),
             disabled: self.disabled || style.disabled || style.touch.includes(TouchUse::UNTOUCHED),
+            is_bent: self.is_bent,
             theme: style.theme.or(self.theme),
             tint: style.tint.or(self.tint),
             text_scale: match style.text_sizes {
@@ -839,6 +867,7 @@ impl Layout<'_> {
                     }),
                     ..look.effects
                 }),
+            bend: style.effects.as_ref().map_or(Bend::NONE, |look| look.bend),
         }
     }
 
@@ -1081,6 +1110,10 @@ impl Layout<'_> {
             && self.seek.is_none()
             && style.zoom <= 1.0
             && style.turn.abs() <= 0.0
+            && style
+                .effects
+                .as_ref()
+                .is_none_or(|look| look.bend == Bend::NONE)
             && style.shadow.is_none()
             && style.shift == Point::default();
         let mut shown = room.map.rect(area);
@@ -1138,15 +1171,19 @@ impl Layout<'_> {
             blur: shown.effects.blur * place.map.zoom * self.scale,
             ..shown.effects
         };
-        let blending = view
-            .style
-            .effects
-            .as_ref()
-            .map_or(Blending::Normal, |look| look.blending);
+        let blending = if shown.bend == Bend::NONE {
+            blending_of(view)
+        } else {
+            Blending::Normal
+        };
         scene.marks.push(Mark {
             visible,
             color: faded(Rgba::from_hex(0xFFFF_FFFF), opacity),
-            ..Mark::bare(Shape::Close(Finish { effects, blending }))
+            ..Mark::bare(Shape::Close(Finish {
+                effects,
+                blending,
+                bend: None,
+            }))
         });
     }
 
@@ -1349,6 +1386,7 @@ impl Layout<'_> {
                 shift: Point::default(),
                 zoom: 1.0,
                 turn: 0.0,
+                bend: Bend::NONE,
                 opacity: 1.0,
                 ..*shown
             };
@@ -1395,9 +1433,12 @@ impl Layout<'_> {
             inherited.color = Color::Exact(shown.color);
         }
         let opacity = place.inherited.opacity * shown.opacity;
-        let is_group = has_mask(view) || style.effects.is_some() || shown.effects != Effects::NONE;
-        inherited.opacity = if is_group { 1.0 } else { opacity };
-        inherited.full = if is_group {
+        let is_bent = shown.bend != Bend::NONE;
+        let is_group = has_mask(view)
+            || shown.effects != Effects::NONE
+            || (style.effects.is_some() && !is_bent);
+        inherited.opacity = if is_group || is_bent { 1.0 } else { opacity };
+        inherited.full = if is_group || is_bent {
             1.0
         } else {
             place.inherited.full * target.opacity
@@ -1433,6 +1474,104 @@ impl Layout<'_> {
             inherited,
             ..place
         };
+        if is_bent {
+            self.place_bent(view, place, &shown, (is_group, opacity), scene);
+        } else {
+            self.place_shown(view, place, &shown, (is_group, opacity), scene);
+        }
+        let end = scene.marks.len();
+        if let Some(seen) = scene.sight.as_mut().and_then(|sight| sight.get_mut(&id)) {
+            seen.marks.end = end;
+        }
+    }
+
+    fn place_bent(
+        &self,
+        view: &View,
+        outer: Place,
+        shown: &Look,
+        (is_group, opacity): (bool, f32),
+        scene: &mut Scene,
+    ) {
+        let loose = |rect: Rect| {
+            if outer.inherited.is_bent {
+                return rect;
+            }
+            let Size { width, height } = rect.size;
+            rect.expand(Insets {
+                top: height * 0.5,
+                trailing: width * 0.5,
+                bottom: height * 0.5,
+                leading: width * 0.5,
+            })
+        };
+        let inner = Place {
+            visible: loose(outer.visible),
+            reach: loose(outer.reach),
+            clip: None,
+            inherited: Inherited {
+                is_bent: true,
+                ..outer.inherited
+            },
+            ..outer
+        };
+        let opened = scene.marks.len();
+        let targets = scene.targets.len();
+        let heard = scene.spoken.as_ref().map_or(0, Speech::place);
+        scene.marks.push(Mark::bare(Shape::Open { reach: 0 }));
+        self.place_shown(view, inner, shown, (is_group, 1.0), scene);
+        let touched = outer.rest.bend(outer.area, &shown.bend);
+        let place = |area: Rect, reach: Rect| {
+            let bounds = touched.as_ref().and_then(|(matrix, _)| matrix.bounds(area));
+            bounds.map_or_else(Rect::default, |bounds| bounds.intersect(reach))
+        };
+        for target in &mut scene.targets[targets..] {
+            target.visible = place(target.visible, outer.reach);
+            target.area = place(target.area, LIMITLESS);
+        }
+        if let Some(spoken) = &mut scene.spoken {
+            spoken.move_areas(heard, |area| place(area, LIMITLESS));
+        }
+        let drawn = scene.marks[opened..]
+            .iter()
+            .fold(PixelRect::default(), |all, mark| all.union(mark.visible))
+            .intersect(inner.visible.to_pixels(self.scale));
+        let bent = outer.map.bend(outer.area, &shown.bend);
+        let scaled = bent.and_then(|(matrix, back)| {
+            let scale = Matrix::zoom(self.scale);
+            Some((matrix.seen_from(&scale)?, back.seen_from(&scale)?))
+        });
+        let (Some((matrix, back)), false) = (scaled, drawn.is_empty()) else {
+            scene.marks.truncate(opened);
+            return;
+        };
+        let most = outer.visible.to_pixels(self.scale);
+        let visible = matrix.bounds(drawn.to_rect()).map_or(most, |bounds| {
+            bounds.to_pixels(1.0).shrink(-1).intersect(most)
+        });
+        scene.marks[opened].area = drawn;
+        scene.marks[opened].visible = visible;
+        scene.marks.push(Mark {
+            visible,
+            color: faded(Rgba::from_hex(0xFFFF_FFFF), opacity),
+            clip: outer.clip,
+            ..Mark::bare(Shape::Close(Finish {
+                effects: Effects::NONE,
+                blending: blending_of(view),
+                bend: Some(Box::new(back)),
+            }))
+        });
+    }
+
+    fn place_shown(
+        &self,
+        view: &View,
+        place: Place,
+        shown: &Look,
+        (is_group, opacity): (bool, f32),
+        scene: &mut Scene,
+    ) {
+        let style = &view.style;
         let body = Place {
             area: Rect {
                 size: shown.size,
@@ -1442,9 +1581,9 @@ impl Layout<'_> {
         };
         let opened = scene.marks.len();
         if is_group {
-            self.open_group(&place, &shown, scene);
+            self.open_group(&place, shown, scene);
         }
-        self.place_backing(view, body, &shown, scene);
+        self.place_backing(view, body, shown, scene);
         let outer = place;
         let place = self.clipped(style, place, body.area, shown.corner);
         let stretches = matches!(view.kind, Kind::Shape(_) | Kind::Picture(_));
@@ -1452,7 +1591,7 @@ impl Layout<'_> {
             area: if stretches { body.area } else { place.area }.shrink(self.hug(
                 view,
                 place.area.size,
-                inherited,
+                place.inherited,
             )),
             ..place
         };
@@ -1462,23 +1601,19 @@ impl Layout<'_> {
         Self::add_target(view, &place, scene);
         let heard = scene.spoken.as_ref().map_or(0, Speech::place);
         self.place_layers(view, Layer::Behind, place, scene);
-        self.place_within_bars(view, place, inner, &shown, scene);
+        self.place_within_bars(view, place, inner, shown, scene);
         self.place_layers(view, Layer::Over, place, scene);
         if let Some(spoken) = &mut scene.spoken {
             let area = place.rest.rect(place.area);
-            finish(view, area, inherited.disabled, heard, spoken);
+            finish(view, area, place.inherited.disabled, heard, spoken);
         }
         let edge = Place {
             area: body.area,
             ..outer
         };
-        self.place_border(view, edge, &shown, scene);
+        self.place_border(view, edge, shown, scene);
         if is_group {
-            self.close_group(view, outer, &shown, (opened, opacity), scene);
-        }
-        let end = scene.marks.len();
-        if let Some(seen) = scene.sight.as_mut().and_then(|sight| sight.get_mut(&id)) {
-            seen.marks.end = end;
+            self.close_group(view, outer, shown, (opened, opacity), scene);
         }
     }
 
@@ -2142,6 +2277,11 @@ fn content_of(view: &View, marks: Range<usize>) -> Option<Content> {
         poses,
         marks,
     })
+}
+
+fn blending_of(view: &View) -> Blending {
+    let look = view.style.effects.as_ref();
+    look.map_or(Blending::Normal, |look| look.blending)
 }
 
 fn near_edge(style: &Style, place: &Place, window: Option<(Rect, Axis)>, look: Look) -> Look {

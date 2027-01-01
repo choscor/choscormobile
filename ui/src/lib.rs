@@ -3,6 +3,7 @@
 
 extern crate alloc;
 
+mod bend;
 mod canvas;
 mod color;
 mod comfort;

@@ -5,29 +5,7 @@ local view = require("@choscormobile/view")
 local drawing = {}
 local modifiers = view.modifiers
 
-local PLACES = {
-	center = { 0.5, 0.5 },
-	top = { 0.5, 0 },
-	bottom = { 0.5, 1 },
-	leading = { 0, 0.5 },
-	trailing = { 1, 0.5 },
-	topLeading = { 0, 0 },
-	topTrailing = { 1, 0 },
-	bottomLeading = { 0, 1 },
-	bottomTrailing = { 1, 1 },
-}
-
-local function place(name: any, usual: string): (number, number)
-	local chosen = name or usual
-	if type(chosen) == "table" then
-		return chosen.x, chosen.y
-	end
-	local found = (PLACES :: any)[chosen]
-	if not found then
-		error(`there is no place '{chosen}' in a gradient`, 3)
-	end
-	return found[1], found[2]
-end
+local place = view.place
 
 local function gradient(spread: number, colors: { any }, places: { number }): any
 	if type(colors) ~= "table" or #colors < 2 or #colors > 32 then
