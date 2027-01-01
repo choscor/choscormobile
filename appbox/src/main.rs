@@ -48,6 +48,7 @@ const MOST_SAVED_BYTES: u64 = 4 << 20;
 const MILLISECONDS_BEFORE_SAVING: u64 = 1000;
 const MILLISECONDS_PER_FRAME: u32 = 16;
 const LONGEST_SLEEP: u32 = 60_000;
+const LONGEST_PAUSE: u32 = 3_600_000;
 const NANOSECONDS_PER_MILLISECOND: u64 = 1_000_000;
 const VIETNAM_ZONE_MINUTES: i32 = 7 * 60;
 
@@ -324,7 +325,7 @@ impl Running {
         let saves_in = self.keep_saved();
         let waits = match self.app.next_change() {
             _ if has_more || is_answered => 0,
-            _ if self.is_paused => LONGEST_SLEEP,
+            _ if self.is_paused => LONGEST_PAUSE,
             _ if !self.unanswered.is_empty() => MILLISECONDS_PER_FRAME,
             Some(0) => MILLISECONDS_PER_FRAME,
             Some(change) => change.min(LONGEST_SLEEP),
@@ -489,10 +490,7 @@ impl Running {
         let elapsed = now.saturating_sub(self.now);
         self.now = now;
         let elapsed = u32::try_from(elapsed).unwrap_or(u32::MAX);
-        self.app.advance(elapsed.min(LONGEST_SLEEP * 2))?;
-        if elapsed > LONGEST_SLEEP * 2 {
-            self.app.set_clock(clock())?;
-        }
+        self.app.catch_up_to(clock(), elapsed)?;
         for number in take(&mut self.unanswered) {
             self.app.answer(number, &[])?;
         }

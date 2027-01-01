@@ -21,7 +21,6 @@ pub const SLOTS: usize = 6;
 const ALARMS: usize = 16;
 const BAR: f32 = 32.0;
 const STRIP: f32 = 24.0;
-const LONGEST_CATCH_UP: u32 = 61_000;
 const PICKERS: [AppId; 3] = [CONTACTS, PHOTOS, FILES];
 
 #[derive(Clone, Copy)]
@@ -505,8 +504,8 @@ impl Phone {
                 self.slots[usize::from(slot.0)] = None;
                 Vec::new()
             }
-            Effect::Pause(slot) => self.ask(Surface::App(slot), |host| host.app.set_active(false)),
-            Effect::Resume(slot) => self.resume(slot),
+            Effect::Pause(surface) => self.ask(surface, |host| host.app.set_active(false)),
+            Effect::Resume(surface) => self.resume(surface),
             Effect::Touch(surface, touch) => {
                 let scale = self.look.scale;
                 self.ask(surface, |host| {
@@ -544,12 +543,11 @@ impl Phone {
         }
     }
 
-    fn resume(&mut self, slot: Slot) -> Vec<Effect> {
+    fn resume(&mut self, surface: Surface) -> Vec<Effect> {
         let clock = self.clock;
-        self.ask(Surface::App(slot), |host| {
+        self.ask(surface, |host| {
             let idle = take(&mut host.idle);
-            host.app.advance(idle.min(LONGEST_CATCH_UP))?;
-            host.app.set_clock(clock)?;
+            host.app.catch_up_to(clock, idle)?;
             host.app.set_active(true)
         })
     }
@@ -650,10 +648,7 @@ impl Device for Phone {
         }
         let clock = self.clock;
         let pass = |host: &mut Host| {
-            host.app.advance(milliseconds.min(LONGEST_CATCH_UP))?;
-            if milliseconds > LONGEST_CATCH_UP {
-                host.app.set_clock(clock)?;
-            }
+            host.app.catch_up_to(clock, milliseconds)?;
             for number in take(&mut host.unanswered) {
                 host.app.answer(number, &[])?;
             }

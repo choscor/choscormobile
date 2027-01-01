@@ -66,8 +66,8 @@ pub enum Effect {
     StartPicker(Slot, AppId),
     PickEnded(Slot),
     Stop(Slot),
-    Pause(Slot),
-    Resume(Slot),
+    Pause(Surface),
+    Resume(Surface),
     Touch(Surface, Touch),
     StopHome,
     StartHome,
@@ -217,6 +217,24 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     pub fn unlock(&mut self, mut effect: impl FnMut(Effect)) {
         self.is_locked = false;
         effect(Effect::Report);
+    }
+
+    pub fn darken(&mut self, mut effect: impl FnMut(Effect)) {
+        self.release_fingers(&mut effect);
+        self.turn_home(Effect::Pause, &mut effect);
+    }
+
+    pub fn wake(&mut self, mut effect: impl FnMut(Effect)) {
+        self.turn_home(Effect::Resume, &mut effect);
+        effect(Effect::Report);
+        effect(Effect::Draw(self.edges.screen));
+    }
+
+    fn turn_home(&mut self, turned: fn(Surface) -> Effect, effect: &mut impl FnMut(Effect)) {
+        if self.home_runs {
+            self.ask(Surface::Home);
+            effect(turned(Surface::Home));
+        }
     }
 
     pub fn request(
@@ -524,13 +542,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
         if before == view {
             return;
         }
-        for finger in 0..FINGERS {
-            if let Grip::Held { by, x, y } = self.fingers[finger] {
-                self.fingers[finger] = Grip::Nobody;
-                #[expect(clippy::cast_possible_truncation)]
-                self.deliver(by, finger as u8, Phase::Cancel, (x, y), effect);
-            }
-        }
+        self.release_fingers(effect);
         self.motion = self.motion_between(before, view);
         if let View::App(slot) = before {
             if let Some(asker) = self.picks_for(slot) {
@@ -542,7 +554,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
                 }
             } else {
                 self.ask(Surface::App(slot));
-                effect(Effect::Pause(slot));
+                effect(Effect::Pause(Surface::App(slot)));
             }
         }
         self.view = view;
@@ -554,10 +566,20 @@ impl<const SLOTS: usize> Shell<SLOTS> {
                 self.recent[0] = Some(slot);
             }
             self.ask(Surface::App(slot));
-            effect(Effect::Resume(slot));
+            effect(Effect::Resume(Surface::App(slot)));
         }
         effect(Effect::Report);
         effect(Effect::Draw(self.edges.screen));
+    }
+
+    fn release_fingers(&mut self, effect: &mut impl FnMut(Effect)) {
+        for finger in 0..FINGERS {
+            let grip = core::mem::replace(&mut self.fingers[finger], Grip::Nobody);
+            if let Grip::Held { by, x, y } = grip {
+                #[expect(clippy::cast_possible_truncation)]
+                self.deliver(by, finger as u8, Phase::Cancel, (x, y), effect);
+            }
+        }
     }
 
     fn motion_between(&self, before: View, after: View) -> Option<Motion> {
