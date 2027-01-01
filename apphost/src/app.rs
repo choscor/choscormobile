@@ -1,15 +1,18 @@
 use std::fmt;
+use std::time::Duration;
 
 use luau::{Engine, Limits};
-use ui::{Canvas, PixelRect, Screen, Touch, WireError};
+use ui::{Canvas, Event, KeyPress, PixelRect, Screen, Touch, WireError};
 
 const LIMITS: Limits = Limits {
     memory: 64 << 20,
     steps: 20_000_000,
 };
 const RUNTIME: &str = "@choscor/runtime";
-const KIT: [(&str, &str); 3] = [
+const KIT: [(&str, &str); 5] = [
     ("@choscor/reactive", include_str!("../../sdk/reactive.luau")),
+    ("@choscor/view", include_str!("../../sdk/view.luau")),
+    ("@choscor/controls", include_str!("../../sdk/controls.luau")),
     ("@choscor/ui", include_str!("../../sdk/ui.luau")),
     (RUNTIME, include_str!("../../sdk/runtime.luau")),
 ];
@@ -56,15 +59,33 @@ impl App {
         }
         engine.add("app", source)?;
         let mut app = Self { engine, screen };
-        app.run("start", 0)?;
+        app.run("start", &[])?;
         Ok(app)
     }
 
     pub fn touch(&mut self, touch: Touch) -> Result<(), AppError> {
-        match self.screen.touch(touch) {
-            Some(action) => self.run("tap", action.0),
-            None => Ok(()),
-        }
+        let events = self.screen.touch(touch);
+        self.deliver(&events)
+    }
+
+    pub fn type_key(&mut self, key: &KeyPress) -> Result<(), AppError> {
+        let events = self.screen.type_key(key);
+        self.deliver(&events)
+    }
+
+    pub fn advance(&mut self, milliseconds: u32) {
+        self.screen.advance(milliseconds);
+    }
+
+    pub fn advance_by(&mut self, elapsed: Duration) -> u32 {
+        let milliseconds = u32::try_from(elapsed.as_millis()).unwrap_or(u32::MAX);
+        self.advance(milliseconds);
+        milliseconds
+    }
+
+    #[must_use]
+    pub const fn is_moving(&self) -> bool {
+        self.screen.is_moving()
     }
 
     pub fn take_damage(&mut self) -> PixelRect {
@@ -85,8 +106,15 @@ impl App {
         self.engine.memory_used()
     }
 
-    fn run(&mut self, entry: &str, argument: u32) -> Result<(), AppError> {
-        let frame = self.engine.call(RUNTIME, entry, argument.into())?;
+    fn deliver(&mut self, events: &[Event]) -> Result<(), AppError> {
+        for event in events {
+            self.run("receive", &ui::encode(event))?;
+        }
+        Ok(())
+    }
+
+    fn run(&mut self, entry: &str, argument: &[u8]) -> Result<(), AppError> {
+        let frame = self.engine.call(RUNTIME, entry, argument)?;
         if !frame.is_empty() {
             self.screen.show(ui::decode(&frame)?);
         }

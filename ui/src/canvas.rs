@@ -5,7 +5,7 @@ use crate::color::Rgba;
 use crate::geometry::{PixelRect, Point};
 use crate::num::{index, round, to_f32};
 use crate::path::{Mask, Path};
-use crate::scene::{Mark, Scene};
+use crate::scene::{Scene, Shape};
 use crate::text::{Glyph, Typesetter};
 
 const LARGEST_CORNER: i32 = 1024;
@@ -13,6 +13,12 @@ const LARGEST_CORNER: i32 = 1024;
 pub struct Canvas {
     size: PixelRect,
     pixels: Vec<u32>,
+}
+
+struct RoundedRect {
+    area: PixelRect,
+    corner: i32,
+    mask: Mask,
 }
 
 const fn mix(under: u8, over: u8, amount: u8) -> u8 {
@@ -55,24 +61,25 @@ impl Canvas {
     ) {
         let clip = clip.intersect(self.size);
         for mark in &scene.marks {
-            let clip = clip.intersect(mark.area());
+            let clip = clip.intersect(mark.visible);
             if clip.is_empty() {
                 continue;
             }
-            match mark {
-                Mark::Fill {
-                    area,
-                    corner,
-                    color,
-                } => self.fill(*area, *corner, *color, clip),
-                Mark::Text {
-                    origin,
-                    glyphs,
-                    color,
-                    ..
-                } => {
+            match &mark.shape {
+                Shape::Fill { corner } => {
+                    let outer = RoundedRect::new(mark.area, *corner);
+                    self.cover(mark.color, clip, |x, y| outer.coverage(x, y));
+                }
+                Shape::Border { corner, width } => {
+                    let outer = RoundedRect::new(mark.area, *corner);
+                    let inner = RoundedRect::new(mark.area.shrink(*width), corner - width);
+                    self.cover(mark.color, clip, |x, y| {
+                        mix(0, outer.coverage(x, y), u8::MAX - inner.coverage(x, y))
+                    });
+                }
+                Shape::Glyphs { origin, glyphs } => {
                     for glyph in glyphs {
-                        self.glyph(*glyph, *origin, *color, type_setter, scale, clip);
+                        self.glyph(*glyph, *origin, mark.color, type_setter, scale, clip);
                     }
                 }
             }
@@ -108,19 +115,10 @@ impl Canvas {
         }
     }
 
-    fn fill(&mut self, area: PixelRect, corner: i32, color: Rgba, clip: PixelRect) {
-        let corner = corner.clamp(0, LARGEST_CORNER.min(area.width().min(area.height()) / 2));
-        let mask = Path::top_leading_corner(to_f32(corner)).rasterize(|point| point);
+    fn cover(&mut self, color: Rgba, clip: PixelRect, coverage: impl Fn(i32, i32) -> u8) {
         for y in clip.top..clip.bottom {
-            let from_edge = (y - area.top).min(area.bottom - 1 - y);
             for x in clip.left..clip.right {
-                let from_side = (x - area.left).min(area.right - 1 - x);
-                let coverage = if from_edge < corner && from_side < corner {
-                    mask.at(from_side, from_edge)
-                } else {
-                    u8::MAX
-                };
-                self.blend(x, y, color, coverage);
+                self.blend(x, y, color, coverage(x, y));
             }
         }
     }
@@ -139,6 +137,27 @@ impl Canvas {
                 mix(green, color.green, amount),
                 mix(blue, color.blue, amount),
             ]);
+        }
+    }
+}
+
+impl RoundedRect {
+    fn new(area: PixelRect, corner: i32) -> Self {
+        let most = LARGEST_CORNER.min(area.width().min(area.height()) / 2);
+        let corner = corner.clamp(0, most);
+        let mask = Path::top_leading_corner(to_f32(corner)).rasterize(|point| point);
+        Self { area, corner, mask }
+    }
+
+    fn coverage(&self, x: i32, y: i32) -> u8 {
+        let across = (x - self.area.left).min(self.area.right - 1 - x);
+        let down = (y - self.area.top).min(self.area.bottom - 1 - y);
+        if across < 0 || down < 0 {
+            0
+        } else if across < self.corner && down < self.corner {
+            self.mask.at(across, down)
+        } else {
+            u8::MAX
         }
     }
 }

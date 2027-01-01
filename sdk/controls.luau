@@ -1,0 +1,625 @@
+--!strict
+
+local reactive = require("@choscor/reactive")
+local view = require("@choscor/view")
+
+type Drag = { at: { x: number, y: number }, size: { width: number, height: number } }
+
+local controls = {}
+local new = view.new
+local component = view.component
+local modifiers = view.modifiers
+
+local FILL = { maxWidth = math.huge }
+local FADED = 0.4
+
+local function text(words: any): any
+	local made = new("Text")
+	made.text = tostring(words)
+	return made
+end
+
+local function icon(name: string): any
+	local made = new("Icon")
+	made.text = name
+	return made
+end
+
+local function spacer(): any
+	return new("Spacer")
+end
+
+local function row(children: { any }): any
+	return new("Row", children)
+end
+
+local function column(children: { any }): any
+	return new("Column", children)
+end
+
+local function stack(children: { any }): any
+	return new("Stack", children)
+end
+
+local function labelled(label: any): any
+	return if type(label) == "table" then label else text(label)
+end
+
+controls.Text = text
+controls.Icon = icon
+controls.Spacer = spacer
+controls.Row = row
+controls.Column = column
+controls.Stack = stack
+
+function controls.Group(children: { any }): any
+	return new("Group", children)
+end
+
+local function styled(name: string, base: (any) -> any): (any, (any) -> any)
+	local key = view.key(`{name} style`, base)
+	return key, function(draw)
+		if type(draw) ~= "function" then
+			error(`a {name} style is a function that returns a view`, 2)
+		end
+		return table.freeze({ key = key, draw = draw })
+	end
+end
+
+local labelKey, LabelStyle = styled("label", function(parts)
+	return row({ parts.icon, parts.title }):gap(8)
+end)
+controls.LabelStyle = LabelStyle
+
+local Label = component(function(props)
+	return function()
+		return view.use(labelKey)({ title = text(props.title), icon = icon(props.icon) })
+	end
+end)
+
+function controls.Label(title: string, name: string): any
+	return Label({ title = title, icon = name })
+end
+
+local buttonKey, ButtonStyle = styled("button", function(parts)
+	return parts.label:opacity(if parts.disabled or parts.pressed then FADED else 1)
+end)
+controls.ButtonStyle = ButtonStyle
+
+local Button = component(function(props)
+	local pressed = reactive.state(false)
+	return function()
+		local parts = {
+			label = labelled(props.label),
+			pressed = pressed.value,
+			disabled = view.use(view.disabledKey),
+			role = props.role or "normal",
+		}
+		return stack({ view.use(buttonKey)(parts) })
+			:onTap(function()
+				props.action()
+			end)
+			:onPress(function(on)
+				pressed.value = on
+			end)
+	end
+end)
+
+function controls.Button(label: any, action: () -> (), options: any): any
+	if type(action) ~= "function" then
+		error("a button needs an action", 2)
+	end
+	return Button({ label = label, action = action, role = options and options.role })
+end
+
+local toggleKey, ToggleStyle = styled("toggle", function(parts)
+	local box = stack(if parts.on then { icon("check"):font(14) } else {}):width(22):height(22):border("text")
+	return row({ parts.label, spacer(), box }):gap(8):opacity(if parts.disabled then FADED else 1)
+end)
+controls.ToggleStyle = ToggleStyle
+
+local Toggle = component(function(props)
+	return function()
+		local on = props.on
+		return stack({
+			view.use(toggleKey)({
+				label = labelled(props.label),
+				on = on.value,
+				disabled = view.use(view.disabledKey),
+			}),
+		}):onTap(function()
+			on.value = not on.value
+		end)
+	end
+end)
+
+function controls.Toggle(label: any, on: any): any
+	return Toggle({ label = label, on = on })
+end
+
+local progressKey, ProgressStyle = styled("progress", function(parts)
+	if not parts.fraction then
+		return icon("refresh")
+	end
+	return row({
+		stack({}):grow(parts.fraction):height(4):background("text"),
+		stack({}):grow(1 - parts.fraction):height(4):background("separator"),
+	})
+end)
+controls.ProgressStyle = ProgressStyle
+
+local Progress = component(function(props)
+	return function()
+		local fraction = props.fraction
+		return view.use(progressKey)({ fraction = fraction and math.clamp(fraction, 0, 1) })
+	end
+end)
+
+function controls.Progress(fraction: number?): any
+	return Progress({ fraction = fraction or false })
+end
+
+local sliderKey, SliderStyle = styled("slider", function(parts)
+	return row({
+		stack({}):grow(parts.fraction):height(2):background("text"),
+		stack({}):width(16):height(16):background("text"),
+		stack({}):grow(1 - parts.fraction):height(2):background("separator"),
+	})
+		:height(32)
+		:opacity(if parts.disabled then FADED else 1)
+end)
+controls.SliderStyle = SliderStyle
+
+local function limits(options: any): (number, number, number?)
+	local low = options and options.min or 0
+	local high = options and options.max or 1
+	if high <= low then
+		error("max must be larger than min", 3)
+	end
+	return low, high, options and options.step
+end
+
+local Slider = component(function(props)
+	local dragging = reactive.state(false)
+	return function()
+		local low: number, high: number, step: number? = props.low, props.high, props.step
+		local value: reactive.State<number> = props.value
+		local reading = value.value
+		local parts = {
+			value = reading,
+			fraction = math.clamp((reading - low) / (high - low), 0, 1),
+			dragging = dragging.value,
+			disabled = view.use(view.disabledKey),
+		}
+		return stack({ view.use(sliderKey)(parts) }):onDrag(function(drag: Drag, ended: boolean)
+			local chosen = low + math.clamp(drag.at.x / drag.size.width, 0, 1) * (high - low)
+			if step then
+				chosen = low + math.round((chosen - low) / step) * step
+			end
+			value.value = math.clamp(chosen, low, high)
+			dragging.value = not ended
+		end)
+	end
+end)
+
+function controls.Slider(value: any, options: any): any
+	local low, high, step = limits(options)
+	return Slider({ value = value, low = low, high = high, step = step })
+end
+
+local stepperKey, StepperStyle = styled("stepper", function(parts)
+	return row({ parts.label, spacer(), parts.less, parts.more }):gap(16)
+end)
+controls.StepperStyle = StepperStyle
+
+local Stepper = component(function(props)
+	return function()
+		local value, step = props.value, props.step
+		local function change(by: number)
+			return function()
+				value.value = math.clamp(value.value + by, props.low, props.high)
+			end
+		end
+		return view.use(stepperKey)({
+			label = labelled(props.label),
+			value = value.value,
+			less = controls.Button(icon("remove"), change(-step)):disabled(value.value <= props.low),
+			more = controls.Button(icon("add"), change(step)):disabled(value.value >= props.high),
+		})
+	end
+end)
+
+function controls.Stepper(label: any, value: any, options: any): any
+	local given = options or {}
+	local low, high, step = limits({ min = given.min or -math.huge, max = given.max or math.huge, step = given.step })
+	return Stepper({ label = label, value = value, low = low, high = high, step = step or 1 })
+end
+
+local fieldKey, TextFieldStyle = styled("text field", function(parts)
+	return parts.field
+end)
+controls.TextFieldStyle = TextFieldStyle
+
+local TextField = component(function(props)
+	local focused = reactive.state(false)
+	return function()
+		local value = props.value
+		local field = new("Field")
+		field.text = value.value
+		field.placeholder = props.placeholder
+		field.secure = props.secure
+		field.multiline = props.multiline
+		field.board = view.use(controls.keyboardKey)
+		field
+			:onText(function(words)
+				value.value = words
+			end)
+			:onSubmit(view.use(controls.submitKey))
+		field.look.onFocus = function(on)
+			focused.value = on
+		end
+		return view.use(fieldKey)({
+			field = field,
+			focused = focused.value,
+			empty = value.value == "",
+			disabled = view.use(view.disabledKey),
+		})
+	end
+end)
+
+controls.keyboardKey = view.key("keyboard", "default")
+controls.submitKey = view.key("submit", function() end)
+
+function modifiers.keyboard(self, kind)
+	return self:provide(controls.keyboardKey, kind)
+end
+
+function modifiers.onSubmit(self, action)
+	if self.kind == "Field" then
+		self.look.onSubmit = action
+		return self
+	end
+	return self:provide(controls.submitKey, action)
+end
+
+function controls.TextField(placeholder: string, value: any, options: any): any
+	local given = options or {}
+	return TextField({
+		placeholder = placeholder,
+		value = value,
+		secure = given.secure or false,
+		multiline = given.multiline or false,
+	})
+end
+
+local function divider(): any
+	return stack({}):frame(FILL):height(1):background("separator")
+end
+controls.Divider = divider
+
+function controls.Scroll(axis: string, children: { any }): any
+	if axis ~= "vertical" and axis ~= "horizontal" then
+		error("a scroll view is 'vertical' or 'horizontal'", 2)
+	end
+	local made = new("Scroll", children)
+	made.axis = axis
+	return made:align(if axis == "vertical" then "top" else "leading")
+end
+
+function controls.Each(items: { any }, key: (any) -> any, draw: (any) -> any): any
+	local rows = {}
+	local seen = {}
+	for index, item in items do
+		local name = key(item)
+		if seen[name] then
+			error(`two items have the key '{name}'`, 2)
+		end
+		seen[name] = true
+		rows[index] = new("Group", { draw(item) }):id(name)
+	end
+	return new("Group", rows)
+end
+
+local listKey, ListStyle = styled("list", function(parts)
+	local lines = {}
+	for index, item in parts.rows do
+		lines[index] = new("Group", {
+			if index > 1 then divider() else false,
+			stack({ item.view }):frame(FILL):align("leading"):padding({ top = 12, bottom = 12, leading = 16, trailing = 16 }),
+		}):id(item.key)
+	end
+	return controls.Scroll("vertical", lines)
+end)
+controls.ListStyle = ListStyle
+
+local List = component(function(props)
+	return function()
+		local rows = {}
+		local seen = {}
+		for index, item in props.items do
+			local name = props.key(item)
+			if seen[name] then
+				error(`two items have the key '{name}'`, 0)
+			end
+			seen[name] = true
+			rows[index] = { key = name, view = props.row(item) }
+		end
+		return view.use(listKey)({ rows = rows })
+	end
+end)
+
+function controls.List(items: { any }, key: (any) -> any, draw: (any) -> any): any
+	return List({ items = items, key = key, row = draw })
+end
+
+local sectionKey, SectionStyle = styled("section", function(parts)
+	return column({
+		parts.title and parts.title:font("footnote"),
+		column(parts.children):frame(FILL):align("leading"):gap(12),
+		parts.footer and parts.footer:font("footnote"),
+	})
+		:align("leading")
+		:gap(8)
+end)
+controls.SectionStyle = SectionStyle
+
+local Section = component(function(props)
+	return function()
+		return view.use(sectionKey)({
+			title = props.title and text(props.title),
+			footer = props.footer and text(props.footer),
+			children = props.children,
+		})
+	end
+end)
+
+function controls.Section(options: any, children: { any }): any
+	return Section({ title = options.title, footer = options.footer, children = children })
+end
+
+function controls.Form(children: { any }): any
+	return controls.Scroll("vertical", { column(children):frame(FILL):align("leading"):gap(24):padding(16) })
+end
+
+local backKey = view.key("back", false :: any)
+
+local screenKey, ScreenStyle = styled("screen", function(parts)
+	local title = parts.title:font("heading"):lineLimit(1)
+	local back = parts.back and controls.Button(icon("back"), parts.back)
+	local side = { maxWidth = math.huge }
+	return column({
+		row({
+			row({ back, row(parts.leading):gap(12) }):grow():align("leading"):gap(12),
+			title,
+			row(parts.trailing):grow():align("trailing"):gap(12),
+		})
+			:frame(side)
+			:height(48)
+			:padding({ leading = 16, trailing = 16 })
+			:gap(8),
+		parts.content,
+	}):frame({ maxWidth = math.huge, maxHeight = math.huge, align = "top" })
+end)
+controls.ScreenStyle = ScreenStyle
+
+local Screen = component(function(props)
+	return function()
+		local leading: { any }, trailing: { any } = {}, {}
+		for index, item in props.toolbar or {} do
+			local side = if item.place == "leading" then leading else trailing
+			side[#side + 1] = new("Group", { item.view }):id(index)
+		end
+		return view.use(screenKey)({
+			title = text(props.title),
+			back = view.use(backKey),
+			leading = leading,
+			trailing = trailing,
+			content = column(props.children):frame(FILL):grow():align("top"),
+		})
+	end
+end, { toolbar = true })
+
+function controls.Screen(title: string, children: { any }): any
+	return Screen({ title = title, children = children })
+end
+
+function modifiers.toolbar(self, items)
+	self.look.toolbar = items
+	return self
+end
+
+local Navigation = component(function(props)
+	return function()
+		local path = props.path
+		local pages = { new("Group", { props.root() }):id(0) }
+		for depth, route in path.items do
+			pages[depth + 1] = new("Group", { props.screen(route) }):id(depth):provide(backKey, function()
+				path:remove(#path.items)
+			end)
+		end
+		for depth = 1, #pages - 1 do
+			pages[depth] = new("Offstage", { pages[depth] }):id(depth - 1)
+		end
+		pages[#pages] = new("Group", { pages[#pages] }):id(#pages - 1)
+		return stack(pages):frame({ maxWidth = math.huge, maxHeight = math.huge })
+	end
+end)
+
+function controls.Navigation(path: any, root: () -> any, screen: (any) -> any): any
+	return Navigation({ path = path, root = root, screen = screen })
+end
+
+local presented: { any } = {}
+
+function controls.dismiss()
+	for index = #presented, 1, -1 do
+		local shown = presented[index]
+		if shown.value then
+			shown.value = false
+			return
+		end
+	end
+end
+
+local WHOLE = { maxWidth = math.huge, maxHeight = math.huge }
+local DIM = { hex = "#00000066" }
+
+local Overlay = component(function(props)
+	local function forget()
+		local index = table.find(presented, props.shown)
+		if index then
+			table.remove(presented, index)
+		end
+	end
+	return function()
+		local shown = props.shown
+		if not shown.value then
+			return new("Group", {})
+		end
+		local function close()
+			shown.value = false
+		end
+		return stack({ props.draw(close, shown) })
+			:frame(WHOLE)
+			:blocks()
+			:onTap(function() end)
+			:onAppear(function()
+				table.insert(presented, shown)
+			end)
+			:onDisappear(forget)
+	end
+end)
+
+local sheetKey, SheetStyle = styled("sheet", function(parts)
+	return stack({
+		stack({}):frame(WHOLE):background(DIM):onTap(parts.close),
+		stack({ parts.content })
+			:frame(FILL)
+			:background("background")
+			:padding(16)
+			:blocks()
+			:onTap(function() end),
+	})
+		:frame(WHOLE)
+		:align("bottom")
+end)
+controls.SheetStyle = SheetStyle
+
+local alertKey, AlertStyle = styled("alert", function(parts)
+	local lines = { parts.title:font("heading"), parts.message }
+	for index, action in parts.actions do
+		lines[#lines + 1] = new("Group", { action }):id(index)
+	end
+	return stack({
+		stack({}):frame(WHOLE):background(DIM),
+		column(lines):gap(16):padding(24):width(280):background("background"):border("separator"),
+	}):frame(WHOLE)
+end)
+controls.AlertStyle = AlertStyle
+
+local Sheet = component(function(props)
+	return function()
+		return view.use(sheetKey)({ content = props.content(), close = props.close })
+	end
+end)
+
+local Cover = component(function(props)
+	return function()
+		return stack({ props.content() }):frame(WHOLE):background("background")
+	end
+end)
+
+local Alert = component(function(props)
+	return function()
+		local options = props.options
+		local buttons = {}
+		for index, action in options.actions or { { label = "OK" } } do
+			buttons[index] = controls.Button(action.label, function()
+				props.close()
+				if action.run then
+					action.run()
+				end
+			end, { role = action.role })
+		end
+		return view.use(alertKey)({
+			title = text(options.title),
+			message = options.message and text(options.message),
+			actions = buttons,
+		})
+	end
+end)
+
+function modifiers.sheet(self, shown, content)
+	return self:overlay(Overlay({
+		shown = shown,
+		draw = function(close)
+			return Sheet({ content = content, close = close })
+		end,
+	}))
+end
+
+function modifiers.cover(self, shown, content)
+	return self:overlay(Overlay({
+		shown = shown,
+		draw = function()
+			return Cover({ content = content })
+		end,
+	}))
+end
+
+function modifiers.alert(self, shown, options)
+	return self:overlay(Overlay({
+		shown = shown,
+		draw = function(close)
+			return Alert({ options = options, close = close })
+		end,
+	}))
+end
+
+local pickerKey, PickerStyle = styled("picker", function(parts)
+	local choices = {}
+	for index, choice in parts.choices do
+		choices[index] = controls.Button(
+			row({ text(choice.label), spacer(), if choice.chosen then icon("check") else false }):height(44),
+			function()
+				choice.choose()
+				parts.open.value = false
+			end
+		):id(index)
+	end
+	return controls.Button(row({ parts.label, spacer(), text(parts.current), icon("down"):font(13) }):gap(8), function()
+		parts.open.value = true
+	end):sheet(parts.open, function()
+		return column(choices)
+	end)
+end)
+controls.PickerStyle = PickerStyle
+
+local Picker = component(function(props)
+	local open = reactive.state(false)
+	return function()
+		local chosen = props.value
+		local current = ""
+		local choices = {}
+		for index, option in props.options do
+			local isChosen = option.value == chosen.value
+			if isChosen then
+				current = option.label
+			end
+			choices[index] = {
+				label = option.label,
+				chosen = isChosen,
+				choose = function()
+					chosen.value = option.value
+				end,
+			}
+		end
+		return view.use(pickerKey)({ label = labelled(props.label), current = current, choices = choices, open = open })
+	end
+end)
+
+function controls.Picker(label: any, value: any, options: { any }): any
+	return Picker({ label = label, value = value, options = options })
+end
+
+return controls

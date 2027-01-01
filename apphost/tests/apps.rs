@@ -3,10 +3,10 @@ use std::path::Path;
 
 use apphost::app::App;
 use apphost::png;
-use ui::{Point, Screen, Size, Theme, Touch};
+use ui::{KeyPress, Point, Screen, Size, Theme, Touch};
 
 const COUNTER: &str = include_str!("../../apps/counter.luau");
-const BUTTON: Point = Point { x: 180.0, y: 420.0 };
+const BUTTON: Point = Point { x: 180.0, y: 417.0 };
 
 fn start(source: &str) -> App {
     launch(source, Theme::Light).expect("the app should start")
@@ -62,13 +62,13 @@ fn looks_like(app: &App, name: &str, expected: u64) {
 #[test]
 fn counter_looks_right() {
     let mut app = start(COUNTER);
-    looks_like(&app, "counter", 0x7BAE_02E2_3CD7_9610);
+    looks_like(&app, "counter", 0x198A_C771_895A_EAE3);
     app.touch(Touch::Down(BUTTON)).expect("down");
-    looks_like(&app, "counter-pressed", 0xD2B9_A54A_9C46_506F);
+    looks_like(&app, "counter-pressed", 0x36D1_55C4_71E2_FC57);
     app.touch(Touch::Up(BUTTON)).expect("up");
-    looks_like(&app, "counter-tapped", 0x2C42_894E_904A_CF87);
+    looks_like(&app, "counter-tapped", 0xC747_1118_A13E_4FCC);
     let dark = launch(COUNTER, Theme::Dark).expect("dark");
-    looks_like(&dark, "counter-dark", 0xA66D_F550_014F_322F);
+    looks_like(&dark, "counter-dark", 0xBA2C_46A8_1A90_BC4F);
 }
 
 #[test]
@@ -139,7 +139,7 @@ fn only_components_that_read_a_change_run_again() {
         return function() return function()
             print('root')
             return ui.Column {
-                ui.Button('Go', function() shared.value += 1 end):width(360):height(700),
+                ui.Button(ui.Stack({}):width(360):height(700), function() shared.value += 1 end),
                 Reader { name = 'x' },
                 Other {},
             }
@@ -163,7 +163,7 @@ fn component_state_follows_its_key() {
         return function() return function()
             local place = 0
             return ui.Column {
-                ui.Button('Go', function() names:move(3, 1) names:remove(2) end):width(360):height(700),
+                ui.Button(ui.Stack({}):width(360):height(700), function() names:move(3, 1) names:remove(2) end),
                 ui.Each(names.items, function(name) return name end, function(name)
                     place += 1
                     return Row { name = name, place = place }
@@ -225,6 +225,17 @@ fn mistakes_are_explained() {
         problem("local s = ui.state(0) return function() return function() s.value += 1 end end")
             .contains("state can't change while")
     );
+    assert!(view("ui.Icon('teapot')").contains("no icon 'teapot'"));
+    assert!(view("ui.Group({}):padding(1)").contains("only holds views"));
+    assert!(view("ui.Text('a'):style('filled')").contains("style needs a style"));
+    assert!(
+        problem(
+            "local s = ui.state(0) return function() return function()
+        return ui.Text('a'):onChange(s.value, function() s.value += 1 end)
+            :onAppear(function() s.value += 1 end) end end"
+        )
+        .contains("never settles")
+    );
     assert!(problem("return 1").contains("must return a table or a function"));
     assert!(problem("return {}").contains("must return a function"));
 }
@@ -239,4 +250,206 @@ fn runaway_apps_are_stopped() {
     let stopped = app.touch(Touch::Up(middle)).expect_err("endless loop");
     assert!(stopped.to_string().contains("busy for too long"));
     assert!(problem("local t = {} while true do t[#t + 1] = {} end").contains("not enough memory"));
+}
+
+const TAP: Point = Point { x: 180.0, y: 20.0 };
+
+fn screen(body: &str) -> App {
+    start(&app(&format!("return function() {body} end")))
+}
+
+#[test]
+fn styles_reach_everything_inside_and_the_nearest_wins() {
+    let mut app = screen(
+        "
+        local function named(name)
+            return ui.ButtonStyle(function(button)
+                print(name, button.pressed, button.disabled, button.role)
+                return button.label:height(40)
+            end)
+        end
+        local outer, inner = named('outer'), named('inner')
+        local Card = ui.component(function()
+            return function() return ui.Button('c', function() end, { role = 'danger' }) end
+        end)
+        return function()
+            return ui.Column {
+                ui.Button('a', function() end),
+                ui.Column({ ui.Button('b', function() end):disabled() }):style(inner),
+                Card {},
+            }:style(outer):frame({ maxHeight = math.huge, align = 'top' })
+        end",
+    );
+    let expected = "outer false false normal\ninner false true normal\nouter false false danger\n";
+    assert_eq!(app.take_log(), expected);
+    app.touch(Touch::Down(TAP)).expect("down");
+    assert_eq!(app.take_log(), "outer true false normal\n");
+}
+
+#[test]
+fn a_changed_style_or_value_redraws_only_what_used_it() {
+    let mut app = screen(
+        "
+        local size = ui.key('size', 'none')
+        local current = ui.state('small')
+        local Reader = ui.component(function()
+            return function() print('reader', ui.use(size)) return ui.Text('a') end
+        end)
+        local Other = ui.component(function()
+            return function() print('other') return ui.Text('b') end
+        end)
+        return function()
+            return ui.Column {
+                ui.Stack({}):width(360):height(700):onTap(function() current.value = 'large' end),
+                Reader {}, Other {},
+            }:provide(size, current.value)
+        end",
+    );
+    assert_eq!(app.take_log(), "reader small\nother\n");
+    tap(&mut app, Point { x: 180.0, y: 400.0 });
+    assert_eq!(app.take_log(), "reader large\n");
+}
+
+#[test]
+fn typing_changes_the_state() {
+    let mut app = screen(
+        "
+        local name = ui.state('')
+        return function()
+            print(name.value)
+            return ui.Stack({
+                ui.TextField('Name', name):height(40):onSubmit(function() print('sent') end),
+            }):frame({ maxHeight = math.huge, align = 'top' })
+        end",
+    );
+    tap(&mut app, TAP);
+    let letter = |x: f32, y: f32| Point { x, y };
+    tap(&mut app, letter(20.0, 771.0 - 100.0));
+    tap(&mut app, letter(20.0, 722.0));
+    tap(&mut app, letter(200.0, 620.0));
+    for key in [
+        KeyPress::Left,
+        KeyPress::Text("ế".into()),
+        KeyPress::Delete,
+        KeyPress::Return,
+    ] {
+        app.type_key(&key).expect("key");
+    }
+    assert_eq!(app.take_log(), "\na\naY\naếY\naY\nsent\n");
+    app.type_key(&KeyPress::Text("ignored".into()))
+        .expect("key");
+    assert_eq!(app.take_log(), "");
+}
+
+#[test]
+fn pages_keep_their_state_while_others_are_on_top() {
+    let mut app = screen("
+        local path = ui.list({})
+        local made = 0
+        local Page = ui.component(function(props)
+            made += 1
+            local number = made
+            return function()
+                return ui.Stack({}):width(360):height(700)
+                    :onTap(function() print('page', props.name, number) path:add(props.name + 1) end)
+                    :onAppear(function() print('appear', props.name) end)
+                    :onDisappear(function() print('gone', props.name) end)
+            end
+        end)
+        local function page(name)
+            return ui.Screen('Page', { Page { name = name } })
+        end
+        return function()
+            return ui.Navigation(path, function() return page(0) end, page)
+        end");
+    let middle = Point { x: 180.0, y: 400.0 };
+    tap(&mut app, middle);
+    tap(&mut app, middle);
+    assert_eq!(
+        app.take_log(),
+        "appear 0\npage 0 1\nappear 1\npage 1 2\nappear 2\n"
+    );
+    let back = Point { x: 26.0, y: 24.0 };
+    tap(&mut app, back);
+    tap(&mut app, back);
+    tap(&mut app, middle);
+    assert_eq!(app.take_log(), "gone 2\ngone 1\npage 0 1\nappear 1\n");
+}
+
+#[test]
+fn alerts_cover_the_screen_until_answered() {
+    let mut app = screen("
+        local asking = ui.state(false)
+        return function()
+            return ui.Stack({}):width(360):height(800):onTap(function() print('under') asking.value = true end)
+                :alert(asking, { title = 'Sure?', actions = {
+                    { label = 'Yes', run = function() print('yes', asking.value) end },
+                } })
+        end");
+    tap(&mut app, TAP);
+    tap(&mut app, TAP);
+    assert_eq!(app.take_log(), "under\n");
+    tap(&mut app, Point { x: 180.0, y: 418.0 });
+    assert_eq!(app.take_log(), "yes false\n");
+    tap(&mut app, TAP);
+    assert_eq!(app.take_log(), "under\n");
+}
+
+#[test]
+fn sheets_close_from_inside_and_outside() {
+    let mut app = screen("
+        local open = ui.state(false)
+        return function()
+            print(open.value)
+            return ui.Button(ui.Stack({}):width(360):height(800), function() open.value = true end)
+                :sheet(open, function()
+                    return ui.Button(ui.Stack({}):width(300):height(100), function() ui.dismiss() end)
+                end)
+        end");
+    tap(&mut app, TAP);
+    tap(&mut app, TAP);
+    tap(&mut app, TAP);
+    tap(&mut app, Point { x: 180.0, y: 740.0 });
+    assert_eq!(app.take_log(), "false\ntrue\nfalse\ntrue\nfalse\n");
+}
+
+#[test]
+fn sliders_follow_the_finger_in_steps() {
+    let mut app = screen(
+        "
+        local volume = ui.state(0)
+        return function()
+            print(volume.value)
+            return ui.Slider(volume, { max = 10, step = 5 })
+        end",
+    );
+    app.touch(Touch::Down(Point { x: 90.0, y: 400.0 }))
+        .expect("down");
+    app.touch(Touch::Move(Point { x: 200.0, y: 100.0 }))
+        .expect("move");
+    app.touch(Touch::Up(Point { x: 900.0, y: 400.0 }))
+        .expect("up");
+    assert_eq!(app.take_log(), "0\n5\n10\n");
+}
+
+#[test]
+fn example_apps_look_right() {
+    let open = |source: &str| start(source);
+    looks_like(
+        &open(include_str!("../../apps/controls.luau")),
+        "controls",
+        0xC9B9_7553_0EAE_923A,
+    );
+    looks_like(
+        &open(include_str!("../../apps/styles.luau")),
+        "styles",
+        0xFE6D_5EBE_5901_F2EB,
+    );
+    let mut notes = open(include_str!("../../apps/notes.luau"));
+    for _ in 0..3 {
+        tap(&mut notes, Point { x: 180.0, y: 773.0 });
+    }
+    looks_like(&notes, "notes", 0x1518_CFD3_9CFD_2B52);
+    tap(&mut notes, Point { x: 100.0, y: 120.0 });
+    looks_like(&notes, "notes-open", 0x627A_A474_FC18_46AB);
 }

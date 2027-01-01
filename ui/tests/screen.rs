@@ -1,5 +1,6 @@
 use ui::{
-    Action, Align, Color, Insets, Kind, PixelRect, Point, Screen, Size, Theme, Touch, View, decode,
+    Align, Color, Event, Insets, Key, Kind, PixelRect, Point, Screen, Size, Theme, Touch, TouchUse,
+    View, decode,
 };
 
 const SIZE: Size = Size {
@@ -108,15 +109,81 @@ fn growing_views_share_the_room() {
 #[test]
 fn disabled_views_ignore_touches() {
     let mut view = block(50.0, 50.0, Color::Accent);
-    view.style.action = Some(Action(7));
+    view.style.key = Some(Key(7));
+    view.style.touch = TouchUse::TAPS;
     let middle = Point { x: 50.0, y: 50.0 };
     let mut screen = draw(view.clone());
-    assert_eq!(screen.touch(Touch::Down(middle)), None);
-    assert_eq!(screen.touch(Touch::Up(middle)), Some(Action(7)));
+    assert_eq!(screen.touch(Touch::Down(middle)), []);
+    assert_eq!(screen.touch(Touch::Up(middle)), [Event::Tap(Key(7))]);
     view.style.disabled = true;
     screen.show(View::new(Kind::Stack, vec![view]));
     screen.touch(Touch::Down(middle));
-    assert_eq!(screen.touch(Touch::Up(middle)), None);
+    assert_eq!(screen.touch(Touch::Up(middle)), []);
+}
+
+fn scroller() -> View {
+    let mut rows = vec![block(100.0, 40.0, Color::Accent)];
+    rows.extend((0..9).map(|_| block(100.0, 40.0, Color::Danger)));
+    let mut scroll = View::new(Kind::Scroll(ui::Axis::Down), rows);
+    scroll.style.key = Some(Key(1));
+    scroll
+}
+
+fn swipe(screen: &mut Screen, from: f32, to: f32, milliseconds: u32) {
+    screen.touch(Touch::Down(Point { x: 50.0, y: from }));
+    screen.advance(milliseconds);
+    screen.touch(Touch::Move(Point { x: 50.0, y: to }));
+    screen.touch(Touch::Up(Point { x: 50.0, y: to }));
+}
+
+#[test]
+fn scrolling_follows_the_finger_and_stops_at_the_ends() {
+    let mut screen = draw(scroller());
+    assert_eq!(area_of(&screen, Color::Accent), rect(0, 0, 100, 40));
+    swipe(&mut screen, 60.0, 90.0, 1000);
+    assert_eq!(area_of(&screen, Color::Accent), rect(0, 0, 100, 40));
+    screen.touch(Touch::Down(Point { x: 50.0, y: 60.0 }));
+    screen.touch(Touch::Move(Point { x: 50.0, y: 35.0 }));
+    screen.advance(1000);
+    screen.touch(Touch::Up(Point { x: 50.0, y: 35.0 }));
+    assert_eq!(area_of(&screen, Color::Accent), rect(0, 0, 100, 15));
+    screen.show(scroller());
+    assert_eq!(area_of(&screen, Color::Accent), rect(0, 0, 100, 15));
+}
+
+#[test]
+fn a_quick_swipe_keeps_moving_then_stops() {
+    let mut screen = draw(scroller());
+    swipe(&mut screen, 60.0, 40.0, 16);
+    assert!(screen.is_moving());
+    let mut frames = 0;
+    while screen.is_moving() {
+        screen.advance(16);
+        frames += 1;
+        assert!(frames < 1000);
+    }
+    assert!(frames > 5);
+    assert_eq!(area_of(&screen, Color::Accent), PixelRect::default());
+    screen.advance(u32::MAX);
+}
+
+#[test]
+fn scrolling_cancels_the_press_underneath() {
+    let mut scroll = scroller();
+    scroll.children[1].style.key = Some(Key(2));
+    scroll.children[1].style.touch = TouchUse::TAPS.and(TouchUse::PRESSES);
+    let mut screen = draw(scroll);
+    let start = Point { x: 50.0, y: 60.0 };
+    assert_eq!(
+        screen.touch(Touch::Down(start)),
+        [Event::Press(Key(2), true)]
+    );
+    let moved = Point { x: 50.0, y: 40.0 };
+    assert_eq!(
+        screen.touch(Touch::Move(moved)),
+        [Event::Press(Key(2), false)]
+    );
+    assert_eq!(screen.touch(Touch::Up(moved)), []);
 }
 
 #[test]
@@ -132,14 +199,19 @@ fn vietnamese_letters_are_drawn() {
 
 #[test]
 fn damaged_messages_never_crash() {
-    let mut message = vec![1, 2, 2, 0, 0, 128, 65, 7, 0, 0, 0, 65, 3, 0, 0, 0];
+    let mut message = vec![1, 2, 2, 0, 0, 128, 65, 7, 0, 0, 0, 65, 5, 0, 0, 0];
     message.extend([
-        4, 3, 0, 0, 0, b'a', b' ', b'b', 2, 8, 1, 9, 0, 3, 0, 0, 0, 0,
+        4, 3, 0, 0, 0, b'a', b' ', b'b', 2, 8, 0, 1, 9, 0, 3, 0, 0, 0, 0,
     ]);
     message.extend([
-        5, 2, 0, 0, 0, b'o', b'k', 2, 11, 1, 0, 0, 0, 13, 1, 0, 0, 0, 0,
+        7, 2, 0, 0, 0, b'o', b'k', 0, 0, 0, 0, 0, 1, 0, 1, 11, 1, 0, 0, 0, 0, 0, 0, 0,
     ]);
-    message.extend([6, 2, 3, 0, 0, 200, 66, 6, 0, 3, 0, 0, 0, 0]);
+    message.extend([5, 2, 3, 0, 0, 200, 66, 6, 0, 3, 0, 0, 0, 0]);
+    message.extend([6, 0, 1, 11, 2, 0, 0, 0, 1, 0, 0, 0]);
+    message.extend([
+        3, 3, 11, 3, 0, 0, 0, 14, 7, 18, 0, 0, 0, 0, 128, 63, 0, 0, 0, 0,
+    ]);
+    message.extend([8, 4, 0, 0, 0, b'b', b'a', b'c', b'k', 0, 0, 0, 0, 0]);
     assert!(decode(&message).is_ok());
 
     let mut random = 0x9E37_79B9_7F4A_7C15_u64;
@@ -161,6 +233,12 @@ fn damaged_messages_never_crash() {
         if let Ok(view) = decode(&damaged) {
             accepted += 1;
             screen.show(view);
+            let point = Point {
+                x: 50.0,
+                y: f32::from(u8::try_from(next(100)).expect("byte")),
+            };
+            screen.touch(Touch::Down(point));
+            screen.touch(Touch::Up(point));
         }
     }
     assert!(accepted > 1_000, "{accepted}");
@@ -172,5 +250,6 @@ fn hostile_messages_are_refused() {
     assert!(decode(&deep).is_err());
     assert!(decode(&[1, 0, 255, 255, 255, 255]).is_err());
     assert!(decode(&[4, 255, 255, 255, 255]).is_err());
-    assert!(decode(&[6, 0, 0, 0, 0, 0, 1]).is_err());
+    assert!(decode(&[5, 0, 0, 0, 0, 0, 1]).is_err());
+    assert!(decode(&[5, 1, 11, 0, 0, 0, 128, 0, 0, 0, 0]).is_err());
 }

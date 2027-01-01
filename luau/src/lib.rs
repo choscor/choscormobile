@@ -68,14 +68,14 @@ impl Engine {
         unsafe { finish(succeeded, output) }.map(drop)
     }
 
-    pub fn call(&mut self, module: &str, entry: &str, argument: f64) -> Result<Vec<u8>, Error> {
+    pub fn call(&mut self, module: &str, entry: &str, argument: &[u8]) -> Result<Vec<u8>, Error> {
         let mut output = ffi::Text::EMPTY;
         let succeeded = unsafe {
             ffi::choscor_engine_call(
                 self.raw.as_ptr(),
                 module.into(),
                 entry.into(),
-                argument,
+                argument.into(),
                 self.steps,
                 &raw mut output,
             )

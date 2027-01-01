@@ -1,13 +1,27 @@
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use crate::color::Color;
-use crate::geometry::Insets;
+use crate::geometry::{Insets, Size};
+use crate::icon::Icon;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Key(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Action(pub u32);
+pub enum Axis {
+    Across,
+    Down,
+}
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Weight {
+    Regular,
+    Semibold,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Font {
     LargeTitle,
     Title,
@@ -17,6 +31,7 @@ pub enum Font {
     Callout,
     Footnote,
     Caption,
+    Points(f32),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -34,60 +49,204 @@ pub enum Align {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ButtonLook {
+pub struct TouchUse(u8);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Keyboard {
     #[default]
-    Plain,
-    Filled,
-    Danger,
+    Letters,
+    Number,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Field {
+    pub text: String,
+    pub placeholder: String,
+    pub secure: bool,
+    pub multiline: bool,
+    pub keyboard: Keyboard,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     Column,
     Row,
     Stack,
     Text(String),
-    Button(String),
     Spacer,
+    Scroll(Axis),
+    Field(Field),
+    Icon(Icon),
+    Offstage,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Limits {
+    pub smallest: f32,
+    pub largest: Option<f32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Border {
+    pub color: Color,
+    pub width: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Style {
     pub padding: Insets,
     pub gap: f32,
     pub width: Option<f32>,
     pub height: Option<f32>,
+    pub across: Limits,
+    pub down: Limits,
     pub grow: Option<f32>,
     pub background: Option<Color>,
+    pub border: Option<Border>,
     pub corner: f32,
+    pub opacity: Option<f32>,
     pub font: Option<Font>,
+    pub weight: Option<Weight>,
     pub color: Option<Color>,
     pub align: Align,
-    pub action: Option<Action>,
+    pub text_align: Option<Align>,
+    pub line_limit: Option<u32>,
+    pub key: Option<Key>,
+    pub touch: TouchUse,
     pub disabled: bool,
-    pub look: ButtonLook,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Measured {
+    pub offer: Size,
+    pub size: Size,
+}
+
+#[derive(Clone, Debug)]
 pub struct View {
     pub kind: Kind,
     pub style: Style,
     pub children: Vec<Self>,
+    measured: Cell<[Option<Measured>; 2]>,
 }
 
 impl View {
-    #[must_use]
-    pub fn new(kind: Kind, children: Vec<Self>) -> Self {
+    pub const fn new(kind: Kind, children: Vec<Self>) -> Self {
+        Self::styled(kind, Style::DEFAULT, children)
+    }
+
+    pub const fn styled(kind: Kind, style: Style, children: Vec<Self>) -> Self {
         Self {
             kind,
-            style: Style::default(),
+            style,
             children,
+            measured: Cell::new([None; 2]),
+        }
+    }
+
+    pub fn known_size(&self, offer: Size) -> Option<Size> {
+        self.measured
+            .get()
+            .into_iter()
+            .flatten()
+            .find(|known| known.offer == offer)
+            .map(|known| known.size)
+    }
+
+    pub fn remember_size(&self, offer: Size, size: Size) {
+        let [latest, _] = self.measured.get();
+        self.measured.set([Some(Measured { offer, size }), latest]);
+    }
+
+    pub fn forget_sizes(&self) {
+        self.measured.set([None; 2]);
+        self.children.iter().for_each(Self::forget_sizes);
+    }
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+impl Style {
+    pub const DEFAULT: Self = Self {
+        padding: Insets::all(0.0),
+        gap: 0.0,
+        width: None,
+        height: None,
+        across: Limits {
+            smallest: 0.0,
+            largest: None,
+        },
+        down: Limits {
+            smallest: 0.0,
+            largest: None,
+        },
+        grow: None,
+        background: None,
+        border: None,
+        corner: 0.0,
+        opacity: None,
+        font: None,
+        weight: None,
+        color: None,
+        align: Align::Center,
+        text_align: None,
+        line_limit: None,
+        key: None,
+        touch: TouchUse::NONE,
+        disabled: false,
+    };
+}
+
+impl TouchUse {
+    pub const NONE: Self = Self(0);
+    pub const TAPS: Self = Self(1);
+    pub const PRESSES: Self = Self(2);
+    pub const DRAGS: Self = Self(4);
+    pub const BLOCKS: Self = Self(8);
+
+    pub const fn from_bits(bits: u8) -> Option<Self> {
+        if bits < 16 { Some(Self(bits)) } else { None }
+    }
+
+    #[must_use]
+    pub const fn and(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub const fn includes(self, other: Self) -> bool {
+        self.0 & other.0 != 0
+    }
+}
+
+impl Font {
+    pub const fn points(self) -> f32 {
+        match self {
+            Self::LargeTitle => 34.0,
+            Self::Title => 28.0,
+            Self::Heading => 20.0,
+            Self::Body => 17.0,
+            Self::Callout => 16.0,
+            Self::Footnote => 13.0,
+            Self::Caption => 12.0,
+            Self::Points(points) => points,
+        }
+    }
+
+    pub const fn weight(self) -> Weight {
+        match self {
+            Self::LargeTitle | Self::Title | Self::Heading => Weight::Semibold,
+            Self::Body | Self::Callout | Self::Footnote | Self::Caption | Self::Points(_) => {
+                Weight::Regular
+            }
         }
     }
 }
 
 impl Align {
-    #[must_use]
     pub const fn across(self) -> f32 {
         match self {
             Self::Leading | Self::TopLeading | Self::BottomLeading => 0.0,
@@ -96,7 +255,6 @@ impl Align {
         }
     }
 
-    #[must_use]
     pub const fn down(self) -> f32 {
         match self {
             Self::Top | Self::TopLeading | Self::TopTrailing => 0.0,

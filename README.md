@@ -75,10 +75,37 @@ end
 ./app.sh apps/counter.luau
 ```
 
+`apps/` has more: `controls.luau` shows every control, `notes.luau` has a list and pages, and
+`styles.luau` shows styling.
+
 This runs the app on your computer and prints an address to open in a browser. The browser
 only shows the picture and passes on touches: our own Rust code does the layout, the text
 and the drawing. `./app.sh --help` lists the options. Apps don't run on the simulated
 phone yet.
+
+### Style an app
+
+Controls start plain. A style is a function that gets the parts of a control and returns how
+it looks. Set it on any view, and every control of that kind inside uses it, unless a closer
+view sets another:
+
+```luau
+local Filled = ui.ButtonStyle(function(button)
+	return button.label
+		:color("background")
+		:padding(12)
+		:background("accent")
+		:corner(12)
+		:opacity(if button.pressed then 0.6 else 1)
+end)
+
+ui.Column { ui.Button("Save", save), ui.Button("Send", send) }:style(Filled)
+```
+
+Toggles, sliders, steppers, pickers, text fields, progress bars, labels, lists, sections,
+screens, sheets and alerts work the same way. To reuse a set of changes on any view, write a
+function and pass it to `:apply`. To hand your own values down to the views inside, use
+`ui.key`, `:provide` and `ui.use`.
 
 An app can use up to 64 MiB of memory and a limited number of steps for each touch. It is
 stopped when it goes over either limit. Both limits are tested, not proved.

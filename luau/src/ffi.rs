@@ -29,7 +29,7 @@ unsafe extern "C" {
         engine: *mut Engine,
         module: Text,
         entry: Text,
-        argument: f64,
+        argument: Text,
         steps: u64,
         output: *mut Text,
     ) -> bool;
@@ -49,9 +49,15 @@ impl Text {
 
 impl From<&str> for Text {
     fn from(text: &str) -> Self {
+        text.as_bytes().into()
+    }
+}
+
+impl From<&[u8]> for Text {
+    fn from(bytes: &[u8]) -> Self {
         Self {
-            start: text.as_ptr().cast(),
-            length: text.len(),
+            start: bytes.as_ptr().cast(),
+            length: bytes.len(),
         }
     }
 }

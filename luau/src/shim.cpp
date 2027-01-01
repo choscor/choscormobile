@@ -41,7 +41,7 @@ struct CallRequest
 {
     Text module;
     Text entry;
-    double argument;
+    Text argument;
 };
 
 Engine& engine_of(lua_State* state)
@@ -178,7 +178,7 @@ int call(lua_State* state)
     luaL_checktype(state, -1, LUA_TTABLE);
     lua_pushlstring(state, request.entry.start, request.entry.length);
     lua_rawget(state, -2);
-    lua_pushnumber(state, request.argument);
+    lua_pushlstring(state, request.argument.start, request.argument.length);
     lua_call(state, 1, 1);
     if (!lua_isstring(state, -1))
         luaL_error(state, "the entry must return text");
@@ -246,7 +246,7 @@ extern "C" bool choscor_engine_add(Engine* engine, Text name, Text source, Text*
     return succeeded;
 }
 
-extern "C" bool choscor_engine_call(Engine* engine, Text module, Text entry, double argument, uint64_t steps, Text* output)
+extern "C" bool choscor_engine_call(Engine* engine, Text module, Text entry, Text argument, uint64_t steps, Text* output)
 {
     CallRequest request = {module, entry, argument};
     return run(*engine, call, &request, steps, output);

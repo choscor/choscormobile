@@ -12,7 +12,7 @@ fn run(body: &str) -> Result<String, String> {
         .add("main", &source)
         .map_err(|error| error.to_string())?;
     let bytes = engine
-        .call("main", "go", 21.0)
+        .call("main", "go", b"21")
         .map_err(|error| error.to_string())?;
     String::from_utf8(bytes).map_err(|error| error.to_string())
 }
@@ -65,8 +65,8 @@ fn survives_a_stopped_call() {
             "return { bad = function() while true do end end, good = function() return 'ok' end }",
         )
         .expect("module");
-    assert!(engine.call("main", "bad", 0.0).is_err());
-    assert_eq!(engine.call("main", "good", 0.0), Ok(b"ok".to_vec()));
+    assert!(engine.call("main", "bad", b"").is_err());
+    assert_eq!(engine.call("main", "good", b""), Ok(b"ok".to_vec()));
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn modules_do_not_share_globals() {
             "require('first') return { go = function() return type(secret) end }",
         )
         .expect("module");
-    assert_eq!(engine.call("main", "go", 0.0), Ok(b"nil".to_vec()));
+    assert_eq!(engine.call("main", "go", b""), Ok(b"nil".to_vec()));
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn explains_mistakes() {
     engine
         .add("loop", "return require('loop')")
         .expect("module");
-    let mistake = engine.call("loop", "go", 0.0).expect_err("cycle");
+    let mistake = engine.call("loop", "go", b"").expect_err("cycle");
     assert!(mistake.to_string().contains("needs itself"), "{mistake}");
 }
 
@@ -138,7 +138,7 @@ fn keeps_what_apps_print() {
             "return { go = function() print('hi', 3, nil) return '' end }",
         )
         .expect("module");
-    engine.call("main", "go", 0.0).expect("call");
+    engine.call("main", "go", b"").expect("call");
     assert_eq!(engine.take_log(), "hi 3 nil\n");
     assert_eq!(engine.take_log(), "");
 }

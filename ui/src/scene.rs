@@ -3,41 +3,42 @@ use alloc::vec::Vec;
 use crate::color::Rgba;
 use crate::geometry::{PixelRect, Point, Rect};
 use crate::text::Glyph;
-use crate::view::Action;
+use crate::view::{Axis, Key, TouchUse};
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Mark {
-    Fill {
-        area: PixelRect,
-        corner: i32,
-        color: Rgba,
-    },
-    Text {
-        area: PixelRect,
-        origin: Point,
-        glyphs: Vec<Glyph>,
-        color: Rgba,
-    },
+pub enum Shape {
+    Fill { corner: i32 },
+    Border { corner: i32, width: i32 },
+    Glyphs { origin: Point, glyphs: Vec<Glyph> },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mark {
+    pub shape: Shape,
+    pub area: PixelRect,
+    pub visible: PixelRect,
+    pub color: Rgba,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Use {
+    Touch(TouchUse),
+    Field,
+    Scroll { axis: Axis, furthest: f32 },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Target {
+    pub key: Key,
     pub area: Rect,
-    pub action: Action,
+    pub visible: Rect,
+    pub wants: Use,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Scene {
     pub marks: Vec<Mark>,
     pub targets: Vec<Target>,
-}
-
-impl Mark {
-    pub const fn area(&self) -> PixelRect {
-        match self {
-            Self::Fill { area, .. } | Self::Text { area, .. } => *area,
-        }
-    }
 }
 
 impl Scene {
@@ -48,20 +49,34 @@ impl Scene {
             .iter()
             .zip(&next.marks)
             .filter(|(old, new)| old != new);
-        let replaced = moved.flat_map(|(old, new)| [old.area(), new.area()]);
-        let removed = self.marks.iter().skip(shared).map(Mark::area);
-        let added = next.marks.iter().skip(shared).map(Mark::area);
+        let replaced = moved.flat_map(|(old, new)| [old.visible, new.visible]);
+        let removed = self.marks.iter().skip(shared).map(|mark| mark.visible);
+        let added = next.marks.iter().skip(shared).map(|mark| mark.visible);
         replaced
             .chain(removed)
             .chain(added)
             .fold(PixelRect::default(), PixelRect::union)
     }
 
-    pub fn target_at(&self, point: Point) -> Option<Action> {
+    pub fn touched(&self, point: Point) -> Option<&Target> {
+        self.targets.iter().rev().find(|target| {
+            !matches!(target.wants, Use::Scroll { .. }) && target.visible.contains(point)
+        })
+    }
+
+    pub fn scrolls_at(&self, point: Point) -> impl Iterator<Item = (Key, Axis, f32)> {
         self.targets
             .iter()
             .rev()
-            .find(|target| target.area.contains(point))
-            .map(|target| target.action)
+            .filter(move |target| target.visible.contains(point))
+            .take_while(|target| !matches!(target.wants, Use::Touch(uses) if uses.includes(TouchUse::BLOCKS)))
+            .filter_map(|target| match target.wants {
+                Use::Scroll { axis, furthest } => Some((target.key, axis, furthest)),
+                Use::Touch(_) | Use::Field => None,
+            })
+    }
+
+    pub fn target(&self, key: Key) -> Option<&Target> {
+        self.targets.iter().find(|target| target.key == key)
     }
 }
