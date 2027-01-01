@@ -7,6 +7,7 @@ mod lints;
 mod planted;
 mod rust;
 mod shell;
+mod svg;
 mod workflows;
 mod yaml;
 

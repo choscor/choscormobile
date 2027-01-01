@@ -27,7 +27,7 @@ const LINTS: &str = "lints";
 const DENY: &str = "vulnerabilities, licences, sources";
 const KERNEL: &str = "kernel/src/main.rs";
 
-const PLANTS: [Plant; 37] = [
+const PLANTS: [Plant; 45] = [
     plant(COMMENTS, Append(KERNEL, "// note\n"), "main.rs:"),
     plant(COMMENTS, Append(KERNEL, "/// note\nfn a() {}\n"), "comment"),
     plant(
@@ -88,6 +88,55 @@ const PLANTS: [Plant; 37] = [
         COMMENTS,
         Write("notes", "plain words\n"),
         "unknown kind of file",
+    ),
+    plant(
+        COMMENTS,
+        Write(".github/images/icon.svg", "<svg><!-- note --></svg>\n"),
+        "icon.svg:1: comment",
+    ),
+    plant(
+        COMMENTS,
+        Write(".github/images/icon.svg", "<svg><script/></svg>\n"),
+        "not a plain shape",
+    ),
+    plant(
+        COMMENTS,
+        Write(".github/images/icon.svg", "<svg><image/></svg>\n"),
+        "not a plain shape",
+    ),
+    plant(
+        COMMENTS,
+        Write(".github/images/icon.svg", "<svg onload='a()'/>\n"),
+        "script in a picture",
+    ),
+    plant(
+        COMMENTS,
+        Write(
+            ".github/images/icon.svg",
+            "<svg fill='url(https://a.b/c)'/>\n",
+        ),
+        "link out of a picture",
+    ),
+    plant(
+        COMMENTS,
+        Write(".github/images/other.svg", "<svg/>\n"),
+        "picture not allowed",
+    ),
+    plant(
+        COMMENTS,
+        Write(
+            ".github/images/icon.svg",
+            "<svg><metadata>note</metadata></svg>\n",
+        ),
+        "not a plain shape",
+    ),
+    plant(
+        COMMENTS,
+        Write(
+            ".github/images/icon.svg",
+            "<svg><metadata><c2pa:manifest>a note</c2pa:manifest></metadata></svg>\n",
+        ),
+        "not a plain shape",
     ),
     plant(
         OUTSIDE,
