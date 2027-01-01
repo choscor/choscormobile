@@ -29,6 +29,7 @@ const LIMITS: Limits = Limits {
     steps: 20_000_000,
 };
 const LONGEST_GAP: u32 = 10_000;
+const LONGEST_CATCH_UP: u32 = 120_000;
 const MOST_SAVED: usize = 1 << 20;
 const MOST_REQUESTS: usize = 64;
 const MOST_GIVEN: usize = 64;
@@ -602,6 +603,17 @@ impl App {
         }
         self.run("press", keys.as_bytes())?;
         self.settle()
+    }
+
+    pub fn catch_up_to(&mut self, clock: Clock, elapsed: u32) -> Result<(), AppError> {
+        let passes = elapsed.min(LONGEST_CATCH_UP);
+        if elapsed > passes {
+            self.set_clock(Clock {
+                milliseconds: clock.milliseconds.saturating_sub(u64::from(passes)),
+                ..clock
+            })?;
+        }
+        self.advance(passes)
     }
 
     pub fn advance(&mut self, milliseconds: u32) -> Result<(), AppError> {
