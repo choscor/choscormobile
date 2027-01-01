@@ -411,7 +411,7 @@ fn check_stop(before: &SmallSystem, process: ProcessId) {
 
 fn check_stop_receiving(before: &SmallSystem, server: ProcessId) {
     let mut step = Step::new(before);
-    step.after.stop_receiving(server);
+    step.after.stop_receiving(server, Status::DeadlinePassed);
     step.keeps_system_valid();
     step.gains_only(&[]);
     assert_eq!(changed_others(before, &step.after, server), Vec::new());

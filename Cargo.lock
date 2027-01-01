@@ -19,10 +19,15 @@ name = "choscormobile-kernel"
 version = "0.0.0"
 dependencies = [
  "choscormobile-kcore",
+ "choscormobile-touch",
 ]
 
 [[package]]
 name = "choscormobile-luau"
+version = "0.0.0"
+
+[[package]]
+name = "choscormobile-touch"
 version = "0.0.0"
 
 [[package]]
@@ -34,4 +39,5 @@ name = "choscormobile-user"
 version = "0.0.0"
 dependencies = [
  "choscormobile-kcore",
+ "choscormobile-touch",
 ]

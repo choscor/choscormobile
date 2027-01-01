@@ -1,4 +1,7 @@
-use crate::board::{DEVICE_PAGES, FRAME_POOL_END, FRAME_POOL_FRAMES, FRAME_POOL_START};
+use crate::board::{
+    DEVICE_PAGES, DEVICE_TREE, FRAME_POOL_END, FRAME_POOL_FRAMES, FRAME_POOL_START,
+    MOST_DEVICE_TREE_BYTES, SHARED_MEMORY_END, SHARED_MEMORY_START,
+};
 use choscormobile_kcore::frames::FrameIndex;
 use choscormobile_kcore::paging::{
     Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelPage, PAGE_BYTES, PAGE_SIZE,
@@ -34,7 +37,7 @@ pub fn kernel_register<T>(physical: u64) -> *mut T {
     register
 }
 
-fn physical_address(pointer: *const u8) -> u64 {
+pub fn physical_address(pointer: *const u8) -> u64 {
     pointer as u64 - KERNEL_START
 }
 
@@ -59,13 +62,17 @@ fn is_frame(page: PhysicalPage) -> bool {
     (FRAME_POOL_START..FRAME_POOL_END).contains(&page.address())
 }
 
+fn is_shared(page: PhysicalPage) -> bool {
+    (SHARED_MEMORY_START..SHARED_MEMORY_END).contains(&page.address())
+}
+
 fn is_kernel_table(page: PhysicalPage) -> bool {
     let start = physical_address(addr_of!(TABLE_POOL).cast());
     (start..start + KERNEL_TABLES as u64 * PAGE_SIZE).contains(&page.address())
 }
 
-pub fn clear_frame(page: PhysicalPage) {
-    assert!(is_frame(page));
+pub fn clear_page(page: PhysicalPage) {
+    assert!(is_frame(page) || is_shared(page));
     unsafe { kernel_address(page.address()).write_bytes(0, PAGE_BYTES) };
 }
 
@@ -124,6 +131,16 @@ pub fn build_kernel_tables() -> KernelTables {
         );
     }
     builder.map_range(FRAME_POOL_START, FRAME_POOL_END, KernelAccess::ReadWrite);
+    builder.map_range(
+        SHARED_MEMORY_START,
+        SHARED_MEMORY_END,
+        KernelAccess::ReadWrite,
+    );
+    builder.map_range(
+        DEVICE_TREE,
+        DEVICE_TREE + MOST_DEVICE_TREE_BYTES as u64,
+        KernelAccess::ReadWrite,
+    );
     for page in DEVICE_PAGES {
         builder.map_range(
             page.address(),

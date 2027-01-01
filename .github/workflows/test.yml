@@ -41,7 +41,7 @@ jobs:
           changed setup sim.sh rust-toolchain.toml .cargo .github
           changed boot . ':!*.md' ':!.claude' ':!check.sh' ':!deny.toml' ':!tools' ':!proofs' ':!prove.sh' ':!app.sh' ':!.luaurc' ':!apphost' ':!apps' ':!luau' ':!sdk' ':!third_party' ':!ui'
           changed apps app.sh apphost apps luau sdk third_party ui Cargo.toml Cargo.lock rust-toolchain.toml .github
-          changed logic kcore proofs prove.sh Cargo.lock rust-toolchain.toml .github
+          changed logic kcore touch proofs prove.sh Cargo.lock rust-toolchain.toml .github
       - run: ./check.sh
       - if: steps.changed.outputs.checker == 'true'
         run: ./check.sh planted
@@ -52,7 +52,7 @@ jobs:
       - if: steps.changed.outputs.apps == 'true'
         run: cargo test --locked --target host-tuple --package choscormobile-apphost --package choscormobile-luau --package choscormobile-ui
       - if: steps.changed.outputs.logic == 'true'
-        run: cargo test --release --locked -p choscormobile-kcore --target x86_64-unknown-linux-gnu
+        run: cargo test --release --locked -p choscormobile-kcore -p choscormobile-touch --target x86_64-unknown-linux-gnu
       - if: steps.changed.outputs.logic == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

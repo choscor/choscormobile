@@ -1,20 +1,23 @@
 use crate::board::{self, FRAME_POOL_FRAMES, Interrupt, Serial};
-use crate::manifest::{MANIFEST, PROCESSES};
-use crate::memory::{PhysicalMemory, clear_frame, fill_frame, frame_page, kernel_address};
+use crate::manifest::{MANIFEST, PROCESSES, Region, SCREEN_PIXELS, SHARED_REGIONS, TOUCH_ENDPOINT};
+use crate::memory::{PhysicalMemory, clear_page, fill_frame, frame_page, kernel_address};
 use crate::processor;
+use crate::screen;
+use crate::touch;
 use crate::vectors::VectorRegisters;
 use choscormobile_kcore::abi::KernelCall;
-use choscormobile_kcore::capability::{Badge, Capability, ProcessId};
+use choscormobile_kcore::capability::{Badge, Capability, EndpointId, ProcessId};
 use choscormobile_kcore::frames::{FrameError, FramePool};
 use choscormobile_kcore::paging::{
     MapError, PAGE_BYTES, PAGE_SIZE, PhysicalPage, UserAccess, UserPage, map_user,
 };
+use choscormobile_kcore::random::Generator;
 use choscormobile_kcore::system::{Activity, Delivery, Message, Status, System};
 use core::fmt::{self, Write as _};
 use core::mem::size_of;
 
 const ENDPOINTS: usize = PROCESSES;
-const SLOTS: usize = 40;
+const SLOTS: usize = 48;
 const NEVER: u64 = u64::MAX;
 const MOST_PAGES_PER_CALL: u64 = 64;
 const USER_STACK_TOP: u64 = 0x7000_0000;
@@ -108,6 +111,8 @@ pub struct Kernel {
     current: ProcessId,
     slice_end: u64,
     deadlines: [u64; PROCESSES],
+    notices: [bool; ENDPOINTS],
+    randomness: Generator,
 }
 
 impl Kernel {
@@ -122,11 +127,17 @@ impl Kernel {
             current: ProcessId(0),
             slice_end: 0,
             deadlines: [NEVER; PROCESSES],
+            notices: [false; ENDPOINTS],
+            randomness: Generator::WITHOUT_SEED,
         }
     }
 
     pub const fn set_empty_user_root(&mut self, root: PhysicalPage) {
         self.empty_user_root = Some(root);
+    }
+
+    pub const fn set_randomness(&mut self, randomness: Generator) {
+        self.randomness = randomness;
     }
 
     pub fn start_every_process(&mut self) {
@@ -135,6 +146,10 @@ impl Kernel {
             promised <= FRAME_POOL_FRAMES,
             "the quotas exceed the memory"
         );
+        for page in SHARED_REGIONS.iter().flat_map(Region::pages) {
+            clear_page(page);
+        }
+        screen::show_pixels_at(SCREEN_PIXELS.first_page());
         for entry in &MANIFEST {
             let process = self
                 .system
@@ -174,6 +189,14 @@ impl Kernel {
             self.map(process, page, window.device, UserAccess::Device)
                 .expect("the window is free");
         }
+        for view in entry.views {
+            for (offset, shared) in (0..).step_by(PAGE_BYTES).zip(view.region.pages()) {
+                let page =
+                    UserPage::new(view.address + offset).expect("the manifest uses user addresses");
+                self.map(process, page, shared, view.access.to_user_access())
+                    .expect("the view is free and the quota covers its tables");
+            }
+        }
         self.vectors[process.index()] = VectorRegisters::EMPTY;
         let context = &mut self.contexts[process.index()];
         *context = Context::EMPTY;
@@ -207,7 +230,7 @@ impl Kernel {
 
     fn new_frame(&mut self, process: ProcessId) -> Result<PhysicalPage, FrameError> {
         let page = frame_page(self.frames.allocate(process)?);
-        clear_frame(page);
+        clear_page(page);
         Ok(page)
     }
 
@@ -290,12 +313,20 @@ impl Kernel {
 
     pub fn handle_interrupt(&mut self, context: &mut Context) {
         let mut slice_is_over = false;
+        let mut woken = None;
         board::handle_interrupt(|interrupt| match interrupt {
             Interrupt::Timer => slice_is_over = self.handle_timer(),
+            Interrupt::Device { slot } => woken = self.handle_device(slot),
             Interrupt::Unexpected => {}
         });
         let next = self.system.next_ready_after(self.current);
-        self.resume(context, next.filter(|_| slice_is_over));
+        self.resume(context, woken.or_else(|| next.filter(|_| slice_is_over)));
+    }
+
+    fn handle_device(&mut self, slot: usize) -> Option<ProcessId> {
+        touch::take_interrupt(slot)
+            .then(|| self.notify(TOUCH_ENDPOINT))
+            .flatten()
     }
 
     fn handle_timer(&mut self) -> bool {
@@ -313,8 +344,60 @@ impl Kernel {
         for index in 0..PROCESSES {
             if self.deadlines[index] <= now {
                 self.deadlines[index] = NEVER;
-                self.system.stop_receiving(ProcessId::from_index(index));
+                self.system
+                    .stop_receiving(ProcessId::from_index(index), Status::DeadlinePassed);
             }
+        }
+    }
+
+    fn notify(&mut self, endpoint: EndpointId) -> Option<ProcessId> {
+        let receiver = self.system.endpoints[endpoint.index()].receiver;
+        match receiver {
+            Some(waiting) => {
+                self.deadlines[waiting.index()] = NEVER;
+                self.system.stop_receiving(waiting, Status::Notified);
+            }
+            None => self.notices[endpoint.index()] = true,
+        }
+        receiver
+    }
+
+    fn create_send_right(&mut self, owner: ProcessId, slot: u64, badge: Badge) -> Delivery {
+        match self.system.create_send_right(owner, slot, badge) {
+            Ok(right) => Delivery {
+                right,
+                ..Delivery::status_only(Status::Completed)
+            },
+            Err(refused) => Delivery::status_only(refused),
+        }
+    }
+
+    fn random_words(&mut self) -> Delivery {
+        match self.randomness.generate() {
+            Some(message) => Delivery {
+                message,
+                ..Delivery::status_only(Status::Completed)
+            },
+            None => Delivery::status_only(Status::NoRandomness),
+        }
+    }
+
+    fn notify_through(&mut self, sender: ProcessId, slot: u64) -> Status {
+        match self.system.capability(sender, slot) {
+            Capability::Send { endpoint, .. } => {
+                self.notify(endpoint);
+                Status::Completed
+            }
+            _ => Status::Denied,
+        }
+    }
+
+    fn take_notice(&mut self, server: ProcessId, slot: u64) -> bool {
+        match self.system.capability(server, slot) {
+            Capability::Receive { endpoint } => {
+                core::mem::take(&mut self.notices[endpoint.index()])
+            }
+            _ => false,
         }
     }
 
@@ -341,11 +424,16 @@ impl Kernel {
     fn sleep_until_a_process_is_ready(&mut self) -> ProcessId {
         loop {
             let deadline = self.earliest_deadline();
-            if deadline == NEVER {
+            if deadline == NEVER && !touch::is_running() {
                 stall();
             }
             processor::interrupt_at(deadline);
             processor::sleep_until_interrupt();
+            board::handle_interrupt(|interrupt| {
+                if let Interrupt::Device { slot } = interrupt {
+                    self.handle_device(slot);
+                }
+            });
             self.wake_receivers_past_their_deadline();
             if let Some(ready) = self.system.next_ready_after(self.current) {
                 self.slice_end = processor::end_of_time_slice();
@@ -373,6 +461,10 @@ impl Kernel {
                 }
             }
             Some(KernelCall::Receive) => {
+                if self.take_notice(caller, first) {
+                    context.deliver(Delivery::status_only(Status::Notified));
+                    return None;
+                }
                 self.system.receive(caller, first);
                 self.note_deadline(caller, context.deadline());
                 None
@@ -384,6 +476,11 @@ impl Kernel {
             }
             Some(KernelCall::ReplyAndReceive) => {
                 let client = self.system.processes[caller.index()].owes_reply_to;
+                if self.take_notice(caller, first) {
+                    self.system.reply(caller, parcel);
+                    context.deliver(Delivery::status_only(Status::Notified));
+                    return None;
+                }
                 self.system.reply_and_receive(caller, first, parcel);
                 self.note_deadline(caller, context.deadline());
                 client
@@ -409,16 +506,7 @@ impl Kernel {
                 None
             }
             Some(KernelCall::CreateSendRight) => {
-                let created = self
-                    .system
-                    .create_send_right(caller, first, Badge(message.0[0]));
-                context.deliver(match created {
-                    Ok(right) => Delivery {
-                        right,
-                        ..Delivery::status_only(Status::Completed)
-                    },
-                    Err(refused) => Delivery::status_only(refused),
-                });
+                context.deliver(self.create_send_right(caller, first, Badge(message.0[0])));
                 None
             }
             Some(KernelCall::DropRight) => {
@@ -433,6 +521,15 @@ impl Kernel {
             Some(KernelCall::Restart) => {
                 let status = self.restart(caller, first);
                 context.deliver(Delivery::status_only(status));
+                None
+            }
+            Some(KernelCall::Notify) => {
+                let status = self.notify_through(caller, first);
+                context.deliver(Delivery::status_only(status));
+                None
+            }
+            Some(KernelCall::Random) => {
+                context.deliver(self.random_words());
                 None
             }
             None => {
