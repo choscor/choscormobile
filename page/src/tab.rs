@@ -1,6 +1,7 @@
 mod forms;
 mod reading;
 
+use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -11,14 +12,18 @@ use choscormobile_ui::{Canvas, Mark, Scene};
 use crate::address;
 use crate::css::conditions::Surroundings;
 use crate::css::kinds::Overflow;
-use crate::css::selectors::{Matcher, input_kind};
+use crate::css::selectors::input_kind;
 use crate::dom::{Document, Element, NodeId};
 use crate::layout::{Fragment, Piece, Point, hides};
 use crate::page::{Drawn, Kind, Page};
 use crate::paint::{Hit, Scrolls};
+use crate::scripts::{Action, Stage, Start, Touching, has_scripts};
 
 pub use reading::read;
 
+const SCRIPT_BYTES: usize = 32 << 20;
+const SCRIPT_STEPS: u64 = 250_000_000;
+const FRAME: u64 = 16;
 const WIDE_PAGE: f32 = 980.0;
 const TAP_REACH: f32 = 8.0;
 const TAP_LIMIT: f32 = 10.0;
@@ -45,10 +50,53 @@ pub enum Wish {
         kind: String,
     },
     StopTyping,
+    Rename {
+        address: String,
+        is_new: bool,
+    },
+    Reload,
+    Go(i32),
     Choose {
         options: Vec<String>,
         chosen: usize,
     },
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Opening<'a> {
+    pub address: &'a str,
+    pub file: &'a [u8],
+    pub charset: Option<&'a str>,
+    pub size: (i32, i32),
+    pub scale: f32,
+    pub is_dark: bool,
+    pub language: &'a str,
+    pub zone_minutes: f64,
+    pub now: u64,
+    pub unix: u64,
+    pub seed: u64,
+    pub most_bytes: usize,
+    pub most_steps: u64,
+}
+
+impl Default for Opening<'_> {
+    fn default() -> Self {
+        Self {
+            address: "",
+            file: b"",
+            charset: None,
+            size: (0, 0),
+            scale: 1.0,
+            is_dark: false,
+            language: "en",
+            zone_minutes: 0.0,
+            now: 0,
+            unix: 0,
+            seed: 0,
+            most_bytes: SCRIPT_BYTES,
+            most_steps: SCRIPT_STEPS,
+        }
+    }
 }
 
 struct Finger {
@@ -57,6 +105,7 @@ struct Finger {
     at: u64,
     holder: Option<NodeId>,
     has_moved: bool,
+    is_blocked: bool,
     speed: Point,
 }
 
@@ -67,13 +116,14 @@ struct Glide {
 }
 
 struct Shown {
-    drawn: Drawn,
+    drawn: Rc<Drawn>,
     at: (i32, i32),
     above: Vec<Mark>,
     hits: Vec<Hit>,
     is_new: bool,
 }
 
+#[expect(clippy::struct_excessive_bools)]
 pub struct Tab {
     pub page: Page,
     address: String,
@@ -87,7 +137,15 @@ pub struct Tab {
     glide: Option<Glide>,
     wishes: Vec<Wish>,
     choosing: Option<NodeId>,
-    is_stale: bool,
+    stage: Option<Box<Stage>>,
+    time: u64,
+    ahead: f64,
+    framed: u64,
+    typing: Option<(NodeId, String)>,
+    seeks: Option<String>,
+    is_tapping: bool,
+    has_told_drawn: bool,
+    logs: Vec<String>,
     must_show_focus: bool,
     density: f32,
     least_wide: f32,
@@ -98,6 +156,11 @@ pub struct Tab {
 #[expect(clippy::cast_precision_loss)]
 const fn pixels(value: i32) -> f32 {
     value as f32
+}
+
+#[expect(clippy::cast_precision_loss)]
+const fn milliseconds(time: u64) -> f64 {
+    time as f64
 }
 
 #[expect(clippy::cast_possible_truncation)]
@@ -125,26 +188,32 @@ fn is_made_for_phones(document: &Document) -> bool {
 
 impl Tab {
     #[must_use]
-    pub fn open(
-        address: &str,
-        file: &[u8],
-        charset: Option<&str>,
-        size: (i32, i32),
-        scale: f32,
-        is_dark: bool,
-    ) -> Self {
-        let text = read(file, charset);
+    pub fn open(opening: Opening<'_>) -> Self {
+        let Opening {
+            address,
+            size,
+            scale,
+            is_dark,
+            now,
+            unix,
+            ..
+        } = opening;
+        let text = read(opening.file, opening.charset);
         let density = scale;
         let mut view = (pixels(size.0) / scale, pixels(size.1) / scale);
         let mut scale = scale;
+        let mut document = crate::html::parse(&text, true);
+        let runs_scripts = has_scripts(&document);
+        if !runs_scripts && text.contains("<noscript") {
+            document = crate::html::parse(&text, false);
+        }
         let around = |view: Point, density: f32| Surroundings {
             view,
             density,
             is_dark,
-            runs_scripts: false,
+            runs_scripts,
             ..Surroundings::default()
         };
-        let document = crate::html::parse(&text, false);
         let least_wide = if is_made_for_phones(&document) {
             0.0
         } else {
@@ -154,8 +223,26 @@ impl Tab {
             scale *= view.0 / least_wide;
             view = (least_wide, view.1 * least_wide / view.0);
         }
+        let around = around(view, scale);
+        let unix = milliseconds(unix);
+        let ahead = unix - milliseconds(now);
+        let stage = runs_scripts.then(|| {
+            document = Document::new();
+            let blank = Page::of(address, Document::new(), around);
+            let start = Start {
+                address,
+                language: opening.language,
+                now: unix,
+                zone: opening.zone_minutes * 60_000.0,
+                seed: opening.seed,
+                most_bytes: opening.most_bytes,
+                most_steps: opening.most_steps,
+            };
+            Box::new(Stage::new(&text, blank, start))
+        });
+        let fragment = address.split_once('#').map(|(_, fragment)| fragment);
         let mut tab = Self {
-            page: Page::of(address, document, around(view, scale)),
+            page: Page::of(address, document, around),
             address: String::from(address),
             scale,
             view,
@@ -167,16 +254,22 @@ impl Tab {
             glide: None,
             wishes: Vec::new(),
             choosing: None,
-            is_stale: true,
+            stage,
+            time: now,
+            ahead,
+            framed: now,
+            typing: None,
+            seeks: fragment.map(String::from),
+            is_tapping: false,
+            has_told_drawn: false,
+            logs: Vec::new(),
             must_show_focus: false,
             density,
             least_wide,
             returns_to: 0.0,
             has_moved_inside: false,
         };
-        if let Some((_, fragment)) = address.split_once('#') {
-            tab.page.situation.target = tab.named(fragment);
-        }
+        tab.with_stage(Stage::proceed);
         tab
     }
 
@@ -198,8 +291,10 @@ impl Tab {
     }
 
     pub fn give(&mut self, kind: Kind, address: &str, file: Option<&[u8]>) {
-        self.page.give(kind, address, file);
-        self.is_stale = true;
+        if kind != Kind::Script {
+            self.page.give(kind, address, file);
+        }
+        self.with_stage(|stage, now| stage.give(kind, address, file, now));
     }
 
     fn most(&self, holder: Option<NodeId>) -> Point {
@@ -276,6 +371,9 @@ impl Tab {
                 self.has_moved_inside = true;
             }
         }
+        if let Some(stage) = &mut self.stage {
+            stage.has_scrolled(holder);
+        }
         true
     }
 
@@ -329,37 +427,178 @@ impl Tab {
         self.view = view;
         self.page.resize(view, self.scale);
         self.below = Canvas::new(size.0, size.1);
-        self.is_stale = true;
+        self.page.touch();
         self.must_show_focus = true;
+        self.with_stage(Stage::resized);
     }
 
     pub fn arrange(&mut self) {
-        if self.is_stale || self.shown.is_none() {
-            let first = self.shown.is_none();
-            self.is_stale = false;
-            let drawn = self.page.arrange();
-            for (kind, address) in self.page.wants() {
-                self.wishes.push(Wish::Fetch { kind, address });
-            }
-            self.shown = Some(Shown {
-                drawn,
-                at: (0, 0),
-                above: Vec::new(),
-                hits: Vec::new(),
-                is_new: true,
+        self.arrange_once();
+        if !self.has_told_drawn {
+            self.has_told_drawn = true;
+            self.with_stage(Stage::has_drawn);
+            self.arrange_once();
+        }
+    }
+
+    fn arrange_once(&mut self) {
+        let fragment = self.seeks.take();
+        let sought = fragment.as_deref().and_then(|name| self.named(name));
+        if sought.is_some() {
+            self.page.situation.target = sought;
+            self.page.touch();
+        } else if self.stage.is_some() {
+            self.seeks = fragment;
+        }
+        let drawn = self.page.drawn();
+        for (kind, address) in self.page.wants() {
+            self.wishes.push(Wish::Fetch { kind, address });
+        }
+        let is_known = |shown: &Shown| Rc::ptr_eq(&shown.drawn, &drawn);
+        if self.shown.as_ref().is_some_and(is_known) {
+            return;
+        }
+        self.shown = Some(Shown {
+            drawn,
+            at: (0, 0),
+            above: Vec::new(),
+            hits: Vec::new(),
+            is_new: true,
+        });
+        self.move_to(None, self.scroll);
+        if let Some(target) = sought {
+            self.reveal(target);
+        }
+        if self.returns_to > 0.0 {
+            self.move_to(None, (self.scroll.0, self.returns_to));
+        }
+        if core::mem::take(&mut self.must_show_focus)
+            && let Some(focused) = self.page.situation.focused
+        {
+            self.uncover(focused);
+        }
+    }
+
+    pub const fn set_time(&mut self, now: u64) {
+        self.time = now;
+    }
+
+    pub fn tick(&mut self) {
+        let is_frame = self.time.saturating_sub(self.framed) >= FRAME;
+        if is_frame {
+            self.framed = self.time;
+        }
+        self.with_stage(|stage, now| stage.tick(now, is_frame));
+    }
+
+    pub fn wakes_in(&mut self) -> Option<u64> {
+        let stage = self.stage.as_mut()?;
+        let now = milliseconds(self.time) + self.ahead;
+        let waits = stage.next_wake(now);
+        if !stage.wants_frame() {
+            return waits;
+        }
+        let since = self.time.saturating_sub(self.framed);
+        let frame = FRAME.saturating_sub(since);
+        Some(waits.map_or(frame, |wait| wait.min(frame)))
+    }
+
+    pub fn travel(&mut self, by: i32, address: &str, down: f32) {
+        self.address = String::from(address);
+        self.with_stage(|stage, _| stage.travelled(by));
+        let fragment = address.split_once('#').map_or("", |(_, fragment)| fragment);
+        self.page.situation.target = self.named(fragment);
+        self.page.touch();
+        self.move_to(None, (self.scroll.0, down));
+    }
+
+    pub fn logs(&mut self) -> Vec<String> {
+        core::mem::take(&mut self.logs)
+    }
+
+    pub fn run(&mut self, source: &str) -> Option<String> {
+        self.with_stage(|stage, now| stage.run(source, now))?
+    }
+
+    fn with_stage<T>(&mut self, work: impl FnOnce(&mut Stage, f64) -> T) -> Option<T> {
+        let mut stage = self.enter_stage()?;
+        let result = work(&mut stage, milliseconds(self.time) + self.ahead);
+        self.leave_stage(stage);
+        Some(result)
+    }
+
+    #[inline(never)]
+    fn enter_stage(&mut self) -> Option<Box<Stage>> {
+        let mut stage = self.stage.take()?;
+        stage.swap(&mut self.page, &mut self.scroll, &mut self.scrolls);
+        Some(stage)
+    }
+
+    #[inline(never)]
+    fn leave_stage(&mut self, mut stage: Box<Stage>) {
+        stage.swap(&mut self.page, &mut self.scroll, &mut self.scrolls);
+        for address in stage.wanted() {
+            self.wishes.push(Wish::Fetch {
+                kind: Kind::Script,
+                address: Rc::from(address),
             });
-            self.move_to(None, self.scroll);
-            if first && let Some(target) = self.page.situation.target {
-                self.reveal(target);
+        }
+        let actions = stage.actions();
+        self.logs.extend(stage.logs());
+        self.stage = Some(stage).filter(|stage| !stage.is_over());
+        for action in actions {
+            self.perform(action);
+        }
+    }
+
+    fn perform(&mut self, action: Action) {
+        match action {
+            Action::Follow(id) => {
+                let element = self.page.document.element(id);
+                let target = element.and_then(|element| element.attribute("href"));
+                let target = target.map(String::from);
+                self.follow(&target.unwrap_or_default());
             }
-            if self.returns_to > 0.0 {
-                self.move_to(None, (self.scroll.0, self.returns_to));
+            Action::Open(address) => self.wishes.push(Wish::Open(address)),
+            Action::Submit(form, button) => self.send(form, button),
+            Action::Focus(id) if self.is_tapping => {
+                self.page.situation.shows_focus = true;
+                self.show_typing(id);
             }
-            if core::mem::take(&mut self.must_show_focus)
-                && let Some(focused) = self.page.situation.focused
-            {
-                self.uncover(focused);
+            Action::Focus(_) => {}
+            Action::Blur => self.hide_typing(),
+            Action::Write(id) => self.show_written(id),
+            Action::Touch(id) => self.finish_tap(id),
+            Action::Reveal(id) => {
+                self.arrange_once();
+                self.uncover(id);
             }
+            Action::Scroll(holder, to) => {
+                self.move_to(holder, to);
+                self.has_moved_inside |= holder.is_some();
+            }
+            Action::Reload => self.wishes.push(Wish::Reload),
+            Action::Go(by) => self.wishes.push(Wish::Go(by)),
+            Action::Show(fragment) => self.show(&fragment),
+            Action::Rename(address, is_new) => self.rename(address, is_new),
+        }
+    }
+
+    fn rename(&mut self, address: String, is_new: bool) {
+        self.address.clone_from(&address);
+        self.wishes.push(Wish::Rename { address, is_new });
+    }
+
+    fn show(&mut self, fragment: &str) {
+        self.page.situation.target = self.named(fragment);
+        self.page.touch();
+        self.arrange_once();
+        match self.page.situation.target {
+            Some(id) => self.reveal(id),
+            None if fragment.is_empty() || fragment == "top" => {
+                self.move_to(None, (0.0, 0.0));
+            }
+            None => {}
         }
     }
 
@@ -479,15 +718,39 @@ impl Tab {
             at: now,
             holder: None,
             has_moved: was_gliding,
+            is_blocked: false,
             speed: (0.0, 0.0),
         });
+        self.time = now;
+        if !was_gliding {
+            self.tell(Touching::Starts, at, at);
+        }
+    }
+
+    fn tell(&mut self, touching: Touching, at: Point, start: Point) {
+        let told = self.with_stage(|stage, now| stage.touch(touching, at, start, now));
+        if told == Some(false)
+            && let Some(finger) = &mut self.finger
+        {
+            finger.is_blocked = true;
+        }
     }
 
     pub fn drag(&mut self, at: Point, now: u64) {
         let at = self.inside(at);
+        self.time = now;
+        if let Some(finger) = &self.finger {
+            self.tell(Touching::Moves, at, finger.start);
+        }
         let Some(mut finger) = self.finger.take() else {
             return;
         };
+        if finger.is_blocked {
+            finger.has_moved = true;
+            finger.at = now;
+            self.finger = Some(finger);
+            return;
+        }
         let far = (finger.start.0 - at.0, finger.start.1 - at.1);
         let limit = TAP_LIMIT * self.view.0 / pixels(self.below.bounds().width()) * 2.0;
         if !finger.has_moved && far.0.abs().max(far.1.abs()) > limit {
@@ -508,7 +771,11 @@ impl Tab {
     }
 
     pub fn lift(&mut self, now: u64) {
-        let Some(finger) = self.finger.take() else {
+        self.time = now;
+        if let Some(finger) = &self.finger {
+            self.tell(Touching::Ends, finger.last, finger.start);
+        }
+        let Some(finger) = self.finger.take().filter(|finger| !finger.is_blocked) else {
             return;
         };
         if !finger.has_moved {
@@ -542,8 +809,10 @@ impl Tab {
         self.move_to(None, (self.scroll.0, 0.0));
     }
 
-    pub const fn leave(&mut self) {
-        self.finger = None;
+    pub fn leave(&mut self) {
+        if let Some(finger) = self.finger.take() {
+            self.tell(Touching::Breaks, finger.last, finger.start);
+        }
     }
 
     #[must_use]
@@ -576,9 +845,40 @@ impl Tab {
                 .map(move |across| (at.0 + across, at.1 + down))
         });
         let live = places.find_map(|place| self.live(place));
-        match live {
-            Some(id) => self.use_element(id),
-            None => self.unfocus(),
+        if self.stage.is_none() {
+            match live {
+                Some(id) => self.use_element(id),
+                None => self.unfocus(),
+            }
+            return;
+        }
+        let Some(id) = live.or_else(|| self.touched(at).next()) else {
+            return;
+        };
+        self.is_tapping = true;
+        if live.is_none() || live != self.page.situation.focused {
+            self.unfocus();
+        }
+        let goes_on = self.with_stage(|stage, now| stage.click(id, at, now));
+        if goes_on == Some(true)
+            && let Some(live) = live
+        {
+            self.finish_tap(live);
+        }
+        self.is_tapping = false;
+    }
+
+    fn finish_tap(&mut self, id: NodeId) {
+        let Some(element) = self.page.document.element(id) else {
+            return;
+        };
+        if self.page.matcher().is_disabled(id, element) {
+            return;
+        }
+        if element.is("select") {
+            self.offer(id);
+        } else if crate::scripts::is_typed(element) {
+            self.focus(id);
         }
     }
 
@@ -586,11 +886,7 @@ impl Tab {
         let Some(element) = self.page.document.element(id).cloned() else {
             return;
         };
-        let matcher = Matcher {
-            document: &self.page.document,
-            situation: &self.page.situation,
-        };
-        if matcher.is_disabled(id, &element) {
+        if self.page.matcher().is_disabled(id, &element) {
             return;
         }
         if element.is("a") || element.is("area") {
@@ -599,7 +895,7 @@ impl Tab {
         } else if element.is("summary") {
             self.unfold(id);
         } else if element.is("label") {
-            if let Some(control) = self.labelled(id, &element) {
+            if let Some(control) = crate::forms::labelled(&self.page.document, id) {
                 self.use_element(control);
             }
         } else if element.is("select") {
@@ -616,7 +912,11 @@ impl Tab {
             }
         } else {
             match input_kind(&element).as_str() {
-                "checkbox" | "radio" => self.check(id, &element),
+                kind @ ("checkbox" | "radio") => {
+                    let is_on = kind == "radio" || !self.page.is_checked(id);
+                    self.page.check(id, is_on);
+                    self.page.touch();
+                }
                 "submit" | "image" => self.submit(id),
                 "reset" => self.reset(id),
                 "button" | "file" | "range" | "hidden" | "color" => {}
@@ -632,14 +932,15 @@ impl Tab {
         let (place, fragment) = address.split_once('#').unwrap_or((&address, ""));
         let here = self.address.split('#').next().unwrap_or_default();
         if place == here && address.contains('#') {
-            self.page.situation.target = self.named(fragment);
-            match self.page.situation.target {
-                Some(id) => self.reveal(id),
-                None => {
-                    self.move_to(None, (0.0, 0.0));
-                }
+            if self.stage.is_some() {
+                self.with_stage(|stage, _| stage.move_inside(&address));
+                return;
             }
-            self.is_stale = true;
+            let fragment = String::from(fragment);
+            if address != self.address {
+                self.rename(address, true);
+            }
+            self.show(&fragment);
             return;
         }
         if !address.starts_with("javascript:") {
@@ -664,7 +965,7 @@ impl Tab {
                     value: Rc::from(""),
                 });
             }
-            self.is_stale = true;
+            self.page.touch();
         }
     }
 }

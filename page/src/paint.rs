@@ -22,7 +22,9 @@ use crate::fonts::Fonts;
 use crate::layout::tree::{BoxId, Kind, LayoutBox, Replaced, Tree};
 use crate::layout::{Fragment, Piece, Placed, Point, Words, hides};
 use crate::svg::Drawing;
-use pen::{Area, Limit, Pen};
+pub use pen::Area;
+use pen::{Limit, Pen};
+pub use shades::{forward, own_matrix, transforms};
 
 pub(crate) use pen::faded;
 
@@ -102,7 +104,7 @@ pub struct Painter<'p> {
 }
 
 fn is_layer(style: &Style) -> bool {
-    shades::transforms(style) || !is_bare(style)
+    transforms(style) || !is_bare(style)
 }
 
 impl Hit {
@@ -689,7 +691,7 @@ impl<'p> Painter<'p> {
             at,
             size: fragment.size,
         };
-        let bend = if shades::transforms(style) {
+        let bend = if transforms(style) {
             let Some(bend) = shades::matrix(style, &area, self.pen.scale) else {
                 return;
             };

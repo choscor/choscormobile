@@ -6,7 +6,7 @@ use choscormobile_kcore::cores::Pace;
 
 const WEBBOX_QUOTA: u16 = 16_384;
 const GUARANTEED_TO_WEBBOX: u16 = 1024;
-const WEBBOX_STACK_PAGES: usize = 256;
+const WEBBOX_STACK_PAGES: usize = 512;
 const WINDOWS_OF_PAGES: u64 = 0x6C90_0000;
 const WINDOW_OF_PAGES: u64 = 0x6C80_0000;
 const PAGES_OF_PLACE: u64 = 33;

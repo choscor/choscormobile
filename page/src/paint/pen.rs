@@ -31,6 +31,7 @@ pub struct Pen {
 }
 
 impl Area {
+    #[must_use]
     pub fn inset(&self, by: [f32; 4]) -> Self {
         Self {
             at: (self.at.0 + by[3], self.at.1 + by[0]),
@@ -41,6 +42,7 @@ impl Area {
         }
     }
 
+    #[must_use]
     pub fn grown(&self, by: f32) -> Self {
         Self {
             at: (self.at.0 - by, self.at.1 - by),
@@ -51,6 +53,7 @@ impl Area {
         }
     }
 
+    #[must_use]
     pub const fn moved(&self, by: Point) -> Self {
         Self {
             at: (self.at.0 + by.0, self.at.1 + by.1),

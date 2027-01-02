@@ -85,6 +85,98 @@ impl Place {
 }
 
 #[must_use]
+pub fn split(text: &str) -> Vec<Rc<str>> {
+    let mut rules = Vec::new();
+    let mut cursor = Cursor::new(text);
+    cursor.skip_spaces();
+    while !cursor.is_finished() {
+        let start = cursor.rest();
+        loop {
+            match cursor.token() {
+                Some(Token::Open('{')) => {
+                    let _ = cursor.inside('{');
+                    break;
+                }
+                Some(Token::Mark(';')) | None => break,
+                _ => {}
+            }
+        }
+        let length = start.len() - cursor.rest().len();
+        rules.push(Rc::from(start.get(..length).unwrap_or_default().trim()));
+        cursor.skip_spaces();
+    }
+    rules
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    pub value: String,
+    pub is_important: bool,
+}
+
+#[must_use]
+pub fn words(text: &str) -> Vec<String> {
+    let mut cursor = Cursor::new(text);
+    let mut found = Vec::new();
+    cursor.skip_spaces();
+    while !cursor.is_finished() {
+        let start = cursor.place();
+        loop {
+            let before = cursor;
+            match cursor.token() {
+                Some(Token::Function(_)) => {
+                    let _ = cursor.inside('(');
+                }
+                Some(Token::Space) => {
+                    cursor = before;
+                    break;
+                }
+                None => break,
+                _ => {}
+            }
+        }
+        found.push(cursor.since(start).into());
+        cursor.skip_spaces();
+    }
+    found
+}
+
+#[must_use]
+pub fn entries(text: &str) -> Vec<Entry> {
+    let mut found = Vec::new();
+    let mut cursor = Cursor::new(text);
+    while !cursor.is_finished() {
+        let part = cursor.until(&[';']);
+        cursor.eat(';');
+        let mut ahead = part;
+        let Some(name) = ahead.word() else {
+            continue;
+        };
+        if !ahead.eat(':') {
+            continue;
+        }
+        let (value, is_important) = without_important(ahead);
+        let is_custom = name.starts_with("--");
+        let name = if is_custom {
+            String::from(name)
+        } else {
+            name.to_ascii_lowercase()
+        };
+        if is_custom
+            || super::shorthands::is_known(&name) && conditions::supports_declaration(&name, value)
+        {
+            found.push(Entry {
+                name,
+                value: value.source().into(),
+                is_important,
+            });
+        }
+    }
+    found
+}
+
+#[must_use]
 pub fn declarations(text: &str) -> Vec<Declaration> {
     let mut found = Vec::new();
     let mut cursor = Cursor::new(text);

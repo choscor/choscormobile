@@ -5,6 +5,7 @@ use crate::object::{Kind, Object};
 use crate::shape::{Flags, Shapes};
 use alloc::rc::Rc;
 use alloc::vec::Vec;
+use core::any::Any;
 use core::mem::size_of;
 
 macro_rules! references {
@@ -113,11 +114,20 @@ pub struct Marker {
     waiting: Vec<ObjectRef>,
     texts_waiting: Vec<TextRef>,
     weak: Vec<ObjectRef>,
+    hosts: Vec<u64>,
 }
 
 const FIRST_LIMIT: usize = 4 << 20;
 const OBJECT_BYTES: usize = size_of::<Object>();
 const TEXT_BYTES: usize = size_of::<TextEntry>();
+
+pub trait Host: Any {
+    fn begin_sweep(&mut self, _found: &mut Vec<Value>) {}
+    fn reach(&mut self, _id: u64, _found: &mut Vec<Value>) {}
+    fn end_sweep(&mut self, _is_alive: &dyn Fn(ObjectRef) -> bool) -> usize {
+        0
+    }
+}
 
 impl Heap {
     #[must_use]
@@ -386,7 +396,11 @@ impl Heap {
         Some(self.add_text(Text::Pair(one, two, length)))
     }
 
-    pub fn sweep(&mut self, roots: impl FnOnce(&mut Marker, &Self)) {
+    pub fn sweep(
+        &mut self,
+        mut host: Option<&mut dyn Host>,
+        roots: impl FnOnce(&mut Marker, &Self),
+    ) {
         let mut marker = Marker {
             objects: Marks(Vec::new()),
             texts: Marks(Vec::new()),
@@ -395,6 +409,7 @@ impl Heap {
             waiting: Vec::new(),
             texts_waiting: Vec::new(),
             weak: Vec::new(),
+            hosts: Vec::new(),
         };
         marker.objects.reset(self.objects.len());
         marker.texts.reset(self.texts.len());
@@ -407,7 +422,12 @@ impl Heap {
             marker.value(*value, self);
         }
         roots(&mut marker, self);
-        self.trace(&mut marker);
+        if let Some(host) = &mut host {
+            let mut found = Vec::new();
+            host.begin_sweep(&mut found);
+            self.add_found(&found, &mut marker);
+        }
+        self.trace(&mut marker, &mut host);
         loop {
             let mut has_more = false;
             for holder in marker.weak.clone() {
@@ -420,16 +440,31 @@ impl Heap {
                     }
                 }
             }
-            self.trace(&mut marker);
+            self.trace(&mut marker, &mut host);
             if !has_more {
                 break;
             }
         }
         self.free(&marker);
+        if let Some(host) = host {
+            self.used += host.end_sweep(&|object| marker.objects.has(object.place()));
+        }
         self.next = (self.used * 2).clamp(FIRST_LIMIT, self.most.max(FIRST_LIMIT));
     }
 
-    fn trace(&mut self, marker: &mut Marker) {
+    fn add_found(&self, found: &[Value], marker: &mut Marker) {
+        for value in found {
+            let is_needed = value.object().is_none_or(|object| {
+                let object = &self.objects[object.place()];
+                !matches!(object.kind, Kind::Host(..)) || !object.slots.is_empty()
+            });
+            if is_needed {
+                marker.value(*value, self);
+            }
+        }
+    }
+
+    fn trace(&mut self, marker: &mut Marker, host: &mut Option<&mut dyn Host>) {
         loop {
             if let Some(object) = marker.waiting.pop() {
                 let here = &self.objects[object.place()];
@@ -441,6 +476,14 @@ impl Heap {
                 if let Text::Pair(one, two, _) = self.texts[text.place()].text {
                     marker.text(one);
                     marker.text(two);
+                }
+                continue;
+            }
+            if let Some(id) = marker.hosts.pop() {
+                if let Some(host) = host {
+                    let mut found = Vec::new();
+                    host.reach(id, &mut found);
+                    self.add_found(&found, marker);
                 }
                 continue;
             }
@@ -545,6 +588,10 @@ impl Marker {
         if self.objects.set(object.place()) {
             self.waiting.push(object);
         }
+    }
+
+    pub fn host(&mut self, id: u64) {
+        self.hosts.push(id);
     }
 
     pub fn weak(&mut self, object: ObjectRef) {

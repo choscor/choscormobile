@@ -134,6 +134,7 @@ pub struct Situation {
     pub values: BTreeMap<NodeId, String>,
     pub modal: Vec<NodeId>,
     pub sources: BTreeMap<NodeId, Rc<str>>,
+    pub problems: BTreeMap<NodeId, String>,
 }
 
 impl Weight {
@@ -920,7 +921,11 @@ impl Matcher<'_> {
             _ if element.is("select") => false,
             _ => self.value(id, element).is_empty(),
         };
-        Some(!(is_required && is_missing) && self.is_in_range(id, element).unwrap_or(true))
+        let has_problem = self.situation.problems.contains_key(&id);
+        Some(
+            !(has_problem || is_required && is_missing)
+                && self.is_in_range(id, element).unwrap_or(true),
+        )
     }
 
     fn is_in_range(&self, id: NodeId, element: &Element) -> Option<bool> {

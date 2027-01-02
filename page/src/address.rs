@@ -210,3 +210,178 @@ pub fn plain(text: &str) -> String {
     }
     String::from_utf8_lossy(&bytes).into_owned()
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Parts {
+    pub scheme: String,
+    pub user: String,
+    pub host: String,
+    pub port: String,
+    pub path: String,
+    pub query: String,
+    pub fragment: String,
+    pub has_place: bool,
+}
+
+impl Parts {
+    #[must_use]
+    pub fn of(address: &str) -> Self {
+        let Some((name, rest)) = scheme(address) else {
+            return Self::default();
+        };
+        let Some(rest) = rest.strip_prefix("//") else {
+            let (path, query, fragment) = parts(rest);
+            return Self {
+                scheme: name.into(),
+                path: path.into(),
+                query: query.into(),
+                fragment: fragment.into(),
+                ..Self::default()
+            };
+        };
+        let split = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let (place, inside) = rest.split_at_checked(split).unwrap_or((rest, ""));
+        let (user, place) = place.rsplit_once('@').unwrap_or(("", place));
+        let (host, port) = match place.rsplit_once(':') {
+            Some((host, port)) if port.bytes().all(|byte| byte.is_ascii_digit()) => (host, port),
+            _ => (place, ""),
+        };
+        let usual = usual_port(name);
+        let port = if port == usual { "" } else { port };
+        let (path, query, fragment) = parts(inside);
+        Self {
+            scheme: name.into(),
+            user: user.into(),
+            host: host.into(),
+            port: port.into(),
+            path: path.into(),
+            query: query.into(),
+            fragment: fragment.into(),
+            has_place: true,
+        }
+    }
+
+    #[must_use]
+    pub fn place(&self) -> String {
+        if self.port.is_empty() {
+            self.host.clone()
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
+    }
+
+    #[must_use]
+    pub fn origin(&self) -> String {
+        if matches!(self.scheme.as_str(), "http" | "https") {
+            format!("{}://{}", self.scheme, self.place())
+        } else {
+            "null".into()
+        }
+    }
+
+    #[must_use]
+    pub fn whole(&self) -> String {
+        let place = if self.has_place {
+            let at = if self.user.is_empty() { "" } else { "@" };
+            format!("//{}{at}{}", self.user, self.place())
+        } else {
+            String::new()
+        };
+        let Self {
+            scheme,
+            path,
+            query,
+            fragment,
+            ..
+        } = self;
+        format!("{scheme}:{place}{path}{query}{fragment}")
+    }
+
+    #[must_use]
+    pub fn part(&self, name: &str) -> String {
+        let marked = |text: &str| {
+            if text.len() > 1 {
+                String::from(text)
+            } else {
+                String::new()
+            }
+        };
+        match name {
+            "protocol" => format!("{}:", self.scheme),
+            "host" => self.place(),
+            "hostname" => self.host.clone(),
+            "port" => self.port.clone(),
+            "pathname" => self.path.clone(),
+            "search" => marked(&self.query),
+            "hash" => marked(&self.fragment),
+            "origin" => self.origin(),
+            "username" => self.user.split(':').next().unwrap_or_default().into(),
+            "password" => self
+                .user
+                .split_once(':')
+                .map_or_else(String::new, |(_, word)| word.into()),
+            _ => self.whole(),
+        }
+    }
+
+    pub fn set_part(&mut self, name: &str, value: &str) {
+        let after = |mark: char| {
+            let value = encoded(value.strip_prefix(mark).unwrap_or(value));
+            if value.is_empty() {
+                value
+            } else {
+                format!("{mark}{value}")
+            }
+        };
+        match name {
+            "protocol" => {
+                let wanted = value.split(':').next().unwrap_or_default();
+                let wanted = wanted.to_ascii_lowercase();
+                let is_web = |name: &str| matches!(name, "http" | "https");
+                if is_web(&wanted) == is_web(&self.scheme) && !wanted.is_empty() {
+                    self.scheme = wanted;
+                }
+            }
+            "host" if self.has_place => {
+                let (host, port) = value.split_once(':').unwrap_or((value, &self.port));
+                let port = String::from(port);
+                self.set_part("hostname", host);
+                self.set_part("port", &port);
+            }
+            "hostname" if self.has_place => {
+                let end = value.find(['/', '?', '#', ':']).unwrap_or(value.len());
+                let host = value.get(..end).unwrap_or_default();
+                if !host.is_empty() {
+                    self.host = host.to_lowercase();
+                }
+            }
+            "port" if self.has_place => {
+                let digits: String = value.chars().take_while(char::is_ascii_digit).collect();
+                if value.is_empty() || digits == usual_port(&self.scheme) {
+                    self.port.clear();
+                } else if digits.parse::<u16>().is_ok() {
+                    self.port = digits;
+                }
+            }
+            "pathname" if self.has_place => {
+                let value = value.replace('?', "%3F").replace('#', "%23");
+                self.path = encoded(&tidy(&if value.starts_with('/') {
+                    value
+                } else {
+                    format!("/{value}")
+                }));
+            }
+            "search" => self.query = after('?').replace('#', "%23"),
+            "hash" => self.fragment = after('#'),
+            _ => {}
+        }
+    }
+}
+
+fn usual_port(scheme: &str) -> &'static str {
+    match scheme {
+        "http" => "80",
+        "https" => "443",
+        _ => "",
+    }
+}

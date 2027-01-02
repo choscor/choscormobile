@@ -12,6 +12,8 @@ use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 
+const NATIVE_STEPS: u64 = 10;
+
 impl Engine {
     pub(crate) fn closure(&mut self, here: &Here, place: u32) -> Value {
         let code = here.code.inner[place as usize].clone();
@@ -278,6 +280,7 @@ impl Engine {
     }
 
     fn call_native(&mut self, native: &'static Native, call: &Call) -> Done<Value> {
+        self.spend(NATIVE_STEPS);
         let kept = self.heap.kept.len();
         let result = self.deeper(|engine| (native.call)(engine, call));
         self.heap.kept.truncate(kept);

@@ -13,7 +13,7 @@ mod steps;
 
 use crate::atoms::Atom;
 use crate::code::{Code, Kind as CodeKind, Text};
-use crate::heap::{CellRef, Heap, Marker, ObjectRef, TextRef, Value};
+use crate::heap::{CellRef, Heap, Host, Marker, ObjectRef, TextRef, Value};
 use crate::letters::Letters;
 use crate::object::{Kind, Reaction, State, Way};
 use alloc::boxed::Box;
@@ -182,15 +182,28 @@ pub struct Engine {
     way: Way,
     pub joining: Vec<ObjectRef>,
     pub programs: BTreeMap<(Atom, Atom), Rc<crate::pattern::Program>>,
-    pub offset: fn(f64) -> f64,
+    pub offset: fn(&Self, f64) -> f64,
+    pub zone: f64,
     evaluations: Vec<modules::Evaluation>,
-    pub clock: fn() -> f64,
+    pub clock: fn(&Self) -> f64,
     pub seed: u64,
-    pub host: Option<Box<dyn Any>>,
+    pub host: Option<Box<dyn Host>>,
     pub load_module: Option<LoadModule>,
+    pub wait_module: Option<WaitModule>,
+    pub naming: Option<Naming>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Naming {
+    pub get: fn(&mut Engine, ObjectRef, Atom) -> Option<Value>,
+    pub set: fn(&mut Engine, ObjectRef, Atom, Value) -> Done<bool>,
+    pub delete: fn(&mut Engine, ObjectRef, Atom) -> bool,
+    pub names: fn(&mut Engine, ObjectRef) -> Vec<Atom>,
 }
 
 pub type LoadModule = fn(&mut Engine, &str, &str) -> Option<(String, String)>;
+
+pub type WaitModule = fn(&mut Engine, &str, &str, ObjectRef) -> bool;
 
 pub(crate) enum Outcome {
     Finished(Value),
@@ -199,6 +212,7 @@ pub(crate) enum Outcome {
 }
 
 const DEEPEST: u32 = 120;
+const JOB_STEPS: u64 = 100;
 const MOST_FRAMES: usize = 8000;
 const MOST_VALUES: usize = 400_000;
 
@@ -238,17 +252,25 @@ impl Engine {
             way: Way::Next,
             joining: Vec::new(),
             programs: BTreeMap::new(),
-            offset: |_| 0.0,
+            offset: |engine, _| engine.zone,
+            zone: 0.0,
             evaluations: Vec::new(),
-            clock: || 0.0,
+            clock: |_| 0.0,
             seed: 0x9E37_79B9_7F4A_7C15,
             host: None,
             load_module: None,
+            wait_module: None,
+            naming: None,
         };
         crate::library::prepare(&mut engine);
         engine.heap.atoms.fix();
         engine.heap.kept.clear();
         engine
+    }
+
+    pub fn host_mut<T: Host>(&mut self) -> Option<&mut T> {
+        let host: &mut dyn Any = self.host.as_deref_mut()?;
+        host.downcast_mut()
     }
 
     #[must_use]
@@ -262,6 +284,13 @@ impl Engine {
 
     pub const fn allow(&mut self, steps: u64) {
         self.steps = steps;
+    }
+
+    pub const fn spend(&mut self, steps: u64) {
+        if self.steps > 0 {
+            let left = self.steps.saturating_sub(steps);
+            self.steps = if left == 0 { 1 } else { left };
+        }
     }
 
     #[must_use]
@@ -352,6 +381,7 @@ impl Engine {
 
     pub fn run_jobs(&mut self) -> Done<()> {
         while let Some(job) = self.jobs.pop_front() {
+            self.spend(JOB_STEPS);
             let kept = self.heap.kept.len();
             self.run_job(job)?;
             self.heap.kept.truncate(kept);
@@ -386,9 +416,10 @@ impl Engine {
             unhandled,
             symbols,
             evaluations,
+            host,
             ..
         } = self;
-        heap.sweep(|marker, heap| {
+        heap.sweep(host.as_deref_mut(), |marker, heap| {
             marker.all(stack, heap);
             marker.all(roots, heap);
             for frame in frames {

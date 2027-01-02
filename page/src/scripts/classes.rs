@@ -1,0 +1,380 @@
+use alloc::vec::Vec;
+
+use choscormobile_script::heap::{ObjectRef, Value};
+use choscormobile_script::object::Kind;
+use choscormobile_script::{Call, Done, Engine, Known, Native, class};
+
+use super::{
+    collections, documents, elements, events, fields, forms, nodes, observers, places, reflected,
+    styles, text, window, world,
+};
+use crate::dom::{Content, Document, NodeId, Space};
+
+pub struct Class {
+    pub native: Native,
+    pub parent: Option<Sort>,
+    pub tags: &'static str,
+    pub details: &'static str,
+    pub statics: &'static [Native],
+    pub methods: &'static [&'static [Native]],
+}
+
+macro_rules! classes {
+    ($($name:ident $(< $parent:ident)? $tags:literal $details:literal
+        $statics:expr, [$($methods:expr),*];)*) => {
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+        pub enum Sort { $($name,)* }
+
+        pub const ALL: &[Sort] = &[$(Sort::$name,)*];
+
+        static CLASSES: &[Class] = &[$(Class {
+            native: class(stringify!($name), 0, make),
+            parent: classes!(@parent $($parent)?),
+            tags: $tags,
+            details: $details,
+            statics: $statics,
+            methods: &[$($methods),*],
+        },)*];
+    };
+    (@parent) => { None };
+    (@parent $parent:ident) => { Some(Sort::$parent) };
+}
+
+classes! {
+    EventTarget "" "" &[], [events::TARGET];
+    Window < EventTarget "" "" &[], [window::WINDOW];
+    Node < EventTarget "" "ELEMENT_NODE:1 ATTRIBUTE_NODE:2 TEXT_NODE:3 CDATA_SECTION_NODE:4 ENTITY_REFERENCE_NODE:5 ENTITY_NODE:6 PROCESSING_INSTRUCTION_NODE:7 COMMENT_NODE:8 DOCUMENT_NODE:9 DOCUMENT_TYPE_NODE:10 DOCUMENT_FRAGMENT_NODE:11 NOTATION_NODE:12 DOCUMENT_POSITION_DISCONNECTED:1 DOCUMENT_POSITION_PRECEDING:2 DOCUMENT_POSITION_FOLLOWING:4 DOCUMENT_POSITION_CONTAINS:8 DOCUMENT_POSITION_CONTAINED_BY:16 DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC:32" &[], [nodes::NODE];
+    Document < Node "" "" &[], [documents::DOCUMENT, nodes::PARENT];
+    HTMLDocument < Document "" "" &[], [];
+    XMLDocument < Document "" "" &[], [];
+    DocumentType < Node "" "" &[], [nodes::DOCTYPE, nodes::CHILD];
+    DocumentFragment < Node "" "" &[], [nodes::PARENT, documents::BY_ID];
+    ShadowRoot < DocumentFragment "" "" &[], [];
+    CharacterData < Node "" "" &[], [text::DATA, nodes::CHILD];
+    Text < CharacterData "" "" &[], [text::TEXT];
+    CDATASection < Text "" "" &[], [];
+    Comment < CharacterData "" "" &[], [];
+    ProcessingInstruction < CharacterData "" "" &[], [text::INSTRUCTION];
+    Element < Node "" "id className=class slot ~role ~ariaLabel ~ariaHidden ~ariaExpanded ~ariaChecked ~ariaSelected ~ariaDisabled ~ariaCurrent ~ariaPressed ~ariaLive ~ariaModal ~ariaValueNow ~ariaValueMin ~ariaValueMax ~ariaValueText ~ariaHasPopup ~ariaInvalid ~ariaRequired ~ariaReadOnly ~ariaBusy ~ariaLevel ~ariaOrientation ~ariaDescription ~ariaRoleDescription ~ariaPosInSet ~ariaSetSize ~ariaSort ~ariaAtomic ~ariaAutoComplete ~ariaMultiLine ~ariaMultiSelectable ~ariaPlaceholder ~ariaKeyShortcuts ~ariaRelevant ~ariaColCount ~ariaColIndex ~ariaColSpan ~ariaRowCount ~ariaRowIndex ~ariaRowSpan" &[], [elements::ELEMENT, nodes::PARENT, nodes::CHILD, places::ELEMENT];
+    HTMLElement < Element "" "title lang ?hidden ?inert ?autofocus accessKey nonce enterKeyHint inputMode autocapitalize ~popover" &[], [elements::HTML, places::HTML];
+    SVGElement < Element "" "nonce ?autofocus" &[], [elements::SVG];
+    MathMLElement < Element "" "nonce ?autofocus" &[], [elements::SVG];
+    HTMLUnknownElement < HTMLElement "" "" &[], [];
+    HTMLHtmlElement < HTMLElement "html" "version" &[], [];
+    HTMLHeadElement < HTMLElement "head" "" &[], [];
+    HTMLTitleElement < HTMLElement "title" "" &[], [elements::TEXT];
+    HTMLBaseElement < HTMLElement "base" "@href target" &[], [];
+    HTMLLinkElement < HTMLElement "link" "@href ~crossOrigin rel as media integrity hreflang type referrerPolicy ?disabled imageSrcset imageSizes charset rev target" &[], [elements::REL, styles::SHEET];
+    HTMLMetaElement < HTMLElement "meta" "name httpEquiv=http-equiv content media scheme" &[], [];
+    HTMLStyleElement < HTMLElement "style" "media type" &[], [styles::SHEET];
+    HTMLBodyElement < HTMLElement "body" "text link vLink aLink bgColor background" &[], [];
+    HTMLHeadingElement < HTMLElement "h1 h2 h3 h4 h5 h6" "align" &[], [];
+    HTMLParagraphElement < HTMLElement "p" "align" &[], [];
+    HTMLHRElement < HTMLElement "hr" "align color ?noShade size width" &[], [];
+    HTMLPreElement < HTMLElement "pre listing xmp" "#width" &[], [];
+    HTMLQuoteElement < HTMLElement "blockquote q" "@cite" &[], [];
+    HTMLOListElement < HTMLElement "ol" "?reversed #start=start:1 type ?compact" &[], [];
+    HTMLUListElement < HTMLElement "ul" "?compact type" &[], [];
+    HTMLLIElement < HTMLElement "li" "#value type" &[], [];
+    HTMLDListElement < HTMLElement "dl" "?compact" &[], [];
+    HTMLDivElement < HTMLElement "div" "align" &[], [];
+    HTMLSpanElement < HTMLElement "span" "" &[], [];
+    HTMLBRElement < HTMLElement "br" "clear" &[], [];
+    HTMLAnchorElement < HTMLElement "a" "@href target download ping rel hreflang type referrerPolicy coords charset name rev shape" &[], [elements::REL, elements::TEXT, window::LINK, window::LINK_PARTS];
+    HTMLAreaElement < HTMLElement "area" "@href alt coords shape target download ping rel referrerPolicy ?noHref" &[], [elements::REL, window::LINK, window::LINK_PARTS];
+    HTMLDataElement < HTMLElement "data" "value" &[], [];
+    HTMLTimeElement < HTMLElement "time" "dateTime" &[], [];
+    HTMLModElement < HTMLElement "ins del" "@cite dateTime" &[], [];
+    HTMLPictureElement < HTMLElement "picture" "" &[], [];
+    HTMLSourceElement < HTMLElement "source" "@src type srcset sizes media #width #height" &[], [];
+    HTMLImageElement < HTMLElement "img" "alt @src srcset sizes ~crossOrigin useMap ?isMap referrerPolicy decoding loading fetchPriority name @lowsrc align #hspace #vspace @longDesc border" &[], [places::IMAGE];
+    HTMLIFrameElement < HTMLElement "iframe" "@src srcdoc name allow ?allowFullscreen width height referrerPolicy loading align scrolling frameBorder" &[], [elements::FRAME];
+    HTMLEmbedElement < HTMLElement "embed" "@src type width height align name" &[], [];
+    HTMLObjectElement < HTMLElement "object" "@data type name useMap width height align" &[], [];
+    HTMLParamElement < HTMLElement "param" "name value type valueType" &[], [];
+    HTMLMediaElement < HTMLElement "" "@src ~crossOrigin preload ?autoplay ?loop ?controls ?defaultMuted=muted ?playsInline" &[], [elements::MEDIA];
+    HTMLVideoElement < HTMLMediaElement "video" "#width #height @poster" &[], [];
+    HTMLAudioElement < HTMLMediaElement "audio" "" &[], [];
+    HTMLTrackElement < HTMLElement "track" "kind @src srclang label ?default" &[], [];
+    HTMLMapElement < HTMLElement "map" "name" &[], [];
+    HTMLTableElement < HTMLElement "table" "align border frame rules summary width bgColor cellPadding cellSpacing" &[], [forms::TABLE];
+    HTMLTableCaptionElement < HTMLElement "caption" "align" &[], [];
+    HTMLTableColElement < HTMLElement "col colgroup" "#span=span:1 align ch=char chOff=charoff vAlign width" &[], [];
+    HTMLTableSectionElement < HTMLElement "tbody thead tfoot" "align ch=char chOff=charoff vAlign" &[], [forms::SECTION];
+    HTMLTableRowElement < HTMLElement "tr" "align ch=char chOff=charoff vAlign bgColor" &[], [forms::ROW];
+    HTMLTableCellElement < HTMLElement "td th" "#colSpan=colspan:1 #rowSpan=rowspan:1 headers scope abbr align axis height width ch=char chOff=charoff ?noWrap vAlign bgColor" &[], [forms::CELL];
+    HTMLFormElement < HTMLElement "form" "acceptCharset=accept-charset autocomplete name ?noValidate target rel" &[], [forms::FORM];
+    HTMLLabelElement < HTMLElement "label" "htmlFor=for" &[], [forms::LABEL, forms::OWNED];
+    HTMLInputElement < HTMLElement "input" "accept alt autocomplete ?defaultChecked=checked defaultValue=value dirName ?disabled formEnctype formMethod ?formNoValidate formTarget #height max #maxLength=maxlength:-1 min #minLength=minlength:-1 ?multiple name pattern placeholder ?readOnly ?required #size=size:20 @src step #width align useMap" &[], [forms::INPUT, forms::CONTROL, forms::OWNED, forms::SELECTION];
+    HTMLButtonElement < HTMLElement "button" "?disabled formEnctype formMethod ?formNoValidate formTarget name value" &[], [forms::BUTTON, forms::CONTROL, forms::OWNED];
+    HTMLSelectElement < HTMLElement "select" "autocomplete ?disabled ?multiple name ?required #size" &[], [forms::SELECT, forms::CONTROL, forms::OWNED];
+    HTMLDataListElement < HTMLElement "datalist" "" &[], [forms::DATA_LIST];
+    HTMLOptGroupElement < HTMLElement "optgroup" "?disabled label" &[], [];
+    HTMLOptionElement < HTMLElement "option" "?disabled ?defaultSelected=selected" &[], [forms::OPTION];
+    HTMLTextAreaElement < HTMLElement "textarea" "autocomplete #cols=cols:20 dirName ?disabled #maxLength=maxlength:-1 #minLength=minlength:-1 name placeholder ?readOnly ?required #rows=rows:2 wrap" &[], [forms::TEXT_AREA, forms::CONTROL, forms::OWNED, forms::SELECTION];
+    HTMLOutputElement < HTMLElement "output" "name" &[], [forms::OUTPUT, forms::CONTROL, forms::OWNED];
+    HTMLProgressElement < HTMLElement "progress" "" &[], [forms::PROGRESS];
+    HTMLMeterElement < HTMLElement "meter" "" &[], [forms::METER];
+    HTMLFieldSetElement < HTMLElement "fieldset" "?disabled name" &[], [forms::FIELD_SET, forms::CONTROL, forms::OWNED];
+    HTMLLegendElement < HTMLElement "legend" "align" &[], [forms::OWNED];
+    HTMLDetailsElement < HTMLElement "details" "?open name" &[], [];
+    HTMLDialogElement < HTMLElement "dialog" "?open" &[], [elements::DIALOG];
+    HTMLScriptElement < HTMLElement "script" "@src type ?noModule ?defer ~crossOrigin integrity referrerPolicy fetchPriority charset event htmlFor=for" elements::SCRIPT_KINDS, [elements::TEXT, elements::SCRIPT];
+    HTMLTemplateElement < HTMLElement "template" "" &[], [elements::TEMPLATE];
+    HTMLSlotElement < HTMLElement "slot" "name" &[], [elements::SLOT];
+    HTMLCanvasElement < HTMLElement "canvas" "#width=width:300 #height=height:150" &[], [elements::CANVAS];
+    HTMLDirectoryElement < HTMLElement "dir" "?compact" &[], [];
+    HTMLFontElement < HTMLElement "font" "color face size" &[], [];
+    HTMLFrameSetElement < HTMLElement "frameset" "cols rows" &[], [];
+    HTMLFrameElement < HTMLElement "frame" "name scrolling @src frameBorder @longDesc ?noResize marginHeight marginWidth" &[], [];
+    HTMLMarqueeElement < HTMLElement "marquee" "behavior bgColor direction height width" &[], [];
+    HTMLMenuElement < HTMLElement "menu" "?compact" &[], [];
+    Attr < Node "" "" &[], [elements::ATTRIBUTE];
+    NamedNodeMap "" "" &[], [elements::ATTRIBUTES];
+    NodeList "" "" &[], [collections::LIST];
+    RadioNodeList < NodeList "" "" &[], [collections::RADIOS];
+    HTMLCollection "" "" &[], [collections::COLLECTION];
+    HTMLFormControlsCollection < HTMLCollection "" "" &[], [];
+    HTMLOptionsCollection < HTMLCollection "" "" &[], [collections::OPTIONS];
+    DOMTokenList "" "" &[], [collections::TOKENS];
+    DOMStringMap "" "" &[], [];
+    CSSStyleDeclaration "" "" &[], [styles::DECLARATION];
+    StyleSheetList "" "" &[], [collections::SIMPLE];
+    CSSStyleSheet "" "" &[], [styles::STYLE_SHEET];
+    CSSRuleList "" "" &[], [collections::SIMPLE];
+    CSSRule "" "STYLE_RULE:1 IMPORT_RULE:3 MEDIA_RULE:4 FONT_FACE_RULE:5 KEYFRAMES_RULE:7 SUPPORTS_RULE:12" &[], [styles::RULE];
+    CSSStyleRule < CSSRule "" "" &[], [styles::STYLE_RULE];
+    DOMRectReadOnly "" "x:0 y:0 width:0 height:0" &[], [places::RECT];
+    DOMRect < DOMRectReadOnly "" "" places::RECT_KINDS, [places::OPEN_RECT];
+    DOMRectList "" "" &[], [collections::SIMPLE];
+    DOMImplementation "" "" &[], [documents::IMPLEMENTATION];
+    DOMParser "" "" &[], [documents::PARSER];
+    XMLSerializer "" "" &[], [documents::SERIALIZER];
+    DOMException "" "INDEX_SIZE_ERR:1 HIERARCHY_REQUEST_ERR:3 WRONG_DOCUMENT_ERR:4 INVALID_CHARACTER_ERR:5 NOT_FOUND_ERR:8 NOT_SUPPORTED_ERR:9 INVALID_STATE_ERR:11 SYNTAX_ERR:12 NAMESPACE_ERR:14 SECURITY_ERR:18 NETWORK_ERR:19 ABORT_ERR:20 QUOTA_EXCEEDED_ERR:22 TIMEOUT_ERR:23 DATA_CLONE_ERR:25" &[], [];
+    Range "" "START_TO_START:0 START_TO_END:1 END_TO_END:2 END_TO_START:3" &[], [documents::RANGE];
+    Selection "" "" &[], [documents::SELECTION];
+    NodeIterator "" "" &[], [nodes::ITERATOR];
+    TreeWalker "" "" &[], [nodes::WALKER];
+    NodeFilter "" "FILTER_ACCEPT:1 FILTER_REJECT:2 FILTER_SKIP:3 SHOW_ALL:4294967295 SHOW_ELEMENT:1 SHOW_ATTRIBUTE:2 SHOW_TEXT:4 SHOW_CDATA_SECTION:8 SHOW_PROCESSING_INSTRUCTION:64 SHOW_COMMENT:128 SHOW_DOCUMENT:256 SHOW_DOCUMENT_TYPE:512 SHOW_DOCUMENT_FRAGMENT:1024" &[], [];
+    Location "" "" &[], [window::LOCATION, window::LOCATION_PARTS];
+    History "" "" &[], [window::HISTORY];
+    Navigator "" "" &[], [window::NAVIGATOR];
+    Screen "" "" &[], [window::SCREEN];
+    Performance < EventTarget "" "" &[], [window::PERFORMANCE];
+    MediaQueryList < EventTarget "" "" &[], [window::MEDIA];
+    Storage "" "" &[], [window::STORAGE];
+    AbortController "" "" &[], [events::CONTROLLER];
+    AbortSignal < EventTarget "" "" events::SIGNALS, [events::SIGNAL];
+    MutationObserver "" "" &[], [observers::OBSERVER];
+    MutationRecord "" "type:text target:null addedNodes:list removedNodes:list previousSibling:null nextSibling:null attributeName:null attributeNamespace:null oldValue:null" &[], [];
+    Event "" "NONE:0 CAPTURING_PHASE:1 AT_TARGET:2 BUBBLING_PHASE:3" &[], [events::EVENT];
+    CustomEvent < Event "" "detail:null" &[], [events::CUSTOM];
+    UIEvent < Event "" "view:null detail:0" &[], [];
+    MouseEvent < UIEvent "" "screenX:0 screenY:0 clientX:0 clientY:0 button:0 buttons:0 relatedTarget:null ctrlKey shiftKey altKey metaKey movementX:0 movementY:0" &[], [events::MOUSE, events::KEYS];
+    PointerEvent < MouseEvent "" "pointerId:0 width:1 height:1 pressure:0 tangentialPressure:0 tiltX:0 tiltY:0 twist:0 pointerType:text isPrimary" &[], [];
+    WheelEvent < MouseEvent "" "deltaX:0 deltaY:0 deltaZ:0 deltaMode:0" &[], [];
+    DragEvent < MouseEvent "" "dataTransfer:null" &[], [];
+    KeyboardEvent < UIEvent "" "key:text code:text location:0 ctrlKey shiftKey altKey metaKey repeat isComposing keyCode:0 charCode:0" &[], [events::KEYS];
+    FocusEvent < UIEvent "" "relatedTarget:null" &[], [];
+    InputEvent < UIEvent "" "data:null isComposing inputType:text" &[], [];
+    CompositionEvent < UIEvent "" "data:text" &[], [];
+    TouchEvent < UIEvent "" "touches:list targetTouches:list changedTouches:list ctrlKey shiftKey altKey metaKey" &[], [];
+    Touch "" "identifier:0 target:null screenX:0 screenY:0 clientX:0 clientY:0 pageX:0 pageY:0 radiusX:0 radiusY:0 rotationAngle:0 force:0" &[], [];
+    TouchList "" "" &[], [collections::SIMPLE];
+    ErrorEvent < Event "" "message:text filename:text lineno:0 colno:0 error:undefined" &[], [];
+    PromiseRejectionEvent < Event "" "promise:undefined reason:undefined" &[], [];
+    HashChangeEvent < Event "" "oldURL:text newURL:text" &[], [];
+    PopStateEvent < Event "" "state:null hasUAVisualTransition" &[], [];
+    PageTransitionEvent < Event "" "persisted" &[], [];
+    ProgressEvent < Event "" "lengthComputable loaded:0 total:0" &[], [];
+    MessageEvent < Event "" "data:null origin:text lastEventId:text source:null ports:list" &[], [];
+    StorageEvent < Event "" "key:null oldValue:null newValue:null url:text storageArea:null" &[], [];
+    SubmitEvent < Event "" "submitter:null" &[], [];
+    FormDataEvent < Event "" "formData:null" &[], [];
+    ToggleEvent < Event "" "oldState:text newState:text" &[], [];
+    AnimationEvent < Event "" "animationName:text elapsedTime:0 pseudoElement:text" &[], [];
+    TransitionEvent < Event "" "propertyName:text elapsedTime:0 pseudoElement:text" &[], [];
+    ClipboardEvent < Event "" "clipboardData:null" &[], [];
+    BeforeUnloadEvent < Event "" "returnValue:text" &[], [];
+}
+
+impl Sort {
+    pub fn class(self) -> &'static Class {
+        &CLASSES[self as usize]
+    }
+
+    pub fn is_a(self, wanted: Self) -> bool {
+        core::iter::successors(Some(self), |sort| sort.class().parent).any(|sort| sort == wanted)
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        let place = CLASSES.iter().position(|class| class.native.name == name)?;
+        ALL.get(place).copied()
+    }
+
+    fn of_tag(name: &str) -> Option<Self> {
+        let mut classes = CLASSES.iter();
+        let place = classes.position(|class| {
+            !class.tags.is_empty() && class.tags.split(' ').any(|tag| tag == name)
+        })?;
+        ALL.get(place).copied()
+    }
+}
+
+pub fn sort_of_node(document: &Document, id: NodeId) -> Sort {
+    match &document.node(id).content {
+        Content::Document if id == Document::ROOT => Sort::HTMLDocument,
+        Content::Document => Sort::XMLDocument,
+        Content::Fragment => Sort::DocumentFragment,
+        Content::Doctype { .. } => Sort::DocumentType,
+        Content::Text(_) => Sort::Text,
+        Content::Comment(_) => Sort::Comment,
+        Content::Instruction { .. } => Sort::ProcessingInstruction,
+        Content::Element(element) => match element.space {
+            Space::Svg => Sort::SVGElement,
+            Space::MathMl => Sort::MathMLElement,
+            Space::Html => Sort::of_tag(&element.name).unwrap_or_else(|| {
+                let is_known = [
+                    "abbr",
+                    "acronym",
+                    "address",
+                    "article",
+                    "aside",
+                    "b",
+                    "basefont",
+                    "bdi",
+                    "bdo",
+                    "big",
+                    "center",
+                    "cite",
+                    "code",
+                    "dd",
+                    "dfn",
+                    "dt",
+                    "em",
+                    "figcaption",
+                    "figure",
+                    "footer",
+                    "header",
+                    "hgroup",
+                    "i",
+                    "kbd",
+                    "main",
+                    "mark",
+                    "nav",
+                    "nobr",
+                    "noembed",
+                    "noframes",
+                    "noscript",
+                    "plaintext",
+                    "rb",
+                    "rp",
+                    "rt",
+                    "rtc",
+                    "ruby",
+                    "s",
+                    "samp",
+                    "search",
+                    "section",
+                    "small",
+                    "strike",
+                    "strong",
+                    "sub",
+                    "summary",
+                    "sup",
+                    "tt",
+                    "u",
+                    "var",
+                    "wbr",
+                ]
+                .contains(&&*element.name);
+                if is_known || element.name.contains('-') {
+                    Sort::HTMLElement
+                } else {
+                    Sort::HTMLUnknownElement
+                }
+            }),
+        },
+    }
+}
+
+pub fn prepare(engine: &mut Engine) -> Vec<ObjectRef> {
+    let mut prototypes: Vec<ObjectRef> = Vec::new();
+    let mut made: Vec<ObjectRef> = Vec::new();
+    for (sort, class) in ALL.iter().zip(CLASSES) {
+        let above = class.parent.map(|parent| prototypes[parent as usize]);
+        let above = above.unwrap_or_else(|| {
+            engine.known(if *sort == Sort::DOMException {
+                Known::Error
+            } else {
+                Known::Object
+            })
+        });
+        let prototype = engine.heap.plain(Some(above), Kind::Plain);
+        let own = engine.add_class(&class.native, prototype, class.statics, &[]);
+        for methods in class.methods {
+            engine.add_methods(prototype, methods);
+        }
+        engine.add_tag(prototype, class.native.name);
+        if let Some(parent) = class.parent {
+            engine.set_prototype(own, Some(made[parent as usize])).ok();
+        }
+        engine.add_global(class.native.name, Value::Object(own));
+        if sort.is_a(Sort::Element) {
+            reflected::add(engine, prototype, class.details);
+        } else {
+            fields::add(engine, own, prototype, *sort);
+        }
+        prototypes.push(prototype);
+        made.push(own);
+    }
+    prototypes
+}
+
+fn make(engine: &mut Engine, call: &Call) -> Done<Value> {
+    let name = match &engine.heap.object(call.function).kind {
+        Kind::Native(native, _) => native.name,
+        _ => "",
+    };
+    let (Some(sort), Some(new_target)) = (Sort::named(name), call.new_target) else {
+        let text = alloc::format!("Constructor {name} requires 'new'");
+        return Err(engine.wrong(&text));
+    };
+    let made = if sort.is_a(Sort::Event) {
+        events::construct(engine, call, sort)?
+    } else {
+        match sort {
+            Sort::EventTarget => Value::Object(engine.new_object()),
+            Sort::Text | Sort::Comment | Sort::DocumentFragment | Sort::Document => {
+                documents::construct(engine, call, sort)?
+            }
+            Sort::DOMException => documents::new_exception(engine, call)?,
+            Sort::DOMRect | Sort::DOMRectReadOnly => places::new_rect(engine, call, sort)?,
+            Sort::DOMParser | Sort::XMLSerializer => {
+                Value::Object(super::held(engine, sort, Vec::new()))
+            }
+            Sort::Range => documents::new_range(engine),
+            Sort::AbortController => events::new_controller(engine),
+            Sort::MutationObserver => observers::construct(engine, call)?,
+            Sort::CSSStyleSheet => styles::new_sheet(engine),
+            _ => return Err(engine.wrong("Illegal constructor")),
+        }
+    };
+    if new_target != call.function
+        && let Value::Object(object) = made
+    {
+        let prototype = engine.get(
+            Value::Object(new_target),
+            choscormobile_script::names::PROTOTYPE,
+        )?;
+        if let Value::Object(prototype) = prototype {
+            engine.set_prototype(object, Some(prototype))?;
+        }
+    } else if sort == Sort::EventTarget
+        && let Value::Object(object) = made
+    {
+        let prototype = world(engine).prototype(sort);
+        engine.set_prototype(object, Some(prototype))?;
+    }
+    Ok(made)
+}

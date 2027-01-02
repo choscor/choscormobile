@@ -93,3 +93,6 @@ opt-level = 2
 
 [profile.release]
 panic = "abort"
+
+[profile.release.package.choscormobile-page]
+opt-level = 2

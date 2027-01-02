@@ -1,6 +1,6 @@
 use alloc::vec::Vec;
 
-use crate::desk::{Desk, Order};
+use crate::desk::{Desk, Moment, Order};
 use crate::wire::{FRESH, MOST_ORDER_BYTES, Request, WINDOW_BYTES, Words, pair};
 
 const NOT_DONE: Words = [0; 4];
@@ -118,14 +118,14 @@ impl Counter {
         self.run.is_some().then_some(client)
     }
 
-    pub fn work(&mut self, now: u64, window: &mut impl Window) {
+    pub fn work(&mut self, moment: Moment, window: &mut impl Window) {
         let Some(run) = self.run.take() else {
             return;
         };
         let incoming = core::mem::take(&mut self.incoming);
         self.outgoing = Vec::new();
         self.has_drawn = false;
-        if let Some(order) = read(&incoming, run, now)
+        if let Some(order) = read(&incoming, run, moment)
             && let Some(reply) = self.desk.answer(&order)
         {
             self.has_drawn = reply.has_drawn;
@@ -139,13 +139,13 @@ impl Counter {
     }
 }
 
-fn read(incoming: &[u8], run: Run, now: u64) -> Option<Order<'_>> {
+fn read(incoming: &[u8], run: Run, moment: Moment) -> Option<Order<'_>> {
     let (kind, rest) = incoming.split_at_checked(run.kind_bytes)?;
     let (text, data) = rest.split_at_checked(run.text_bytes)?;
     Some(Order {
         kind: str::from_utf8(kind).ok()?,
         text: str::from_utf8(text).ok()?,
         data,
-        now,
+        moment,
     })
 }

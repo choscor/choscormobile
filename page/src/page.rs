@@ -10,7 +10,7 @@ use crate::css::conditions::{self, Surroundings};
 use crate::css::kinds::{ContainerKind, ContentPart, Contents, Image};
 use crate::css::properties::Style;
 use crate::css::selectors::{Situation, input_kind};
-use crate::css::sheet::Sheet;
+use crate::css::sheet::{self, Sheet};
 use crate::css::tokens::Cursor;
 use crate::dom::{Document, Element, NodeId, Space};
 use crate::fonts::Fonts;
@@ -18,7 +18,7 @@ use crate::html;
 use crate::layout::tree::{Builder, Natural, Tree};
 use crate::layout::{Fragment, Layouter, Piece, Point};
 use crate::paint::{Painted, Painter, Scrolls, Shown};
-use crate::style::{Container, Origin, Rules, Styler, Worn, plain_sheet};
+use crate::style::{Container, Origin, Rules, Styler, Styles, Worn, plain_sheet};
 use crate::svg::{Sprite, linked};
 use crate::woff;
 
@@ -30,6 +30,7 @@ pub enum Kind {
     Picture,
     Face,
     Sprite,
+    Script,
 }
 
 enum Resource {
@@ -43,19 +44,25 @@ enum Resource {
 
 pub struct Page {
     pub address: String,
+    own_address: String,
     pub document: Document,
     pub situation: Situation,
     pub fonts: Fonts,
     around: Surroundings,
     resources: BTreeMap<Rc<str>, Resource>,
-    inline: BTreeMap<NodeId, (usize, Rc<Sheet>)>,
+    inline: BTreeMap<NodeId, (String, Rc<Sheet>)>,
     wants: Vec<(Kind, Rc<str>)>,
     containers: BTreeMap<NodeId, Container>,
+    rules: BTreeMap<NodeId, Vec<Rc<str>>>,
+    pub adopted: Vec<NodeId>,
+    touches: u64,
+    drawn: Option<((u64, u64), Rc<Drawn>)>,
 }
 
 pub struct Drawn {
     pub tree: Tree,
     pub root: Rc<Fragment>,
+    pub styles: Styles,
 }
 
 impl Page {
@@ -69,6 +76,7 @@ impl Page {
     pub fn of(address: &str, document: Document, around: Surroundings) -> Self {
         let mut page = Self {
             address: String::from(address),
+            own_address: String::from(address),
             document,
             situation: Situation::default(),
             fonts: Fonts::new(around.density),
@@ -77,18 +85,22 @@ impl Page {
             inline: BTreeMap::new(),
             wants: Vec::new(),
             containers: BTreeMap::new(),
+            rules: BTreeMap::new(),
+            adopted: Vec::new(),
+            touches: 0,
+            drawn: None,
         };
-        page.base();
+        page.rebase();
         page
     }
 
-    fn base(&mut self) {
+    pub fn rebase(&mut self) {
         let found = self.document.descendants(Document::ROOT).find_map(|id| {
             let element = self
                 .document
                 .element(id)
                 .filter(|element| element.is("base"))?;
-            address::join(&self.address, element.attribute("href")?)
+            address::join(&self.own_address, element.attribute("href")?)
         });
         if let Some(base) = found {
             self.address = base;
@@ -115,13 +127,14 @@ impl Page {
     }
 
     pub const fn resize(&mut self, view: Point, density: f32) {
+        self.touch();
         self.around.view = view;
         self.around.density = density;
     }
 
     pub fn give(&mut self, kind: Kind, address: &str, data: Option<&[u8]>) {
         let resource = match (kind, data) {
-            (_, None) => Resource::Missing,
+            (_, None) | (Kind::Script, _) => Resource::Missing,
             (Kind::Sheet, Some(data)) => {
                 let text = address::rooted(&String::from_utf8_lossy(data), address);
                 Resource::Sheet(Rc::new(Sheet::read(&text)))
@@ -153,6 +166,7 @@ impl Page {
             }
         };
         self.resources.insert(Rc::from(address), resource);
+        self.touch();
     }
 
     fn sheet_at(
@@ -203,17 +217,7 @@ impl Page {
             };
             let media = String::from(element.attribute("media").unwrap_or_default());
             if &*element.name == "style" {
-                let text = self.document.text(id);
-                let known = self
-                    .inline
-                    .get(&id)
-                    .filter(|(length, _)| *length == text.len())
-                    .map(|(_, sheet)| Rc::clone(sheet));
-                let sheet = known.unwrap_or_else(|| {
-                    Rc::new(Sheet::read(&address::rooted(&text, &self.address)))
-                });
-                self.inline.insert(id, (text.len(), Rc::clone(&sheet)));
-                self.wear(sheet, &media, None, DEEPEST_IMPORT, &mut out);
+                self.wear_own(id, &media, &mut out);
             } else if is_sheet(element)
                 && let Some(target) = element.attribute("href")
                 && let Some(target) = address::join(&self.address, target)
@@ -221,7 +225,164 @@ impl Page {
                 self.sheet_at(&target, &media, None, DEEPEST_IMPORT, &mut out);
             }
         }
+        for id in self.adopted.clone() {
+            self.wear_own(id, "", &mut out);
+        }
         out
+    }
+
+    fn wear_own(&mut self, id: NodeId, media: &str, out: &mut Vec<Worn>) {
+        let text = self.sheet_text(id);
+        let sheet = match self.inline.get(&id) {
+            Some((known, sheet)) if *known == text => Rc::clone(sheet),
+            _ => {
+                let sheet = Sheet::read(&address::rooted(&text, &self.address));
+                let sheet = Rc::new(sheet);
+                self.inline.insert(id, (text, Rc::clone(&sheet)));
+                sheet
+            }
+        };
+        self.wear(sheet, media, None, DEEPEST_IMPORT, out);
+    }
+
+    fn sheet_text(&self, id: NodeId) -> String {
+        match self.rules.get(&id) {
+            Some(rules) => rules.concat(),
+            None => self.document.text(id),
+        }
+    }
+
+    pub fn rules_of(&mut self, id: NodeId) -> &mut Vec<Rc<str>> {
+        let Self {
+            rules, document, ..
+        } = self;
+        rules
+            .entry(id)
+            .or_insert_with(|| sheet::split(&document.text(id)))
+    }
+
+    pub fn forget_rules(&mut self, id: NodeId) {
+        self.rules.remove(&id);
+    }
+
+    #[must_use]
+    pub const fn view(&self) -> Point {
+        self.around.view
+    }
+
+    #[must_use]
+    pub const fn around(&self) -> &Surroundings {
+        &self.around
+    }
+
+    #[must_use]
+    pub fn source_of(&self, id: NodeId) -> Option<String> {
+        let source = self.source(id, self.document.element(id)?)?;
+        address::join(&self.address, &source)
+    }
+
+    pub fn ask_for(&mut self, id: NodeId) -> Option<String> {
+        let source = self.source_of(id)?;
+        self.ask(Kind::Picture, &source);
+        Some(source)
+    }
+
+    pub fn ask_sheet(&mut self, address: &str) {
+        self.ask(Kind::Sheet, address);
+    }
+
+    pub fn is_waiting_for_sheets(&mut self) -> bool {
+        let ids = self.document.descendants(Document::ROOT);
+        let addresses: Vec<String> = ids
+            .filter_map(|id| {
+                let element = self.document.element(id).filter(|held| is_sheet(held))?;
+                let media = element.attribute("media").unwrap_or_default();
+                let is_worn = conditions::media(Cursor::new(media), &self.around);
+                is_worn.then(|| address::join(&self.address, element.attribute("href")?))?
+            })
+            .collect();
+        addresses.iter().any(|address| {
+            self.ask(Kind::Sheet, address);
+            matches!(self.resources.get(&**address), Some(Resource::Asked))
+        })
+    }
+
+    #[must_use]
+    pub fn state_of(&self, address: &str) -> Option<bool> {
+        match self.resources.get(address)? {
+            Resource::Asked => None,
+            Resource::Missing => Some(false),
+            _ => Some(true),
+        }
+    }
+
+    #[must_use]
+    pub fn is_settled(&self, id: NodeId) -> bool {
+        let source = self.source_of(id);
+        source.is_none_or(|source| self.state_of(&source).is_some())
+    }
+
+    #[must_use]
+    pub fn is_waiting(&self) -> bool {
+        let mut all = self.resources.values();
+        all.any(|resource| matches!(resource, Resource::Asked))
+    }
+
+    #[must_use]
+    pub fn natural_size(&self, id: NodeId) -> Option<Point> {
+        Some(match self.picture(&self.source_of(id)?)? {
+            Shown::Picture(picture) => {
+                let size = picture.size();
+                (size.width, size.height)
+            }
+            Shown::Drawing(drawing) => {
+                let natural = drawing.natural;
+                (natural.width?, natural.height?)
+            }
+        })
+    }
+
+    pub const fn touch(&mut self) {
+        self.touches += 1;
+    }
+
+    #[must_use]
+    pub const fn choices(&self) -> u64 {
+        self.touches
+    }
+
+    pub fn forget(&mut self, is_alive: &dyn Fn(NodeId) -> bool) {
+        let situation = &mut self.situation;
+        situation.checked.retain(|id, _| is_alive(*id));
+        situation.values.retain(|id, _| is_alive(*id));
+        situation.sources.retain(|id, _| is_alive(*id));
+        situation.problems.retain(|id, _| is_alive(*id));
+        situation.modal.retain(|id| is_alive(*id));
+        for held in [&mut situation.target, &mut situation.focused] {
+            *held = held.filter(|id| is_alive(*id));
+        }
+        self.inline.retain(|id, _| is_alive(*id));
+        self.rules.retain(|id, _| is_alive(*id));
+        self.containers.retain(|id, _| is_alive(*id));
+    }
+
+    #[must_use]
+    pub fn is_arranged(&self) -> bool {
+        let now = (self.document.changes(), self.touches);
+        self.drawn.as_ref().is_some_and(|(at, _)| *at == now)
+    }
+
+    pub fn drawn(&mut self) -> Rc<Drawn> {
+        let now = (self.document.changes(), self.touches);
+        if let Some((at, drawn)) = &self.drawn
+            && *at == now
+        {
+            return Rc::clone(drawn);
+        }
+        self.drawn = None;
+        let drawn = Rc::new(self.arrange());
+        self.drawn = Some((now, Rc::clone(&drawn)));
+        drawn
     }
 
     fn sources(&mut self) {
@@ -473,7 +634,7 @@ impl Page {
         )
         .build();
         let root = Layouter::new(&tree, &self.fonts, self.around.view).run();
-        Drawn { tree, root }
+        Drawn { tree, root, styles }
     }
 
     #[must_use]
@@ -517,7 +678,7 @@ fn shown(data: &[u8], around: Surroundings) -> Option<Shown> {
     Some(Shown::Drawing(Rc::new(drawing)))
 }
 
-fn is_sheet(element: &Element) -> bool {
+pub(crate) fn is_sheet(element: &Element) -> bool {
     let rel = element.attribute("rel").unwrap_or_default();
     let has = |wanted: &str| {
         rel.split_ascii_whitespace()

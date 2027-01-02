@@ -13,7 +13,7 @@ pub mod letters;
 mod lexer;
 mod library;
 pub mod names;
-mod numbers;
+pub mod numbers;
 pub mod object;
 mod parser;
 mod pattern;
@@ -22,4 +22,5 @@ pub mod shape;
 mod table;
 mod tree;
 
-pub use run::{Call, Done, Engine, Found, Hint, Known, Mistake, Native, Own, Stop, Thrown};
+pub use library::{class, method};
+pub use run::{Call, Done, Engine, Found, Hint, Known, Mistake, Naming, Native, Own, Stop, Thrown};

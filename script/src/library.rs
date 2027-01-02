@@ -32,7 +32,8 @@ pub static GIVE: Native = method("", 0, |engine, call| Ok(engine.data(call, 0)))
 
 static OWN: Native = method("get [Symbol.species]", 0, |_, call| Ok(call.this));
 
-const fn method(name: &'static str, length: u32, call: Work) -> Native {
+#[must_use]
+pub const fn method(name: &'static str, length: u32, call: Work) -> Native {
     Native {
         name,
         length,
@@ -41,7 +42,8 @@ const fn method(name: &'static str, length: u32, call: Work) -> Native {
     }
 }
 
-const fn class(name: &'static str, length: u32, call: Work) -> Native {
+#[must_use]
+pub const fn class(name: &'static str, length: u32, call: Work) -> Native {
     Native {
         name,
         length,

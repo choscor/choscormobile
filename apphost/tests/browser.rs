@@ -246,6 +246,41 @@ fn pages_scroll_and_glide_and_keep_their_place() {
 }
 
 #[test]
+fn scripts_change_pages_and_their_history() {
+    let mut phone = phone();
+    let page = "<!DOCTYPE html><meta name=viewport content='width=device-width'><body style='margin:0;background:#0f0'>\
+        <div id=box style='height:100px;background:#00f'></div><p id=later>Early<script src=https://code.example/app.js></script>";
+    let script = "const box = document.getElementById('box');\
+        const show = () => { box.style.background = location.pathname === '/two' ? '#f00' : '#00f' };\
+        box.addEventListener('click', () => { history.pushState({}, '', '/two'); show() });\
+        addEventListener('popstate', show);\
+        setTimeout(() => { document.body.style.background = '#ff0' }, 3000);";
+    serve(&mut phone, "app.example", "200 OK", page);
+    serve(
+        &mut phone,
+        "code.example",
+        "200 OK\r\nContent-Type: text/javascript",
+        script,
+    );
+    press(&mut phone, "Browser");
+    opens(&mut phone, "app.example");
+    press(&mut phone, "Allow");
+    for _ in 0..3 {
+        settle(&mut phone);
+    }
+    let on_box = Point { x: 100.0, y: 80.0 };
+    assert_eq!(color(&mut phone, 100, 400), 0xFFFF_FF00, "the timer rang");
+    assert_eq!(color(&mut phone, 200, 80), BLUE);
+    tap(&mut phone, on_box);
+    assert_eq!(color(&mut phone, 200, 80), 0xFFFF_0000, "the tap was heard");
+    assert_eq!(address(&phone), "https://app.example/two");
+    press(&mut phone, "Back");
+    assert_eq!(address(&phone), "https://app.example/");
+    assert_eq!(color(&mut phone, 200, 80), BLUE, "the script heard Back");
+    assert_eq!(color(&mut phone, 100, 400), 0xFFFF_FF00, "the page stayed");
+}
+
+#[test]
 fn sites_are_kept_apart() {
     let mut phone = phone();
     let bank = "<!DOCTYPE html><meta name=viewport content='width=device-width'><body style=margin:0><a href=/more style='display:block;height:100px'>More</a>";

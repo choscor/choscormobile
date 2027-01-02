@@ -1,7 +1,8 @@
 use core::cell::RefCell;
 
 use choscormobile_webdesk::{
-    Client, Counter, FRESH, Finished, Line, Request, WINDOW_BYTES, Window, Words, answer_at_home,
+    Client, Counter, FRESH, Finished, Line, Moment, Request, WINDOW_BYTES, Window, Words,
+    answer_at_home,
 };
 
 const SCALE: f32 = 2.0;
@@ -113,7 +114,7 @@ impl Place {
         assert_eq!(self.step(counter, false), None, "it is under way");
         assert_eq!(counter.client_to_serve(), Some(self.badge));
         assert_eq!(self.step(counter, false), None, "nobody waits in a call");
-        counter.work(5, &mut self.memory);
+        counter.work(Moment::default(), &mut self.memory);
         self.step(counter, false).expect("it is finished")
     }
 
@@ -194,6 +195,8 @@ fn addresses_are_read_without_the_service() {
     assert_eq!(join, Some(vec![b"https://a.example/d".to_vec()]));
     let clean = answer_at_home("page clean", "https://a.example/?utm_source=x&b=1");
     assert_eq!(clean, Some(vec![b"https://a.example/?b=1".to_vec()]));
+    let whole = answer_at_home("page clean", "https://a.example");
+    assert_eq!(whole, Some(vec![b"https://a.example/".to_vec()]));
     assert_eq!(answer_at_home("page open", ""), None);
 }
 
@@ -236,7 +239,7 @@ fn strange_words_never_stop_the_counter() {
         };
         counter.answer(1 + dice(50) / 49, words, &mut memory);
         if dice(3) == 0 {
-            counter.work(1, &mut memory);
+            counter.work(Moment::default(), &mut memory);
         }
     }
 }

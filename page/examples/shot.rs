@@ -3,7 +3,7 @@ use std::time::Instant;
 use std::{env, fs};
 
 use choscormobile_page::page::Kind;
-use choscormobile_page::tab::{Tab, Wish};
+use choscormobile_page::tab::{Opening, Tab, Wish};
 use choscormobile_ui::Canvas;
 
 fn fetch(address: &str) -> Option<Vec<u8>> {
@@ -60,7 +60,13 @@ fn main() {
     let mut canvas = Canvas::new(size.0, size.1);
     let text = fetch(&address).expect("a page");
     let start = Instant::now();
-    let mut tab = Tab::open(&address, &text, None, size, 2.0, false);
+    let mut tab = Tab::open(Opening {
+        address: &address,
+        file: &text,
+        size,
+        scale: 2.0,
+        ..Opening::default()
+    });
     println!("read {} bytes in {:?}", text.len(), start.elapsed());
     println!("{:?}", settled(&mut tab, &mut canvas));
     let start = Instant::now();

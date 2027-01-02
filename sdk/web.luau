@@ -52,7 +52,7 @@ local function isWithin(host: string, site: string): boolean
 end
 
 local function seconds(): number
-	return env.clock.at + math.floor((task.clock - env.clock.since) / 1000)
+	return math.floor((env.clock.at + task.clock - env.clock.since) / 1000)
 end
 
 local function readTime(text: string): number?
@@ -315,8 +315,23 @@ local function glide(page: any)
 	end)
 end
 
+local function wake(page: any, wait: number?)
+	page.alarm += 1
+	if not wait or env.values.phase ~= "active" then
+		return
+	end
+	local alarm = page.alarm
+	task.start(function()
+		task.wait(math.max(wait / 1000, FRAME))
+		if page.alarm == alarm then
+			order(page, "tick", "")
+		end
+	end)
+end
+
 local function forget(page: any)
 	page.turn += 1
+	page.alarm += 1
 	page.jobs, page.working, page.sheets = {}, 0, 0
 	page.isDrawing, page.hasDrawn, page.glides = false, false, false
 	page.latest, page.isLifted = nil, false
@@ -357,7 +372,7 @@ local function open(page: any, address: string, sending: any, place: number?, fr
 			if isSame then "open" else "open elsewhere",
 			table.concat({
 				`{page.size.width} {page.size.height}`,
-				env.values.theme,
+				`{env.values.theme} {env.clock.zone} {env.values.locale}`,
 				string.format("%.1f", place or 0),
 				(string.gsub(answer.headers["content-type"] or "", "%c", " ")),
 				(string.gsub(answer.headers["content-encoding"] or "", "%c", " ")),
@@ -373,17 +388,15 @@ local function open(page: any, address: string, sending: any, place: number?, fr
 		fail(page, if found then "stopped" elseif answer then "unknownKind" else reached)
 		return
 	end
-	page.history[page.at] = { address = reached, place = place or 0 }
+	page.document = turn
+	page.history[page.at] = { address = reached, place = place or 0, document = turn }
 	hear(page, found)
 	if #page.jobs == 0 and page.working == 0 then
 		page.isLoading.value = false
 	end
 end
 
-local function visit(page: any, address: string, sending: any, from: string?)
-	if page.at > 0 and page.failure.value then
-		page.at -= 1
-	end
+local function leaveFrom(page: any)
 	for index = #page.history, page.at + 1, -1 do
 		table.remove(page.history, index)
 	end
@@ -391,8 +404,15 @@ local function visit(page: any, address: string, sending: any, from: string?)
 		table.remove(page.history, 1)
 	end
 	page.at = #page.history + 1
-	page.history[page.at] = { address = address, place = 0 }
 	page.canGoBack.value, page.canGoForward.value = page.at > 1, false
+end
+
+local function visit(page: any, address: string, sending: any, from: string?)
+	if page.at > 0 and page.failure.value then
+		page.at -= 1
+	end
+	leaveFrom(page)
+	page.history[page.at] = { address = address, place = 0 }
 	task.start(function()
 		open(page, clean(address), sending, nil, from)
 	end)
@@ -405,6 +425,13 @@ local function go(page: any, by: number)
 	end
 	page.at += by
 	page.canGoBack.value, page.canGoForward.value = page.at > 1, page.at < #page.history
+	if by ~= 0 and entry.document == page.document and held == page and not page.failure.value then
+		page.address.value = entry.address
+		task.start(function()
+			order(page, "travel", `{by}\n{string.format("%.1f", entry.place)}\n{entry.address}`)
+		end)
+		return
+	end
 	task.start(function()
 		open(page, entry.address, nil, entry.place)
 	end)
@@ -423,6 +450,7 @@ function hear(page: any, found: { string }?)
 		return
 	end
 	page.glides = found[1] == "glides"
+	wake(page, tonumber(string.match(found[1], "^wakes (%d+)$")))
 	if found[2] == "drawn" then
 		page.hasDrawn = true
 		page.isShown.value = true
@@ -464,6 +492,21 @@ function hear(page: any, found: { string }?)
 			page.isFocused.value = true
 		elseif wish == "stop typing" then
 			page.typing.value = false
+		elseif wish == "rename" then
+			local address, isNew = take(), take() == "yes"
+			page.address.value = address
+			if isNew then
+				leaveFrom(page)
+				page.history[page.at] = { address = address, place = 0, document = page.document }
+			elseif page.history[page.at] then
+				page.history[page.at].address = address
+			end
+		elseif wish == "reload" then
+			go(page, 0)
+			return
+		elseif wish == "go" then
+			go(page, tonumber(take()) :: number)
+			return
 		elseif wish == "choose" then
 			local chosen, count = tonumber(take()) :: number, tonumber(take()) :: number
 			local options = {}
@@ -545,6 +588,7 @@ function web.webPage(options: any): any
 		jobs = {},
 		at = 0,
 		turn = 0,
+		alarm = 0,
 		working = 0,
 		sheets = 0,
 	}, meta) :: any
@@ -637,10 +681,10 @@ local WebView = view.component(function(props)
 				:clip()
 				:task(function()
 					resize(size)
-				end, `{size.width} {size.height}`)
-				:onTap(function(at)
-					order(page, "tap", string.format("%.2f %.2f", at.x, at.y))
-				end)
+					if env.values.phase == "active" and page.isShown.value then
+						order(page, "tick", "")
+					end
+				end, `{size.width} {size.height} {env.values.phase}`)
 				:onDrag(function(now, ended)
 					drag(page, now, ended)
 				end)

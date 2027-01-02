@@ -2310,7 +2310,13 @@ create_pages() {
 a { display: block; margin: 20px 0; padding: 20px; background: #2f7f8c; color: white; border-radius: 12px }
 div { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px }
 i { height: 900px; background: #e8a33d }'
-    write_page "$1/3" text/html <<<"$top<h1>Trang thứ hai</h1><p>Đã mở từ một liên kết."
+    write_page "$1/3" text/html <<<"$top<h1>Trang thứ hai</h1><p>Chưa chạy.</p><section></section><script>
+const deep = (left) => left ? 'a'.replace(/a/, () => deep(left - 1)) : document.body.getBoundingClientRect().width;
+let inner = document.querySelector('section');
+for (let level = 0; level < 480; level++) inner = inner.appendChild(Object.assign(document.createElement('div'), { style: level % 2 ? 'display:flex' : 'display:grid' }));
+inner.textContent = 'Sâu';
+document.querySelector('p').textContent = 'Đã mở từ một liên kết, rộng ' + deep(30);
+</script>"
     yes '<p>' 2>/dev/null | head -c "$BYTES_OF_HUNGRY_PAGE" | write_page "$1/4" text/html || true
 }
 
