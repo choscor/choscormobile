@@ -20,6 +20,56 @@ fn check(cases: &[(&str, &str)]) {
 }
 
 #[test]
+fn with_statements_look_inside_their_object_first() {
+    check(&[
+        (
+            "var o = {a: 1}; var a = 5; with (o) { a = 2; a++; a += 3 } o.a + ':' + a",
+            "6:5",
+        ),
+        (
+            "var n = 1; with ({m: 2}) { n = m; var v = 3; typeof nothing } n + v",
+            "5",
+        ),
+        ("with ({f() { return this.k }, k: 7}) f()", "7"),
+        (
+            "var o = {x: 1}; var f; with (o) { f = (y) => x + y } o.x = 4; f(1)",
+            "5",
+        ),
+        ("with ({a: 1, b: 1}) with ({a: 2}) a + b", "3"),
+        ("var o = {a: 1}; with (o) delete a; 'a' in o", "false"),
+        ("with ([1]) typeof values", "undefined"),
+        (
+            "with ({l: [1, 2]}) l.map(function (i) { let l = 9; return i + l }).join()",
+            "10,11",
+        ),
+        (
+            "var o = {a: 1, b: 0}; with (o) [a, b] = [3, 4]; o.a + o.b",
+            "7",
+        ),
+        (
+            "var o = {i: 0}, t = ''; with (o) for (i in {p: 1, q: 2}) t += i; t + o.i",
+            "pqq",
+        ),
+        (
+            "new Function('with (this) { return q + 1 }').call({q: 2})",
+            "3",
+        ),
+        (
+            "function* g() { with ({a: 1}) { yield a; a = yield a + 1; yield a } } var s = g(); s.next(); s.next(); s.next(8).value",
+            "8",
+        ),
+        (
+            "with (null) 1",
+            "TypeError: Cannot convert undefined or null to object",
+        ),
+        (
+            "'use strict'; with ({}) 1",
+            "SyntaxError: 'with' statements are not allowed in strict mode",
+        ),
+    ]);
+}
+
+#[test]
 fn numbers_and_texts_work_like_on_the_web() {
     check(&[
         ("0.1 + 0.2", "0.30000000000000004"),

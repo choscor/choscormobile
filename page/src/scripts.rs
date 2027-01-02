@@ -1,3 +1,4 @@
+mod boards;
 mod bytes;
 mod classes;
 mod collections;
@@ -36,6 +37,7 @@ use choscormobile_script::object::Kind;
 use choscormobile_script::shape::Flags;
 use choscormobile_script::{Call, Done, Engine, Thrown, numbers};
 
+use crate::board::Track;
 use crate::css::selectors::List;
 use crate::dom::{Content, Document, Element, NodeId};
 use crate::layout::Point;
@@ -140,8 +142,12 @@ pub struct World {
     last_load: u32,
     secrets: Secrets,
     media: Vec<ObjectRef>,
+    face_waits: Vec<(ObjectRef, Value)>,
     selection: Option<ObjectRef>,
     silenced: BTreeSet<(NodeId, String)>,
+    boards: BTreeMap<NodeId, boards::Canvas>,
+    tracks: BTreeMap<ObjectRef, Track>,
+    dyes: BTreeMap<ObjectRef, boards::Dye>,
     picked: BTreeMap<NodeId, (usize, usize)>,
     typed: Option<(NodeId, String)>,
     touched: Option<NodeId>,
@@ -165,7 +171,11 @@ impl Host for World {
     fn begin_sweep(&mut self, found: &mut Vec<Value>) {
         self.seen.clear();
         self.seen.resize(self.page.document.len().div_ceil(64), 0);
-        self.bytes = 0;
+        self.bytes = self.board_bytes();
+        found.extend(self.paints());
+        for (promise, value) in &self.face_waits {
+            found.extend([Value::Object(*promise), *value]);
+        }
         self.keep_tree(Document::ROOT, found);
         let extra = self.loader.nodes().chain(self.page.adopted.iter().copied());
         let extra: Vec<NodeId> = extra
@@ -223,6 +233,16 @@ impl Host for World {
         };
         self.page.document.keep_only(has);
         self.page.forget(&has);
+        let page = &mut self.page;
+        self.boards.retain(|id, _| {
+            let is_kept = has(*id);
+            if !is_kept {
+                page.forget_board(*id);
+            }
+            is_kept
+        });
+        self.tracks.retain(|object, _| is_alive(*object));
+        self.dyes.retain(|object, _| is_alive(*object));
         for scripts in [
             &mut self.done_scripts,
             &mut self.made_scripts,

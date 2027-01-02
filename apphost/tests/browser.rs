@@ -362,6 +362,39 @@ fn scripts_read_what_other_sites_allow() {
 }
 
 #[test]
+fn a_canvas_keeps_pictures_of_other_sites_to_itself() {
+    let mut phone = phone();
+    let page = script(
+        "const look = (place) => new Promise((done) => {\
+        const shown = new Image(); shown.onerror = () => done('lost'); shown.onload = () => {\
+        const x = document.createElement('canvas').getContext('2d'); x.drawImage(shown, 0, 0);\
+        try { done(x.getImageData(1, 1, 1, 1).data[1]) } catch (error) { done(error.name) } };\
+        shown.src = place });\
+        (async () => { const found = [];\
+        for (const place of ['/p.svg', 'https://other.test/p.svg', '/moves.svg']) found.push(await look(place));\
+        tell(found.join()) })();",
+    );
+    let picture = "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'>\
+        <rect width='9' height='9' fill='#0f0'/></svg>";
+    let head = "200 OK\r\nContent-Type: image/svg+xml";
+    serve(&mut phone, "app.example", "200 OK", &page);
+    serve(&mut phone, "app.example/p.svg", head, picture);
+    serve(&mut phone, "other.test/p.svg", head, picture);
+    let moves = "302 Found\r\nLocation: https://other.test/p.svg";
+    serve(&mut phone, "app.example/moves.svg", moves, "");
+    press(&mut phone, "Browser");
+    opens(&mut phone, "app.example");
+    press(&mut phone, "Allow");
+    for _ in 0..4 {
+        settle(&mut phone);
+    }
+    assert_eq!(
+        address(&phone),
+        "https://app.example/told/255,SecurityError,SecurityError"
+    );
+}
+
+#[test]
 fn cookies_and_storage_stay_with_their_site() {
     let mut phone = phone();
     let page = script(
@@ -494,6 +527,25 @@ fn a_page_comes_back_after_what_draws_it_stops() {
     press(&mut phone, "Try again");
     assert_eq!(color(&mut phone, 200, 400), BLUE);
     assert_eq!(phone.internet.asked.len(), count + 2);
+}
+
+#[test]
+fn going_back_leaves_a_page_that_is_still_loading() {
+    let mut phone = phone();
+    let blue = "<!DOCTYPE html><body style='margin:0;background:#00f'><div style='height:90px;background:#0f0'>";
+    serve(&mut phone, "blue.example", "200 OK", blue);
+    phone.internet.serve("slow.example", b"");
+    press(&mut phone, "Browser");
+    opens(&mut phone, "blue.example");
+    press(&mut phone, "Allow");
+    settle(&mut phone);
+    let count = phone.internet.asked.len();
+    opens(&mut phone, "slow.example");
+    assert_eq!(address(&phone), "https://slow.example/");
+    press(&mut phone, "Back");
+    assert_eq!(address(&phone), "https://blue.example/");
+    assert!(!says(&phone, "Stop"), "nothing loads any more");
+    assert_eq!(phone.internet.asked.len(), count + 1, "it was read again");
 }
 
 #[test]

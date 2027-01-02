@@ -10,9 +10,9 @@ use choscormobile_script::{Call, Done, Engine, Native, Thrown, method, numbers};
 
 use super::classes::Sort;
 use super::{
-    Action, document, elements, events, fail, held, inside, maybe_string, named, node_argument,
-    number, number_argument, page, places, string, styles, text_argument, text_of, this_held,
-    this_node, timers, world, wrap,
+    Action, World, document, elements, events, fail, held, inside, maybe_string, named,
+    node_argument, number, number_argument, page, places, string, styles, text_argument, text_of,
+    this_held, this_node, timers, world, wrap,
 };
 use crate::address::{Parts, join};
 use crate::css::conditions;
@@ -703,24 +703,51 @@ pub fn set_cookie(engine: &mut Engine, text: &str) {
     }
 }
 
-pub fn fonts(engine: &mut Engine) -> Done<Value> {
+pub fn fonts(engine: &mut Engine) -> Value {
     let made = engine.new_object();
-    let promise = engine.new_promise();
-    engine.resolve(promise, Value::Object(made))?;
-    engine.put(made, "ready", Value::Object(promise))?;
-    let status = string(engine, "loaded");
-    engine.put(made, "status", status)?;
     engine.add_methods(made, FONTS);
-    Ok(Value::Object(made))
+    Value::Object(made)
+}
+
+fn has_faces(engine: &mut Engine) -> bool {
+    let World { page, loader, .. } = world(engine);
+    if !loader.has_drawn() {
+        return false;
+    }
+    page.drawn();
+    !page.is_waiting_for_faces()
+}
+
+pub fn tell_faces(engine: &mut Engine) -> Done<()> {
+    if world(engine).face_waits.is_empty() || !has_faces(engine) {
+        return Ok(());
+    }
+    for (promise, value) in core::mem::take(&mut world(engine).face_waits) {
+        engine.resolve(promise, value)?;
+    }
+    Ok(())
+}
+
+fn when_lettered(engine: &mut Engine, value: Value) -> Done<Value> {
+    let promise = engine.new_promise();
+    if has_faces(engine) {
+        engine.resolve(promise, value)?;
+    } else {
+        world(engine).face_waits.push((promise, value));
+    }
+    Ok(Value::Object(promise))
 }
 
 static FONTS: &[Native] = &[
-    method("check", 1, |_, _| Ok(Value::Bool(true))),
+    method("get ready", 0, |e, c| when_lettered(e, c.this)),
+    method("get status", 0, |e, _| {
+        let status = if has_faces(e) { "loaded" } else { "loading" };
+        Ok(string(e, status))
+    }),
+    method("check", 1, |e, _| Ok(Value::Bool(has_faces(e)))),
     method("load", 1, |e, _| {
         let none = e.array(Vec::new());
-        let promise = e.new_promise();
-        e.resolve(promise, none)?;
-        Ok(Value::Object(promise))
+        when_lettered(e, none)
     }),
     method("addEventListener", 2, nothing),
     method("removeEventListener", 2, nothing),

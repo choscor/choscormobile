@@ -1,7 +1,7 @@
 mod borders;
-mod drawings;
+pub(crate) mod drawings;
 mod grounds;
-mod pen;
+pub(crate) mod pen;
 pub(crate) mod shades;
 mod signs;
 

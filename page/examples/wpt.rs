@@ -126,6 +126,9 @@ fn run(root: &Path, name: &str) -> Vec<String> {
                 if data.is_none() && shows {
                     println!("missing {kind:?} {address:.120}");
                 }
+                if address.starts_with(SITE) {
+                    tab.trust(&address);
+                }
                 tab.give(kind, &address, data.as_deref());
                 has_given = true;
             }

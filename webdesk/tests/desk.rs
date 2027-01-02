@@ -101,6 +101,30 @@ fn loads_cookies_and_storage_pass_through() {
 }
 
 #[test]
+fn only_pictures_of_the_site_itself_can_be_read() {
+    let page = "<img id=p src=/p.svg><canvas id=c></canvas><script>p.onload = () => {\
+        const x = c.getContext('2d'); x.drawImage(p, 0, 0);\
+        try { document.title = x.getImageData(1, 1, 1, 1).data.join() }\
+        catch (error) { document.title = error.name } }</script>";
+    let picture = b"<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'>\
+        <rect width='9' height='9' fill='#0f0'/></svg>";
+    let closed = "SecurityError";
+    for (owner, title) in [
+        ("\nown", "0,255,0,255"),
+        ("\nother", closed),
+        ("\n", closed),
+        ("", closed),
+    ] {
+        let (mut desk, _) = open("text/html", "", page.as_bytes());
+        order(&mut desk, "page draw", "", b"", 0);
+        let text = format!("picture\n\nhttps://a.example/p.svg{owner}");
+        order(&mut desk, "page give", &text, picture, 5);
+        let reply = words(order(&mut desk, "page draw", "", b"", 9).unwrap());
+        assert_eq!(reply[3], title, "{owner}");
+    }
+}
+
+#[test]
 fn strange_orders_never_stop_the_desk() {
     let mut state = 0x9E37_79B9_7F4A_7C15_u64;
     let mut dice = |most: usize| {

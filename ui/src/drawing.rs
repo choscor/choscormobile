@@ -40,6 +40,7 @@ pub struct Stroke {
     pub width: f32,
     pub cap: Cap,
     pub join: Join,
+    pub miter: f32,
     pub dashes: Vec<f32>,
     pub phase: f32,
 }
@@ -52,11 +53,14 @@ pub struct Drawing {
 }
 
 impl Stroke {
+    pub const LONGEST_MITER: f32 = 10.0;
+
     pub const fn round(width: f32) -> Self {
         Self {
             width,
             cap: Cap::Round,
             join: Join::Round,
+            miter: Self::LONGEST_MITER,
             dashes: Vec::new(),
             phase: 0.0,
         }

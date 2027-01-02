@@ -152,7 +152,7 @@ impl Parser<'_> {
                 self.end_statement()?;
                 Node::Empty
             }
-            Word::With => return self.problem("'with' statements are not supported"),
+            Word::With => self.with_statement()?,
             Word::Function | Word::Class | Word::Const | Word::Export => return self.unexpected(),
             _ => return self.other_statement(),
         };
@@ -280,6 +280,23 @@ impl Parser<'_> {
             None
         };
         Ok(Node::If(test, yes, no))
+    }
+
+    fn with_statement(&mut self) -> Result<Node> {
+        if self.context.is_strict {
+            return self.problem("'with' statements are not allowed in strict mode");
+        }
+        self.advance()?;
+        let value = self.in_parens()?;
+        let name = self.hidden_name();
+        self.tree.has_with = true;
+        let (scope, body) = self.in_scope(|parser| {
+            let here = parser.tree.scope_mut(parser.scope);
+            here.add(name, Declared::Hidden);
+            here.with = Some(name);
+            parser.only_statement()
+        })?;
+        Ok(Node::With(value, scope, body))
     }
 
     fn loop_body(&mut self) -> Result<Id> {

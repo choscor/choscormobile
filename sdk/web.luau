@@ -631,13 +631,14 @@ local function work(page: any)
 	page.working += 1
 	while page.turn == turn and #page.jobs > 0 do
 		local job = table.remove(page.jobs, 1) :: any
-		local answer = browse(page, job.address, job.kind)
+		local answer, reached = browse(page, job.address, job.kind)
 		if page.turn ~= turn then
 			return
 		end
 		local isGood = answer and answer.status >= 200 and answer.status < 300
 		local packing = if isGood then answer.headers["content-encoding"] or "" else "failed"
-		order(page, "give", `{job.kind}\n{packing}\n{job.address}`, if isGood then answer.body else "")
+		local owner = if isGood and originOf(reached) == originOf(page.address.value) then "own" else "other"
+		order(page, "give", `{job.kind}\n{packing}\n{job.address}\n{owner}`, if isGood then answer.body else "")
 		if page.turn ~= turn then
 			return
 		end
@@ -736,6 +737,7 @@ end
 local function open(page: any, address: string, sending: any, place: number?, from: string?)
 	forget(page)
 	local turn = page.turn
+	page.document = false
 	page.isLoading.value, page.failure.value = true, false
 	page.address.value = address
 	while page.size == nil do

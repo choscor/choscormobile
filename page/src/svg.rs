@@ -679,6 +679,7 @@ impl<'d> Drawer<'d> {
                     LineJoin::Round => Join::Round,
                     LineJoin::Bevel => Join::Bevel,
                 },
+                miter: text.stroke_miter,
                 dashes,
                 phase: text.stroke_shift.at(whole),
             };

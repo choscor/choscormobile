@@ -178,6 +178,8 @@ pub enum Op {
     ModuleAbout,
     Import,
     NeedObject,
+    WithObject,
+    Holding(Atom),
     ToText,
     Concat(u32),
 }
