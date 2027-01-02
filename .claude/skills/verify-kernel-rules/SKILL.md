@@ -17,6 +17,7 @@ Rules live in `kcore`, which allows no unsafe code. If `kcore` is missing from y
 | The only way for the kernel to change messages and rights, proved to refuse a step at the wrong moment | `kcore/src/guarded.rs` |
 | Verus proofs that the messaging code follows that design | `kcore/src/system.rs`, `kcore/src/queue.rs`, with their meaning in `kcore/src/model.rs` |
 | Verus proofs of deadlines and notices | `kcore/src/waits.rs` |
+| Verus proofs that no process is on two cores | `kcore/src/cores.rs` |
 | Verus proofs of the order in which cores get the kernel's lock, for any number of cores | `proofs/turns.rs` |
 | The lock's real code in every order of steps, with late memory writes | `lock/tests/every_order.rs` |
 | Every state of a small system | `kcore/tests/every_*_state.rs` |

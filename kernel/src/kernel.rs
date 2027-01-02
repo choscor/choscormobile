@@ -223,7 +223,7 @@ impl Kernel {
         self.slow_cores = slow_cores;
     }
 
-    pub fn start_core(&mut self) {
+    pub const fn start_core(&mut self) {
         self.cores.start(self.core, self.slow_cores[self.core]);
         if self.core != 0 {
             self.limits.together += self.limits.period;
