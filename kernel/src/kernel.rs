@@ -9,8 +9,7 @@ use crate::manifest::{
     Region, SCREEN_PIXELS, SHARED_REGIONS, SPEAKER_ENDPOINT, TOUCH_ENDPOINT, URGENCIES,
 };
 use crate::memory::{
-    PhysicalMemory, clear_page, constant_page, empty_user_root, fill_frame, frame_at, frame_page,
-    is_outside_kernel, table_outside,
+    PhysicalMemory, clear_page, constant_page, empty_user_root, is_outside_kernel, table_outside,
 };
 use crate::processor::{
     self, CLASS_DATA_ACCESS, CLASS_INSTRUCTION_ACCESS, CLASS_KERNEL_CALL, EXCEPTION_CLASS_SHIFT,
@@ -24,12 +23,11 @@ use choscormobile_kcore::abi::KernelCall;
 use choscormobile_kcore::budgets::{Budgets, Limits};
 use choscormobile_kcore::capability::{Badge, Capability, EndpointId, ProcessId};
 use choscormobile_kcore::cores::Cores;
-use choscormobile_kcore::frames::{FrameError, FramePool};
+use choscormobile_kcore::frames::FrameError;
 use choscormobile_kcore::guarded::Guarded;
-use choscormobile_kcore::paging::{
-    self, MapError, PAGE_BYTES, PAGE_SIZE, PhysicalPage, UserAccess, UserPage, map_user, unmap_user,
-};
+use choscormobile_kcore::paging::{PAGE_BYTES, PAGE_SIZE, PhysicalPage, UserAccess};
 use choscormobile_kcore::random::Generator;
+use choscormobile_kcore::spaces::{SpaceError, Spaces};
 use choscormobile_kcore::system::{Activity, Delivery, Message, Status};
 use choscormobile_kcore::waits::{NEVER, Turn, Waits};
 use core::fmt::{self, Write as _};
@@ -120,7 +118,7 @@ impl fmt::Display for StopReason {
     }
 }
 
-pub type Frames = FramePool<FRAME_POOL_FRAMES, PROCESSES>;
+pub type Memory = Spaces<FRAME_POOL_FRAMES, PROCESSES>;
 
 pub type Rights = Guarded<PROCESSES, ENDPOINTS, SLOTS>;
 const _: () = assert!(PROCESSES <= 256 && ENDPOINTS <= 256 && SLOTS <= 256);
@@ -128,10 +126,9 @@ const RIGHT_MOMENT: &str = "the kernel changes a process only when the rules all
 
 pub struct Kernel {
     system: Rights,
-    frames: &'static mut Frames,
+    memory: &'static mut Memory,
     contexts: [Context; PROCESSES],
     vectors: [VectorRegisters; PROCESSES],
-    user_roots: [Option<PhysicalPage>; PROCESSES],
     log: Log,
     cores: Cores<MOST_CORES, PROCESSES>,
     slow_cores: [bool; MOST_CORES],
@@ -153,6 +150,22 @@ pub struct Kernel {
     sound_interrupts: u32,
 }
 
+fn status_of(change: Result<(), SpaceError>) -> Status {
+    match change {
+        Ok(()) => Status::Completed,
+        Err(SpaceError::BadAddress) => Status::BadAddress,
+        Err(SpaceError::AlreadyMapped) => Status::AlreadyMapped,
+        Err(SpaceError::NotYours) => Status::Denied,
+        Err(SpaceError::NoFrame(FrameError::OutOfMemory)) => Status::OutOfMemory,
+        Err(SpaceError::NoFrame(FrameError::QuotaReached | FrameError::UnknownOwner)) => {
+            Status::QuotaReached
+        }
+        Err(SpaceError::NotOpen | SpaceError::AlreadyOpen) => {
+            unreachable!("a live process has page tables")
+        }
+    }
+}
+
 fn listen_again(endpoint: EndpointId) {
     match endpoint {
         TOUCH_ENDPOINT => touch::listen_again(),
@@ -164,13 +177,12 @@ fn listen_again(endpoint: EndpointId) {
 }
 
 impl Kernel {
-    pub const fn new(frames: &'static mut Frames) -> Self {
+    pub const fn new(memory: &'static mut Memory) -> Self {
         Self {
             system: Rights::new(),
-            frames,
+            memory,
             contexts: [Context::EMPTY; PROCESSES],
             vectors: [VectorRegisters::EMPTY; PROCESSES],
-            user_roots: [None; PROCESSES],
             log: Log::EMPTY,
             cores: Cores::none_started(),
             slow_cores: [false; MOST_CORES],
@@ -257,7 +269,7 @@ impl Kernel {
                 .system
                 .create_process(entry.granted)
                 .expect("the manifest fits the kernel's tables");
-            self.frames
+            self.memory
                 .set_quota(process, entry.guaranteed, entry.quota)
                 .expect("the memory covers every guarantee");
             if entry.starts_stopped {
@@ -270,10 +282,9 @@ impl Kernel {
 
     fn load_program(&mut self, process: ProcessId, argument: u64) {
         let entry = &MANIFEST[process.index()];
-        let root = self
-            .new_frame(process)
+        self.memory
+            .open(process, &mut PhysicalMemory)
             .expect("the guarantee covers the program");
-        self.user_roots[process.index()] = Some(root);
         for segment in entry.program.segments {
             if segment.is_shared() {
                 self.share_segment(process, segment);
@@ -291,19 +302,19 @@ impl Kernel {
             },
         );
         if let Some(window) = &entry.device {
-            let page = UserPage::new(window.address).expect("the manifest uses user addresses");
-            self.map(process, page, window.device, UserAccess::Device)
-                .expect("the window is free");
+            self.share(process, window.address, window.device, UserAccess::Device);
         }
         for view in entry.views {
             if view.is_cleared_on_start {
                 view.region.pages().for_each(clear_page);
             }
             for (offset, shared) in (0..).step_by(PAGE_BYTES).zip(view.region.pages()) {
-                let page =
-                    UserPage::new(view.address + offset).expect("the manifest uses user addresses");
-                self.map(process, page, shared, view.access.to_user_access())
-                    .expect("the view is free and the guarantee covers its tables");
+                self.share(
+                    process,
+                    view.address + offset,
+                    shared,
+                    view.access.to_user_access(),
+                );
             }
         }
         match entry.drives {
@@ -326,46 +337,42 @@ impl Kernel {
             .step_by(PAGE_BYTES)
             .zip(segment.stored.chunks(PAGE_BYTES))
         {
-            let page =
-                UserPage::new(segment.address + offset).expect("programs use user addresses");
-            self.map(process, page, constant_page(contents), segment.access)
-                .expect("segments do not overlap and the guarantee covers their tables");
+            self.share(
+                process,
+                segment.address + offset,
+                constant_page(contents),
+                segment.access,
+            );
         }
     }
 
     fn copy_segment(&mut self, process: ProcessId, segment: &Segment) {
         assert_eq!(segment.access, UserAccess::ReadWrite);
         for offset in (0..segment.size).step_by(PAGE_BYTES) {
-            let page = UserPage::new(segment.address + offset as u64)
-                .expect("programs use user addresses");
-            let frame = self
-                .new_frame(process)
-                .expect("the guarantee covers the program");
             let stored = segment.stored.get(offset..).unwrap_or_default();
-            fill_frame(frame, 0, &stored[..stored.len().min(PAGE_BYTES)]);
-            self.map(process, page, frame, UserAccess::ReadWrite)
-                .expect("segments do not overlap");
+            self.memory
+                .add(
+                    process,
+                    segment.address + offset as u64,
+                    &stored[..stored.len().min(PAGE_BYTES)],
+                    &mut PhysicalMemory,
+                )
+                .expect("segments do not overlap and the guarantee covers the program");
         }
+        processor::publish_page_table_change();
     }
 
-    fn new_frame(&mut self, process: ProcessId) -> Result<PhysicalPage, FrameError> {
-        let frame = self.frames.allocate(process, &mut PhysicalMemory)?;
-        Ok(frame_page(frame))
-    }
-
-    fn map(
+    fn share(
         &mut self,
         process: ProcessId,
-        page: UserPage,
+        address: u64,
         target: PhysicalPage,
         access: UserAccess,
-    ) -> Result<(), MapError<FrameError>> {
-        let root = self.user_roots[process.index()].expect("a live process has page tables");
-        map_user(&mut PhysicalMemory, root, page, target, access, |_| {
-            self.new_frame(process)
-        })?;
+    ) {
+        self.memory
+            .share(process, address, (target, access), &mut PhysicalMemory)
+            .expect("programs share free user addresses and the guarantee covers their tables");
         processor::publish_page_table_change();
-        Ok(())
     }
 
     fn map_new_pages(&mut self, process: ProcessId, start: u64, pages: u64) -> (Status, u64) {
@@ -385,25 +392,9 @@ impl Kernel {
     }
 
     fn map_new_page(&mut self, process: ProcessId, address: u64) -> Status {
-        let Some(page) = UserPage::new(address) else {
-            return Status::BadAddress;
-        };
-        let root = self.user_roots[process.index()].expect("a live process has page tables");
-        if paging::lookup(&PhysicalMemory, root, address).is_some() {
-            return Status::AlreadyMapped;
-        }
-        let mapped = self
-            .new_frame(process)
-            .map_err(MapError::NoTable)
-            .and_then(|frame| self.map(process, page, frame, UserAccess::ReadWrite));
-        match mapped {
-            Ok(()) => Status::Completed,
-            Err(MapError::AlreadyMapped) => Status::AlreadyMapped,
-            Err(MapError::NoTable(FrameError::OutOfMemory)) => Status::OutOfMemory,
-            Err(MapError::NoTable(FrameError::QuotaReached | FrameError::UnknownOwner)) => {
-                Status::QuotaReached
-            }
-        }
+        let status = status_of(self.memory.add(process, address, &[], &mut PhysicalMemory));
+        processor::publish_page_table_change();
+        status
     }
 
     fn take_pages_back(&mut self, process: ProcessId, start: u64, pages: u64) -> (Status, u64) {
@@ -414,29 +405,15 @@ impl Kernel {
         let mut status = Status::Completed;
         while status == Status::Completed && taken < pages {
             status = match start.checked_add(taken * PAGE_SIZE) {
-                Some(address) => self.take_page_back(process, address),
+                Some(address) => {
+                    status_of(self.memory.take_back(process, address, &mut PhysicalMemory))
+                }
                 None => Status::BadAddress,
             };
             taken += u64::from(status == Status::Completed);
         }
         processor::forget_addresses_of(process);
         (status, taken)
-    }
-
-    fn take_page_back(&mut self, process: ProcessId, address: u64) -> Status {
-        let root = self.user_roots[process.index()].expect("a live process has page tables");
-        let Some((page, found)) =
-            UserPage::new(address).zip(paging::lookup(&PhysicalMemory, root, address))
-        else {
-            return Status::BadAddress;
-        };
-        let frame = frame_at(found.target())
-            .filter(|frame| found.anyone_may_write() && self.frames.release(process, *frame));
-        if frame.is_none() {
-            return Status::Denied;
-        }
-        unmap_user(&mut PhysicalMemory, root, page);
-        Status::Completed
     }
 
     fn next_to_run(&self, cores: &Cores<MOST_CORES, PROCESSES>) -> Option<ProcessId> {
@@ -491,7 +468,7 @@ impl Kernel {
         if interrupt == Interrupt::Button {
             self.census.write(
                 &self.system,
-                self.frames,
+                self.memory,
                 self.cores.started(),
                 &mut self.log,
             );
@@ -884,12 +861,11 @@ impl Kernel {
             None => {}
         }
         processor::forget_user_tables(stopped, empty_user_root());
-        self.user_roots[stopped.index()] = None;
         self.contexts[stopped.index()] = Context::EMPTY;
         self.waits.stop_waiting(stopped);
         self.system.stop(stopped).expect(RIGHT_MOMENT);
-        self.frames.release_all(stopped);
-        debug_assert!(self.frames.is_consistent());
+        self.memory.close(stopped);
+        debug_assert!(self.memory.frames().is_consistent());
         self.has_user_tables = false;
         if let Some(endpoint) = entry.reports_to {
             self.notify(endpoint);
@@ -899,8 +875,8 @@ impl Kernel {
     fn stopped_processes_keep_nothing(&self) -> bool {
         (0..PROCESSES).all(|index| {
             self.system.processes[index].is_live()
-                || (self.user_roots[index].is_none()
-                    && self.frames.held_by(ProcessId::from_index(index)) == 0
+                || (!self.memory.is_open(ProcessId::from_index(index))
+                    && self.memory.frames().held_by(ProcessId::from_index(index)) == 0
                     && !self.waits.has_wait(ProcessId::from_index(index)))
         })
     }
@@ -962,7 +938,8 @@ impl Kernel {
             context.deliver(delivery);
         }
         if !self.has_user_tables {
-            let root = self.user_roots[next.index()].expect("a live process has page tables");
+            let root = self.memory.root_page(next, &PhysicalMemory);
+            let root = root.expect("a live process has page tables");
             processor::use_user_tables(next, root);
         }
         if KERNEL_HAS_OWN_TABLES {

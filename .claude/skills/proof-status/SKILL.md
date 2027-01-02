@@ -19,7 +19,7 @@ If it says the tools are missing, run `./prove.sh` once: it installs the pinned 
 | Word | What you may say |
 |---|---|
 | `DESIGN` | Proved for any number of processes, about the description in `proofs/` |
-| `PROVED` | Proved for this function of the code that runs, for up to 256 processes, endpoints and rights per process, if its caller meets the conditions in its `requires` |
+| `PROVED` | Proved for this function of the code that runs, for up to 256 processes, endpoints and rights per process, and 65,535 pages, if its caller meets the conditions in its `requires` |
 | `BOUNDED` | Holds for every input the harness allows, at the printed `SIZES` only |
 | `VACUOUS` | Nothing. The tool passed, but the case it is about never happens |
 | `TESTED` | Worked in the cases that ran |

@@ -15,6 +15,7 @@ pub mod invariants;
 pub mod paging;
 pub mod queue;
 pub mod random;
+pub mod spaces;
 pub mod system;
 pub mod waits;
 
@@ -28,3 +29,5 @@ pub mod messaging;
 pub mod model;
 #[cfg(verus_keep_ghost)]
 pub mod ownership;
+#[cfg(verus_keep_ghost)]
+pub mod words;

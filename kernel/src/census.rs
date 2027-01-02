@@ -1,4 +1,4 @@
-use crate::kernel::{Frames, Rights};
+use crate::kernel::{Memory, Rights};
 use crate::lock::MOST_CORES;
 use crate::log::Log;
 use crate::manifest::{MANIFEST, PROCESSES};
@@ -59,12 +59,12 @@ impl Census {
         now - self.ticks_asleep[core] - asleep
     }
 
-    pub fn write(&self, system: &Rights, frames: &Frames, cores: usize, log: &mut Log) {
+    pub fn write(&self, system: &Rights, memory: &Memory, cores: usize, log: &mut Log) {
         let busy = (0..cores).map(|core| self.ticks_busy(core)).sum();
         let busy = processor::ticks_to_ns(busy);
         let _ = write!(log, "  [census] busy_us={}", busy / 1000);
         for (index, process) in system.processes.iter().enumerate() {
-            let pages = frames.held_by(ProcessId::from_index(index));
+            let pages = memory.frames().held_by(ProcessId::from_index(index));
             let rights = process.capabilities.iter();
             let rights = rights.filter(|right| **right != Capability::Empty).count();
             let name = MANIFEST[index].name;

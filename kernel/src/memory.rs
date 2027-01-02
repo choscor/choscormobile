@@ -10,6 +10,7 @@ use choscormobile_kcore::paging::{
     BLOCK_SIZE, Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelBlock, KernelPage,
     PAGE_BYTES, PAGE_SIZE, PhysicalPage, TableMemory, Visibility, map_kernel, map_kernel_block,
 };
+use choscormobile_kcore::spaces::SpaceMemory;
 use core::ops::Range;
 use core::ptr::addr_of;
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -100,15 +101,9 @@ pub fn image_bytes_in_memory() -> u64 {
     addr_of!(__image_end) as u64 - addr_of!(__image_start) as u64
 }
 
-pub fn frame_page(frame: FrameIndex) -> PhysicalPage {
+fn frame_page(frame: FrameIndex) -> PhysicalPage {
     assert!(frame.index() < FRAME_POOL_FRAMES);
     moved(page_at(FRAME_POOL_START + frame.index() as u64 * PAGE_SIZE))
-}
-
-pub fn frame_at(page: PhysicalPage) -> Option<FrameIndex> {
-    let offset = planned(page.address()).checked_sub(FRAME_POOL_START)?;
-    let index = usize::try_from(offset / PAGE_SIZE).ok()?;
-    (index < FRAME_POOL_FRAMES).then(|| FrameIndex::from_index(index))
 }
 
 fn is_frame(page: PhysicalPage) -> bool {
@@ -137,13 +132,11 @@ pub fn clear_page(page: PhysicalPage) {
     unsafe { kernel_address(page.address()).write_bytes(0, PAGE_BYTES) };
 }
 
-pub fn fill_frame(page: PhysicalPage, offset: usize, contents: &[u8]) {
+fn fill_frame(page: PhysicalPage, contents: &[u8]) {
     assert!(is_frame(page));
-    assert!(offset <= PAGE_BYTES && contents.len() <= PAGE_BYTES - offset);
+    assert!(contents.len() <= PAGE_BYTES);
     unsafe {
-        kernel_address(page.address())
-            .add(offset)
-            .copy_from_nonoverlapping(contents.as_ptr(), contents.len());
+        kernel_address(page.address()).copy_from_nonoverlapping(contents.as_ptr(), contents.len());
     }
 }
 
@@ -158,8 +151,16 @@ pub struct PhysicalMemory;
 impl PhysicalMemory {
     fn entry(table: PhysicalPage, index: usize) -> *mut u64 {
         assert!(index < ENTRIES_PER_TABLE);
-        assert!(is_frame(table) || is_kernel_table(table));
+        assert!(is_kernel_table(table));
         kernel_memory(table.address() + (index * size_of::<u64>()) as u64)
+    }
+}
+
+impl PhysicalMemory {
+    fn entry_in_frame(table: FrameIndex, index: usize) -> *mut u64 {
+        assert!(index < ENTRIES_PER_TABLE && table.index() < FRAME_POOL_FRAMES);
+        let entry = table.index() * PAGE_BYTES + index * size_of::<u64>();
+        planned_memory(FRAME_POOL_START + entry as u64).cast()
     }
 }
 
@@ -176,6 +177,24 @@ impl TableMemory for PhysicalMemory {
 
     fn write(&mut self, table: PhysicalPage, index: usize, descriptor: Descriptor) {
         unsafe { Self::entry(table, index).write_volatile(descriptor.0) };
+    }
+}
+
+impl SpaceMemory for PhysicalMemory {
+    fn first_page(&self) -> PhysicalPage {
+        frame_page(FrameIndex(0))
+    }
+
+    fn read_entry(&self, table: FrameIndex, index: usize) -> Descriptor {
+        Descriptor(unsafe { Self::entry_in_frame(table, index).read_volatile() })
+    }
+
+    fn write_entry(&mut self, table: FrameIndex, index: usize, descriptor: Descriptor) {
+        unsafe { Self::entry_in_frame(table, index).write_volatile(descriptor.0) };
+    }
+
+    fn fill(&mut self, frame: FrameIndex, contents: &[u8]) {
+        fill_frame(frame_page(frame), contents);
     }
 }
 
