@@ -2,12 +2,13 @@ use crate::{MANAGER, WINDOW_BYTES};
 use alloc::vec;
 use alloc::vec::Vec;
 use choscormobile_internet::connection;
+use choscormobile_internet::internet::Reach;
 use choscormobile_internet::lines::{self, Problem, Wanted};
 use choscormobile_internet::places::Ticket;
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_netbox::{LONGEST_SLEEP, NetworkService, now, ticks_at};
 use choscormobile_tls::channel::Trust;
-use choscormobile_tls::lines::{Lines, MOST_PLACES, Network, Read};
+use choscormobile_tls::lines::{Lines, MOST_PLACES, Network, Pass, Read};
 use choscormobile_tls::wire::{
     Permission, Request, Words, count_to_words, opened_to_words, read_to_words, state_to_words,
 };
@@ -15,9 +16,11 @@ use choscormobile_user::clock::ticks;
 use choscormobile_user::kernel::{Slot, notify, random_words, receive_until, reply, unix_time_ns};
 use choscormobile_user::layout::WINDOWS_OF_INTERNET;
 use choscormobile_user::shared::Shared;
+use choscormobile_user::shell::{NO_PASS, read_passes};
 
 const REQUESTS: Slot = Slot(0);
 const NETWORK: Slot = Slot(1);
+const KEEPER: Slot = Slot(10);
 const FIRST_CLIENT: u64 = 2;
 const WORD_BYTES: usize = 8;
 const NANOSECONDS_PER_SECOND: u64 = 1_000_000_000;
@@ -55,20 +58,29 @@ impl Network for Service {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Manager {
+    Keeper(Reach),
+    Checks,
+}
+
 struct Desk {
+    manager: Manager,
     lines: Lines<Service>,
     bytes: Vec<u8>,
 }
 
-pub fn serve(test_authority: &[u8]) {
+pub fn serve(test_authority: &[u8], manager: Manager) {
     let trust = Trust::in_known_authorities_and(test_authority, fill, unix_seconds);
     let Some(trust) = trust else {
         return;
     };
     let mut desk = Desk {
+        manager,
         lines: Lines::new(Service(NetworkService::new(NETWORK)), trust),
         bytes: vec![0; WINDOW_BYTES],
     };
+    desk.ask_keeper();
     loop {
         let has_more = desk.lines.work(now());
         for (place, client) in (0..MOST_PLACES).zip(FIRST_CLIENT..) {
@@ -87,16 +99,43 @@ pub fn serve(test_authority: &[u8]) {
         if request.status == Status::Completed {
             let answer = desk.answer(request.badge, request.message.0);
             reply(Message(answer.unwrap_or(NOT_DONE)));
+        } else if request.status == Status::Notified {
+            desk.ask_keeper();
         }
     }
 }
 
 impl Desk {
+    fn ask_keeper(&mut self) {
+        let Manager::Keeper(reach) = self.manager else {
+            return;
+        };
+        let mut passes = [NO_PASS; MOST_PLACES];
+        if !read_passes(KEEPER, &mut passes) {
+            return;
+        }
+        for (place, pass) in passes.into_iter().enumerate() {
+            let pass = (pass != NO_PASS).then_some(Pass(pass));
+            if pass != self.lines.pass(place) {
+                match pass {
+                    Some(pass) => self.lines.allow(place, reach, pass),
+                    None => self.lines.forbid(place),
+                }
+                self.clear(place);
+            }
+        }
+    }
+
+    fn clear(&mut self, place: usize) {
+        self.bytes.fill(0);
+        window_of(place).clear(WINDOW_BYTES);
+    }
+
     fn answer(&mut self, badge: u64, words: Words) -> Option<Words> {
-        if badge == MANAGER {
+        if badge == MANAGER && self.manager == Manager::Checks {
             let place = match Permission::from_words(words)? {
-                Permission::Allow { place, reach } => {
-                    self.lines.allow(place, reach);
+                Permission::Allow { place, reach, pass } => {
+                    self.lines.allow(place, reach, pass);
                     place
                 }
                 Permission::Forbid { place } => {
@@ -104,17 +143,23 @@ impl Desk {
                     place
                 }
             };
-            self.bytes.fill(0);
-            window_of(place).clear(WINDOW_BYTES);
+            self.clear(place);
             return Some(count_to_words(Some(0)));
         }
         let place = usize::try_from(badge.checked_sub(1)?).ok()?;
         if place >= MOST_PLACES {
             return None;
         }
+        let (request, pass) = Request::from_words(words)?;
+        if !self.lines.is_allowed(place, pass) {
+            self.ask_keeper();
+        }
         let mut window = window_of(place);
         let lines = &mut self.lines;
-        Some(match Request::from_words(words)? {
+        if !lines.is_allowed(place, pass) {
+            return Some(opened_to_words(Err(Problem::NotAllowed)));
+        }
+        Some(match request {
             Request::Open { port, host_bytes } => {
                 let host = &mut self.bytes[..host_bytes];
                 window.load(host);

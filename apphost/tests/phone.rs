@@ -1621,3 +1621,232 @@ fn a_live_card_with_an_end_leaves_by_itself() {
     settle(&mut phone);
     assert!(!says(&phone, "compact"));
 }
+
+const WEATHER: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	local function ask()
+		local answer, reason = ui.fetch("https://weather.example/hanoi?unit=c", { headers = { Accept = "text/plain" } })
+		if answer then
+			print("got", answer.status, answer.headers["content-type"], answer.headers["x-day"], #answer.body, string.sub(answer.body, 1, 5))
+		else
+			print("nothing", reason)
+		end
+	end
+	return function()
+		return ui.Text("Weather"):frame({ maxWidth = math.huge, maxHeight = math.huge }):onTap(ask)
+	end
+end"#;
+const ALLOW: &str = "Let this app use the internet?";
+
+fn phone_with_weather() -> Phone {
+    let mut phone = phone(&[("Honest", HONEST), ("Weather", WEATHER)]);
+    let body = "sunny".repeat(5000);
+    let answer = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Day: Friday\r\nx-day: 1\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    phone.internet.serve("weather.example", answer.as_bytes());
+    phone
+}
+
+fn ask_for_weather(phone: &mut Phone) -> String {
+    if !is_open(phone) {
+        press(phone, "Weather");
+    }
+    phone.take_log();
+    tap(phone, MIDDLE);
+    phone.take_log()
+}
+
+const WEATHER_CAME: &str = "got 200 text/plain Friday, 1 25000 sunny\n";
+
+#[test]
+fn an_app_uses_the_internet_once_the_person_allows_it() {
+    let mut phone = phone_with_weather();
+    assert_eq!(ask_for_weather(&mut phone), "", "no answer yet");
+    assert_eq!(phone.shell().view(), View::Home);
+    assert!(says(&phone, ALLOW));
+    assert!(phone.internet.asked.is_empty(), "nothing left the phone");
+    save(&mut phone, "internet-question.png");
+    press(&mut phone, "Allow");
+    assert!(is_open(&phone), "the app is back");
+    assert_eq!(phone.take_log(), WEATHER_CAME);
+    assert_eq!(ask_for_weather(&mut phone), WEATHER_CAME, "asked only once");
+    let [(host, first), (_, second)] = phone.internet.asked.as_slice() else {
+        panic!("two questions");
+    };
+    assert_eq!(host, "weather.example");
+    assert!(first.starts_with("GET /hanoi?unit=c HTTP/1.1\r\nHost: weather.example\r\n"));
+    assert!(first.ends_with("Accept: text/plain\r\n\r\n"));
+    assert_eq!(first, second);
+}
+
+#[test]
+fn a_refused_app_learns_so_and_does_not_ask_again() {
+    let mut phone = phone_with_weather();
+    ask_for_weather(&mut phone);
+    press(&mut phone, "Don't allow");
+    assert!(is_open(&phone));
+    assert_eq!(phone.take_log(), "nothing notAllowed\n");
+    assert_eq!(ask_for_weather(&mut phone), "nothing notAllowed\n");
+    assert!(is_open(&phone), "no second question");
+    assert_eq!(phone.internet.asked, []);
+}
+
+#[test]
+fn a_question_left_open_counts_as_no_answer() {
+    let mut phone = phone_with_weather();
+    ask_for_weather(&mut phone);
+    drag(&mut phone, STRIP, Point { x: 180.0, y: 600.0 });
+    phone.touch(Touch::Down(STRIP)).expect("down");
+    phone.touch(Touch::Up(STRIP)).expect("up");
+    settle(&mut phone);
+    assert!(says(&phone, ALLOW), "the question waits");
+    assert_eq!(phone.take_log(), "");
+    assert_eq!(phone.internet.asked, []);
+}
+
+#[test]
+fn only_the_home_screen_answers_and_only_for_the_app_that_asked() {
+    let forger = r#"
+local ui = require("@choscormobile/ui")
+local system = require("@choscormobile/system")
+return function()
+	return function()
+		return ui.Text("Forger"):frame({ maxWidth = math.huge, maxHeight = math.huge }):onTap(function()
+			system.ask("let connect", "0 1")
+			print(ui.settings.allowInternet(0, true))
+			print(ui.fetch("https://weather.example/"))
+		end)
+	end
+end"#;
+    let mut phone = phone(&[("Forger", forger)]);
+    phone
+        .internet
+        .serve("weather.example", b"HTTP/1.1 204 No\r\n\r\n");
+    press(&mut phone, "Forger");
+    tap(&mut phone, MIDDLE);
+    assert_eq!(phone.take_log(), "false\n");
+    assert!(says(&phone, ALLOW), "still a question");
+    assert_eq!(phone.internet.asked, []);
+}
+
+const ALLOWS_IN_STEPS: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	local function step()
+		for _, app in ui.settings.storage().apps do
+			if app.name == "Guest" then
+				print(app.internet, ui.settings.allowInternet(app.id, app.internet ~= true))
+			end
+		end
+	end
+	return function()
+		return ui.Text("Internet"):frame({ maxWidth = math.huge, maxHeight = math.huge }):onTap(step)
+	end
+end"#;
+
+#[test]
+fn settings_gives_and_takes_back_the_internet_and_removing_an_app_forgets_it() {
+    let mut apps = [("Other", HONEST); 9];
+    apps[8] = ("Settings", ALLOWS_IN_STEPS);
+    let mut phone = locked_phone(&apps);
+    phone
+        .internet
+        .serve("weather.example", b"HTTP/1.1 204 No\r\n\r\n");
+    deliver(&mut phone, "Guest", WEATHER);
+    press(&mut phone, "Install");
+    for (line, outcome) in [
+        ("nil true", "got 204 nil nil 0 \n"),
+        ("true true", "nothing notAllowed\n"),
+        ("false true", "got 204 nil nil 0 \n"),
+    ] {
+        press(&mut phone, "Settings");
+        phone.take_log();
+        tap(&mut phone, MIDDLE);
+        assert_eq!(phone.take_log(), format!("{line}\n"));
+        tap(&mut phone, STRIP);
+        press(&mut phone, "Guest");
+        assert_eq!(ask_for_weather(&mut phone), outcome);
+        tap(&mut phone, STRIP);
+    }
+    hold(&mut phone, "Guest");
+    press(&mut phone, "Remove");
+    press(&mut phone, "Remove");
+    deliver(&mut phone, "Guest", WEATHER);
+    press(&mut phone, "Install");
+    press(&mut phone, "Guest");
+    assert_eq!(ask_for_weather(&mut phone), "");
+    assert!(says(&phone, ALLOW), "a new app starts without permission");
+}
+
+#[test]
+fn every_way_to_fail_has_its_own_word() {
+    let source = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	local function try(...: any)
+		local answer, reason = ui.fetch(...)
+		print(answer and answer.status, reason)
+	end
+	return function()
+		return ui.Text("Fails"):frame({ maxWidth = math.huge, maxHeight = math.huge }):onTap(function()
+			try("http://good.example/")
+			try("https://")
+			try("https://good.example/", { method = "BREW" })
+			try("https://good.example/", { headers = { Host = "other.example" } })
+			try("https://good.example/", { headers = { A = "b\r\nc: d" } })
+			try("https://nobody.example/")
+			try("https://noise.example/")
+			try("https://open.example/")
+			try("https://moved.example/")
+			try("https://good.example/", { method = "POST", body = "hello" })
+			try("https://silent.example/")
+		end)
+	end
+end"#;
+    let mut phone = phone(&[("Fails", source)]);
+    for (host, answer) in [
+        (
+            "good.example",
+            "HTTP/1.1 200 Fine\r\nContent-Length: 0\r\n\r\n",
+        ),
+        ("noise.example", "what is this?\r\n\r\n"),
+        (
+            "open.example",
+            "HTTP/1.1 302 Go\r\nLocation: http://good.example/\r\nContent-Length: 0\r\n\r\n",
+        ),
+        (
+            "moved.example",
+            "HTTP/1.1 301 Go\r\nLocation: https://good.example/new\r\nContent-Length: 0\r\n\r\n",
+        ),
+        ("silent.example", ""),
+    ] {
+        phone.internet.serve(host, answer.as_bytes());
+    }
+    press(&mut phone, "Fails");
+    tap(&mut phone, MIDDLE);
+    press(&mut phone, "Allow");
+    for _ in 0..31 {
+        settle(&mut phone);
+    }
+    let words = [
+        "nil notEncrypted",
+        "nil badRequest",
+        "nil badRequest",
+        "nil badRequest",
+        "nil badRequest",
+        "nil noSuchName",
+        "nil damaged",
+        "nil notEncrypted",
+        "200 nil",
+        "200 nil",
+        "nil noAnswer",
+    ];
+    assert_eq!(phone.take_log().lines().collect::<Vec<_>>(), words);
+    let posted = phone.internet.asked.iter().filter(|(_, asked)| {
+        asked.starts_with("POST / ") && asked.ends_with("Content-Length: 5\r\n\r\nhello")
+    });
+    assert_eq!(posted.count(), 1);
+}

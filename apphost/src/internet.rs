@@ -1,0 +1,93 @@
+use std::collections::BTreeMap;
+
+use choscormobile_app::{Access, Failure, Internet, Line, Received};
+
+const PART_BYTES: usize = 1000;
+
+#[derive(Default)]
+pub struct SimulatedInternet {
+    servers: BTreeMap<String, Vec<u8>>,
+    lines: BTreeMap<u32, Open>,
+    last_line: u32,
+    pub asked: Vec<(String, String)>,
+}
+
+struct Open {
+    host: String,
+    asked: Vec<u8>,
+    answer: Vec<u8>,
+}
+
+pub struct ForApp<'a> {
+    pub internet: &'a mut SimulatedInternet,
+    pub decision: Option<bool>,
+    pub is_picking: bool,
+    pub asks_person: bool,
+}
+
+impl SimulatedInternet {
+    pub fn serve(&mut self, host: &str, answer: &[u8]) {
+        self.servers.insert(host.to_owned(), answer.to_vec());
+    }
+}
+
+impl Internet for ForApp<'_> {
+    fn access(&mut self, asks_person: bool) -> Access {
+        match self.decision {
+            Some(true) => Access::Allowed,
+            Some(false) => Access::Refused,
+            None if self.is_picking => Access::Refused,
+            None => {
+                self.asks_person = asks_person;
+                Access::Undecided
+            }
+        }
+    }
+
+    fn open(&mut self, host: &str, _: u16) -> Result<Line, Failure> {
+        if self.decision != Some(true) {
+            return Err(Failure::NotAllowed);
+        }
+        if self.internet.servers.is_empty() {
+            return Err(Failure::NoNetwork);
+        }
+        let answer = self.internet.servers.get(host);
+        let open = Open {
+            host: host.to_owned(),
+            asked: Vec::new(),
+            answer: answer.ok_or(Failure::NoSuchName)?.clone(),
+        };
+        self.internet.last_line += 1;
+        self.internet.lines.insert(self.internet.last_line, open);
+        Ok(Line(self.internet.last_line))
+    }
+
+    fn write(&mut self, Line(line): Line, bytes: &[u8]) -> usize {
+        let Some(open) = self.internet.lines.get_mut(&line) else {
+            return 0;
+        };
+        let count = bytes.len().min(PART_BYTES);
+        open.asked.extend(&bytes[..count]);
+        count
+    }
+
+    fn read(&mut self, Line(line): Line, into: &mut [u8]) -> Received {
+        let Some(open) = self.internet.lines.get_mut(&line) else {
+            return Received::Failed(Failure::NoNetwork);
+        };
+        if open.answer.is_empty() {
+            return Received::NothingYet;
+        }
+        let count = open.answer.len().min(into.len()).min(PART_BYTES);
+        into[..count].copy_from_slice(&open.answer[..count]);
+        open.answer.drain(..count);
+        Received::Bytes(count)
+    }
+
+    fn close(&mut self, Line(line): Line) {
+        if let Some(open) = self.internet.lines.remove(&line) {
+            let asked = String::from_utf8_lossy(&open.asked).into_owned();
+            self.internet.asked.push((open.host, asked));
+        }
+    }
+}

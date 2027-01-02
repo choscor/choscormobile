@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt::{Arguments, Write as _};
 use std::io;
 
-use choscormobile_catalog::{Board, Catalog, Live, Offer, Refusal, free_file_name};
+use choscormobile_catalog::{Board, Catalog, Connections, Live, Offer, Refusal, free_file_name};
 use choscormobile_package::Signed;
 use choscormobile_shell::{
     Alarms, AppId, Area, Attempt, CONTACTS, Colors, Edges, Effect, FILES, Guard, MESSAGES,
@@ -15,10 +15,11 @@ use choscormobile_ui::{
 };
 
 use crate::app::{
-    App, AppError, Bundle, Clock, Extent, HOME_KIT, KIT, Package, Program, Request as Asked,
-    Widget, build,
+    App, AppError, Bundle, Clock, Extent, Fetches, HOME_KIT, KIT, Package, Program,
+    Request as Asked, Widget, build,
 };
 use crate::device::Device;
+use crate::internet::{ForApp, SimulatedInternet};
 use crate::texts::SimulatedTexts;
 
 pub const SLOTS: usize = 6;
@@ -61,7 +62,7 @@ pub struct Phone {
     delivered: Option<(Program, Offer)>,
     home_program: Program,
     home: Option<Host>,
-    slots: [Option<Host>; SLOTS],
+    slots: [Option<Box<Host>>; SLOTS],
     fingers: [Option<Point>; 2],
     clock: Clock,
     clipboard: String,
@@ -70,6 +71,8 @@ pub struct Phone {
     alarms: Alarms<ALARMS>,
     new_texts: NewTexts,
     texts: SimulatedTexts,
+    connections: Connections,
+    pub internet: SimulatedInternet,
     passcode: Option<String>,
     canvas: Canvas,
     damage: Area,
@@ -83,6 +86,7 @@ struct Host {
     unanswered: Vec<u32>,
     picking: Option<Asked>,
     about_texts: Option<Asked>,
+    fetches: Fetches,
     has_new_texts: bool,
 }
 
@@ -168,6 +172,8 @@ impl Phone {
             alarms: Alarms::NONE,
             new_texts: NewTexts::NONE,
             texts: SimulatedTexts::new(clock.milliseconds),
+            connections: Connections::default(),
+            internet: SimulatedInternet::default(),
             passcode: None,
             canvas,
             damage: edges.screen,
@@ -195,7 +201,7 @@ impl Phone {
     pub fn app(&self, surface: Surface) -> Option<&App> {
         let host = match surface {
             Surface::Home => self.home.as_ref(),
-            Surface::App(slot) => self.slots.get(usize::from(slot.0))?.as_ref(),
+            Surface::App(slot) => self.slots.get(usize::from(slot.0))?.as_deref(),
         };
         host.map(|host| &host.app)
     }
@@ -356,6 +362,7 @@ impl Phone {
                 if self.catalog.remove(app.0) {
                     self.programs.remove(&app.0);
                     self.files.remove(&app.0);
+                    self.connections.forget(app.0);
                     self.alarms.forget(app);
                     self.widgets.remove(&app.0);
                     self.board.forget(app.0);
@@ -388,7 +395,7 @@ impl Phone {
     fn host(&mut self, surface: Surface) -> Option<&mut Host> {
         match surface {
             Surface::Home => self.home.as_mut(),
-            Surface::App(slot) => self.slots.get_mut(usize::from(slot.0))?.as_mut(),
+            Surface::App(slot) => self.slots.get_mut(usize::from(slot.0))?.as_deref_mut(),
         }
     }
 
@@ -450,6 +457,7 @@ impl Phone {
             let more = match request.kind.as_str() {
                 _ if request.is_about_files() => self.use_files(surface, &request),
                 _ if request.is_about_texts() => self.use_texts(surface, &request),
+                _ if request.is_fetch() => self.fetch(surface, &request),
                 "widgets" | "live" => {
                     self.learn_widgets(surface, &request.data, request.kind == "live")
                 }
@@ -482,6 +490,8 @@ impl Phone {
             if !is_allowed {
                 self.note(format_args!("{surface:?} may not ask for {wanted:?}"));
             }
+        } else if kind == "let connect" {
+            self.decide_to_connect(surface, text, |effect| effects.push(effect));
         } else if kind == "alarm" {
             if !self.alarms.set(&self.shell, surface, text.parse().ok()) {
                 self.note(format_args!("{surface:?} may not set an alarm now"));
@@ -552,8 +562,11 @@ impl Phone {
             files + package.map_or(0, |program| program.pack().len() as u64)
         };
         let all: u64 = self.catalog.apps().map(|(app, _)| used(app)).sum();
-        self.catalog
-            .describe_space((DISK_BYTES.saturating_sub(all), DISK_BYTES), used)
+        self.catalog.describe_space(
+            (DISK_BYTES.saturating_sub(all), DISK_BYTES),
+            used,
+            &self.connections,
+        )
     }
 
     fn use_settings(&mut self, surface: Surface, request: &Asked) -> Vec<Effect> {
@@ -570,6 +583,11 @@ impl Phone {
             matches!(surface, Surface::App(slot) if self.shell.app_in(slot) == Some(SETTINGS));
         let space = match request.kind.as_str() {
             "settings apps" => Some(is_settings.then(|| self.describe_space())),
+            "settings internet" => {
+                let push = |effect| effects.push(effect);
+                let is_done = self.decide_to_connect(surface, &request.text, push);
+                Some(is_done.then(String::new))
+            }
             "settings remove" => {
                 let app = request.text.parse().unwrap_or(u32::MAX);
                 let wanted = Request::AskToRemove(AppId(app));
@@ -612,6 +630,76 @@ impl Phone {
         effects
     }
 
+    fn decide_to_connect(
+        &mut self,
+        surface: Surface,
+        text: &str,
+        effect: impl FnMut(Effect),
+    ) -> bool {
+        let (app, is_allowed) = text.split_once(' ').unwrap_or_default();
+        let Some(app) = app.parse().ok().map(AppId) else {
+            return false;
+        };
+        let may_decide = self.shell.may_decide(surface, app);
+        if may_decide {
+            self.connections.decide(app.0, is_allowed == "1");
+            self.shell
+                .request(surface, Request::LetConnect(app), effect);
+        }
+        may_decide
+    }
+
+    fn fetch(&mut self, surface: Surface, request: &Asked) -> Vec<Effect> {
+        let now = self.clock.milliseconds;
+        if let Some(host) = self.host(surface) {
+            host.unanswered.retain(|waiting| *waiting != request.number);
+            host.fetches.add(request, now);
+        }
+        self.use_internet(surface)
+    }
+
+    fn use_internet(&mut self, surface: Surface) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        let now = self.clock.milliseconds;
+        let may_ask = self.shell.in_front() == surface;
+        loop {
+            let (app, is_picking) = match surface {
+                Surface::Home => (None, true),
+                Surface::App(slot) => (
+                    self.shell.app_in(slot),
+                    self.shell.picks_for(slot).is_some(),
+                ),
+            };
+            let host = match surface {
+                Surface::Home => self.home.as_mut(),
+                Surface::App(slot) => self.slots[usize::from(slot.0)].as_deref_mut(),
+            };
+            let Some(host) = host else {
+                return effects;
+            };
+            let mut internet = ForApp {
+                internet: &mut self.internet,
+                decision: app.and_then(|app| self.connections.may_connect(app.0)),
+                is_picking,
+                asks_person: false,
+            };
+            let outcome = host
+                .app
+                .carry_on(&mut host.fetches, &mut internet, now, may_ask);
+            if let Some(app) = app.filter(|_| internet.asks_person) {
+                self.shell
+                    .request(surface, Request::AskToConnect(app), |effect| {
+                        effects.push(effect);
+                    });
+            }
+            let goes_on = matches!(outcome, Ok(true));
+            effects.extend(self.settle(surface, outcome.map(drop)));
+            if !goes_on {
+                return effects;
+            }
+        }
+    }
+
     fn use_files(&mut self, surface: Surface, request: &Asked) -> Vec<Effect> {
         let Surface::App(slot) = surface else {
             return Vec::new();
@@ -620,7 +708,7 @@ impl Phone {
             return Vec::new();
         };
         let may_change = self.shell.picks_for(slot).is_none();
-        let Some(host) = self.slots[usize::from(slot.0)].as_mut() else {
+        let Some(host) = self.slots[usize::from(slot.0)].as_deref_mut() else {
             return Vec::new();
         };
         host.unanswered.retain(|waiting| *waiting != request.number);
@@ -657,10 +745,12 @@ impl Phone {
             if self.shell.app_in(slot) != Some(MESSAGES) {
                 continue;
             }
-            let waiting = self.slots[usize::from(slot.0)].as_mut().and_then(|host| {
-                host.has_new_texts = true;
-                host.about_texts.take()
-            });
+            let waiting = self.slots[usize::from(slot.0)]
+                .as_deref_mut()
+                .and_then(|host| {
+                    host.has_new_texts = true;
+                    host.about_texts.take()
+                });
             if let Some(request) = waiting {
                 effects.extend(self.use_texts(Surface::App(slot), &request));
             }
@@ -732,7 +822,7 @@ impl Phone {
     fn start_app(&mut self, slot: Slot, id: AppId) -> Vec<Effect> {
         let outcome = self
             .open_app(id, self.shell.picks_for(slot))
-            .map(|host| self.slots[usize::from(slot.0)] = Some(host));
+            .map(|host| self.slots[usize::from(slot.0)] = Some(Box::new(host)));
         self.settle(Surface::App(slot), outcome)
     }
 
@@ -820,11 +910,14 @@ impl Phone {
 
     fn resume(&mut self, surface: Surface) -> Vec<Effect> {
         let clock = self.clock;
-        self.ask(surface, |host| {
+        let mut effects = self.ask(surface, |host| {
             let idle = take(&mut host.idle);
+            host.fetches.returned();
             host.app.catch_up_to(clock, idle)?;
             host.app.set_active(true)
-        })
+        });
+        effects.extend(self.use_internet(surface));
+        effects
     }
 
     fn finger(&mut self, finger: u8, phase: Phase, place: Point) {
@@ -939,6 +1032,7 @@ impl Device for Phone {
         }
         if front != Surface::Home {
             effects.extend(self.ask(front, pass));
+            effects.extend(self.use_internet(front));
         }
         self.shell
             .advance(milliseconds, |effect| effects.push(effect));
@@ -952,13 +1046,15 @@ impl Device for Phone {
     fn next_change(&self) -> Option<u32> {
         let front = match self.shell.in_front() {
             Surface::Home => None,
-            Surface::App(slot) => self.slots[usize::from(slot.0)].as_ref(),
+            Surface::App(slot) => self.slots[usize::from(slot.0)].as_deref(),
         };
         [front, self.home.as_ref()]
             .into_iter()
             .filter_map(|host| {
                 let waits = !host?.unanswered.is_empty();
                 let change = host?.app.next_change();
+                let fetches = host?.fetches.next_change(self.clock.milliseconds);
+                let change = change.into_iter().chain(fetches).min();
                 if waits { Some(0) } else { change }
             })
             .chain(self.shell.next_change())
@@ -998,6 +1094,7 @@ impl Host {
             unanswered: Vec::new(),
             picking: None,
             about_texts: None,
+            fetches: Fetches::default(),
             has_new_texts: true,
         }
     }

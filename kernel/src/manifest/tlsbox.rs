@@ -22,8 +22,13 @@ static VIEWS_OF_TLSBOX: [View; 2] = [
     },
 ];
 
-pub const fn tlsbox(program: &'static Program, rights: &'static [Capability]) -> Entry {
+pub const fn tlsbox(
+    program: &'static Program,
+    manager: u64,
+    rights: &'static [Capability],
+) -> Entry {
     Entry {
+        argument: manager,
         guaranteed: TLSBOX_QUOTA,
         quota: TLSBOX_QUOTA,
         stack_pages: TLSBOX_STACK_PAGES,

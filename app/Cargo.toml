@@ -14,3 +14,4 @@ choscormobile-luau = { path = "../luau" }
 choscormobile-package = { path = "../package" }
 choscormobile-shell = { path = "../shell" }
 choscormobile-ui = { path = "../ui" }
+choscormobile-web = { path = "../web" }

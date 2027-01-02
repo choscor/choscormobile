@@ -19,6 +19,7 @@ use choscormobile_ui::{
     PictureLimits, PixelRect, Screen, Size, Spoken, Theme, Touch, WireError, read_frame,
 };
 
+mod fetches;
 mod files;
 mod hand;
 mod preferences;
@@ -28,6 +29,7 @@ mod texts;
 
 pub use choscormobile_catalog::{LONGEST_FILE_NAME, is_file_name};
 pub use choscormobile_package::{About, Control, Extent, Package, Saved, Widget, pack, unpack_all};
+pub use fetches::{Access, Failure, Fetches, Internet, LONGEST_SILENCE, Line, Received};
 pub use files::{Files, MOST_FILE_BYTES};
 pub use hand::{Contact, Hand};
 pub use texts::{ArrivedText, Texts};

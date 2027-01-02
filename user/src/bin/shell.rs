@@ -17,12 +17,12 @@ use choscormobile_user::layout::SURFACES_TO_READ;
 use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
 use choscormobile_user::shell::{
     APPS, ASK_TO_REMOVE, BAR, CANCEL_ALARM, CANT_OPEN, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE,
-    COPIED, DARK_BARS, DECLINE, DISMISS, DREW, END_PICK, Event, GIVE, GIVES_FILE, GO_HOME, Grant,
-    HIDE_LIVE, INSTALL, KEEP_PASSCODE, KEEPER, KEEPS_FILE, KNOWN_ALARM, KNOWN_SETTINGS, LAUNCH,
-    LISTED, LOCK, LONGEST_PICKED, MAKE_ROOM, NEXT, NEXT_ORDER, OPEN_WIDGET, Order, PICK, PICKING,
-    PLACE_WIDGET, Passcode, READ_OFFERED, READ_PICKED, READ_PLACE, READ_SETTINGS, READY, REMOVE,
-    REPORT, SET_ALARM, SILENCE, STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, TAKE_WIDGET, TEXTS,
-    Ticket, UNLOCK, outcome_from, part_of,
+    COPIED, DARK_BARS, DECIDE_TO_CONNECT, DECLINE, DISMISS, DREW, END_PICK, Event, GIVE,
+    GIVES_FILE, GO_HOME, Grant, HIDE_LIVE, INSTALL, KEEP_PASSCODE, KEEPER, KEEPS_FILE, KNOWN_ALARM,
+    KNOWN_SETTINGS, LAUNCH, LISTED, LOCK, LONGEST_PICKED, MAKE_ROOM, NEXT, NEXT_ORDER, OPEN_WIDGET,
+    Order, PICK, PICKING, PLACE_WIDGET, Passcode, READ_OFFERED, READ_PICKED, READ_PLACE,
+    READ_SETTINGS, READY, REMOVE, REPORT, SET_ALARM, SILENCE, STORE_CLOSED, STRIP, SURFACE_SPACING,
+    SURFACES, TAKE_WIDGET, TEXTS, Ticket, UNLOCK, WANTS_TO_CONNECT, outcome_from, part_of,
 };
 use choscormobile_user::sound::{SpeakerService, Tone};
 use choscormobile_user::touch::{Phase, TimedTouch, Touch, TouchService};
@@ -101,6 +101,8 @@ struct Orders {
     attempt: Option<(Attempt, Passcode)>,
     must_list: bool,
     change: Option<Order>,
+    decision: Option<Order>,
+    must_disconnect: [bool; APPS],
     copy: HandOver,
     grants: [Option<Grant>; APPS],
 }
@@ -212,6 +214,14 @@ impl Orders {
         for (place, word) in (0..).zip(&mut self.alarms) {
             if let Some(word) = word.take() {
                 return Some(Order::KeepAlarm { place, word });
+            }
+        }
+        if let Some(decision) = self.decision.take() {
+            return Some(decision);
+        }
+        for (slot, must_disconnect) in (0..).zip(&mut self.must_disconnect) {
+            if take(must_disconnect) {
+                return Some(Order::Disconnect(slot));
             }
         }
         if let HandOver::Wanted(order) = self.copy {
@@ -589,6 +599,11 @@ impl System {
                 reply(Message([answer, 0, 0, 0]));
                 return;
             }
+            DECIDE_TO_CONNECT => {
+                let is_done = app.is_some_and(|app| self.decide_to_connect(from, app, second == 1));
+                reply(Message([u64::from(is_done), 0, 0, 0]));
+                return;
+            }
             STORE_CLOSED => {
                 reply(Message::default());
                 if self.guard.is_open() {
@@ -687,6 +702,17 @@ impl System {
             self.send(Surface::Home, Event::List);
             return;
         }
+        if kind == WANTS_TO_CONNECT {
+            if let (Ok(slot), Ok(app)) = (u8::try_from(first), u32::try_from(second)) {
+                let from = Surface::App(AppSlot(slot));
+                self.change(|shell, effects| {
+                    shell.request(from, Request::AskToConnect(AppId(app)), |effect| {
+                        effects.push(effect);
+                    });
+                });
+            }
+            return;
+        }
         if kind == COPIED {
             self.orders.copy = HandOver::Nothing;
             if first != 1 {
@@ -715,7 +741,6 @@ impl System {
             });
         } else if kind == CANT_OPEN {
             stop(process(surface));
-            self.forget_store(slot);
             self.stopped(surface);
         }
     }
@@ -866,6 +891,23 @@ impl System {
         true
     }
 
+    fn decide_to_connect(&mut self, from: Surface, app: AppId, is_allowed: bool) -> bool {
+        if self.orders.decision.is_some() || !self.shell.may_decide(from, app) {
+            return false;
+        }
+        self.orders.decision = Some(Order::DecideToConnect {
+            app: app.0,
+            is_allowed,
+        });
+        notify(KEEPER_ENDPOINT);
+        self.change(|shell, effects| {
+            shell.request(from, Request::LetConnect(app), |effect| {
+                effects.push(effect);
+            });
+        });
+        true
+    }
+
     fn use_widgets(&mut self, kind: u64, words: [u64; 3]) -> bool {
         let [first, index, extent] = words;
         let is_free = !self.shell.is_locked() && self.shell.in_front() == Surface::Home;
@@ -935,6 +977,8 @@ impl System {
     fn forget_store(&mut self, slot: u8) {
         self.tickets[usize::from(slot)] = None;
         self.orders.grants[usize::from(slot)] = None;
+        self.orders.must_disconnect[usize::from(slot)] = true;
+        notify(KEEPER_ENDPOINT);
     }
 
     fn lock(&mut self) -> bool {
@@ -1043,6 +1087,9 @@ impl System {
     }
 
     fn stopped(&mut self, surface: Surface) {
+        if let Surface::App(slot) = surface {
+            self.forget_store(slot.0);
+        }
         self.change(|shell, effects| shell.stopped(surface, |effect| effects.push(effect)));
     }
 

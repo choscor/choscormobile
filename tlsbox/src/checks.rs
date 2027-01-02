@@ -9,7 +9,7 @@ use choscormobile_internet::lines::Problem;
 use choscormobile_internet::places::Ticket;
 use choscormobile_kcore::system::Status;
 use choscormobile_tls::channel::Failure;
-use choscormobile_tls::lines::{Read, Reason, State};
+use choscormobile_tls::lines::{Pass, Read, Reason, State};
 use choscormobile_tls::wire::{MOST_BYTES_AT_ONCE, Permission};
 use choscormobile_tlsbox::client::{Internet, Permissions};
 use choscormobile_user::clock::{ticks, ticks_per_second};
@@ -28,6 +28,7 @@ const OTHER_APP: Slot = Slot(4);
 const PERMISSIONS: Slot = Slot(5);
 const NETWORK_SUPERVISION: Slot = Slot(6);
 const SERVICE_SUPERVISION: Slot = Slot(7);
+const PASS: Pass = Pass(0x0123_4567_89AB_CDEF);
 const PLACE: usize = 0;
 const OTHER_PLACE: usize = 1;
 const SITE: &str = "10.0.2.101";
@@ -63,8 +64,8 @@ fn main(_: u64) {
         console: Console(CONSOLE),
         all_passed: true,
     };
-    let mut app = Internet::new(APP, WINDOW_OF_INTERNET);
-    let mut other = Internet::new(OTHER_APP, WINDOW_OF_INTERNET + MOST_BYTES_AT_ONCE);
+    let mut app = Internet::new(APP, WINDOW_OF_INTERNET, PASS);
+    let mut other = Internet::new(OTHER_APP, WINDOW_OF_INTERNET + MOST_BYTES_AT_ONCE, PASS);
     check_permission(&mut checks, &mut app, &mut other);
     check_servers(&mut checks, &mut app);
     check_file(&mut checks, &mut app, &mut other);
@@ -73,8 +74,11 @@ fn main(_: u64) {
 }
 
 fn allow(place: usize) -> bool {
-    let reach = Reach::NearbyToo;
-    Permissions(PERMISSIONS).set(Permission::Allow { place, reach })
+    Permissions(PERMISSIONS).set(Permission::Allow {
+        place,
+        reach: Reach::NearbyToo,
+        pass: PASS,
+    })
 }
 
 fn forbid(place: usize) -> bool {
@@ -121,6 +125,7 @@ fn check_permission(checks: &mut Checks, app: &mut Internet, other: &mut Interne
     let asks_itself = Permissions(APP).set(Permission::Allow {
         place: PLACE,
         reach: Reach::Internet,
+        pass: PASS,
     });
     checks.record(
         "an app can't give itself the permission",
@@ -129,6 +134,11 @@ fn check_permission(checks: &mut Checks, app: &mut Internet, other: &mut Interne
     checks.record(
         "one app gets the permission, and the other still can't connect",
         allow(PLACE) && opens(app).is_some() && other.open(SITE, PORT) == Err(Problem::NotAllowed),
+    );
+    let mut newcomer = Internet::new(APP, WINDOW_OF_INTERNET, Pass(0));
+    checks.record(
+        "an app in the same place without the pass can't connect",
+        newcomer.open(SITE, PORT) == Err(Problem::NotAllowed),
     );
     app.close_all();
 }
@@ -234,8 +244,9 @@ fn check_restarts(checks: &mut Checks, app: &mut Internet) {
     checks.record(
         "taking the permission away closes the lines of an app at once",
         line.is_some_and(|line| {
+            let refused = State::Failed(Reason::Network(Problem::NotAllowed));
             forbid(PLACE)
-                && app.state(line).is_none()
+                && app.state(line) == Some(refused)
                 && app.open(SITE, PORT) == Err(Problem::NotAllowed)
         }),
     );

@@ -1,3 +1,4 @@
+use crate::connections::Connections;
 use crate::name::{is_name, looks_like};
 use alloc::format;
 use alloc::string::String;
@@ -177,7 +178,7 @@ impl App {
 
     fn describe(&self, text: &mut String, kind: &str, number: u32, note: &str) {
         let [name, vietnamese, icon, color] = self.fields();
-        let _ = writeln!(
+        let _ = write!(
             text,
             "{kind}\t{number}\t{note}\t{icon}\t{color}\t{name}\t{vietnamese}"
         );
@@ -294,12 +295,18 @@ impl Catalog {
         }
     }
 
-    pub fn describe_space(&self, (free, all): (u64, u64), used: impl Fn(u32) -> u64) -> String {
+    pub fn describe_space(
+        &self,
+        (free, all): (u64, u64),
+        used: impl Fn(u32) -> u64,
+        connections: &Connections,
+    ) -> String {
         let mut text = String::new();
         let _ = writeln!(text, "space\t{free}\t{all}\t{SYSTEM_VERSION}");
         for (number, app) in self.apps() {
             let used = format!("{}", used(number));
             app.describe(&mut text, Self::origin(number), number, &used);
+            let _ = writeln!(text, "\t{}", connections.word(number));
         }
         text
     }
@@ -309,11 +316,13 @@ impl Catalog {
         let mut text = String::new();
         for (number, app) in self.apps() {
             app.describe(&mut text, Self::origin(number), number, "");
+            text.push('\n');
         }
         if let Some(offer) = offer {
             let refusal = offer.refusal.map_or("", Refusal::word);
             let number = offer.updates.unwrap_or(0);
             offer.app.describe(&mut text, "offer", number, refusal);
+            text.push('\n');
         }
         text
     }

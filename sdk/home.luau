@@ -31,6 +31,7 @@ export type Place = {
 	asker: number?,
 	stopped: number?,
 	removes: number?,
+	connects: number?,
 	silent: number?,
 	rings: { number },
 	texts: { app: number, count: number }?,
@@ -136,6 +137,10 @@ end
 
 function home.silence(id: number)
 	system.ask("silence", tostring(id))
+end
+
+function home.letConnect(id: number, isAllowed: boolean)
+	system.ask("let connect", `{id} {if isAllowed then 1 else 0}`)
 end
 
 function home.dismiss()

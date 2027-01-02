@@ -6,7 +6,7 @@ use choscormobile_internet::places::Ticket;
 use choscormobile_internet::time::Moment;
 use choscormobile_tls::channel::Failure;
 use choscormobile_tls::lines::{
-    LONGEST_OPENING, Lines, MOST_PLACES, MOST_ROUNDS, Network, Read, Reason, State,
+    LONGEST_OPENING, Lines, MOST_PLACES, MOST_ROUNDS, Network, Pass, Read, Reason, State,
 };
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read as _, Write as _};
@@ -15,6 +15,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 const HOST: &str = "www.example.vn";
+const PASS: Pass = Pass(77);
 const SECRET: &[u8] = b"nobody else may read this\n";
 const START: Moment = Moment(5_000);
 const MOST_WAITING: Duration = Duration::from_secs(20);
@@ -152,15 +153,15 @@ fn nobody_connects_without_permission() {
         let opened = lines.open(place, HOST, server.port(), START);
         assert_eq!(opened, Err(Problem::NotAllowed));
     }
-    lines.allow(MOST_PLACES, Reach::Internet);
-    lines.allow(3, Reach::Internet);
+    lines.allow(MOST_PLACES, Reach::Internet, PASS);
+    lines.allow(3, Reach::Internet, PASS);
     for place in [0, MOST_PLACES] {
         let opened = lines.open(place, HOST, server.port(), START);
         assert_eq!(opened, Err(Problem::NotAllowed));
     }
     assert_eq!(lines.network().opened.len(), 0);
     assert!(lines.open(3, HOST, server.port(), START).is_ok());
-    lines.allow(4, Reach::NearbyToo);
+    lines.allow(4, Reach::NearbyToo, PASS);
     assert!(lines.open(4, HOST, server.port(), START).is_ok());
     let opened = &lines.network().opened;
     assert_eq!(opened[0], (4, HOST.to_owned(), Reach::Internet));
@@ -174,8 +175,8 @@ fn the_network_sees_only_encrypted_bytes_and_other_apps_see_nothing() {
         mut lines,
         _identity,
     } = setting();
-    lines.allow(0, Reach::Internet);
-    lines.allow(1, Reach::Internet);
+    lines.allow(0, Reach::Internet, PASS);
+    lines.allow(1, Reach::Internet, PASS);
     let line = lines.open(0, HOST, server.port(), START).unwrap();
     assert_eq!(lines.wakes_at(), Some(START.after(LONGEST_OPENING)));
     assert_eq!(lines.write(0, line, SECRET), Some(0));
@@ -220,8 +221,8 @@ fn taking_the_permission_away_closes_every_line_at_once() {
         mut lines,
         _identity,
     } = setting();
-    lines.allow(0, Reach::Internet);
-    lines.allow(1, Reach::Internet);
+    lines.allow(0, Reach::Internet, PASS);
+    lines.allow(1, Reach::Internet, PASS);
     let line = lines.open(0, HOST, server.port(), START).unwrap();
     let other = lines.open(1, HOST, server.port(), START).unwrap();
     assert_eq!(settled(&mut lines, 0, line), State::Open);
@@ -241,7 +242,7 @@ fn one_app_has_a_fixed_share_of_lines() {
         _identity,
     } = setting();
     for place in 0..MOST_PLACES {
-        lines.allow(place, Reach::Internet);
+        lines.allow(place, Reach::Internet, PASS);
     }
     for _ in 0..MOST_LINES_OF_ONE {
         assert!(lines.open(0, HOST, server.port(), START).is_ok());
@@ -257,7 +258,7 @@ fn a_server_that_never_greets_is_given_up() {
     let port = silent.local_addr().unwrap().port();
     let authority = Authority::new("P-256");
     let mut lines = Lines::new(Computer::default(), trust_at(&authority, NOW));
-    lines.allow(2, Reach::Internet);
+    lines.allow(2, Reach::Internet, PASS);
     let line = lines.open(2, HOST, port, START).unwrap();
     let end = START.after(LONGEST_OPENING);
     lines.work(Moment(end.0 - 1));
@@ -279,7 +280,7 @@ fn a_network_that_starts_afresh_ends_old_lines_and_never_mixes_them_with_new_one
         mut lines,
         _identity,
     } = setting();
-    lines.allow(0, Reach::Internet);
+    lines.allow(0, Reach::Internet, PASS);
     let old = lines.open(0, HOST, server.port(), START).unwrap();
     assert_eq!(settled(&mut lines, 0, old), State::Open);
     *lines.network() = Computer::default();
@@ -299,7 +300,7 @@ fn a_flood_takes_a_fixed_amount_of_work_at_once() {
         mut lines,
         _identity,
     } = setting();
-    lines.allow(0, Reach::Internet);
+    lines.allow(0, Reach::Internet, PASS);
     let line = lines.open(0, HOST, server.port(), START).unwrap();
     lines.network().is_flooding = true;
     for _ in 0..100 {
@@ -312,4 +313,18 @@ fn a_flood_takes_a_fixed_amount_of_work_at_once() {
     let broken = State::Failed(Reason::Encryption(Failure::Broken));
     assert_eq!(lines.state(0, line), Some(broken));
     assert!(lines.network().streams.is_empty());
+}
+
+#[test]
+fn only_the_newest_pass_of_a_place_opens_it() {
+    let authority = Authority::new("P-256");
+    let mut lines = Lines::new(Computer::default(), trust_at(&authority, NOW));
+    assert!(!lines.is_allowed(0, PASS) && !lines.is_allowed(MOST_PLACES, PASS));
+    lines.allow(0, Reach::Internet, PASS);
+    assert!(lines.is_allowed(0, PASS));
+    assert!(!lines.is_allowed(1, PASS) && !lines.is_allowed(0, Pass(0)));
+    lines.allow(0, Reach::Internet, Pass(78));
+    assert!(lines.is_allowed(0, Pass(78)) && !lines.is_allowed(0, PASS));
+    lines.forbid(0);
+    assert!(!lines.is_allowed(0, Pass(78)));
 }

@@ -7,7 +7,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use choscormobile_catalog::{
-    App, Board, Catalog, Live, Offer, Refusal, Shelf, Spot, Stopped, free_file_name,
+    Access, App, Board, Catalog, Connections, Live, Offer, Permission as Decided, Refusal, Shelf,
+    Spot, Stopped, free_file_name,
 };
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_package::{
@@ -16,7 +17,8 @@ use choscormobile_package::{
 use choscormobile_shell::{AppId, MESSAGES, Outcome, SETTINGS};
 use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{
-    Received, Slot, drop_right, is_stopped, notify, receive, reply, reply_with_right, restart,
+    Received, Slot, drop_right, is_stopped, notify, random_words, receive, reply, reply_with_right,
+    restart,
 };
 use choscormobile_user::layout::{
     BOARD_BYTES, DELIVERED, DELIVERED_LENGTH, FACES_BYTES, FOR_HOME_BYTES, LIST_BYTES, LIVE_BYTES,
@@ -24,8 +26,9 @@ use choscormobile_user::layout::{
 };
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
-    APPS, FILE, GIVEN, Grant, KeeperService, LIVE, Order, STORE_WINDOWS_IN_USE, TAKEN,
-    TEXTS as TEXTS_BADGE, Ticket, WIDGETS, asked_about_apps, has_new_widgets, part_of,
+    APPS, FILE, GIVEN, Grant, INTERNET, KeeperService, LIVE, Order, Permission,
+    STORE_WINDOWS_IN_USE, TAKEN, TEXTS as TEXTS_BADGE, Ticket, WIDGETS, asked_about_apps,
+    asked_to_connect, has_new_widgets, part_of, passes_from,
 };
 use choscormobile_user::store::{Answer, OPEN_WORDS, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
@@ -44,6 +47,7 @@ const TEXTS_SUPERVISION: Slot = Slot(6);
 const MODEM_SUPERVISION: Slot = Slot(7);
 const NETWORK_SUPERVISION: Slot = Slot(8);
 const ENCRYPTION_SUPERVISION: Slot = Slot(9);
+const ENCRYPTION: Slot = Slot(10);
 const MOST_RESTARTS: u8 = 8;
 const WINDOW_OF_TEXTS: u8 = WINDOW + 1;
 const WINDOW: u8 = 6;
@@ -51,6 +55,7 @@ const _: () = assert!(WINDOW as usize == APPS);
 const SETTINGS_WORD: u64 = 0;
 const FIRST_ALARM_WORD: u64 = 1;
 const CATALOG: &[u8] = b"catalog";
+const CONNECTIONS: &[u8] = b"connections";
 const BOARD: &[u8] = b"board";
 const AREA_OF_PACKAGES: u32 = 1 << 31;
 const AREA_OF_TEXTS: u32 = AREA_OF_PACKAGES - 1;
@@ -70,6 +75,7 @@ struct Keeper {
     tickets: [Option<(Ticket, u32)>; APPS],
     texts_tickets: [Option<Ticket>; APPS],
     owners: [Option<(Ticket, u32)>; APPS],
+    access: Access<APPS>,
     board: Board,
     live: Live,
     about_apps: String,
@@ -88,6 +94,7 @@ fn main(_: u64) {
         tickets: [None; APPS],
         texts_tickets: [None; APPS],
         owners: [None; APPS],
+        access: Access::LOCKED,
         board: Board::default(),
         live: Live::default(),
         about_apps: String::new(),
@@ -106,9 +113,7 @@ fn main(_: u64) {
     }
     keeper.report(state);
     loop {
-        while let Some(order) = keeper.shell.next_order() {
-            keeper.carry_out(order);
-        }
+        keeper.carry_out_orders();
         keeper.restart_stopped();
         let request = receive(WAKES);
         match request.status {
@@ -190,13 +195,27 @@ impl Keeper {
         }
     }
 
+    fn carry_out_orders(&mut self) {
+        while let Some(order) = self.shell.next_order() {
+            self.carry_out(order);
+        }
+    }
+
     fn answer(&mut self, request: &Received) {
+        if request.badge == INTERNET {
+            reply(passes_from(&self.access.passes(), request.message.0[0]));
+            return;
+        }
         if wants_texts(request.message.0) {
             self.answer_about_texts(request);
             return;
         }
         if let Some((ticket, offset)) = asked_about_apps(request.message.0) {
             self.answer_about_apps(request.badge, ticket, offset);
+            return;
+        }
+        if let Some((ticket, asks_person)) = asked_to_connect(request.message.0) {
+            self.answer_about_connection(request.badge, ticket, asks_person);
             return;
         }
         if let Some((ticket, are_live)) = has_new_widgets(request.message.0) {
@@ -241,9 +260,74 @@ impl Keeper {
             return;
         }
         if offset == 0 {
+            self.carry_out_orders();
             self.about_apps = self.describe_space().unwrap_or_default();
         }
         reply(part_of(self.about_apps.as_bytes(), offset));
+    }
+
+    fn answer_about_connection(&mut self, badge: u64, ticket: Ticket, asks_person: bool) {
+        self.carry_out_orders();
+        let app = self.owner(badge, ticket);
+        let slot = badge
+            .checked_sub(1)
+            .and_then(|slot| u8::try_from(slot).ok());
+        let (Some(app), Some(slot), Some(fresh)) = (app, slot, random_words()) else {
+            reply(Message::default());
+            return;
+        };
+        let permission = self.change_access(|access| access.ask(slot.into(), fresh));
+        reply(Permission::to_message(permission.map(
+            |permission| match permission {
+                Decided::Allowed { pass } => Permission::Allowed { pass },
+                Decided::Refused => Permission::Refused,
+                Decided::Undecided => Permission::Undecided,
+            },
+        )));
+        if permission == Some(Decided::Undecided) && asks_person {
+            self.shell.wants_to_connect(slot, app);
+        }
+    }
+
+    fn change_access<T>(&mut self, work: impl FnOnce(&mut Access<APPS>) -> T) -> T {
+        let before = self.access.passes();
+        let done = work(&mut self.access);
+        if self.access.passes() != before {
+            notify(ENCRYPTION);
+        }
+        done
+    }
+
+    fn decide_to_connect(&mut self, app: u32, is_allowed: bool) {
+        let is_known = self.catalog.apps().any(|(number, _)| number == app);
+        if is_known && self.change_access(|access| access.decide(app, is_allowed)) {
+            self.save_connections();
+        }
+    }
+
+    fn load_connections(&mut self) {
+        let mut bytes = Vec::new();
+        let found = read(&mut self.store, CONNECTIONS, |_, part| {
+            bytes.extend_from_slice(part);
+        });
+        let connections = match found {
+            Ok(_) => Connections::unpack(&bytes).unwrap_or_default(),
+            Err(Answer::NotFound) => Connections::default(),
+            Err(problem) => {
+                note("who may use the internet can't be read", problem);
+                return;
+            }
+        };
+        self.change_access(|access| access.unlock(connections));
+    }
+
+    fn save_connections(&mut self) {
+        let Some(connections) = self.access.connections() else {
+            return;
+        };
+        if let Err(problem) = self.store.save(CONNECTIONS, &connections.pack()) {
+            note("who may use the internet was not saved", problem);
+        }
     }
 
     fn owner(&self, badge: u64, ticket: Ticket) -> Option<u32> {
@@ -261,7 +345,9 @@ impl Keeper {
                 .filter_map(|area| self.store.used(area).ok())
                 .sum()
         };
-        Some(self.catalog.describe_space(space, used))
+        let unknown = Connections::default();
+        let connections = self.access.connections().unwrap_or(&unknown);
+        Some(self.catalog.describe_space(space, used, connections))
     }
 
     fn claimed(&mut self, request: &Received) -> Option<(u8, u32)> {
@@ -348,6 +434,8 @@ impl Keeper {
                     self.show_board();
                 }
             }
+            Order::DecideToConnect { app, is_allowed } => self.decide_to_connect(app, is_allowed),
+            Order::Disconnect(slot) => self.change_access(|access| access.leave(slot.into())),
             Order::Remove(app) => {
                 if let Err(problem) = self.remove(app) {
                     note("an app was not removed", problem);
@@ -359,6 +447,7 @@ impl Keeper {
 
     fn lock(&mut self) {
         let _ = self.store.lock();
+        self.change_access(Access::lock);
         self.forget_installed();
         self.board = Board::default();
         self.show_board();
@@ -371,6 +460,7 @@ impl Keeper {
                 self.restarts_left = MOST_RESTARTS;
                 notify(TEXTS);
                 self.load_catalog();
+                self.load_connections();
                 self.load_board();
                 self.show_board();
                 self.list();
@@ -522,6 +612,7 @@ impl Keeper {
             return;
         };
         *place = None;
+        self.change_access(|access| access.leave(slot));
         self.texts_tickets[slot] = None;
         self.owners[slot] = None;
         let is_known = self.catalog.apps().any(|(number, _)| number == grant.app);
@@ -534,6 +625,7 @@ impl Keeper {
             self.texts_tickets[slot] = Some(grant.ticket);
         }
         self.owners[slot] = Some((grant.ticket, grant.app));
+        self.change_access(|access| access.start(slot, grant.app));
         self.shell.is_ready(grant.slot, grant.ticket);
     }
 
@@ -626,6 +718,9 @@ impl Keeper {
             Ok(true) => {
                 if self.live.forget(app) {
                     self.show_live();
+                }
+                if self.change_access(|access| access.forget(app)) {
+                    self.save_connections();
                 }
                 if self.board.forget(app) {
                     self.save_board();

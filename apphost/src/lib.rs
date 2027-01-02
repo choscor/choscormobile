@@ -2,6 +2,7 @@ pub mod app;
 pub mod device;
 pub mod folder;
 pub mod gallery;
+pub mod internet;
 pub mod maker;
 pub mod phone;
 pub mod png;

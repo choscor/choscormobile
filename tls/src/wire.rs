@@ -1,5 +1,5 @@
 use crate::channel::Failure;
-use crate::lines::{MOST_PLACES, Read, Reason, State};
+use crate::lines::{MOST_PLACES, Pass, Read, Reason, State};
 use choscormobile_internet::internet::Reach;
 use choscormobile_internet::lines::Problem;
 use choscormobile_internet::places::Ticket;
@@ -48,26 +48,42 @@ pub enum Request {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Permission {
-    Allow { place: usize, reach: Reach },
-    Forbid { place: usize },
+    Allow {
+        place: usize,
+        reach: Reach,
+        pass: Pass,
+    },
+    Forbid {
+        place: usize,
+    },
 }
 
 impl Request {
     #[must_use]
-    pub const fn to_words(self) -> Words {
+    pub const fn to_words(self, Pass(pass): Pass) -> Words {
+        let [kind, first, second] = self.parts();
+        [kind, first, second, pass]
+    }
+
+    const fn parts(self) -> [u64; 3] {
         match self {
-            Self::Open { port, host_bytes } => [OPEN, port as u64, host_bytes as u64, 0],
-            Self::State { line } => [STATE, line.0 as u64, 0, 0],
-            Self::Write { line, count } => [WRITE, line.0 as u64, count as u64, 0],
-            Self::Read { line, room } => [READ, line.0 as u64, room as u64, 0],
-            Self::Finish { line } => [FINISH, line.0 as u64, 0, 0],
-            Self::Close { line } => [CLOSE, line.0 as u64, 0, 0],
-            Self::CloseAll => [CLOSE_ALL, 0, 0, 0],
+            Self::Open { port, host_bytes } => [OPEN, port as u64, host_bytes as u64],
+            Self::State { line } => [STATE, line.0 as u64, 0],
+            Self::Write { line, count } => [WRITE, line.0 as u64, count as u64],
+            Self::Read { line, room } => [READ, line.0 as u64, room as u64],
+            Self::Finish { line } => [FINISH, line.0 as u64, 0],
+            Self::Close { line } => [CLOSE, line.0 as u64, 0],
+            Self::CloseAll => [CLOSE_ALL, 0, 0],
         }
     }
 
     #[must_use]
-    pub fn from_words([kind, first, second, _]: Words) -> Option<Self> {
+    pub fn from_words(words: Words) -> Option<(Self, Pass)> {
+        let [kind, first, second, pass] = words;
+        Some((Self::from_parts([kind, first, second])?, Pass(pass)))
+    }
+
+    fn from_parts([kind, first, second]: [u64; 3]) -> Option<Self> {
         let count = |most| usize::try_from(second).ok().filter(|count| *count <= most);
         if kind == OPEN {
             return Some(Self::Open {
@@ -98,26 +114,32 @@ impl Permission {
     #[must_use]
     pub const fn to_words(self) -> Words {
         match self {
-            Self::Allow { place, reach } => {
+            Self::Allow {
+                place,
+                reach,
+                pass: Pass(pass),
+            } => {
                 let is_wide = matches!(reach, Reach::NearbyToo);
-                [ALLOW, place as u64, is_wide as u64, 0]
+                [ALLOW, place as u64, is_wide as u64, pass]
             }
             Self::Forbid { place } => [FORBID, place as u64, 0, 0],
         }
     }
 
     #[must_use]
-    pub fn from_words([kind, place, reach, _]: Words) -> Option<Self> {
+    pub fn from_words([kind, place, reach, pass]: Words) -> Option<Self> {
         let place = usize::try_from(place).ok();
         let place = place.filter(|place| *place < MOST_PLACES)?;
         match (kind, reach) {
             (ALLOW, 0) => Some(Self::Allow {
                 place,
                 reach: Reach::Internet,
+                pass: Pass(pass),
             }),
             (ALLOW, 1) => Some(Self::Allow {
                 place,
                 reach: Reach::NearbyToo,
+                pass: Pass(pass),
             }),
             (FORBID, _) => Some(Self::Forbid { place }),
             _ => None,

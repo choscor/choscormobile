@@ -206,6 +206,32 @@ function texts.change(): boolean
 end
 system.texts = table.freeze(texts)
 
+function system.fetch(address: string, options: any): (any, string?)
+	local wanted = options or {}
+	local method, body, headers = wanted.method or "GET", wanted.body or "", wanted.headers or {}
+	if type(address) ~= "string" or type(method) ~= "string" or type(body) ~= "string" or type(headers) ~= "table" then
+		error("fetch needs an address, and if you like a method, headers and a body", 2)
+	end
+	local parts = { string.pack("<s4s4", method, body) }
+	for name, value in headers do
+		if type(name) ~= "string" or type(value) ~= "string" then
+			error("the headers of fetch are names and values in text", 2)
+		end
+		table.insert(parts, string.pack("<s4s4", name, value))
+	end
+	local found = request("fetch", address, table.concat(parts))
+	if not found or found[1] ~= "answered" then
+		return nil, found and found[2] or "noNetwork"
+	end
+	local answer = { status = tonumber(found[2]), body = found[3], headers = {} :: { [string]: string } }
+	for index = 4, #found, 2 do
+		local name = string.lower(found[index])
+		local before = answer.headers[name]
+		answer.headers[name] = if before then `{before}, {found[index + 1]}` else found[index + 1]
+	end
+	return table.freeze(answer), nil
+end
+
 local settings = {
 	textSizes = table.freeze({ 85, 100, 115, 130, 150 }),
 	screenTimes = table.freeze({ 15, 30, 60, 120, 300 }),
@@ -246,7 +272,7 @@ function settings.storage(): any
 	end
 	local storage: { [string]: any } = { apps = {} }
 	for line in string.gmatch(found[1], "[^\n]+") do
-		local kind, first, second, third, color, name, vietnamese = table.unpack(string.split(line, "\t"))
+		local kind, first, second, third, color, name, vietnamese, internet = table.unpack(string.split(line, "\t"))
 		if kind == "space" then
 			storage.free, storage.total, storage.version = tonumber(first), tonumber(second), third
 		else
@@ -258,6 +284,7 @@ function settings.storage(): any
 				name = name,
 				vietnamese = vietnamese,
 				canRemove = kind == "installed",
+				internet = if internet == "" then nil else internet == "allowed",
 			})
 		end
 	end
@@ -266,6 +293,9 @@ end
 
 function settings.removeApp(id: number): boolean
 	return request("settings remove", tostring(id)) ~= nil
+end
+function settings.allowInternet(id: number, isAllowed: boolean): boolean
+	return request("settings internet", `{id} {if isAllowed then 1 else 0}`) ~= nil
 end
 system.settings = table.freeze(settings)
 

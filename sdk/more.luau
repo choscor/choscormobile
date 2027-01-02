@@ -401,6 +401,7 @@ end
 more.phone = system.phone
 more.files = system.files
 more.texts = system.texts
+more.fetch = system.fetch
 more.settings = system.settings
 
 local tableKey, TableStyle = styled("table", function(given)

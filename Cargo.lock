@@ -136,6 +136,7 @@ dependencies = [
  "choscormobile-package",
  "choscormobile-shell",
  "choscormobile-ui",
+ "choscormobile-web",
 ]
 
 [[package]]
@@ -144,8 +145,11 @@ version = "0.0.0"
 dependencies = [
  "choscormobile-app",
  "choscormobile-catalog",
+ "choscormobile-internet",
  "choscormobile-kcore",
  "choscormobile-sms",
+ "choscormobile-tls",
+ "choscormobile-tlsbox",
  "choscormobile-ui",
  "choscormobile-user",
 ]

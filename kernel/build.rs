@@ -29,6 +29,19 @@ const APP: [&str; 10] = [
 const STORAGE: [&str; 2] = ["storebox", "store-checks"];
 const INTERNET: [&str; 2] = ["netbox", "net-checks"];
 const ENCRYPTION: [&str; 3] = ["netbox", "tlsbox-on-trial", "tls-checks"];
+const ONLINE: [&str; 11] = [
+    "appbox",
+    "hoarder",
+    "intruder",
+    "keeper",
+    "modembox",
+    "netbox",
+    "shell-service",
+    "storebox",
+    "textbox",
+    "tlsbox",
+    "tlsbox-on-trial",
+];
 const SOURCES: [&str; 9] = [
     "user",
     "disk/src",
@@ -87,9 +100,18 @@ fn main() {
     println!("cargo:rustc-link-arg-bins=-T{}", layout.display());
     println!("cargo:rerun-if-changed={}", layout.display());
     let runs_app = env::var_os("CARGO_FEATURE_APP").is_some();
+    let trusts_test_authority = ["CARGO_FEATURE_ENCRYPTION", "CARGO_FEATURE_ONLINE"]
+        .map(|name| env::var_os(name).is_some());
+    if trusts_test_authority.contains(&true) {
+        println!("cargo:rerun-if-env-changed=CHOSCORMOBILE_TEST_AUTHORITY");
+    }
     let (own, packages, sources): (&[&str], &[&str], &[&str]) = if runs_app {
         (
-            &APP,
+            if env::var_os("CARGO_FEATURE_ONLINE").is_some() {
+                &ONLINE
+            } else {
+                &APP
+            },
             &[
                 "user", "appbox", "keeper", "netbox", "storebox", "textbox", "tlsbox",
             ],
@@ -100,7 +122,6 @@ fn main() {
     } else if env::var_os("CARGO_FEATURE_INTERNET").is_some() {
         (&INTERNET, &["user", "netbox"], &SOURCES_OF_INTERNET)
     } else if env::var_os("CARGO_FEATURE_ENCRYPTION").is_some() {
-        println!("cargo:rerun-if-env-changed=CHOSCORMOBILE_TEST_AUTHORITY");
         (
             &ENCRYPTION,
             &["user", "netbox", "tlsbox"],

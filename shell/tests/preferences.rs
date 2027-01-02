@@ -144,3 +144,45 @@ fn only_settings_asks_to_remove_and_the_home_screen_forgets_when_it_is_left() {
         }
     }
 }
+
+#[test]
+fn only_the_home_screen_answers_an_app_in_front_and_only_while_it_asks() {
+    let (app, other) = (AppId(1000), AppId(1001));
+    let surface = Surface::App(Slot(0));
+    let ask =
+        |shell: &mut Shell<2>, app| shell.request(surface, Request::AskToConnect(app), |_| {});
+    let mut shell = Shell::<2>::new(Edges::new(360, 800, 32, 24));
+    shell.request(Surface::Home, Request::Open(app), |_| {});
+    assert!(!shell.may_decide(Surface::Home, app), "nobody asked");
+    assert!(!ask(&mut shell, other), "not for another app");
+    assert!(ask(&mut shell, app));
+    assert_eq!(shell.may_connect(), Some(app));
+    assert_eq!(shell.in_front(), Surface::Home);
+    assert!(!ask(&mut shell, app), "it is no longer in front");
+    assert!(shell.may_decide(Surface::Home, app));
+    assert!(!shell.may_decide(Surface::Home, other));
+    assert!(!shell.may_decide(surface, app));
+    let mut answered = shell.clone();
+    assert!(answered.request(Surface::Home, Request::LetConnect(app), |_| {}));
+    assert_eq!(answered.in_front(), surface, "the app is open again");
+    let mut left = shell.clone();
+    left.request(Surface::Home, Request::Open(CONTACTS), |_| {});
+    shell.lock(|_| {});
+    for shell in [answered, left, shell] {
+        assert_eq!(shell.may_connect(), None);
+        assert!(!shell.may_decide(Surface::Home, app));
+    }
+}
+
+#[test]
+fn a_picker_and_a_locked_phone_ask_for_nothing() {
+    let mut shell = Shell::<2>::new(Edges::new(360, 800, 32, 24));
+    shell.request(Surface::Home, Request::Open(AppId(1000)), |_| {});
+    shell.request(Surface::App(Slot(0)), Request::Pick(CONTACTS), |_| {});
+    let picker = Surface::App(Slot(1));
+    assert_eq!(shell.in_front(), picker);
+    assert!(!shell.request(picker, Request::AskToConnect(CONTACTS), |_| {}));
+    shell.lock(|_| {});
+    let app = Surface::App(Slot(0));
+    assert!(!shell.request(app, Request::AskToConnect(AppId(1000)), |_| {}));
+}

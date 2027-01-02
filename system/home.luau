@@ -64,6 +64,9 @@ local WORDS = {
 		space = "There was not enough space to install this app.",
 		remove = "Remove",
 		cancel = "Cancel",
+		connect = "Let this app use the internet?",
+		allow = "Allow",
+		refuse = "Don't allow",
 		confirm = "Remove this app and everything it saved?",
 	},
 	vi = {
@@ -120,6 +123,9 @@ local WORDS = {
 		space = "Không đủ chỗ trống để cài ứng dụng này.",
 		remove = "Gỡ",
 		cancel = "Hủy",
+		connect = "Cho phép ứng dụng này dùng internet?",
+		allow = "Cho phép",
+		refuse = "Không cho phép",
 		confirm = "Gỡ ứng dụng này và mọi dữ liệu của nó?",
 	},
 }
@@ -401,7 +407,28 @@ local function wanted(): home.Installed?
 	return nil
 end
 
+local function connecting(): home.Installed?
+	for _, app in home.apps() do
+		if app.id == home.place().connects then
+			return app
+		end
+	end
+	return nil
+end
+
 local function asked(): ui.View | false
+	local connects = connecting()
+	if connects then
+		local function answer(isAllowed: boolean): () -> ()
+			return function()
+				home.letConnect(connects.id, isAllowed)
+			end
+		end
+		return question(connects, word("connect"), {
+			choice("refuse", answer(false)),
+			choice("allow", answer(true)),
+		})
+	end
 	local app, offer = leaving.value or wanted(), home.offer()
 	if app then
 		local function done()
