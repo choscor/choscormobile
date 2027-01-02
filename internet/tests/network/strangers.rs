@@ -168,7 +168,7 @@ fn damaged_packets_never_stop_the_phone() {
             home.give(&frame);
         }
         home.phone.leave(APP, connection);
-        home.phone.leave(APP, lookup);
+        home.phone.forget(APP, lookup);
         home.now += [1, 100, 5_000][dice.below(3)];
         home.exchange();
         home.seen.clear();

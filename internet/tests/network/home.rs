@@ -4,6 +4,7 @@ use choscormobile_internet::dns::{Family, Question};
 use choscormobile_internet::ethernet::{Frame, HEADER_BYTES, Kind, LONGEST_FRAME, Station, header};
 use choscormobile_internet::internet::Internet;
 use choscormobile_internet::ip::{Packet, Protocol, Route};
+use choscormobile_internet::lines::Lines;
 use choscormobile_internet::name::Name;
 use choscormobile_internet::neighbors::Message;
 use choscormobile_internet::random::Random;
@@ -54,6 +55,10 @@ pub struct Habits {
     pub answers_about_stations: bool,
     pub answers_names: bool,
     pub objects: usize,
+    pub silent_servers: Option<Family>,
+    pub refuses: Option<Family>,
+    pub unanswered: Option<Family>,
+    pub copies: u8,
 }
 
 impl Habits {
@@ -62,22 +67,65 @@ impl Habits {
         answers_about_stations: true,
         answers_names: true,
         objects: 0,
+        silent_servers: None,
+        refuses: None,
+        unanswered: None,
+        copies: 1,
     };
     pub const SILENT: Self = Self {
         gives_addresses: false,
         answers_about_stations: false,
         answers_names: false,
         objects: 0,
+        silent_servers: None,
+        refuses: None,
+        unanswered: None,
+        copies: 1,
     };
 }
 
-pub struct Home {
-    pub phone: Internet<Dice>,
+pub trait Phone {
+    fn take(&mut self, frame: &[u8], now: Moment);
+    fn give(&mut self, now: Moment, room: &mut [u8]) -> Option<usize>;
+    fn rests_until(&self, now: Moment) -> Option<Moment>;
+}
+
+impl Phone for Internet<Dice> {
+    fn take(&mut self, frame: &[u8], now: Moment) {
+        self.receive(frame, now);
+    }
+
+    fn give(&mut self, now: Moment, room: &mut [u8]) -> Option<usize> {
+        self.next_frame(now, room)
+    }
+
+    fn rests_until(&self, now: Moment) -> Option<Moment> {
+        self.wakes_at(now)
+    }
+}
+
+impl Phone for Lines<Dice> {
+    fn take(&mut self, frame: &[u8], now: Moment) {
+        self.receive(frame, now);
+    }
+
+    fn give(&mut self, now: Moment, room: &mut [u8]) -> Option<usize> {
+        self.next_frame(now, room)
+    }
+
+    fn rests_until(&self, now: Moment) -> Option<Moment> {
+        self.wakes_at(now)
+    }
+}
+
+pub struct Home<P = Internet<Dice>> {
+    pub phone: P,
     pub habits: Habits,
     pub now: u64,
     pub seen: Vec<(u64, Seen)>,
     pub names: Vec<(Ports, IpAddr, Question)>,
     pub received: Vec<u8>,
+    pub gives: Ipv4Addr,
 }
 
 fn bytes(hex: &str) -> Vec<u8> {
@@ -130,25 +178,36 @@ pub fn segment_to_phone(from: IpAddr, to: IpAddr, segment: &Segment<'_>) -> Vec<
 }
 
 pub fn lease_answer(hex: &str, number: &[u8]) -> Vec<u8> {
+    lease_answer_about(PHONE_V4, hex, number)
+}
+
+fn lease_answer_about(address: Ipv4Addr, hex: &str, number: &[u8]) -> Vec<u8> {
     let mut answer = bytes(hex);
     answer[4..8].copy_from_slice(number);
+    answer[16..20].copy_from_slice(&address.octets());
     let ports = Ports { from: 67, to: 68 };
-    datagram_to_phone(ROUTER_V4.into(), PHONE_V4.into(), ports, &answer)
+    datagram_to_phone(ROUTER_V4.into(), address.into(), ports, &answer)
 }
 
 pub fn name_answer(question: &Question) -> Vec<u8> {
+    name_answer_with(question, 1)
+}
+
+fn name_answer_with(question: &Question, copies: u8) -> Vec<u8> {
     let mut answer = vec![0; 600];
     let used = question.encode(&mut answer).unwrap();
     answer.truncate(used);
     answer[2] = 0x80;
-    answer[7] = 1;
+    answer[7] = copies;
     let (kind, value): (u8, Vec<u8>) = match question.family {
         Family::V4 => (1, vec![203, 0, 113, 7]),
         Family::V6 => (28, server_v6().octets().to_vec()),
     };
     let length = u8::try_from(value.len()).unwrap();
-    answer.extend([0xC0, 12, 0, kind, 0, 1, 0, 0, 0, 60, 0, length]);
-    answer.extend(value);
+    for _ in 0..copies {
+        answer.extend([0xC0, 12, 0, kind, 0, 1, 0, 0, 0, 60, 0, length]);
+        answer.extend(&value);
+    }
     answer
 }
 
@@ -158,14 +217,7 @@ pub const fn server_v6() -> Ipv6Addr {
 
 impl Home {
     pub fn new(habits: Habits) -> Self {
-        Self {
-            phone: Internet::start(PHONE, Dice(0x5EED), Moment(0)),
-            habits,
-            now: 0,
-            seen: Vec::new(),
-            names: Vec::new(),
-            received: Vec::new(),
-        }
+        Self::with(Internet::start(PHONE, Dice(0x5EED), Moment(0)), habits)
     }
 
     pub fn after_start(habits: Habits) -> Self {
@@ -174,23 +226,37 @@ impl Home {
         home.seen.clear();
         home
     }
+}
+
+impl<P: Phone> Home<P> {
+    pub const fn with(phone: P, habits: Habits) -> Self {
+        Self {
+            phone,
+            habits,
+            now: 0,
+            seen: Vec::new(),
+            names: Vec::new(),
+            received: Vec::new(),
+            gives: PHONE_V4,
+        }
+    }
 
     pub fn give(&mut self, frame: &[u8]) {
-        self.phone.receive(frame, Moment(self.now));
+        self.phone.take(frame, Moment(self.now));
         self.exchange();
     }
 
     pub fn exchange(&mut self) {
         let mut room = [0; LONGEST_FRAME];
         let mut steps = 0;
-        while let Some(used) = self.phone.next_frame(Moment(self.now), &mut room) {
+        while let Some(used) = self.phone.give(Moment(self.now), &mut room) {
             for answer in self.answers(&room[..used]) {
-                self.phone.receive(&answer, Moment(self.now));
+                self.phone.take(&answer, Moment(self.now));
             }
             steps += 1;
             assert!(steps < MOST_STEPS, "the phone never stops sending");
         }
-        let wakes_at = self.phone.wakes_at(Moment(self.now));
+        let wakes_at = self.phone.rests_until(Moment(self.now));
         assert!(
             wakes_at.is_none_or(|at| at.0 > self.now),
             "the phone never rests at {}",
@@ -201,7 +267,7 @@ impl Home {
     pub fn run_until(&mut self, end: u64) {
         self.exchange();
         for _ in 0..MOST_STEPS {
-            let Some(at) = self.phone.wakes_at(Moment(self.now)) else {
+            let Some(at) = self.phone.rests_until(Moment(self.now)) else {
                 break;
             };
             if at.0 > end {
@@ -221,7 +287,7 @@ impl Home {
         self.seen.push((self.now, seen));
     }
 
-    fn answers(&mut self, sent: &[u8]) -> Vec<Vec<u8>> {
+    pub fn answers(&mut self, sent: &[u8]) -> Vec<Vec<u8>> {
         let frame = Frame::decode(sent).unwrap();
         assert_eq!(frame.from, PHONE);
         if frame.kind == Kind::Arp {
@@ -265,7 +331,7 @@ impl Home {
             vectors::LEASE_AGREED
         };
         if self.habits.gives_addresses {
-            vec![lease_answer(answer, &request[4..8])]
+            vec![lease_answer_about(self.gives, answer, &request[4..8])]
         } else {
             Vec::new()
         }
@@ -339,7 +405,7 @@ impl Home {
             family,
         };
         self.names.push((datagram.ports, server, question));
-        if !self.habits.answers_names {
+        if !self.habits.answers_names || self.habits.unanswered == Some(family) {
             return Vec::new();
         }
         let back = Ports {
@@ -350,7 +416,7 @@ impl Home {
             server,
             phone,
             back,
-            &name_answer(&question),
+            &name_answer_with(&question, self.habits.copies),
         )]
     }
 
@@ -360,9 +426,20 @@ impl Home {
         self.received.extend(segment.contents);
         let occupied = segment.contents.len()
             + usize::from(matches!(segment.mark, Mark::Start | Mark::Finish));
-        if occupied == 0 || segment.mark == Mark::Reset {
+        let family = if packet.route.to.is_ipv4() {
+            Family::V4
+        } else {
+            Family::V6
+        };
+        let is_silent = self.habits.silent_servers == Some(family);
+        if occupied == 0 || segment.mark == Mark::Reset || is_silent {
             return Vec::new();
         }
+        let mark = if self.habits.refuses == Some(family) {
+            Mark::Reset
+        } else {
+            segment.mark
+        };
         let sequence = segment.acknowledges.unwrap_or(7_000);
         let answer = Segment {
             ports: Ports {
@@ -375,7 +452,7 @@ impl Home {
                     .sequence
                     .wrapping_add(u32::try_from(occupied).unwrap()),
             ),
-            mark: segment.mark,
+            mark,
             window: 30_000,
             most_in_segment: None,
             contents: segment.contents,

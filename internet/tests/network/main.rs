@@ -1,4 +1,5 @@
 mod home;
+mod lines;
 mod strangers;
 #[path = "../packets/answers.rs"]
 mod vectors;
@@ -6,9 +7,10 @@ mod vectors;
 use choscormobile_internet::connection::{End, Phase, Read};
 use choscormobile_internet::dns::{Answer, Family};
 use choscormobile_internet::internet::{
-    Addresses, MOST_CONNECTIONS_OF_ONE, MOST_LOOKUPS_OF_ONE, Reach, Refused, Target, Ticket,
+    Addresses, MOST_CONNECTIONS_OF_ONE, MOST_LOOKUPS_OF_ONE, Reach, Refused, Target,
 };
 use choscormobile_internet::name::Name;
+use choscormobile_internet::places::Ticket;
 use choscormobile_internet::tcp::Mark;
 use choscormobile_internet::time::Moment;
 use core::net::IpAddr;

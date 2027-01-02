@@ -15,6 +15,7 @@ members = [
     "loader",
     "luau",
     "modem",
+    "netbox",
     "netcard",
     "package",
     "settings",
