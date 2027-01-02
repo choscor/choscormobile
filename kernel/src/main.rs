@@ -149,7 +149,6 @@ extern "C" fn kernel_main(start_ticks: u64, starting_level: u64, moved_by: u64) 
         memory::image_bytes_in_memory()
     );
     interrupts::enable_button();
-    touch::start();
     let cores = 1 + start_other_cores(&phone.other_cores);
     let slow = phone.slow_cores.iter().filter(|slow| **slow).count();
     let _ = writeln!(out, "  cores : {cores}, slow : {slow}");

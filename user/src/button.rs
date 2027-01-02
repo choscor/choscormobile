@@ -1,16 +1,14 @@
-use crate::kernel::{Slot, call};
-use choscormobile_kcore::system::{Message, Status};
+use crate::kernel::{NoAnswer, Slot, ask_within};
+use choscormobile_kcore::system::Message;
 
-pub const TAKE_PRESSES: u64 = 0;
+pub const TAKE_PRESSES: u64 = 1;
+const PATIENCE_IN_SECONDS: u64 = 3;
 
 pub struct ButtonService(pub Slot);
 
 impl ButtonService {
-    pub fn take_presses(&self) -> u64 {
-        let answer = call(self.0, Message([TAKE_PRESSES, 0, 0, 0]));
-        match answer.status {
-            Status::Completed => answer.message.0[0],
-            _ => 0,
-        }
+    pub fn take_presses(&self) -> Result<u64, NoAnswer> {
+        let request = Message([TAKE_PRESSES, 0, 0, 0]);
+        ask_within(PATIENCE_IN_SECONDS, self.0, request).map(|answer| answer.0[0])
     }
 }

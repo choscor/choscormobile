@@ -244,8 +244,8 @@ fn check_screen(checks: &mut Checks) {
             screen.draw(column, row, TOP_COLORS[column * TOP_COLORS.len() / WIDTH]);
         }
     }
-    let dark = screen.turn(false) && !screen.show(Rectangle::WHOLE);
-    let shown = screen.turn(true) && screen.show(Rectangle::WHOLE);
+    let dark = screen.turn(false).is_ok() && screen.show(Rectangle::WHOLE) == Ok(false);
+    let shown = screen.turn(true).is_ok() && screen.show(Rectangle::WHOLE) == Ok(true);
     checks.record("the display shows nothing while it is off", dark && shown);
     for row in 0..HEIGHT {
         for column in 0..WIDTH {
@@ -258,7 +258,7 @@ fn check_screen(checks: &mut Checks) {
     };
     checks.record(
         "the display accepts a drawing",
-        shown && screen.show(bottom_half),
+        shown && screen.show(bottom_half) == Ok(true),
     );
     let [start, end] = Rectangle::WHOLE.to_words();
     checks.record(
@@ -270,7 +270,7 @@ fn check_screen(checks: &mut Checks) {
             (u64::MAX, u64::MAX),
         ]
         .into_iter()
-        .all(|(start, end)| screen.show_words(start, end) == Some(false)),
+        .all(|(start, end)| screen.show_words(start, end) == Ok(false)),
     );
 }
 
@@ -374,35 +374,35 @@ fn check_disk(checks: &mut Checks) {
     let wrote = |page: u16, word: usize| WRITTEN_WORD ^ (usize::from(page) * 512 + word) as u64;
     checks.record(
         "the disk reads what was on it",
-        disk.read(PREPARED_BLOCK, 1)
+        disk.read(PREPARED_BLOCK, 1) == Ok(true)
             && (0..BLOCK_BYTES / 8).all(|word| disk.load_word(0, word) == PREPARED_WORD),
     );
     for (page, word) in every_word() {
         disk.store_word(page, word, wrote(page, word));
     }
-    let written = disk.write(WRITTEN_BLOCK, SLOTS) && disk.flush();
+    let written = disk.write(WRITTEN_BLOCK, SLOTS) == Ok(true) && disk.flush() == Ok(true);
     for (page, word) in every_word() {
         disk.store_word(page, word, 0);
     }
     checks.record(
         "the disk keeps eight blocks written at once",
         written
-            && disk.read(WRITTEN_BLOCK, SLOTS)
+            && disk.read(WRITTEN_BLOCK, SLOTS) == Ok(true)
             && every_word().all(|(page, word)| disk.load_word(page, word) == wrote(page, word)),
     );
     checks.record(
         "the disk refuses blocks outside it",
-        !disk.write(blocks, 1)
-            && !disk.read(blocks - 1, 2)
-            && !disk.read(u64::MAX, 1)
-            && !disk.read(0, SLOTS + 1),
+        disk.write(blocks, 1) != Ok(true)
+            && disk.read(blocks - 1, 2) != Ok(true)
+            && disk.read(u64::MAX, 1) != Ok(true)
+            && disk.read(0, SLOTS + 1) != Ok(true),
     );
     checks.record(
         "a restarted disk driver starts afresh and reads the same data",
         stop(DISK_SUPERVISION) == Status::Completed
-            && !disk.read(PREPARED_BLOCK, 1)
+            && disk.read(PREPARED_BLOCK, 1) != Ok(true)
             && restart(DISK_SUPERVISION, 0) == Status::Completed
-            && disk.read(WRITTEN_BLOCK + 1, 1)
+            && disk.read(WRITTEN_BLOCK + 1, 1) == Ok(true)
             && disk.load_word(0, 5) == wrote(1, 5),
     );
 }
@@ -531,7 +531,7 @@ fn check_touch(checks: &mut Checks) {
     let mut count = 0;
     let give_up = ticks() + TOUCH_SECONDS * ticks_per_second();
     while count < seen.len() {
-        if let Some(timed) = service.next_touch() {
+        if let Ok(Some(timed)) = service.next_touch() {
             let moves_on = count > 0
                 && timed.touch.phase == Phase::Move
                 && seen[count - 1].is_some_and(|last: Touch| {
@@ -581,21 +581,21 @@ fn check_sound(checks: &mut Checks) {
 
 fn check_button(checks: &mut Checks) {
     let button = ButtonService(BUTTON);
-    let was_quiet = button.take_presses() == 0;
+    let was_quiet = button.take_presses().unwrap_or(0) == 0;
     let _ = writeln!(checks.console, "  waiting for the button");
     let give_up = ticks() + TOUCH_SECONDS * ticks_per_second();
     let mut all_arrived = true;
     for _ in 0..EXPECTED_PRESSES {
         let mut presses = 0;
         while presses == 0 && receive_until(OWN_REQUESTS, give_up).status == Status::Notified {
-            presses = button.take_presses();
+            presses = button.take_presses().unwrap_or(0);
         }
         all_arrived &= presses == 1;
         let _ = writeln!(checks.console, "  button pressed");
     }
     checks.record(
         "each press of the button arrives once",
-        was_quiet && all_arrived && button.take_presses() == 0,
+        was_quiet && all_arrived && button.take_presses().unwrap_or(0) == 0,
     );
 }
 

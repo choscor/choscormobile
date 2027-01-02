@@ -1,37 +1,34 @@
-use crate::kernel::{Slot, call};
+use crate::kernel::{NoAnswer, Slot, ask_within};
 use crate::layout::DISK_DATA;
 pub use choscormobile_disk::layout::{BLOCK_BYTES, SLOTS};
 use choscormobile_disk::request::{DESCRIBE, FLUSH, READ, WRITE};
-use choscormobile_kcore::system::{Message, Status};
+use choscormobile_kcore::system::Message;
+
+const PATIENCE_IN_SECONDS: u64 = 12;
 
 pub struct Disk(pub Slot);
 
 impl Disk {
     pub fn blocks(&self) -> u64 {
-        let answer = call(self.0, Message([DESCRIBE, 0, 0, 0]));
-        if answer.status == Status::Completed {
-            answer.message.0[1]
-        } else {
-            0
-        }
+        ask_within(PATIENCE_IN_SECONDS, self.0, Message([DESCRIBE, 0, 0, 0]))
+            .map_or(0, |answer| answer.0[1])
     }
 
-    pub fn read(&self, first_block: u64, count: u16) -> bool {
+    pub fn read(&self, first_block: u64, count: u16) -> Result<bool, NoAnswer> {
         self.ask(READ, first_block, count)
     }
 
-    pub fn write(&self, first_block: u64, count: u16) -> bool {
+    pub fn write(&self, first_block: u64, count: u16) -> Result<bool, NoAnswer> {
         self.ask(WRITE, first_block, count)
     }
 
-    pub fn flush(&self) -> bool {
+    pub fn flush(&self) -> Result<bool, NoAnswer> {
         self.ask(FLUSH, 0, 0)
     }
 
-    fn ask(&self, operation: u64, first_block: u64, count: u16) -> bool {
+    fn ask(&self, operation: u64, first_block: u64, count: u16) -> Result<bool, NoAnswer> {
         let request = Message([operation, first_block, u64::from(count), 0]);
-        let answer = call(self.0, request);
-        answer.status == Status::Completed && answer.message.0[0] == 1
+        ask_within(PATIENCE_IN_SECONDS, self.0, request).map(|answer| answer.0[0] == 1)
     }
 
     pub fn load_word(&self, page: u16, word: usize) -> u64 {

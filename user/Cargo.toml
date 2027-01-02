@@ -133,3 +133,27 @@ name = "choscormobile-network-driver"
 path = "src/bin/network.rs"
 test = false
 bench = false
+
+[[bin]]
+name = "choscormobile-mutinous-button"
+path = "src/bin/mutinous_button.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "choscormobile-mutinous-disk"
+path = "src/bin/mutinous_disk.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "choscormobile-mutinous-display"
+path = "src/bin/mutinous_display.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "choscormobile-mutinous-touch"
+path = "src/bin/mutinous_touch.rs"
+test = false
+bench = false

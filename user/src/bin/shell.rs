@@ -3,15 +3,15 @@
 
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_shell::{
-    Alarms, AppId, Area, Attempt, Background, CONTACTS, Chime, Edges, Effect, FILES, Guard, Latest,
-    Light, MESSAGES, NewTexts, Outcome, PHOTOS, Phase as Contact, Preferences, Report, Request,
-    Ringer, Shell, Slot as AppSlot, Surface, Touch as Contacted, Turn, is_passcode,
+    Alarms, AppId, Area, Attempt, Background, CONTACTS, Care, Chime, Edges, Effect, FILES, Guard,
+    Key, Latest, Light, MESSAGES, NewTexts, Outcome, PHOTOS, Phase as Contact, Preferences, Report,
+    Request, Ringer, Shell, Slot as AppSlot, Surface, Touch as Contacted, Turn, is_passcode,
 };
 use choscormobile_user::button::ButtonService;
 use choscormobile_user::clock::{minute_of_day, ticks, ticks_per_second, ticks_to_ns};
 use choscormobile_user::kernel::{
-    Received, Slot, freeze, is_stopped, notify, random_words, receive_until, reply, restart, stop,
-    thaw, unix_time_ns,
+    NoAnswer, Received, Slot, freeze, is_stopped, notify, random_words, receive_until, reply,
+    restart, stop, thaw, unix_time_ns,
 };
 use choscormobile_user::layout::SURFACES_TO_READ;
 use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
@@ -39,6 +39,11 @@ const KEEPER_PROCESS: Slot = Slot(KEEPER_ENDPOINT.0 + 1);
 const BUTTON: Slot = Slot(KEEPER_PROCESS.0 + 1);
 const SPEAKER: Slot = Slot(BUTTON.0 + 1);
 const SPEAKER_PROCESS: Slot = Slot(SPEAKER.0 + 1);
+const DISPLAY_PROCESS: Slot = Slot(SPEAKER_PROCESS.0 + 1);
+const TOUCH_PROCESS: Slot = Slot(DISPLAY_PROCESS.0 + 1);
+const BUTTON_PROCESS: Slot = Slot(TOUCH_PROCESS.0 + 1);
+const MOST_TOUCHES_PER_TURN: usize = 128;
+const REST_BETWEEN_PRESSES: u64 = 30;
 const BLANK: u32 = 0xFFFF_FFFF;
 const DARK_PAPER: u32 = 0xFF00_0000;
 const LONGEST_SLEEP: u32 = 60_000;
@@ -130,6 +135,13 @@ struct System {
     texts: NewTexts,
     home_runs: bool,
     damage: Option<Area>,
+    display: Care,
+    touch: Care,
+    button: Care,
+    storage: Care,
+    stalled: u32,
+    has_more_touches: bool,
+    pressed_at: u64,
     now: u64,
     drawn_at: u64,
 }
@@ -151,12 +163,28 @@ impl Waiting {
         if self.has_news_already(event) {
             return true;
         }
+        if self.undoes_the_last(event) {
+            self.count -= 1;
+            self.events[(self.first + self.count) % WAITING_EVENTS] = None;
+            return true;
+        }
         if self.count == WAITING_EVENTS {
             return false;
         }
         self.events[(self.first + self.count) % WAITING_EVENTS] = Some(event);
         self.count += 1;
         true
+    }
+
+    const fn undoes_the_last(&self, event: Event) -> bool {
+        if self.count == 0 {
+            return false;
+        }
+        let last = self.events[(self.first + self.count - 1) % WAITING_EVENTS];
+        matches!(
+            (last, event),
+            (Some(Event::Pause), Event::Resume) | (Some(Event::Resume), Event::Pause)
+        )
     }
 
     const fn has_news_already(&mut self, event: Event) -> bool {
@@ -335,6 +363,13 @@ fn main(_: u64) {
         texts: NewTexts::NONE,
         home_runs: true,
         damage: Some(edges.screen),
+        display: Care::HEALTHY,
+        touch: Care::HEALTHY,
+        button: Care::HEALTHY,
+        storage: Care::HEALTHY,
+        stalled: 0,
+        has_more_touches: false,
+        pressed_at: 0,
         now: milliseconds(),
         drawn_at: 0,
     };
@@ -379,6 +414,11 @@ const fn process(surface: Surface) -> Slot {
 fn start(surface: Surface, argument: u64) {
     stop(process(surface));
     restart(process(surface), argument);
+}
+
+fn start_again(driver: Slot) {
+    stop(driver);
+    restart(driver, 0);
 }
 
 fn play(tone: Tone) -> bool {
@@ -428,11 +468,12 @@ impl System {
             self.respond(&request);
         }
         self.pass_time();
-        if request.status == Status::Notified {
+        if request.status == Status::Notified || self.has_more_touches {
             self.collect_touches();
             self.notice_button();
             self.notice_stopped();
         }
+        self.revive_drivers();
         self.rest_background();
         self.hear_about_texts();
         self.keep_alarms();
@@ -476,7 +517,14 @@ impl System {
             self.ringer.next_change(),
             self.background.next_change(),
             self.waiting_texts.next_change(),
+            self.display.next_change(),
+            self.touch.next_change(),
+            self.button.next_change(),
+            self.storage.next_change(),
         ];
+        if self.has_more_touches {
+            return ticks();
+        }
         let longest = if is_on {
             LONGEST_SLEEP
         } else {
@@ -487,7 +535,7 @@ impl System {
             Some(change) => change.min(longest),
             None => longest,
         };
-        let wanted = if is_on && self.damage.is_some() {
+        let wanted = if is_on && self.damage.is_some() && !self.display.is_broken() {
             wanted.min(MILLISECONDS_PER_FRAME)
         } else {
             wanted
@@ -522,9 +570,14 @@ impl System {
         let elapsed = u32::try_from(now - self.now).unwrap_or(u32::MAX);
         if elapsed > 0 {
             self.now = now;
-            self.change(|shell, effects| shell.advance(elapsed, |effect| effects.push(effect)));
+            let waited = elapsed.saturating_sub(take(&mut self.stalled));
+            self.change(|shell, effects| shell.advance(waited, |effect| effects.push(effect)));
             self.ringer.advance(elapsed);
             self.waiting_texts.advance(elapsed);
+            self.display.advance(elapsed);
+            self.touch.advance(elapsed);
+            self.button.advance(elapsed);
+            self.storage.advance(elapsed);
             let has_rung = self.alarms.advance(elapsed);
             if self.guard.advance(elapsed) | has_rung {
                 self.apply(Effect::Report);
@@ -543,7 +596,49 @@ impl System {
         self.light.darken();
         self.lock();
         self.change(|shell, effects| shell.darken(|effect| effects.push(effect)));
-        Screen(DISPLAY).turn(false);
+        self.turn_display(false);
+    }
+
+    fn turn_display(&mut self, is_on: bool) {
+        let answer = self.ask_driver(|| Screen(DISPLAY).turn(is_on));
+        if answer.is_err() {
+            self.display.broke();
+        }
+    }
+
+    fn ask_driver<Answer>(&mut self, ask: impl FnOnce() -> Answer) -> Answer {
+        let asked_at = milliseconds();
+        let answer = ask();
+        let waited = u32::try_from(milliseconds() - asked_at).unwrap_or(u32::MAX);
+        self.stalled = self.stalled.saturating_add(waited);
+        answer
+    }
+
+    fn check_storage_again(&mut self) {
+        if is_stopped(KEEPER_PROCESS) {
+            restart(KEEPER_PROCESS, 0);
+        } else {
+            self.orders.must_check = true;
+            notify(KEEPER_ENDPOINT);
+        }
+    }
+
+    fn revive_drivers(&mut self) {
+        if self.display.must_revive() {
+            start_again(DISPLAY_PROCESS);
+            self.turn_display(self.light.is_on());
+            self.damage = Some(self.shell.edges().screen);
+        }
+        if self.touch.must_revive() {
+            start_again(TOUCH_PROCESS);
+            self.change(|shell, effects| shell.forget_fingers(|effect| effects.push(effect)));
+        }
+        if self.button.must_revive() {
+            start_again(BUTTON_PROCESS);
+        }
+        if self.storage.must_revive() {
+            self.check_storage_again();
+        }
     }
 
     fn wake(&mut self) {
@@ -553,9 +648,17 @@ impl System {
     }
 
     fn notice_button(&mut self) {
-        if ButtonService(BUTTON).take_presses() == 0 {
+        if self.button.is_broken() {
             return;
         }
+        let Ok(presses) = self.ask_driver(|| ButtonService(BUTTON).take_presses()) else {
+            self.button.broke();
+            return;
+        };
+        if presses == 0 || self.now < self.pressed_at + REST_BETWEEN_PRESSES {
+            return;
+        }
+        self.pressed_at = self.now;
         let was_loud = self.ringer.mute();
         if self.light == Light::Off {
             self.wake();
@@ -593,7 +696,7 @@ impl System {
         }
         let is_drawn = self.light.is_on();
         if is_drawn {
-            Screen(DISPLAY).turn(true);
+            self.turn_display(true);
         } else {
             notify(endpoint(Surface::Home));
         }
@@ -1071,6 +1174,9 @@ impl System {
         let was_open = self.guard.is_open();
         self.guard.learn(outcome);
         self.guard.recall(wrong_tries);
+        if self.guard.key() == Key::Failed {
+            self.storage.broke();
+        }
         if self.guard.has_opened_store() && !self.light.is_on() {
             self.lock();
         } else if self.guard.is_open() && !was_open {
@@ -1097,7 +1203,19 @@ impl System {
     }
 
     fn collect_touches(&mut self) {
-        while let Some(TimedTouch { touch, .. }) = TouchService(TOUCH).next_touch() {
+        self.has_more_touches = false;
+        if self.touch.is_broken() {
+            return;
+        }
+        for _ in 0..MOST_TOUCHES_PER_TURN {
+            let touch = match self.ask_driver(|| TouchService(TOUCH).next_touch()) {
+                Ok(Some(TimedTouch { touch, .. })) => touch,
+                Ok(None) => return,
+                Err(NoAnswer) => {
+                    self.touch.broke();
+                    return;
+                }
+            };
             if !self.light.is_on() {
                 continue;
             }
@@ -1115,12 +1233,22 @@ impl System {
             };
             self.change(|shell, effects| shell.touch(contact, |effect| effects.push(effect)));
         }
+        self.has_more_touches = true;
     }
 
     fn notice_stopped(&mut self) {
         if self.home_runs && is_stopped(process(Surface::Home)) {
             self.home_runs = false;
             self.stopped(Surface::Home);
+        }
+        for (driver, care) in [
+            (DISPLAY_PROCESS, &mut self.display),
+            (TOUCH_PROCESS, &mut self.touch),
+            (BUTTON_PROCESS, &mut self.button),
+        ] {
+            if is_stopped(driver) {
+                care.broke();
+            }
         }
         if is_stopped(KEEPER_PROCESS) {
             self.learn(Outcome::Failed, 0);
@@ -1246,8 +1374,9 @@ impl System {
     }
 
     fn show(&mut self) {
-        let is_hidden =
-            !self.light.is_on() || self.now < self.drawn_at + u64::from(MILLISECONDS_PER_FRAME);
+        let is_hidden = !self.light.is_on()
+            || self.display.is_broken()
+            || self.now < self.drawn_at + u64::from(MILLISECONDS_PER_FRAME);
         let Some(damage) = self.damage.filter(|_| !is_hidden) else {
             return;
         };
@@ -1265,11 +1394,14 @@ impl System {
             }
         });
         let side = |pixels: i32| usize::try_from(pixels).unwrap_or(0);
-        screen.show(Rectangle {
+        let changed = Rectangle {
             left: side(damage.left),
             top: side(damage.top),
             right: side(damage.right),
             bottom: side(damage.bottom),
-        });
+        };
+        if self.ask_driver(|| screen.show(changed)).is_err() {
+            self.display.broke();
+        }
     }
 }
