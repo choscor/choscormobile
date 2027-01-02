@@ -1,0 +1,59 @@
+name: Days
+
+on:
+  schedule:
+    - cron: "11 4 * * 6"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Minutes for each of the 15 parts
+        default: "300"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: days
+
+jobs:
+  days:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      max-parallel: 1
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    env:
+      LONG_PART: ${{ matrix.part }}
+      LONG_PARTS: 15
+      LONG_CORES: 2
+      LONG_MINUTES: ${{ inputs.minutes || 300 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - if: matrix.part != 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --name "phone-after-part-$((LONG_PART - 1))" --dir target
+      - run: ./sim.sh long --yes
+      - if: matrix.part != 15
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: phone-after-part-${{ matrix.part }}
+          path: target/long-state.tar
+          if-no-files-found: error
+          retention-days: 5
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: logs-of-part-${{ matrix.part }}
+          path: |
+            target/long-log
+            target/long-test.log
+            target/long.ppm
+          retention-days: 30

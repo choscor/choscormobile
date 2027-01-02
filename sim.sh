@@ -206,10 +206,13 @@ PROCESSOR=${PROCESSOR:-cortex-a76}
 MACHINE=${MACHINE:-}
 FIRST_MEMORY_MIB=
 KEEPS_DISK=0
+HAS_SPEAKER=1
 STORE_KILLS=5
 MOST_SAVES_BEFORE_KILL=150
 LONG_MINUTES=${LONG_MINUTES:-180}
 LONG_CORES=${LONG_CORES:-1}
+LONG_PART=${LONG_PART:-1}
+LONG_PARTS=${LONG_PARTS:-1}
 FEWEST_LONG_ROUNDS=12
 ROUNDS_TO_WARM_UP=4
 MOST_SLOWDOWN_PERCENT=10
@@ -220,6 +223,9 @@ LONG_PICTURE_BEFORE=target/long-before.ppm
 LONG_LAST_PICTURE=target/long-last.ppm
 LONG_EXPECTED_PICTURE=target/long-expected.ppm
 LONG_ROUNDS=target/long-rounds
+LONG_LOG=target/long-log
+LONG_PHONE=target/long-phone
+LONG_STATE=target/long-state.tar
 PLAIN_DESCRIPTION=target/plain-description
 MIXED_DESCRIPTION=target/mixed-description
 SAVED_TEXT='written before the power went off'
@@ -505,12 +511,14 @@ emulate() {
         -object "memory-backend-ram,id=second,size=$((RAM_MIB - FIRST_MEMORY_MIB))M" -numa 'node,memdev=second')
     [ "$KEEPS_DISK" = 1 ] || create_disk
     [ -f "$COUNTER" ] || create_counter "$COUNTER"
+    local speaker=(-audiodev "${SOUND:-driver=none},id=sound" -device "virtio-sound-device,audiodev=sound")
+    [ "$HAS_SPEAKER" = 1 ] || speaker=()
     exec qemu-system-aarch64 -global virtio-mmio.force-legacy=false \
         "${memory[@]}" -cpu "$PROCESSOR" -smp "$CORES" -m "${RAM_MIB}M" \
         -drive "file=$COUNTER,if=pflash,unit=1,format=raw" \
         -drive "file=$DISK,if=none,id=disk,format=raw" -device virtio-blk-device,drive=disk \
         ${DELIVER:+-fw_cfg "name=opt/choscormobile/delivery,file=$DELIVER"} \
-        -audiodev "${SOUND:-driver=none},id=sound" -device virtio-sound-device,audiodev=sound \
+        ${speaker[@]+"${speaker[@]}"} \
         -netdev "${NETWORK:-user,restrict=on,ipv6=off},id=network" -device virtio-net-device,netdev=network \
         -device ramfb -display none -no-reboot \
         ${SYSTEM:+-initrd "$SYSTEM"} -kernel "$LOADER" "$@"
@@ -1733,9 +1741,9 @@ meet_turncoats() {
     wait_for_home "$APP_PICTURE"
     tap "$FIRST_APP"
     wait_for_picture "$APP_PICTURE" "$NEW_APP_PICTURE"
-    for name in modem texts netbox tlsbox webbox; do
-        for _ in $(seq "$BOOT_TIMEOUT_SECONDS"); do
-            ! grep "stopped $name \|PANIC" "$log" >/dev/null || break
+    for name in modem texts webbox '\(netbox\|tlsbox\)'; do
+        for _ in $(seq $((BOOT_TIMEOUT_SECONDS * 4))); do
+            ! grep "stopped $name .*finished\|PANIC" "$log" >/dev/null || break
             tap "$STATUS_BAR"
             sleep 1
         done
@@ -2001,12 +2009,37 @@ sees_an_app() {
     echo 'never saw an app that stands still' >>"$log"
 }
 
+put_phone_aside() {
+    echo '{"execute":"stop"}'
+    printf '{"execute":"migrate","arguments":{"uri":"exec:cat >%s"}}\n' "$LONG_PHONE"
+    for _ in $(seq $((BOOT_TIMEOUT_SECONDS * 10))); do
+        echo '{"execute":"query-migrate"}'
+        sleep 1
+        ! grep '"status": "\(completed\|failed\)"\|"error"' "$1" >/dev/null || break
+    done
+    echo '{"execute":"quit"}'
+}
+
+take_phone_up() {
+    echo '{"execute":"qmp_capabilities"}'
+    for _ in $(seq "$BOOT_TIMEOUT_SECONDS"); do
+        ! grep '"event": "RESUME"' "$1" >/dev/null || break
+        echo '{"execute":"cont"}'
+        sleep 1
+    done
+}
+
 use_phone_for_long() {
     local log=$1 touches=0 rounds=0 end app
-    wait_for_phone "$log"
-    choose_passcode "$OFFERED_DOLLY_PICTURE"
-    sees "$OFFERED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
-    tap "$ANSWER_YES"
+    if [ "$LONG_PART" = 1 ]; then
+        wait_for_phone "$log"
+        choose_passcode "$OFFERED_DOLLY_PICTURE"
+        sees "$OFFERED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
+        tap "$ANSWER_YES"
+    else
+        rounds=$(cat "$LONG_ROUNDS")
+        take_phone_up "${log%.log}-control.log"
+    fi
     sees "$INSTALLED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
     end=$((SECONDS + LONG_MINUTES * 60))
     while [ "$SECONDS" -lt "$end" ] || [ "$rounds" -lt "$FEWEST_LONG_ROUNDS" ]; do
@@ -2032,6 +2065,10 @@ use_phone_for_long() {
         ! grep 'never saw\|PANIC' "$log" >/dev/null || break
     done
     echo "$rounds" >"$LONG_ROUNDS"
+    if [ "$LONG_PART" != "$LONG_PARTS" ]; then
+        put_phone_aside "${log%.log}-control.log"
+        return
+    fi
     tap "$FIRST_APP"
     sees_an_app
     take_picture "$LONG_LAST_PICTURE"
@@ -2118,26 +2155,40 @@ measure_cores() {
 }
 
 long_test() {
-    local log=target/long-test.log taps=() counting=() key rounds
+    local log=target/long-test.log taps=() more=() key rounds
     case $LONG_MINUTES in '' | *[!0-9]*) die 'LONG_MINUTES must be a whole number' ;; esac
     case $LONG_CORES in [1-8]) ;; *) die 'LONG_CORES must be a number from 1 to 8' ;; esac
-    [ "$LONG_CORES" != 1 ] || counting=(-icount "$ONE_NS_PER_INSTRUCTION")
-    say "Using the phone for $LONG_MINUTES minutes on $LONG_CORES cores"
-    rm -f "$LONG_ROUNDS" "$LONG_LAST_PICTURE"
-    printf 'P6\n360 640\n255\n' >"$BLACK_PICTURE"
-    head -c $((360 * 640 * 3)) /dev/zero >>"$BLACK_PICTURE"
-    draw_expected
-    prepare_packages
-    MINUTES_FOR_A_PHONE=$((LONG_MINUTES + 60)) DELIVER=$DOLLY run_phone "$log" use_phone_for_long -smp "$LONG_CORES" ${counting[@]+"${counting[@]}"} >/dev/null
+    [ "$LONG_CORES" != 1 ] || more=(-icount "$ONE_NS_PER_INSTRUCTION")
+    say "Using the phone for $LONG_MINUTES minutes on $LONG_CORES cores, part $LONG_PART of $LONG_PARTS"
+    if [ "$LONG_PART" = 1 ]; then
+        rm -f "$LONG_ROUNDS" "$LONG_LOG" "$LONG_LAST_PICTURE"
+        printf 'P6\n360 640\n255\n' >"$BLACK_PICTURE"
+        head -c $((360 * 640 * 3)) /dev/zero >>"$BLACK_PICTURE"
+        draw_expected
+        prepare_packages
+    else
+        tar -xf "$LONG_STATE" || die "the phone of the part before is not in $LONG_STATE"
+        more+=(-incoming "exec:cat $LONG_PHONE")
+    fi
+    HAS_SPEAKER=$((LONG_PARTS == 1)) KEEPS_DISK=$((LONG_PART > 1)) MINUTES_FOR_A_PHONE=$((LONG_MINUTES + 60)) DELIVER=$DOLLY \
+        run_phone "$log" use_phone_for_long -smp "$LONG_CORES" ${more[@]+"${more[@]}"} >/dev/null
+    cat "$log" >>"$LONG_LOG"
     ! grep -a 'never saw\|PANIC\|stopped [^a]' "$log" || die "the phone did not keep working, see $log and $LONG_PICTURE"
     rounds=$(cat "$LONG_ROUNDS")
-    [ "$(census_of_rounds "$log" | grep -c .)" = "$rounds" ] || die "a press of the power button was lost, see $log"
+    [ "$(census_of_rounds "$LONG_LOG" | grep -c .)" = "$rounds" ] || die "a press of the power button was lost, see $LONG_LOG"
+    if [ "$LONG_PART" != "$LONG_PARTS" ]; then
+        grep '"status": "completed"' "${log%.log}-control.log" >/dev/null || die "the running phone was not put aside, see ${log%.log}-control.log"
+        tar -cSf "$LONG_STATE" "$LONG_PHONE" "$LONG_LOG" "$LONG_ROUNDS" "$LOADER" "$SYSTEM" "$DISK" "$COUNTER" "$DOLLY" \
+            "$BLACK_PICTURE" "$LOCKED_PICTURE" "$INSTALLED_DOLLY_PICTURE" "$STOPPED_DOLLY_PICTURE"
+        say "The phone is put aside after $rounds rounds, still running, in $LONG_STATE"
+        return
+    fi
     for key in "${PASSCODE[@]}" "${PASSCODE[@]}" "$FIRST_APP"; do taps+=(--tap "$key"); done
     for _ in $(seq "$rounds"); do taps+=(--tap "$BUTTON"); done
     draw_here "$LONG_EXPECTED_PICTURE" "${taps[@]}"
     cmp -i "$BYTES_ABOVE_APP" "$LONG_LAST_PICTURE" "$LONG_EXPECTED_PICTURE" ||
         die "the first app did not count one tap in each of $rounds rounds, see $LONG_LAST_PICTURE"
-    nothing_grew "$log" || die "something grew or got slower over $rounds rounds, see $log"
+    nothing_grew "$LONG_LOG" || die "something grew or got slower over $rounds rounds, see $LONG_LOG"
     say "Long test passed: $rounds rounds of opening six apps, one that stops at once, and turning the screen off and on lost no tap and leaked nothing"
 }
 
@@ -2505,7 +2556,10 @@ case ${COMMAND:-run} in
     internet) build_with_internet; internet_test; build_with_encryption; encryption_test ;;
     storage) build_with_storage; storage_test ;;
     storm) build_storm; storm ;;
-    long) build_with_app census; long_test ;;
+    long)
+        if [ "$LONG_PART" = 1 ]; then build_with_app census; else create_dirty_ram; fi
+        long_test
+        ;;
     cores) build_with_app census; measure_cores ;;
     measure) build; measure ;;
     run) build; say 'Booting (Ctrl-C stops it)'; emulate -monitor none -serial stdio ;;
