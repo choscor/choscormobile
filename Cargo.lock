@@ -384,6 +384,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "choscormobile-web"
+version = "0.0.0"
+
+[[package]]
 name = "cipher"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
