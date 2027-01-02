@@ -41,6 +41,7 @@ prove_with_verus() {
     [ -x "$VERUS" ] || install_verus
     "$VERUS" --no-cheating --triggers-mode silent --edition 2024 --crate-type lib \
         --crate-name choscormobile_kcore kcore/src/lib.rs
+    "$VERUS" --no-cheating --triggers-mode silent --edition 2024 proofs/turns.rs
 }
 
 list_kani_proofs() {

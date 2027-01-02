@@ -478,6 +478,62 @@ fn some_core_always_wakes_up_by_the_earliest_deadline() {
     kani::cover!(alarm == deadline && alarm < own);
 }
 
+fn any_consistent_cores() -> Cores<3, 3> {
+    let mut cores = Cores::none_started();
+    cores.started = kani::any();
+    cores.running = kani::any();
+    cores.taken = kani::any();
+    kani::assume(cores.is_consistent());
+    cores
+}
+
+#[kani::proof]
+#[kani::unwind(5)]
+fn a_process_never_runs_on_two_cores() {
+    let mut cores = any_consistent_cores();
+    let core: usize = kani::any();
+    let process: ProcessId = kani::any();
+    kani::assume(core < 3 && process.index() < 3);
+    let may_be_put =
+        cores.started[core] && cores.running[core].is_none() && !cores.taken[process.index()];
+    if kani::any() {
+        cores.start(core);
+    } else if kani::any() {
+        cores.take(core);
+        assert!(cores.running[core].is_none());
+    } else if may_be_put {
+        cores.put(core, process);
+        assert!(cores.core_of(process) == Some(core));
+        kani::cover!();
+    }
+    assert!(cores.is_consistent());
+    let other: usize = kani::any();
+    kani::assume(other < 3 && other != core);
+    assert!(cores.running[core].is_none() || cores.running[core] != cores.running[other]);
+}
+
+#[kani::proof]
+#[kani::unwind(5)]
+fn work_goes_to_a_started_core_with_something_less_urgent() {
+    let cores = any_consistent_cores();
+    let urgencies: [Urgency; 3] = kani::any();
+    let waiting: ProcessId = kani::any();
+    kani::assume(waiting.index() < 3);
+    let chosen = cores.core_for(waiting, &urgencies);
+    let is_every_core_busy = chosen.is_none() & cores.started[1];
+    kani::cover!(chosen.is_some());
+    kani::cover!(is_every_core_busy);
+    let has_room = |core: usize| {
+        let is_less_urgent =
+            |process: ProcessId| urgencies[process.index()].0 < urgencies[waiting.index()].0;
+        cores.started[core] && cores.running[core].is_none_or(is_less_urgent)
+    };
+    match chosen {
+        Some(core) => assert!(has_room(core)),
+        None => assert!(!has_room(0) && !has_room(1) && !has_room(2)),
+    }
+}
+
 #[kani::proof]
 fn no_processor_runs_without_a_reason_to_trust_it() {
     let processor: Identity = kani::any();
