@@ -61,6 +61,13 @@ static HEAP: Heap = Heap::making_room_with(close_another_app);
 
 choscormobile_user::program!(main);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Activity {
+    Active,
+    Paused,
+    Asleep,
+}
+
 struct Running {
     scale: f32,
     app: App,
@@ -68,7 +75,7 @@ struct Running {
     console: Console,
     hand: Hand,
     now: u64,
-    is_paused: bool,
+    activity: Activity,
     unanswered: Vec<u32>,
     picking: Option<Request>,
     is_picking: bool,
@@ -104,7 +111,11 @@ fn main(argument: u64) {
                 console: Console(CONSOLE),
                 hand: Hand::new(),
                 now: milliseconds(),
-                is_paused,
+                activity: if is_paused {
+                    Activity::Paused
+                } else {
+                    Activity::Active
+                },
                 unanswered: Vec::new(),
                 picking: None,
                 is_picking,
@@ -330,6 +341,10 @@ fn open(argument: u64, is_picking: bool, saved: Saved) -> Result<(App, f32), App
 }
 
 impl Running {
+    fn is_paused(&self) -> bool {
+        self.activity != Activity::Active
+    }
+
     fn run(mut self) -> AppError {
         loop {
             if let Err(problem) = self.turn() {
@@ -340,7 +355,7 @@ impl Running {
 
     fn turn(&mut self) -> Result<(), AppError> {
         let mut started = ticks();
-        if !self.is_paused {
+        if !self.is_paused() {
             started = self.catch_up()?;
         }
         let draws_by = milliseconds() + LONGEST_WITHOUT_DRAWING;
@@ -393,7 +408,7 @@ impl Running {
         let saves_in = self.keep_saved();
         let waits = match self.app.next_change() {
             _ if has_more || is_answered => 0,
-            _ if self.is_paused => LONGEST_PAUSE,
+            _ if self.is_paused() => LONGEST_PAUSE,
             _ if !self.unanswered.is_empty() => MILLISECONDS_PER_FRAME,
             Some(0) => MILLISECONDS_PER_FRAME,
             Some(change) => change.min(LONGEST_SLEEP),
@@ -401,6 +416,11 @@ impl Running {
         };
         let waits = saves_in.map_or(waits, |saves| waits.min(saves));
         let wakes = started + u64::from(waits) * ticks_per_second() / 1000;
+        if self.activity == Activity::Paused && waits == LONGEST_PAUSE {
+            self.app.let_go_of_unused_memory();
+            HEAP.give_back();
+            self.activity = Activity::Asleep;
+        }
         receive_until(WAKES, wakes);
         Ok(())
     }
@@ -545,8 +565,9 @@ impl Running {
             self.unsaved_since.get_or_insert(now);
         }
         let waited = now.saturating_sub(self.unsaved_since?);
+        let is_paused = self.is_paused();
         let store = self.store.as_mut()?;
-        if !self.is_paused && waited < MILLISECONDS_BEFORE_SAVING {
+        if !is_paused && waited < MILLISECONDS_BEFORE_SAVING {
             return u32::try_from(MILLISECONDS_BEFORE_SAVING - waited).ok();
         }
         match store.save(SAVED, &pack(self.app.saved())) {
@@ -653,12 +674,12 @@ impl Running {
         match event {
             Event::Touch(touch) => self.touch(touch),
             Event::Pause => {
-                self.is_paused = true;
+                self.activity = Activity::Paused;
                 self.app.set_active(false)
             }
             Event::Resume => {
-                if self.is_paused {
-                    self.is_paused = false;
+                if self.is_paused() {
+                    self.activity = Activity::Active;
                     self.catch_up()?;
                 }
                 self.app.set_active(true)

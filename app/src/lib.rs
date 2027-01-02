@@ -740,6 +740,10 @@ impl App {
         self.screen.canvas()
     }
 
+    pub fn let_go_of_unused_memory(&mut self) {
+        self.engine.collect();
+    }
+
     #[must_use]
     pub fn memory_used(&self) -> usize {
         self.engine.memory_used()

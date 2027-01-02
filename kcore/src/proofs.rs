@@ -6,7 +6,7 @@ use crate::guessing::{Identity, Protection, protection_for};
 use crate::paging::{
     BLOCK_SIZE, Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelBlock, KernelPage,
     MapError, PhysicalPage, TableMemory, USER_END, UserAccess, UserPage, Visibility, index_at,
-    lookup, map_kernel, map_kernel_block, map_user,
+    lookup, map_kernel, map_kernel_block, map_user, unmap_user,
 };
 use crate::system::Urgency;
 
@@ -56,6 +56,30 @@ fn release_all_frees_exactly_the_frames_of_one_owner() {
             kani::cover!();
         } else {
             assert!(after.owner_of(frame) == before.owner_of(frame));
+        }
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(7)]
+fn releasing_one_frame_takes_it_only_from_its_owner() {
+    let before = any_consistent_pool();
+    let owner: ProcessId = kani::any();
+    let frame: FrameIndex = kani::any();
+    let mut after = before.clone();
+    let was_released = after.release(owner, frame);
+    let holding = before.holdings.get(owner.index());
+    let was_not_first = holding.is_some_and(|holding| holding.first != Some(frame));
+    kani::cover!(was_released & was_not_first);
+    kani::cover!(!was_released);
+    assert!(after.is_consistent());
+    assert!(was_released == (before.owner_of(frame) == Some(owner)));
+    for index in 0..FRAMES {
+        let other = FrameIndex::from_index(index);
+        if was_released && other == frame {
+            assert!(after.owner_of(other).is_none());
+        } else {
+            assert!(after.owner_of(other) == before.owner_of(other));
         }
     }
 }
@@ -331,7 +355,7 @@ impl TableMemory for AnyTables {
     }
 
     fn write(&mut self, table: PhysicalPage, index: usize, descriptor: Descriptor) {
-        assert!(!self.read(table, index).is_valid());
+        assert!(!descriptor.is_valid() || !self.read(table, index).is_valid());
         let number = (descriptor.target().address() >> 12) as u8;
         assert!(number < TABLE_PLACES);
         self.entries[self.count] = Entry {
@@ -423,6 +447,38 @@ fn mapping_a_page_into_any_tables_changes_no_other_page() {
     kani::cover!(mapped.is_ok() && !same_page && before.is_some());
     kani::cover!(mapped == Err(MapError::AlreadyMapped));
     kani::cover!(mapped == Err(MapError::NoTable(())) && used == 1);
+}
+
+#[kani::proof]
+#[kani::unwind(11)]
+#[kani::solver(cadical)]
+fn taking_a_page_out_of_any_tables_changes_no_other_page() {
+    let mut memory = AnyTables::new();
+    let root = table_at(any_table_number());
+    let page = any_user_page();
+    let probe: u64 = kani::any();
+    kani::assume(probe < USER_END);
+    let page_way = tables_on_the_way(&memory, root, page.address());
+    let probe_way = tables_on_the_way(&memory, root, probe);
+    for (one, other) in [
+        ((page.address(), page_way), (probe, probe_way)),
+        ((probe, probe_way), (page.address(), page_way)),
+        ((page.address(), page_way), (page.address(), page_way)),
+        ((probe, probe_way), (probe, probe_way)),
+    ] {
+        assume_each_table_has_one_place(&memory, one, other);
+    }
+    let before = lookup(&memory, root, probe);
+    let removed = unmap_user(&mut memory, root, page);
+    let after = lookup(&memory, root, probe);
+    let is_same_page = probe / 4096 == page.address() / 4096;
+    kani::cover!(removed.is_some() & is_same_page);
+    kani::cover!(removed.is_some() & !is_same_page & before.is_some());
+    if is_same_page && removed.is_some() {
+        assert!(before == removed && after.is_none());
+    } else {
+        assert!(after == before);
+    }
 }
 
 #[kani::proof]

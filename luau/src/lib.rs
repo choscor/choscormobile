@@ -106,6 +106,10 @@ impl Engine {
         core::mem::take(unsafe { self.log.as_mut() })
     }
 
+    pub fn collect(&mut self) {
+        unsafe { ffi::choscormobile_engine_collect(self.raw.as_ptr()) }
+    }
+
     #[must_use]
     pub fn memory_used(&self) -> usize {
         unsafe { ffi::choscormobile_engine_memory(self.raw.as_ptr()) }

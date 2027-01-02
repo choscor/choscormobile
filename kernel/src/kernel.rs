@@ -8,7 +8,7 @@ use crate::manifest::{
     Region, SCREEN_PIXELS, SHARED_REGIONS, SPEAKER_ENDPOINT, TOUCH_ENDPOINT, URGENCIES,
 };
 use crate::memory::{
-    PhysicalMemory, clear_page, constant_page, empty_user_root, fill_frame, frame_page,
+    PhysicalMemory, clear_page, constant_page, empty_user_root, fill_frame, frame_at, frame_page,
     is_outside_kernel, table_outside,
 };
 use crate::processor::{
@@ -26,7 +26,7 @@ use choscormobile_kcore::cores::Cores;
 use choscormobile_kcore::frames::{FrameError, FramePool};
 use choscormobile_kcore::guarded::Guarded;
 use choscormobile_kcore::paging::{
-    MapError, PAGE_BYTES, PAGE_SIZE, PhysicalPage, UserAccess, UserPage, map_user,
+    self, MapError, PAGE_BYTES, PAGE_SIZE, PhysicalPage, UserAccess, UserPage, map_user, unmap_user,
 };
 use choscormobile_kcore::random::Generator;
 use choscormobile_kcore::system::{Activity, Delivery, Message, Status};
@@ -371,7 +371,7 @@ impl Kernel {
             return Status::BadAddress;
         };
         let root = self.user_roots[process.index()].expect("a live process has page tables");
-        if choscormobile_kcore::paging::lookup(&PhysicalMemory, root, address).is_some() {
+        if paging::lookup(&PhysicalMemory, root, address).is_some() {
             return Status::AlreadyMapped;
         }
         let mapped = self
@@ -386,6 +386,39 @@ impl Kernel {
                 Status::QuotaReached
             }
         }
+    }
+
+    fn take_pages_back(&mut self, process: ProcessId, start: u64, pages: u64) -> (Status, u64) {
+        if pages > MOST_PAGES_PER_CALL {
+            return (Status::TooManyPages, 0);
+        }
+        let mut taken = 0;
+        let mut status = Status::Completed;
+        while status == Status::Completed && taken < pages {
+            status = match start.checked_add(taken * PAGE_SIZE) {
+                Some(address) => self.take_page_back(process, address),
+                None => Status::BadAddress,
+            };
+            taken += u64::from(status == Status::Completed);
+        }
+        processor::forget_addresses_of(process);
+        (status, taken)
+    }
+
+    fn take_page_back(&mut self, process: ProcessId, address: u64) -> Status {
+        let root = self.user_roots[process.index()].expect("a live process has page tables");
+        let Some((page, found)) =
+            UserPage::new(address).zip(paging::lookup(&PhysicalMemory, root, address))
+        else {
+            return Status::BadAddress;
+        };
+        let frame = frame_at(found.target())
+            .filter(|frame| found.anyone_may_write() && self.frames.release(process, *frame));
+        if frame.is_none() {
+            return Status::Denied;
+        }
+        unmap_user(&mut PhysicalMemory, root, page);
+        Status::Completed
     }
 
     fn next_to_run(&self) -> Option<ProcessId> {
@@ -675,6 +708,13 @@ impl Kernel {
                 let (status, mapped) = self.map_new_pages(caller, address, message.0[0]);
                 return Delivery {
                     message: Message([mapped, 0, 0, 0]),
+                    ..Delivery::status_only(status)
+                };
+            }
+            KernelCall::GiveMemoryBack => {
+                let (status, taken) = self.take_pages_back(caller, address, message.0[0]);
+                return Delivery {
+                    message: Message([taken, 0, 0, 0]),
                     ..Delivery::status_only(status)
                 };
             }

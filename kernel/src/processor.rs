@@ -283,11 +283,20 @@ pub fn forget_user_tables(process: ProcessId, empty_root: PhysicalPage) {
         asm!(
             "msr ttbr0_el1, {empty}",
             "isb",
+            empty = in(reg) empty_root.address(),
+            options(nostack),
+        );
+    }
+    forget_addresses_of(process);
+}
+
+pub fn forget_addresses_of(process: ProcessId) {
+    unsafe {
+        asm!(
             "dsb ishst",
             "tlbi aside1is, {space}",
             "dsb ish",
             "isb",
-            empty = in(reg) empty_root.address(),
             space = in(reg) address_space_number(process),
             options(nostack),
         );

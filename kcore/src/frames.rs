@@ -7,7 +7,8 @@ use crate::ownership::{
     a_promise_change_keeps_the_pool_well_formed, a_promised_frame_is_free,
     allocating_an_unused_frame_keeps_the_pool_well_formed, allocating_keeps_the_pool_well_formed,
     an_empty_list_means_no_frames, an_unknown_owner_holds_nothing,
-    releasing_keeps_the_pool_well_formed,
+    bringing_to_front_keeps_the_pool_well_formed, releasing_keeps_the_pool_well_formed,
+    the_neighbours_of_a_frame_are_known,
 };
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -81,6 +82,7 @@ impl Holding {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct FramePool<const FRAMES: usize, const OWNERS: usize> {
     pub records: [FrameRecord; FRAMES],
+    pub previous: [FrameIndex; FRAMES],
     pub first_free: Option<FrameIndex>,
     pub first_unused: u16,
     pub claimed: u16,
@@ -104,6 +106,7 @@ impl<const FRAMES: usize, const OWNERS: usize> FramePool<FRAMES, OWNERS> {
                 owner: None,
                 next: None,
             }; FRAMES],
+            previous: [FrameIndex(0); FRAMES],
             first_free: None,
             first_unused: 0,
             claimed: 0,
@@ -259,6 +262,9 @@ impl<const FRAMES: usize, const OWNERS: usize> FramePool<FRAMES, OWNERS> {
         if !is_guaranteed {
             self.claimed += 1;
         }
+        if let Some(first) = holding.first {
+            self.previous[first.index()] = frame;
+        }
         self.records[frame.index()] = FrameRecord {
             owner: Some(owner),
             next: holding.first,
@@ -296,6 +302,7 @@ impl<const FRAMES: usize, const OWNERS: usize> FramePool<FRAMES, OWNERS> {
                     ==> #[trigger] old(self).owner_at(frame) != Some(owner.0 as nat)
             },
             released matches Some(frame) ==> {
+                &&& released == old(self).holdings@[owner.0 as int].first
                 &&& frame.0 < FRAMES
                 &&& owner.0 < OWNERS
                 &&& old(self).owner_at(frame.0 as int) == Some(owner.0 as nat)
@@ -341,6 +348,86 @@ impl<const FRAMES: usize, const OWNERS: usize> FramePool<FRAMES, OWNERS> {
             releasing_keeps_the_pool_well_formed(*old(self), *self, owner.0 as int);
         }
         Some(frame)
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        requires
+            old(self).is_well_formed(),
+            owner.0 < OWNERS,
+            frame.0 < FRAMES,
+            old(self).owner_at(frame.0 as int) == Some(owner.0 as nat),
+        ensures
+            final(self).is_well_formed(),
+            final(self).holdings@[owner.0 as int].first == Some(frame),
+            final(self).nobody_else_changes(old(self), owner.0 as int),
+            final(self).held(owner.0 as int) == old(self).held(owner.0 as int),
+            forall|other: int| 0 <= other < FRAMES
+                ==> #[trigger] final(self).owner_at(other) == old(self).owner_at(other),
+    ))]
+    const fn bring_to_front(&mut self, owner: ProcessId, frame: FrameIndex) {
+        #[cfg(verus_keep_ghost)]
+        proof! { the_neighbours_of_a_frame_are_known(*self, owner.0 as int, frame); }
+        let Some(first) = self.holdings[owner.index()].first else {
+            return;
+        };
+        if first.0 == frame.0 {
+            return;
+        }
+        let earlier = self.previous[frame.index()];
+        let later = self.records[frame.index()].next;
+        self.records[earlier.index()].next = later;
+        if let Some(later) = later {
+            self.previous[later.index()] = earlier;
+        }
+        self.records[frame.index()].next = Some(first);
+        self.previous[first.index()] = frame;
+        self.holdings[owner.index()].first = Some(frame);
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            bringing_to_front_keeps_the_pool_well_formed(*old(self), *self, owner.0 as int, frame);
+        }
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(was_released =>
+        requires
+            old(self).is_well_formed(),
+        ensures
+            final(self).is_well_formed(),
+            was_released <==> frame.0 < FRAMES
+                && old(self).owner_at(frame.0 as int) == Some(owner.0 as nat),
+            !was_released ==> *final(self) == *old(self),
+            was_released ==> {
+                &&& owner.0 < OWNERS
+                &&& final(self).owner_at(frame.0 as int) is None
+                &&& final(self).held(owner.0 as int) == old(self).held(owner.0 as int) - 1
+                &&& final(self).nobody_else_changes(old(self), owner.0 as int)
+                &&& forall|other: int| 0 <= other < FRAMES && other != frame.0
+                    ==> #[trigger] final(self).owner_at(other) == old(self).owner_at(other)
+            },
+    ))]
+    pub const fn release(&mut self, owner: ProcessId, frame: FrameIndex) -> bool {
+        if frame.index() >= FRAMES {
+            return false;
+        }
+        let is_held = match self.records[frame.index()].owner {
+            Some(holder) => holder.0 == owner.0,
+            None => false,
+        };
+        if !is_held {
+            return false;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            if owner.0 >= OWNERS {
+                an_unknown_owner_holds_nothing(*self, owner.0 as int);
+                assert(self.owner_at(frame.0 as int) != Some(owner.0 as nat));
+            }
+        }
+        self.bring_to_front(owner, frame);
+        let released = self.release_one(owner);
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(self.owner_at(frame.0 as int) is None); }
+        released.is_some()
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(released =>
@@ -423,7 +510,20 @@ impl<const FRAMES: usize, const OWNERS: usize> FramePool<FRAMES, OWNERS> {
                 _ => return false,
             }
         }
-        listed == FRAMES && promised == free
+        listed == FRAMES && promised == free && self.can_go_back_from_every_frame()
+    }
+
+    fn can_go_back_from_every_frame(&self) -> bool {
+        self.records.iter().enumerate().all(|(index, record)| {
+            let Some(owner) = record.owner else {
+                return true;
+            };
+            let frame = Some(FrameIndex::from_index(index));
+            let earlier = self.records.get(self.previous[index].index());
+            self.holdings[owner.index()].first == frame
+                || earlier
+                    .is_some_and(|earlier| earlier.owner == record.owner && earlier.next == frame)
+        })
     }
 
     fn list_length(

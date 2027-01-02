@@ -20,10 +20,11 @@ pub enum KernelCall {
     IsStopped = 16,
     StartDevice = 17,
     UnixTime = 18,
+    GiveMemoryBack = 19,
 }
 
 impl KernelCall {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Call,
         Self::Receive,
         Self::Reply,
@@ -43,6 +44,7 @@ impl KernelCall {
         Self::IsStopped,
         Self::StartDevice,
         Self::UnixTime,
+        Self::GiveMemoryBack,
     ];
 
     pub fn from_number(number: u64) -> Option<Self> {

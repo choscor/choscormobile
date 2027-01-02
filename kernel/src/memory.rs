@@ -67,6 +67,12 @@ pub fn frame_page(frame: FrameIndex) -> PhysicalPage {
     page_at(FRAME_POOL_START + frame.index() as u64 * PAGE_SIZE)
 }
 
+pub fn frame_at(page: PhysicalPage) -> Option<FrameIndex> {
+    let offset = page.address().checked_sub(FRAME_POOL_START)?;
+    let index = usize::try_from(offset / PAGE_SIZE).ok()?;
+    (index < FRAME_POOL_FRAMES).then(|| FrameIndex::from_index(index))
+}
+
 fn is_frame(page: PhysicalPage) -> bool {
     (FRAME_POOL_START..FRAME_POOL_END).contains(&page.address())
 }

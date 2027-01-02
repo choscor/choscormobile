@@ -84,6 +84,12 @@ pub fn map_pages(address: usize, pages: u64) -> (Status, u64) {
     (answer.status, answer.message.0[0])
 }
 
+pub fn give_pages_back(address: usize, pages: u64) -> (Status, u64) {
+    let message = Message([pages, 0, 0, 0]);
+    let answer = enter_kernel(KernelCall::GiveMemoryBack as u64, address as u64, message);
+    (answer.status, answer.message.0[0])
+}
+
 pub fn power_off(authority: Slot, every_check_passed: bool) -> Status {
     let message = Message([u64::from(every_check_passed), 0, 0, 0]);
     enter_kernel(KernelCall::PowerOff as u64, authority.0, message).status

@@ -42,6 +42,7 @@ unsafe extern "C" {
         output: *mut Text,
     ) -> bool;
     pub fn choscormobile_compile(workshop: *mut Workshop, source: Text, output: *mut Text);
+    pub fn choscormobile_engine_collect(engine: *mut Engine);
     pub fn choscormobile_engine_memory(engine: *const Engine) -> usize;
 }
 

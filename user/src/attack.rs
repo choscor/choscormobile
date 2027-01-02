@@ -1,4 +1,4 @@
-use crate::kernel::map_memory;
+use crate::kernel::{give_pages_back, map_memory};
 use crate::layout::{CONSOLE_DEVICE, PRIVATE_VIEW, SCRATCH_PAGES, SECRET_PAGE, SHARED_VIEW};
 use crate::registers::fill_registers_and_never_yield;
 use crate::thread::set_thread_pointer;
@@ -37,10 +37,11 @@ pub enum Attack {
     DirtyMemoryThenCrash,
     NeverYield,
     KeepEveryoneWaiting,
+    ReadMemoryGivenBack,
 }
 
 impl Attack {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::ReadKernelCode,
         Self::WriteKernelMemory,
         Self::ReadAnotherProcess,
@@ -60,6 +61,7 @@ impl Attack {
         Self::DirtyMemoryThenCrash,
         Self::NeverYield,
         Self::KeepEveryoneWaiting,
+        Self::ReadMemoryGivenBack,
     ];
 
     pub fn from_number(number: u64) -> Option<Self> {
@@ -94,6 +96,7 @@ impl Attack {
             Self::ReadUnsharedRegion => read(PRIVATE_VIEW),
             Self::DirtyMemoryThenCrash => dirty_memory_then_crash(),
             Self::NeverYield | Self::KeepEveryoneWaiting => fill_registers_and_never_yield(),
+            Self::ReadMemoryGivenBack => read_memory_given_back(),
         }
     }
 }
@@ -123,6 +126,13 @@ fn run(address: usize) {
         (address as *mut u32).write_volatile(RETURN_INSTRUCTION);
     }
     jump(address);
+}
+
+fn read_memory_given_back() {
+    map_memory(SCRATCH_PAGES);
+    write(SCRATCH_PAGES);
+    give_pages_back(SCRATCH_PAGES, 1);
+    read(SCRATCH_PAGES);
 }
 
 fn dirty_memory_then_crash() {

@@ -302,6 +302,28 @@ pub fn lookup(memory: &impl TableMemory, root: PhysicalPage, address: u64) -> Op
     descriptor.is_valid().then_some(descriptor)
 }
 
+pub fn unmap_user(
+    memory: &mut impl TableMemory,
+    root: PhysicalPage,
+    page: UserPage,
+) -> Option<Descriptor> {
+    let mut table = root;
+    for level in 1..LEVELS {
+        let descriptor = memory.read(table, index_at(level, page.0));
+        if !descriptor.is_valid() || descriptor.is_block() {
+            return None;
+        }
+        table = descriptor.target();
+    }
+    let index = index_at(LEVELS, page.0);
+    let removed = memory.read(table, index);
+    if !removed.is_valid() {
+        return None;
+    }
+    memory.write(table, index, Descriptor::default());
+    Some(removed)
+}
+
 fn map<Memory: TableMemory, AllocationError>(
     memory: &mut Memory,
     root: PhysicalPage,
