@@ -4,25 +4,33 @@ use alloc::string::{String, ToString as _};
 use alloc::vec::Vec;
 
 use choscormobile_page::page::Kind;
-use choscormobile_page::tab::{Tab, Wish};
+use choscormobile_page::tab::{Opening, Tab, Wish};
 use choscormobile_ui::{Canvas, Rect, Size};
 use choscormobile_unpack::{brotli, gzip};
 
 pub const MOST_UNPACKED: usize = 8 << 20;
 const LARGEST_SIDE: f32 = 4096.0;
-const KINDS: [(Kind, &str); 4] = [
+const KINDS: [(Kind, &str); 5] = [
     (Kind::Sheet, "sheet"),
     (Kind::Picture, "picture"),
     (Kind::Face, "face"),
     (Kind::Sprite, "sprite"),
+    (Kind::Script, "script"),
 ];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Moment {
+    pub now: u64,
+    pub unix: u64,
+    pub seed: u64,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Order<'a> {
     pub kind: &'a str,
     pub text: &'a str,
     pub data: &'a [u8],
-    pub now: u64,
+    pub moment: Moment,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -143,6 +151,16 @@ fn tell(wish: Wish, parts: &mut Vec<Vec<u8>>) {
             add(&kind);
         }
         Wish::StopTyping => add("stop typing"),
+        Wish::Rename { address, is_new } => {
+            add("rename");
+            add(&address);
+            add(yes_or_no(is_new));
+        }
+        Wish::Reload => add("reload"),
+        Wish::Go(by) => {
+            add("go");
+            add(&by.to_string());
+        }
         Wish::Choose { options, chosen } => {
             add("choose");
             add(&(chosen + 1).to_string());
@@ -171,10 +189,13 @@ impl Desk {
 
     pub fn answer(&mut self, order: &Order<'_>) -> Option<Reply> {
         let Order {
-            kind, text, data, ..
+            kind,
+            text,
+            data,
+            moment,
         } = *order;
         match kind {
-            "page open" => self.open(text, data)?,
+            "page open" => self.open(text, data, moment)?,
             "page close" => {
                 self.tab = None;
                 self.canvas = Canvas::new(0, 0);
@@ -186,7 +207,8 @@ impl Desk {
                     has_drawn: false,
                 });
             }
-            _ => self.change(order)?,
+            "page give" => return self.give(text, data, moment.now),
+            _ => self.change(text, kind, moment.now)?,
         }
         self.show()
     }
@@ -200,16 +222,33 @@ impl Desk {
         (pixels.width(), pixels.height())
     }
 
-    fn open(&mut self, text: &str, data: &[u8]) -> Option<()> {
+    fn open(&mut self, text: &str, data: &[u8], moment: Moment) -> Option<()> {
         let mut lines = text.split('\n');
         let mut line = || lines.next();
         let (size, look, place) = (size(line()?)?, line()?, line()?.parse().ok()?);
         let (kind, packing, address) = (line()?, line()?, line()?);
-        let (size, is_dark) = (self.pixels(size), look == "dark");
+        let mut looks = look.split(' ');
+        let is_dark = looks.next() == Some("dark");
+        let zone_minutes = looks.next().and_then(|zone| zone.parse().ok());
+        let language = looks.next().unwrap_or("en");
+        let size = self.pixels(size);
         let data = unpacked(packing, data)?;
         let (shape, charset) = (shape(kind)?, charset(kind));
         let begin = |file: &[u8], charset: Option<&str>| {
-            Tab::open(address, file, charset, size, self.scale, is_dark)
+            Tab::open(Opening {
+                address,
+                file,
+                charset,
+                size,
+                scale: self.scale,
+                is_dark,
+                language,
+                zone_minutes: zone_minutes.unwrap_or(0.0),
+                now: moment.now,
+                unix: moment.unix,
+                seed: moment.seed,
+                ..Opening::default()
+            })
         };
         let mut tab = match shape {
             Shape::Page => begin(&data, charset),
@@ -237,33 +276,37 @@ impl Desk {
         Some(())
     }
 
-    fn change(&mut self, order: &Order<'_>) -> Option<()> {
-        let Order {
-            kind,
-            text,
-            data,
-            now,
-        } = *order;
+    fn give(&mut self, text: &str, data: &[u8], now: u64) -> Option<Reply> {
+        let tab = self.tab.as_mut()?;
+        let mut lines = text.split('\n');
+        let (kind, packing, address) = (lines.next()?, lines.next()?, lines.next()?);
+        let data = if packing == "failed" {
+            None
+        } else {
+            unpacked(packing, data)
+        };
+        tab.set_time(now);
+        tab.give(kind_named(kind)?, address, data.as_deref());
+        let wishes = tab.wishes();
+        (!wishes.is_empty()).then(|| Reply {
+            parts: told(tab, false, wishes),
+            has_drawn: false,
+        })
+    }
+
+    fn change(&mut self, text: &str, kind: &str, now: u64) -> Option<()> {
         let scale = self.scale;
         if kind == "page size" {
             let size = self.pixels(size(text)?);
             self.canvas = Canvas::new(size.0, size.1);
-            self.tab.as_mut()?.resize(size);
+            let tab = self.tab.as_mut()?;
+            tab.set_time(now);
+            tab.resize(size);
             return Some(());
         }
         let tab = self.tab.as_mut()?;
+        tab.set_time(now);
         match kind {
-            "page give" => {
-                let mut lines = text.split('\n');
-                let (kind, packing, address) = (lines.next()?, lines.next()?, lines.next()?);
-                let data = if packing == "failed" {
-                    None
-                } else {
-                    unpacked(packing, data)
-                };
-                tab.give(kind_named(kind)?, address, data.as_deref());
-                return None;
-            }
             "page drag" => {
                 let mut numbers = text.split(' ').map(|part| part.parse::<f32>().ok());
                 let mut number = || Some(numbers.next()?? * scale);
@@ -280,7 +323,16 @@ impl Desk {
                 tab.press((side(across)?, side(down)?), now);
                 tab.lift(now);
             }
-            "page glide" => tab.glide(now),
+            "page glide" => {
+                tab.glide(now);
+                tab.tick();
+            }
+            "page tick" => tab.tick(),
+            "page travel" => {
+                let mut lines = text.split('\n');
+                let (by, place) = (lines.next()?.parse().ok()?, lines.next()?.parse().ok()?);
+                tab.travel(by, lines.next()?, place);
+            }
             "page write" => tab.write(text),
             "page enter" => tab.enter(),
             "page stop typing" => tab.stop_typing(),
@@ -295,7 +347,7 @@ impl Desk {
     fn show(&mut self) -> Option<Reply> {
         let tab = self.tab.as_mut()?;
         tab.arrange();
-        let wishes = tab.wishes();
+        let mut wishes = tab.wishes();
         let is_bare = wishes.iter().any(|wish| {
             matches!(
                 wish,
@@ -306,16 +358,27 @@ impl Desk {
             )
         });
         let has_drawn = !is_bare && tab.draw(&mut self.canvas);
-        let state = if tab.is_gliding() { "glides" } else { "rests" };
-        let mut parts = Vec::new();
-        let picture = if has_drawn { "drawn" } else { "kept" };
-        for part in [state, picture, &tab.place_down().to_string()] {
-            parts.push(part.as_bytes().to_vec());
-        }
-        parts.push(tab.title().into_bytes());
-        for wish in wishes {
-            tell(wish, &mut parts);
-        }
+        wishes.extend(tab.wishes());
+        let parts = told(tab, has_drawn, wishes);
         Some(Reply { parts, has_drawn })
     }
+}
+
+fn told(tab: &mut Tab, has_drawn: bool, wishes: Vec<Wish>) -> Vec<Vec<u8>> {
+    let state = if tab.is_gliding() {
+        "glides".into()
+    } else {
+        tab.wakes_in()
+            .map_or_else(|| "rests".into(), |wait| format!("wakes {wait}"))
+    };
+    let mut parts = Vec::new();
+    let picture = if has_drawn { "drawn" } else { "kept" };
+    for part in [&state, picture, &tab.place_down().to_string()] {
+        parts.push(part.as_bytes().to_vec());
+    }
+    parts.push(tab.title().into_bytes());
+    for wish in wishes {
+        tell(wish, &mut parts);
+    }
+    parts
 }

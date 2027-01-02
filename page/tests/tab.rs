@@ -1,5 +1,5 @@
 use choscormobile_page::page::Kind;
-use choscormobile_page::tab::{Tab, Wish, read};
+use choscormobile_page::tab::{Opening, Tab, Wish, read};
 use choscormobile_ui::Canvas;
 
 const RED: u32 = 0xFF_0000;
@@ -16,15 +16,17 @@ struct Trial {
 
 impl Trial {
     fn new(text: &str) -> Self {
+        Self::with(text, Opening::default())
+    }
+
+    fn with(text: &str, opening: Opening<'_>) -> Self {
         let text = format!("{PLAIN}{text}");
-        let tab = Tab::open(
-            "https://example.test/a/b?c=d",
-            text.as_bytes(),
-            None,
-            (100, 200),
-            1.0,
-            false,
-        );
+        let tab = Tab::open(Opening {
+            address: "https://example.test/a/b?c=d",
+            file: text.as_bytes(),
+            size: (100, 200),
+            ..opening
+        });
         let mut trial = Self {
             tab,
             canvas: Canvas::new(100, 200),
@@ -139,7 +141,11 @@ fn links_are_found_where_they_are_drawn() {
     );
     assert_eq!(trial.tap((50.0, 62.0)), []);
     assert_eq!(trial.tap((40.0, 95.0)), open("https://other.test/"));
-    assert_eq!(trial.tap((50.0, 145.0)), []);
+    let inside = Wish::Rename {
+        address: "https://example.test/a/b?c=d#far".into(),
+        is_new: true,
+    };
+    assert_eq!(trial.tap((50.0, 145.0)), [inside]);
     assert_eq!(trial.color(50, 5), BLUE);
 }
 
@@ -201,4 +207,215 @@ fn old_encodings_and_split_letters_are_read() {
         "Tiếng Việt Ứ"
     );
     assert_eq!(read(b"\xFF\xFEa\0", None), "a");
+}
+
+const BUTTON: &str =
+    "<style>button,input,a{display:block;height:40px;width:100px;border:0;padding:0}</style>";
+
+fn page(text: &str) -> Trial {
+    Trial::new(&format!("{BUTTON}{text}"))
+}
+
+fn says(trial: &mut Trial, source: &str) -> String {
+    trial.tab.run(source).unwrap_or_else(|| "stopped".into())
+}
+
+#[test]
+fn scripts_hear_taps_and_change_the_page() {
+    let mut trial = page(
+        "<button id=b>Go</button><a id=l href=/next>Next</a><div id=d class=tall></div>
+        <script>
+        const log = [];
+        for (const name of ['pointerdown', 'touchstart', 'mousedown', 'pointerup', 'touchend', 'mouseup', 'click'])
+            b.addEventListener(name, (event) => log.push(event.type + event.isTrusted));
+        b.onclick = () => { d.className = 'tall blue'; document.title = 'Tapped'; };
+        l.addEventListener('click', (event) => { if (!d.ready) event.preventDefault(); d.ready = true; });
+        </script>",
+    );
+    assert_eq!(trial.color(50, 150), WHITE);
+    assert_eq!(trial.tap((50.0, 20.0)), []);
+    assert_eq!(trial.color(50, 150), BLUE);
+    assert_eq!(trial.tab.title(), "Tapped");
+    assert_eq!(
+        says(&mut trial, "log.join()"),
+        "pointerdowntrue,touchstarttrue,pointeruptrue,touchendtrue,mousedowntrue,mouseuptrue,clicktrue"
+    );
+    assert_eq!(trial.tap((50.0, 60.0)), [], "the page said no");
+    let next = Wish::Open("https://example.test/next".into());
+    assert_eq!(trial.tap((50.0, 60.0)), [next]);
+}
+
+#[test]
+fn a_page_that_follows_the_finger_does_not_scroll() {
+    let mut trial = page(
+        "<div id=d class='tall red'></div><div class='tall blue'></div><script>
+        d.addEventListener('touchmove', (event) => { d.textContent = event.touches[0].clientY; event.preventDefault(); });
+        </script>",
+    );
+    trial.drag((50.0, 150.0), (50.0, 20.0));
+    assert_eq!(trial.tab.place_down(), 0.0);
+    assert_eq!(says(&mut trial, "d.textContent"), "20");
+    let mut trial = page(
+        "<div class='tall red'></div><div class='tall blue'></div><script>
+        let told = 0; addEventListener('scroll', () => told += 1);</script>",
+    );
+    trial.drag((50.0, 150.0), (50.0, 20.0));
+    assert!(trial.tab.place_down() > 100.0);
+    assert!(trial.tab.wakes_in().is_some(), "the page hears about it");
+    trial.now += 100;
+    trial.tab.set_time(trial.now);
+    trial.tab.tick();
+    assert_eq!(says(&mut trial, "told > 0 && scrollY > 100"), "true");
+}
+
+#[test]
+fn timers_run_when_the_phone_wakes_the_page() {
+    let mut trial = page(
+        "<div id=d class=tall></div><script>
+        setTimeout(() => requestAnimationFrame(() => d.className = 'tall red'), 500);</script>",
+    );
+    assert_eq!(trial.tab.wakes_in(), Some(500));
+    assert_eq!(trial.color(50, 150), WHITE);
+    while let Some(wait) = trial.tab.wakes_in() {
+        trial.now += wait;
+        trial.tab.set_time(trial.now);
+        trial.tab.tick();
+        trial.tab.draw(&mut trial.canvas);
+    }
+    assert_eq!(trial.color(50, 150), RED);
+    assert!(
+        (1500..1600).contains(&trial.now),
+        "then the phone may sleep"
+    );
+}
+
+#[test]
+fn scripts_run_in_order_and_wait_for_styles() {
+    let mut trial = page(
+        "<script>let log = 'a'; const see = () => getComputedStyle(document.documentElement).color;</script>
+        <link rel=stylesheet href=s.css><script>log += see() === 'rgb(1, 2, 3)' ? 'b' : '?'</script>
+        <script src=late.js defer></script><script src=now.js></script><script>log += 'd'</script>
+        <script type=module>import { e } from './e.js'; log += e;</script>
+        <script>document.addEventListener('DOMContentLoaded', () => log += 'g'); onload = () => log += 'h';</script>",
+    );
+    let files = [
+        (Kind::Sheet, "s.css", "html { color: rgb(1 2 3) }"),
+        (Kind::Script, "late.js", "log += 'e'"),
+        (Kind::Script, "now.js", "log += 'c'"),
+        (Kind::Script, "e.js", "export const e = 'f';"),
+    ];
+    for _ in 0..6 {
+        trial.tab.draw(&mut trial.canvas);
+        for wish in trial.tab.wishes() {
+            if let Wish::Fetch { kind, address } = wish {
+                let known = files
+                    .iter()
+                    .find(|(wanted, name, _)| *wanted == kind && address.ends_with(name));
+                let text = known.expect("a file that the page names").2;
+                trial.tab.give(kind, &address, Some(text.as_bytes()));
+            }
+        }
+    }
+    assert_eq!(says(&mut trial, "log"), "abcdefgh");
+}
+
+#[test]
+fn what_is_typed_reaches_scripts_and_scripts_change_it() {
+    let mut trial = page(
+        "<form action=/find><input id=q name=q></form><script>
+        const log = [];
+        q.oninput = (event) => { log.push(event.inputType); q.value = q.value.toUpperCase(); };
+        q.onchange = () => log.push('change');
+        q.form.onsubmit = (event) => { log.push('submit'); if (q.value === 'NO') event.preventDefault(); };</script>",
+    );
+    let typing = |text: &str| Wish::Type {
+        text: text.into(),
+        is_secret: false,
+        is_long: false,
+        kind: "text".into(),
+    };
+    assert_eq!(trial.tap((50.0, 20.0)), [typing("")]);
+    trial.tab.write("no");
+    assert_eq!(trial.tab.wishes(), [typing("NO")]);
+    trial.tab.enter();
+    assert_eq!(trial.tab.wishes(), [Wish::StopTyping]);
+    assert_eq!(says(&mut trial, "log.join()"), "insertText,change,submit");
+    trial.tap((50.0, 20.0));
+    trial.tab.write("yes");
+    trial.tab.wishes();
+    trial.tab.enter();
+    let open = Wish::Open("https://example.test/find?q=YES".into());
+    assert_eq!(trial.tab.wishes(), [Wish::StopTyping, open]);
+}
+
+#[test]
+fn a_page_can_keep_its_own_history() {
+    let mut trial = page(
+        "<script>const log = []; onpopstate = (event) => log.push(JSON.stringify(event.state) + location.pathname);
+        history.replaceState(1, ''); history.pushState({ two: 2 }, '', '/two');</script>",
+    );
+    let first = "https://example.test/a/b?c=d";
+    let wishes = trial.tab.wishes();
+    let rename = |address: &str, is_new: bool| Wish::Rename {
+        address: address.into(),
+        is_new,
+    };
+    let second = "https://example.test/two";
+    assert_eq!(wishes, [rename(first, false), rename(second, true)]);
+    trial.tab.travel(-1, first, 0.0);
+    trial.tab.tick();
+    trial.tab.travel(1, second, 0.0);
+    trial.tab.tick();
+    assert_eq!(says(&mut trial, "log.join()"), "1/a/b,{\"two\":2}/two");
+    let wrong = "try { history.pushState(0, '', 'https://bank.test/'); 'moved' } catch (error) { error.name }";
+    assert_eq!(says(&mut trial, wrong), "SecurityError");
+    trial.tab.run("history.back()");
+    assert_eq!(trial.tab.wishes(), [Wish::Go(-1)]);
+}
+
+#[test]
+fn text_from_others_runs_nothing_until_the_page_takes_it() {
+    let mut trial = page("<div id=d></div><script>let ran = 0;</script>");
+    let source = "
+        const text = '<img src=x onerror=ran++><b onclick=ran++>x</b><script>ran++</scr' + 'ipt>';
+        const other = new DOMParser().parseFromString(text, 'text/html');
+        other.querySelector('b').click();
+        other.querySelector('img').dispatchEvent(new Event('error'));
+        const template = document.createElement('template');
+        template.innerHTML = text;
+        template.content.querySelector('b').click();
+        d.innerHTML = '<script>ran++</scr' + 'ipt>';
+        ran";
+    assert_eq!(says(&mut trial, source), "0");
+    assert_eq!(trial.tab.wishes(), [], "and loads nothing");
+    assert_eq!(
+        says(
+            &mut trial,
+            "d.innerHTML = text; d.querySelector('b').click(); ran"
+        ),
+        "1"
+    );
+}
+
+#[test]
+fn a_page_that_never_ends_is_stopped_and_stays_readable() {
+    for source in [
+        "while (true) {}",
+        "const all = []; while (true) all.push(new Array(1000).fill(0))",
+        "while (true) document.body.append(document.createElement('p'))",
+        "(function again() { queueMicrotask(again) })()",
+        "onscroll = null; for (;;) document.body.getBoundingClientRect(), document.body.append('x')",
+    ] {
+        let text = format!("{BUTTON}<a href=/next>Next</a><script>{source}</script><p>End");
+        let limits = Opening {
+            most_steps: 5_000_000,
+            most_bytes: 4 << 20,
+            ..Opening::default()
+        };
+        let mut trial = Trial::with(&text, limits);
+        assert!(!trial.tab.logs().is_empty(), "{source}");
+        assert_eq!(says(&mut trial, "1"), "stopped", "{source}");
+        let next = Wish::Open("https://example.test/next".into());
+        assert_eq!(trial.tap((50.0, 20.0)), [next], "{source}");
+    }
 }

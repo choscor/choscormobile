@@ -1,5 +1,6 @@
 use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
+use alloc::string::String;
 
 use choscormobile_ui::Rgba;
 
@@ -62,6 +63,13 @@ macro_rules! properties {
                 cursor.attempt(|cursor| match self {
                     $($(Self::$variant => ($read)(cursor).map(Declared::$variant),)*)*
                 })
+            }
+
+            #[must_use]
+            pub fn said(self, style: &Style) -> String {
+                match self {
+                    $($(Self::$variant => <$kind as Resolve>::said(&style.$slot.$field),)*)*
+                }
             }
 
             pub fn copy(self, style: &mut Style, from: &Style) {

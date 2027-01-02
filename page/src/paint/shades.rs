@@ -69,6 +69,14 @@ pub fn forward(style: &Style, area: &Area) -> Matrix {
     whole.after(&flat((1.0, 0.0), (0.0, 1.0), (-origin.0, -origin.1)))
 }
 
+pub fn own_matrix(style: &Style, size: (f32, f32)) -> Matrix {
+    let whole = flat((1.0, 0.0), (0.0, 1.0), (0.0, 0.0));
+    let steps = style.effects.transform.iter();
+    steps.fold(whole, |whole, transform| {
+        whole.after(&step(transform, size))
+    })
+}
+
 pub fn transforms(style: &Style) -> bool {
     let effects = &style.effects;
     !effects.transform.is_empty()

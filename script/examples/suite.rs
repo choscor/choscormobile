@@ -1,4 +1,4 @@
-use choscormobile_script::heap::Value;
+use choscormobile_script::heap::{Host, Value};
 use choscormobile_script::{Call, Done, Engine, Native, Thrown};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -88,18 +88,16 @@ static SCRIPT: Native = Native {
     makes: false,
 };
 
-struct Host {
+struct Printer {
     printed: Vec<String>,
 }
+
+impl Host for Printer {}
 
 fn print(engine: &mut Engine, call: &Call) -> Done<Value> {
     let value = engine.argument(call, 0);
     let text = engine.letters(value)?.text();
-    if let Some(host) = engine
-        .host
-        .as_mut()
-        .and_then(|host| host.downcast_mut::<Host>())
-    {
+    if let Some(host) = engine.host_mut::<Printer>() {
         host.printed.push(text);
     }
     Ok(Value::Undefined)
@@ -175,12 +173,12 @@ fn load(_: &mut Engine, request: &str, from: &str) -> Option<(String, String)> {
 fn prepare(root: &Path, about: &About) -> Result<Engine, String> {
     let mut engine = Engine::new(MOST_BYTES);
     engine.allow(MOST_STEPS);
-    engine.clock = || {
+    engine.clock = |_| {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         now.map_or(0.0, |now| now.as_millis() as f64)
     };
     engine.load_module = Some(load);
-    engine.host = Some(Box::new(Host {
+    engine.host = Some(Box::new(Printer {
         printed: Vec::new(),
     }));
     let print = Value::Object(engine.native(&PRINT, &[]));
@@ -238,10 +236,7 @@ fn attempt(root: &Path, path: &Path, source: &str, about: &About) -> Result<(), 
         return Err(engine.explain(thrown));
     }
     if about.flags.iter().any(|flag| flag == "async") {
-        let host = engine
-            .host
-            .as_ref()
-            .and_then(|host| host.downcast_ref::<Host>());
+        let host = engine.host_mut::<Printer>();
         let printed = host.map(|host| host.printed.join("\n")).unwrap_or_default();
         if printed != "Test262:AsyncTestComplete" {
             return Err(format!("printed {printed:?}"));

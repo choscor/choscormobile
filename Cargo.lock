@@ -285,6 +285,7 @@ name = "choscormobile-page"
 version = "0.0.0"
 dependencies = [
  "choscormobile-math",
+ "choscormobile-script",
  "choscormobile-ui",
  "choscormobile-unpack",
 ]

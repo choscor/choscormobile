@@ -16,7 +16,7 @@ use choscormobile_shell::{
 use choscormobile_ui::{
     Canvas, Insets, KeyPress, Language, PixelRect, Point, Screen, Size, Theme, Touch,
 };
-use choscormobile_webdesk::{Desk, Order, answer_at_home};
+use choscormobile_webdesk::{Desk, Moment, Order, answer_at_home};
 
 use crate::app::{
     App, AppError, Bundle, Clock, Extent, Fetches, HOME_KIT, KIT, Package, Program,
@@ -688,7 +688,11 @@ impl Phone {
             },
             text: &request.text,
             data: &request.data,
-            now: self.clock.milliseconds,
+            moment: Moment {
+                now: self.clock.milliseconds,
+                unix: self.clock.milliseconds,
+                seed: self.clock.milliseconds,
+            },
         };
         self.ask(surface, |host| {
             host.unanswered.retain(|waiting| *waiting != request.number);

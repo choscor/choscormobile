@@ -77,12 +77,22 @@ pub struct Node {
 pub struct Document {
     nodes: Vec<Node>,
     names: BTreeSet<Name>,
+    free: Vec<NodeId>,
+    changes: u64,
     pub quirks: Quirks,
 }
 
 impl NodeId {
     pub(crate) const fn index(self) -> usize {
         self.0 as usize
+    }
+
+    pub(crate) const fn number(self) -> u64 {
+        self.0 as u64
+    }
+
+    pub(crate) fn of_number(number: u64) -> Self {
+        Self(u32::try_from(number).unwrap_or(0))
     }
 }
 
@@ -115,6 +125,8 @@ impl Document {
         let mut document = Self {
             nodes: Vec::new(),
             names: BTreeSet::new(),
+            free: Vec::new(),
+            changes: 0,
             quirks: Quirks::None,
         };
         document.create(Content::Document);
@@ -131,16 +143,44 @@ impl Document {
     }
 
     pub fn create(&mut self, content: Content) -> NodeId {
-        let id = NodeId(u32::try_from(self.nodes.len()).unwrap_or(u32::MAX));
-        self.nodes.push(Node {
+        let node = Node {
             parent: None,
             first: None,
             last: None,
             previous: None,
             next: None,
             content,
-        });
+        };
+        if let Some(id) = self.free.pop() {
+            self.nodes[id.index()] = node;
+            return id;
+        }
+        let id = NodeId(u32::try_from(self.nodes.len()).unwrap_or(u32::MAX));
+        self.nodes.push(node);
         id
+    }
+
+    pub fn keep_only(&mut self, is_alive: impl Fn(NodeId) -> bool) {
+        self.free.clear();
+        for place in (0..u32::try_from(self.nodes.len()).unwrap_or(0)).rev() {
+            let id = NodeId(place);
+            if !is_alive(id) {
+                self.nodes[id.index()] = Node {
+                    parent: None,
+                    first: None,
+                    last: None,
+                    previous: None,
+                    next: None,
+                    content: Content::Fragment,
+                };
+                self.free.push(id);
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn changes(&self) -> u64 {
+        self.changes
     }
 
     #[must_use]
@@ -159,10 +199,12 @@ impl Document {
     }
 
     pub fn content_mut(&mut self, id: NodeId) -> &mut Content {
+        self.changes += 1;
         &mut self.nodes[id.index()].content
     }
 
     fn node_mut(&mut self, id: NodeId) -> &mut Node {
+        self.changes += 1;
         &mut self.nodes[id.index()]
     }
 
@@ -184,6 +226,15 @@ impl Document {
     #[must_use]
     pub fn parent(&self, id: NodeId) -> Option<NodeId> {
         self.node(id).parent
+    }
+
+    pub fn up(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
+        core::iter::successors(Some(id), |at| self.parent(*at))
+    }
+
+    #[must_use]
+    pub fn root_of(&self, id: NodeId) -> NodeId {
+        self.up(id).last().unwrap_or(id)
     }
 
     pub fn children(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
@@ -266,6 +317,50 @@ impl Document {
         node.parent = Some(parent);
         node.previous = previous;
         node.next = before;
+    }
+
+    #[must_use]
+    pub fn is_contents(&self, fragment: NodeId) -> bool {
+        self.nodes.iter().any(|node| match &node.content {
+            Content::Element(element) => element.contents == Some(fragment),
+            _ => false,
+        })
+    }
+
+    pub fn take_in(
+        &mut self,
+        other: &Self,
+        from: NodeId,
+        to: NodeId,
+        scripts: &mut BTreeSet<NodeId>,
+    ) {
+        let mut waiting = Vec::from([(from, to)]);
+        while let Some((from, to)) = waiting.pop() {
+            for child in other.children(from) {
+                let mut content = other.node(child).content.clone();
+                let mut contents = None;
+                let mut is_script = false;
+                if let Content::Element(element) = &mut content {
+                    element.name = self.name(&element.name);
+                    is_script = &*element.name == "script";
+                    contents = element.contents.take();
+                    if contents.is_some() {
+                        element.contents = Some(self.create(Content::Fragment));
+                    }
+                }
+                let inner = match &content {
+                    Content::Element(element) => element.contents,
+                    _ => None,
+                };
+                let new = self.create(content);
+                self.append(to, new);
+                if is_script {
+                    scripts.insert(new);
+                }
+                waiting.push((child, new));
+                waiting.extend(contents.zip(inner));
+            }
+        }
     }
 
     #[must_use]

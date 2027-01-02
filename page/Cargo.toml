@@ -11,6 +11,7 @@ bench = false
 
 [dependencies]
 choscormobile-math = { path = "../math" }
+choscormobile-script = { path = "../script" }
 choscormobile-ui = { path = "../ui" }
 choscormobile-unpack = { path = "../unpack" }
 

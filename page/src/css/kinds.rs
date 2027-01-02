@@ -1,7 +1,9 @@
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 
 use choscormobile_math as math;
 use choscormobile_ui::Rgba;
@@ -22,6 +24,10 @@ pub trait Resolve {
     type Out: Clone + PartialEq;
 
     fn resolve(&self, context: &Context<'_>) -> Self::Out;
+
+    fn said(_: &Self::Out) -> String {
+        String::new()
+    }
 }
 
 macro_rules! plain {
@@ -31,6 +37,22 @@ macro_rules! plain {
 
             fn resolve(&self, _: &Context<'_>) -> Self {
                 self.clone()
+            }
+        })*
+    };
+}
+
+macro_rules! spoken {
+    ($($name:ty)*) => {
+        $(impl Resolve for $name {
+            type Out = Self;
+
+            fn resolve(&self, _: &Context<'_>) -> Self {
+                self.clone()
+            }
+
+            fn said(out: &Self) -> String {
+                format!("{out}")
             }
         })*
     };
@@ -61,7 +83,17 @@ macro_rules! keywords {
                 }
             }
 
-            plain! { $name }
+            impl Resolve for $name {
+                type Out = Self;
+
+                fn resolve(&self, _: &Context<'_>) -> Self {
+                    *self
+                }
+
+                fn said(out: &Self) -> String {
+                    out.name().into()
+                }
+            }
         )*
     };
 }
@@ -577,9 +609,11 @@ pub type Counters = Rc<[(Rc<str>, i32)]>;
 pub type Areas = Rc<[Names]>;
 
 plain! {
-    f32 i32 u16 bool Display Align Counting Contents Decoration Easing Schemes Contain Ratio
-    GridLine GridFlow Rc<str> String
+    u16 bool Counting Contents Easing Schemes Contain Ratio
+    GridLine GridFlow String
 }
+
+spoken! { f32 i32 Display Align Decoration Rc<str> }
 
 impl Resolve for (Rc<str>, i32) {
     type Out = Self;
@@ -595,6 +629,10 @@ impl<T: Resolve> Resolve for Option<T> {
     fn resolve(&self, context: &Context<'_>) -> Self::Out {
         self.as_ref().map(|value| value.resolve(context))
     }
+
+    fn said(out: &Self::Out) -> String {
+        out.as_ref().map_or_else(String::new, T::said)
+    }
 }
 
 impl<T: Resolve> Resolve for (T, T) {
@@ -602,6 +640,14 @@ impl<T: Resolve> Resolve for (T, T) {
 
     fn resolve(&self, context: &Context<'_>) -> Self::Out {
         (self.0.resolve(context), self.1.resolve(context))
+    }
+
+    fn said((one, two): &Self::Out) -> String {
+        let (one, two) = (T::said(one), T::said(two));
+        if one == two {
+            return one;
+        }
+        format!("{one} {two}")
     }
 }
 
@@ -611,6 +657,11 @@ impl<T: Resolve> Resolve for Rc<[T]> {
     fn resolve(&self, context: &Context<'_>) -> Self::Out {
         self.iter().map(|value| value.resolve(context)).collect()
     }
+
+    fn said(out: &Self::Out) -> String {
+        let all: Vec<String> = out.iter().map(T::said).collect();
+        all.join(", ")
+    }
 }
 
 impl Resolve for Color {
@@ -618,6 +669,25 @@ impl Resolve for Color {
 
     fn resolve(&self, context: &Context<'_>) -> Rgba {
         self.resolve(&context.palette)
+    }
+
+    fn said(out: &Rgba) -> String {
+        let Rgba {
+            red,
+            green,
+            blue,
+            alpha,
+        } = *out;
+        if alpha == u8::MAX {
+            return format!("rgb({red}, {green}, {blue})");
+        }
+        let percent = (u32::from(alpha) * 100 + 127) / 255;
+        let share = if (percent * 255 + 50) / 100 == u32::from(alpha) {
+            f64::from(percent) / 100.0
+        } else {
+            f64::from((u32::from(alpha) * 1000 + 127) / 255) / 1000.0
+        };
+        format!("rgba({red}, {green}, {blue}, {share})")
     }
 }
 
@@ -627,6 +697,16 @@ impl Resolve for Amount {
     fn resolve(&self, context: &Context<'_>) -> Length {
         self.resolve(&context.scale)
     }
+
+    fn said(out: &Length) -> String {
+        match out {
+            Length::Line(px, 0.0) => format!("{px}px"),
+            Length::Line(0.0, percent) => format!("{percent}%"),
+            Length::Line(px, percent) if *px < 0.0 => format!("calc({percent}% - {}px)", -px),
+            Length::Line(px, percent) => format!("calc({percent}% + {px}px)"),
+            Length::Math(_) => format!("{}px", out.at(0.0)),
+        }
+    }
 }
 
 impl Resolve for Extent<Amount> {
@@ -635,6 +715,18 @@ impl Resolve for Extent<Amount> {
     fn resolve(&self, context: &Context<'_>) -> Self::Out {
         self.map(|length| length.resolve(&context.scale))
     }
+
+    fn said(out: &Self::Out) -> String {
+        match out {
+            Extent::Auto => "auto".into(),
+            Extent::None => "none".into(),
+            Extent::Length(length) => Amount::said(length),
+            Extent::MinContent => "min-content".into(),
+            Extent::MaxContent => "max-content".into(),
+            Extent::FitContent(_) => "fit-content".into(),
+            Extent::Stretch => "stretch".into(),
+        }
+    }
 }
 
 impl Resolve for Distance {
@@ -642,6 +734,10 @@ impl Resolve for Distance {
 
     fn resolve(&self, context: &Context<'_>) -> f32 {
         self.0.at(&context.scale, context.scale.font)
+    }
+
+    fn said(out: &f32) -> String {
+        format!("{out}px")
     }
 }
 
@@ -655,6 +751,10 @@ impl Resolve for LineWidth {
         } else {
             width
         }
+    }
+
+    fn said(out: &f32) -> String {
+        format!("{out}px")
     }
 }
 
@@ -673,6 +773,10 @@ impl Resolve for FontSize {
             Self::Smaller => parent / 1.2,
         }
     }
+
+    fn said(out: &f32) -> String {
+        format!("{out}px")
+    }
 }
 
 impl Resolve for FontWeight {
@@ -690,6 +794,10 @@ impl Resolve for FontWeight {
             Self::Lighter => 700.0,
         }
     }
+
+    fn said(out: &f32) -> String {
+        format!("{out}")
+    }
 }
 
 impl Resolve for LineHeight<Amount> {
@@ -702,6 +810,14 @@ impl Resolve for LineHeight<Amount> {
             Self::Length(amount) => {
                 LineHeight::Length(amount.at(&context.scale, context.scale.font).max(0.0))
             }
+        }
+    }
+
+    fn said(out: &Self::Out) -> String {
+        match out {
+            LineHeight::Normal => "normal".into(),
+            LineHeight::Times(times) => format!("{times}"),
+            LineHeight::Length(length) => format!("{length}px"),
         }
     }
 }
@@ -720,6 +836,20 @@ impl Resolve for VerticalAlign<Amount> {
             Self::Sub => VerticalAlign::Sub,
             Self::Super => VerticalAlign::Super,
             Self::Raise(amount) => VerticalAlign::Raise(amount.resolve(&context.scale)),
+        }
+    }
+
+    fn said(out: &Self::Out) -> String {
+        match out {
+            VerticalAlign::Baseline => "baseline".into(),
+            VerticalAlign::Top => "top".into(),
+            VerticalAlign::Middle => "middle".into(),
+            VerticalAlign::Bottom => "bottom".into(),
+            VerticalAlign::TextTop => "text-top".into(),
+            VerticalAlign::TextBottom => "text-bottom".into(),
+            VerticalAlign::Sub => "sub".into(),
+            VerticalAlign::Super => "super".into(),
+            VerticalAlign::Raise(length) => Amount::said(length),
         }
     }
 }
@@ -763,6 +893,14 @@ impl<C: Resolve, L: Resolve> Resolve for Image<C, L> {
             })),
         }
     }
+
+    fn said(out: &Self::Out) -> String {
+        match out {
+            Image::None => "none".into(),
+            Image::Address(address) => format!("url(\"{address}\")"),
+            Image::Gradient(_) => "linear-gradient()".into(),
+        }
+    }
 }
 
 impl<L: Resolve> Resolve for ImageSize<L> {
@@ -791,6 +929,21 @@ impl Resolve for Shadow<Color, Amount> {
             spread: px(&self.spread),
             is_inset: self.is_inset,
         }
+    }
+
+    fn said(out: &Self::Out) -> String {
+        let Shadow {
+            color,
+            offset: (x, y),
+            blur,
+            spread,
+            is_inset,
+        } = out;
+        let inset = if *is_inset { " inset" } else { "" };
+        format!(
+            "{} {x}px {y}px {blur}px {spread}px{inset}",
+            Color::said(color)
+        )
     }
 }
 
@@ -2200,4 +2353,72 @@ pub fn tab_size(cursor: &mut Cursor<'_>) -> Option<LineHeight<Amount>> {
     Amount::length(cursor)?
         .not_negative()
         .map(LineHeight::Length)
+}
+
+impl fmt::Display for Display {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(match self {
+            Self::None => "none",
+            Self::Contents => "contents",
+            Self::Block => "block",
+            Self::Inline => "inline",
+            Self::InlineBlock => "inline-block",
+            Self::FlowRoot => "flow-root",
+            Self::ListItem => "list-item",
+            Self::Flex => "flex",
+            Self::InlineFlex => "inline-flex",
+            Self::OldFlex => "-webkit-box",
+            Self::InlineOldFlex => "-webkit-inline-box",
+            Self::Grid => "grid",
+            Self::InlineGrid => "inline-grid",
+            Self::Table => "table",
+            Self::InlineTable => "inline-table",
+            Self::RowGroup => "table-row-group",
+            Self::HeaderGroup => "table-header-group",
+            Self::FooterGroup => "table-footer-group",
+            Self::Row => "table-row",
+            Self::Cell => "table-cell",
+            Self::Column => "table-column",
+            Self::ColumnGroup => "table-column-group",
+            Self::Caption => "table-caption",
+        })
+    }
+}
+
+impl fmt::Display for Align {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(match self {
+            Self::Normal => "normal",
+            Self::Auto => "auto",
+            Self::Start => "start",
+            Self::End => "end",
+            Self::Center => "center",
+            Self::Stretch => "stretch",
+            Self::Baseline => "baseline",
+            Self::LastBaseline => "last baseline",
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::FlexStart => "flex-start",
+            Self::FlexEnd => "flex-end",
+            Self::SpaceBetween => "space-between",
+            Self::SpaceAround => "space-around",
+            Self::SpaceEvenly => "space-evenly",
+        })
+    }
+}
+
+impl fmt::Display for Decoration {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let lines = [
+            (self.under, "underline"),
+            (self.over, "overline"),
+            (self.through, "line-through"),
+        ];
+        let lines: Vec<&str> = lines
+            .into_iter()
+            .filter_map(|(is_on, name)| is_on.then_some(name))
+            .collect();
+        out.write_str(if lines.is_empty() { "none" } else { "" })?;
+        out.write_str(&lines.join(" "))
+    }
 }

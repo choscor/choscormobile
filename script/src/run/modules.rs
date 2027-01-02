@@ -7,6 +7,7 @@ use crate::names;
 use crate::object::{Kind, Reaction, State};
 use crate::parser::{Exported, Imported, Record};
 use crate::shape::Flags;
+use alloc::collections::BTreeSet;
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -21,6 +22,7 @@ pub struct Module {
     namespace: Option<ObjectRef>,
     about: Option<ObjectRef>,
     runner: Option<ObjectRef>,
+    is_loading: bool,
     is_linked: bool,
     is_started: bool,
     evaluation: Option<usize>,
@@ -81,6 +83,7 @@ impl Engine {
             namespace: None,
             about: None,
             runner: None,
+            is_loading: false,
             is_linked: false,
             is_started: false,
             evaluation: None,
@@ -96,6 +99,9 @@ impl Engine {
         };
         let known = |module: &Module| module.address == address;
         if let Some(place) = self.modules.iter().position(known) {
+            if !self.modules[place].is_loading {
+                self.load_requests(place)?;
+            }
             return Ok(place);
         }
         let place = self.add_module(&address, &source)?;
@@ -104,6 +110,13 @@ impl Engine {
     }
 
     pub(crate) fn load_requests(&mut self, place: usize) -> Done<()> {
+        self.modules[place].is_loading = true;
+        let result = self.load_all_requests(place);
+        self.modules[place].is_loading = false;
+        result
+    }
+
+    fn load_all_requests(&mut self, place: usize) -> Done<()> {
         let module = &self.modules[place];
         let address = module.address.clone();
         let wanted = module.record.requests.clone();
@@ -255,8 +268,20 @@ impl Engine {
         into.push(place);
     }
 
+    fn load_graph(&mut self, place: usize) -> Done<()> {
+        let mut waiting = Vec::from([place]);
+        let mut seen = BTreeSet::new();
+        while let Some(place) = waiting.pop() {
+            if seen.insert(place) {
+                self.load_requests(place)?;
+                waiting.extend(&self.modules[place].requests);
+            }
+        }
+        Ok(())
+    }
+
     pub fn run_module(&mut self, place: usize) -> Done<ObjectRef> {
-        self.load_requests(place)?;
+        self.load_graph(place)?;
         self.link(place)?;
         if let Some(evaluation) = self.modules[place].evaluation {
             let evaluation = &self.evaluations[evaluation];
@@ -407,9 +432,26 @@ impl Engine {
         let promise = self.new_promise();
         let value = self.top();
         let from = here.code.text.name.clone();
+        let request = match self.letters(value) {
+            Ok(request) => request.text(),
+            Err(Thrown::Value(error)) => {
+                self.reject(promise, error);
+                return Ok(Value::Object(promise));
+            }
+            Err(thrown) => return Err(thrown),
+        };
+        let is_late = self
+            .wait_module
+            .is_some_and(|wait| wait(self, &request, &from, promise));
+        if !is_late {
+            self.finish_import(&request, &from, promise)?;
+        }
+        Ok(Value::Object(promise))
+    }
+
+    pub fn finish_import(&mut self, request: &str, from: &str, promise: ObjectRef) -> Done<()> {
         let result = (|| {
-            let request = self.letters(value)?.text();
-            let place = self.module(&request, &from)?;
+            let place = self.module(request, from)?;
             let waited = self.run_module(place)?;
             Ok((place, waited))
         })();
@@ -431,6 +473,18 @@ impl Engine {
             Err(Thrown::Value(error)) => self.reject(promise, error),
             Err(thrown) => return Err(thrown),
         }
-        Ok(Value::Object(promise))
+        Ok(())
+    }
+
+    pub fn requests_of(&mut self, source: &str) -> Vec<String> {
+        self.heap.atoms.is_pinning = true;
+        let parsed = crate::parser::module(source, &mut self.heap.atoms);
+        self.heap.atoms.is_pinning = false;
+        let Ok((_, record)) = parsed else {
+            return Vec::new();
+        };
+        let atoms = &self.heap.atoms;
+        let requests = record.requests.iter();
+        requests.map(|name| atoms.letters(*name).text()).collect()
     }
 }

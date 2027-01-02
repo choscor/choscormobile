@@ -90,7 +90,7 @@ fn clip(time: f64) -> f64 {
 }
 
 static DATE: Native = class("Date", 7, |engine, call| {
-    let now = (engine.clock)();
+    let now = (engine.clock)(engine);
     let Some(new_target) = call.new_target else {
         let text = engine.date_text(now, true, true);
         return Ok(engine.heap.str(&text));
@@ -120,7 +120,9 @@ static DATE: Native = class("Date", 7, |engine, call| {
 });
 
 static STATICS: &[Native] = &[
-    method("now", 0, |engine, _| Ok(Value::Number((engine.clock)()))),
+    method("now", 0, |engine, _| {
+        Ok(Value::Number((engine.clock)(engine)))
+    }),
     method("parse", 1, |engine, call| {
         let text = engine.argument(call, 0);
         let text = engine.letters(text)?.text();
@@ -580,7 +582,7 @@ impl Engine {
 
     pub fn to_local(&self, time: f64) -> f64 {
         if time.is_finite() {
-            time + (self.offset)(time)
+            time + (self.offset)(self, time)
         } else {
             time
         }
@@ -590,8 +592,8 @@ impl Engine {
         if !time.is_finite() {
             return time;
         }
-        let guess = time - (self.offset)(time);
-        time - (self.offset)(guess)
+        let guess = time - (self.offset)(self, time);
+        time - (self.offset)(self, guess)
     }
 
     fn date_fields(&mut self, call: &Call) -> Done<Fields> {

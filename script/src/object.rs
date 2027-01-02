@@ -202,6 +202,8 @@ pub enum Kind {
     Data(Box<View>),
     Module(u32),
     Host(u32, u64),
+    Held(u32, Vec<Value>),
+    Named(u32, Vec<Value>),
 }
 
 #[expect(clippy::struct_excessive_bools)]
@@ -239,6 +241,23 @@ impl Object {
     }
 
     #[must_use]
+    pub fn held(&self, sort: u32) -> Option<&[Value]> {
+        match &self.kind {
+            Kind::Held(known, values) | Kind::Named(known, values) if *known == sort => {
+                Some(values)
+            }
+            _ => None,
+        }
+    }
+
+    pub const fn held_mut(&mut self) -> Option<&mut Vec<Value>> {
+        match &mut self.kind {
+            Kind::Held(_, values) | Kind::Named(_, values) => Some(values),
+            _ => None,
+        }
+    }
+
+    #[must_use]
     pub const fn free() -> Self {
         Self::new(ShapeRef(0), Kind::Free)
     }
@@ -252,7 +271,10 @@ impl Object {
             Kind::Generator(generator) => {
                 size_of::<Generator>() + generator.stack.len() * size_of::<Value>()
             }
-            Kind::Plain | Kind::Array => 0,
+            Kind::Plain | Kind::Array | Kind::Host(..) => 0,
+            Kind::Held(_, values) | Kind::Named(_, values) => {
+                values.capacity() * size_of::<Value>()
+            }
             _ => 64,
         };
         (self.slots.capacity() + self.elements.capacity()) * size_of::<Value>() + inner
@@ -312,6 +334,8 @@ impl Object {
                 }
             }
             Kind::Walk(walk) => walk.trace(marker, heap),
+            Kind::Host(_, id) => marker.host(*id),
+            Kind::Held(_, values) | Kind::Named(_, values) => marker.all(values, heap),
             Kind::Proxy(pair) => {
                 for object in pair.0.iter().chain([&pair.1]) {
                     marker.object(*object);

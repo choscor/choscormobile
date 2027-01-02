@@ -185,6 +185,10 @@ impl Engine {
                 let flags = Flags::WRITABLE.and(Flags::LISTED);
                 Some(value.map(|value| Own::plain(value, flags)))
             }
+            Kind::Named(..) if !self.heap.atoms.is_symbol(name) => {
+                let value = (self.naming?.get)(self, object, name)?;
+                Some(Some(Own::plain(value, Flags::ALL)))
+            }
             _ => None,
         }
     }
@@ -239,6 +243,11 @@ impl Engine {
             }));
         }
         Ok(Some(Own::plain(value, flags)))
+    }
+
+    #[must_use]
+    pub fn slot_value(&self, object: ObjectRef, name: Atom) -> Option<Value> {
+        self.own_data(object, name)
     }
 
     pub(crate) fn own_data(&self, object: ObjectRef, name: Atom) -> Option<Value> {
@@ -411,7 +420,7 @@ impl Engine {
             let here = self.heap.object(object);
             if matches!(
                 here.kind,
-                Kind::Proxy(_) | Kind::View(_) | Kind::Text(_) | Kind::Module(_)
+                Kind::Proxy(_) | Kind::View(_) | Kind::Text(_) | Kind::Module(_) | Kind::Named(..)
             ) || here.kind_is_array_length(name)
             {
                 return self.get_for(object, name, holder);
@@ -606,7 +615,12 @@ impl Engine {
         let here = self.heap.object(object);
         if matches!(
             here.kind,
-            Kind::Proxy(_) | Kind::View(_) | Kind::Text(_) | Kind::Array | Kind::Module(_)
+            Kind::Proxy(_)
+                | Kind::View(_)
+                | Kind::Text(_)
+                | Kind::Array
+                | Kind::Module(_)
+                | Kind::Named(..)
         ) {
             return Ok(());
         }
@@ -655,6 +669,10 @@ impl Engine {
             if let Kind::Module(_) = here.kind {
                 return Ok(false);
             }
+            if receiver == Value::Object(object) && self.set_named(object, name, value)? {
+                return Ok(true);
+            }
+            let here = self.heap.object(object);
             if let Kind::View(_) = here.kind
                 && let Some(index) = self.view_index(name)
             {
@@ -846,6 +864,11 @@ impl Engine {
             Kind::Array if name == names::LENGTH => return self.define_length(object, found),
             _ => {}
         }
+        if let Some(value) = found.value
+            && self.set_named(object, name, value)?
+        {
+            return Ok(true);
+        }
         let old = self.own(object, name)?;
         let here = self.heap.object(object);
         let Some(old) = old else {
@@ -859,6 +882,16 @@ impl Engine {
         }
         self.change_own(object, name, &old, found);
         Ok(true)
+    }
+
+    fn set_named(&mut self, object: ObjectRef, name: Atom, value: Value) -> Done<bool> {
+        if let Kind::Named(..) = self.heap.object(object).kind
+            && !self.heap.atoms.is_symbol(name)
+            && let Some(naming) = self.naming
+        {
+            return (naming.set)(self, object, name, value);
+        }
+        Ok(false)
     }
 
     fn define_length(&mut self, array: ObjectRef, found: &Found) -> Done<bool> {
@@ -954,6 +987,13 @@ impl Engine {
         if let Kind::Proxy(_) = self.heap.object(object).kind {
             return self.deeper(|engine| engine.proxy_delete(object, name));
         }
+        if let Kind::Named(..) = self.heap.object(object).kind
+            && !self.heap.atoms.is_symbol(name)
+            && let Some(naming) = self.naming
+            && (naming.delete)(self, object, name)
+        {
+            return Ok(true);
+        }
         let Some(own) = self.own(object, name)? else {
             return Ok(true);
         };
@@ -1010,9 +1050,19 @@ impl Engine {
         if let Kind::Proxy(_) = self.heap.object(object).kind {
             return self.deeper(|engine| engine.proxy_keys(object));
         }
-        let here = self.heap.object(object);
         let mut indexes: Vec<u32> = Vec::new();
         let (mut texts, mut symbols) = (Vec::new(), Vec::new());
+        if let Kind::Named(..) = self.heap.object(object).kind
+            && let Some(naming) = self.naming
+        {
+            for name in (naming.names)(self, object) {
+                match name.index() {
+                    Some(index) => indexes.push(index),
+                    None => texts.push(name),
+                }
+            }
+        }
+        let here = self.heap.object(object);
         let count = match &here.kind {
             Kind::Text(text) => self.heap.length(*text),
             Kind::View(_) => self.view_length(object).unwrap_or(0),

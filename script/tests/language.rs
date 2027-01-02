@@ -190,6 +190,28 @@ fn modules_share_live_names() {
 }
 
 #[test]
+fn a_module_that_cannot_be_loaded_breaks_no_other() {
+    let mut engine = Engine::new(64 << 20);
+    engine.load_module = Some(|_, asked, _| {
+        let source = match asked {
+            "b" => "import 'c'; import 'missing'",
+            "c" => "import { b } from 'd'",
+            "d" => "export * from 'b'; export const b = 1",
+            _ => return None,
+        };
+        Some((asked.into(), source.into()))
+    });
+    for (name, source) in [
+        ("one", "import 'b'"),
+        ("two", "import 'c'"),
+        ("three", "import 'd'"),
+    ] {
+        let place = engine.add_module(name, source).ok().unwrap();
+        assert!(engine.run_module(place).is_err(), "{name}");
+    }
+}
+
+#[test]
 fn a_page_cannot_see_the_clock_or_the_host_unless_it_is_given_one() {
     check(&[
         ("Date.now()", "0"),

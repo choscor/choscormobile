@@ -5,11 +5,11 @@
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_user::clock::{ticks, ticks_to_ns};
 use choscormobile_user::heap::Heap;
-use choscormobile_user::kernel::{Slot, notify, receive, reply};
+use choscormobile_user::kernel::{Slot, notify, random_words, receive, reply, unix_time_ns};
 use choscormobile_user::layout::{PAGE_SIZE, PLACES_OF_PAGES, WINDOWS_OF_PAGES};
 use choscormobile_user::screen::SCALE_PERCENT;
 use choscormobile_user::shared::Shared;
-use choscormobile_webdesk::{Counter, FRESH, WINDOW_BYTES, Window};
+use choscormobile_webdesk::{Counter, FRESH, Moment, WINDOW_BYTES, Window};
 
 const REQUESTS: Slot = Slot(0);
 const PLACE_BYTES: usize = PAGE_SIZE + WINDOW_BYTES;
@@ -86,8 +86,12 @@ fn main(_: u64) {
             &mut place,
         )));
         if counter.client_to_serve() == Some(request.badge) {
-            let now = ticks_to_ns(ticks()) / NANOSECONDS_PER_MILLISECOND;
-            counter.work(now, &mut place);
+            let moment = Moment {
+                now: ticks_to_ns(ticks()) / NANOSECONDS_PER_MILLISECOND,
+                unix: unix_time_ns() / NANOSECONDS_PER_MILLISECOND,
+                seed: random_words().map_or(0, |words| words[0]),
+            };
+            counter.work(moment, &mut place);
             HEAP.give_back();
             tell(request.badge);
         }

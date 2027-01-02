@@ -12,5 +12,5 @@ mod wire;
 pub use address::answer_at_home;
 pub use client::{Client, Finished, Line};
 pub use counter::{Counter, Window};
-pub use desk::{Desk, MOST_UNPACKED, Order, Reply};
+pub use desk::{Desk, MOST_UNPACKED, Moment, Order, Reply};
 pub use wire::{FRESH, Request, WINDOW_BYTES, Words};

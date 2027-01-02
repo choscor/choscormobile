@@ -1,4 +1,4 @@
-use choscormobile_webdesk::{Desk, Order, Reply};
+use choscormobile_webdesk::{Desk, Moment, Order, Reply};
 
 const PAGE: &str = "<title>A</title><meta name=viewport content='width=device-width'>\
 <body style='margin:0;height:2000px;background:#00f'><a href=b>b</a><select><option>1<option>2</select><input name=q>";
@@ -8,7 +8,11 @@ fn order(desk: &mut Desk, kind: &str, text: &str, data: &[u8], now: u64) -> Opti
         kind,
         text,
         data,
-        now,
+        moment: Moment {
+            now,
+            unix: now,
+            seed: 1,
+        },
     })
 }
 
@@ -74,6 +78,8 @@ fn strange_orders_never_stop_the_desk() {
         "lift",
         "tap",
         "glide",
+        "tick",
+        "travel",
         "write",
         "enter",
         "stop typing",
