@@ -10,7 +10,7 @@ APP_TARGET=aarch64-unknown-none
 IMAGE=target/$TARGET/release/choscormobile-kernel
 LOADER=target/$TARGET/release/choscormobile-loader
 SYSTEM=target/system
-MOST_BYTES_BEFORE_LOADER=$((6 << 20))
+MOST_SYSTEM_BYTES=$((6 << 20))
 SYSTEM_AGE=1
 AUTHORITY=target/test-authority
 SERVER_PORT=24433
@@ -474,7 +474,7 @@ emulate() {
         -audiodev "${SOUND:-driver=none},id=sound" -device virtio-sound-device,audiodev=sound \
         -netdev "${NETWORK:-user,restrict=on,ipv6=off},id=network" -device virtio-net-device,netdev=network \
         -device ramfb -display none -no-reboot \
-        ${SYSTEM:+-fw_cfg "name=opt/choscormobile/system,file=$SYSTEM"} -kernel "$LOADER" "$@"
+        ${SYSTEM:+-initrd "$SYSTEM"} -kernel "$LOADER" "$@"
 }
 
 run_until_off() {
@@ -551,6 +551,9 @@ processors_test() {
     say 'Starting where the first piece of memory is too small'
     FIRST_MEMORY_MIB=64 boot_logged target/machine-test.log -smp 4
     grep -q 'memory : from 0x44000000' target/machine-test.log || die 'the system did not move to the memory that has room'
+    say 'Starting the loader at another address'
+    { head -c 8 "$LOADER"; printf '\0\0\200\2'; tail -c +13 "$LOADER"; } >target/moved-loader
+    LOADER=target/moved-loader boot_logged target/machine-test.log -smp 4
     failure_is_on_the_screen target/processor-test.log
     grep -q "apps could learn what the kernel knows on this processor" target/processor-test.log ||
         die 'the kernel started on a processor where it cannot protect itself'
@@ -1808,8 +1811,8 @@ loader_test() {
     is_refused 'a system with other bytes in the middle' "$wrong" "$changed"
     sign_with "$SYSTEM_AGE" target/other-secret-key target/other-public-key "$wrong"
     is_refused 'a system that someone else signed' "$wrong" "$changed"
-    head -c "$MOST_BYTES_BEFORE_LOADER" /dev/zero | cat "$SYSTEM" - >"$wrong"
-    is_refused 'a system that would reach into the loader' "$wrong" 'the system is too large'
+    head -c "$MOST_SYSTEM_BYTES" /dev/zero | cat "$SYSTEM" - >"$wrong"
+    is_refused 'a system that is larger than its room' "$wrong" 'the system is too large'
     create_counter "$COUNTER"
     sign_with "$((SYSTEM_AGE + 40))" "$SYSTEM_KEY" "$SYSTEM_MAKER" "$wrong"
     SYSTEM=$wrong run_until_off target/loader-test.log || die 'a newer system did not start, see target/loader-test.log'

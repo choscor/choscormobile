@@ -530,8 +530,8 @@ phone's memory isn't cleared either. Code that forgets to clear its memory fails
 
 ## Starting only our own system
 
-The emulator doesn't start the kernel. It starts `loader/`, a small program that reads the system from
-the emulator, checks its signature, and only then jumps to it. A system that is missing, unsigned,
+The emulator doesn't start the kernel. It starts `loader/`, a small program that copies the system from
+where the firmware put it, checks its signature, and only then jumps to it. A system that is missing, unsigned,
 changed, too large or signed by someone else is never started: the loader says so and turns the phone
 off.
 
@@ -542,8 +542,10 @@ off.
 - This is groundwork for secure boot, not secure boot. Nothing checks the loader itself. On a phone, its
   chip has to do that, and not every phone lets us put our own key there.
 - The loader reads from the firmware's description which memory the phone has and which parts are taken. It
-  puts the system at the first free 232 MiB, and the kernel runs from wherever it lands. The loader itself
-  still has to start at one fixed address.
+  puts the system at the first free 232 MiB, and the kernel runs from wherever it lands.
+- The loader has the image format that phones use for an ARM64 kernel, and runs at any address that is a
+  multiple of 4 KiB. The firmware hands over the signed system as the file that Linux phones use for their
+  first file system (`linux,initrd-start`). The loader checks its own copy, not the one in the firmware's hands.
 - Each system carries a number, its age, that the signature covers. The loader refuses a system that is
   older than the newest one that ran, so nobody can bring back an old fault by starting an old system.
   Raise `SYSTEM_AGE` in `sim.sh` by one when older systems must no longer start.
@@ -831,7 +833,8 @@ What this leaves open:
 | `loader/` | Starts first, and starts the system only when its signature is right. `boot.s` is its handwritten assembly |
 | `startup/` | The form of a signed system and the check of its signature, without unsafe code |
 | `signer/` | Signs the system on the computer that built it |
-| `settings/` | Reads the files that the emulator hands over, for the loader and the kernel |
+| `settings/` | Reads the files that the emulator hands over to the kernel |
+| `notice/` | Draws the reason on the screen when the kernel has to stop |
 | `kcore/` | The kernel's decisions, without unsafe code or hardware access: rights, messages, memory ownership, page tables |
 | `kernel/src/kernel.rs` | Carries out kernel calls and switches between processes |
 | `kernel/src/manifest.rs`, `manifest/` | The fixed lists of processes, and what each may do: `rules.rs` with the rules that every list must follow, `checks.rs` with the referee and the attackers, `storage.rs` with the store, `internet.rs` with the network service, `encryption.rs` with the encryption in front of it, `netbox.rs` and `tlsbox.rs` with what the lists share about those two processes, and `app.rs` with the store, its keeper, the network service and its encryption, the shell, the home screen and 6 places for apps |

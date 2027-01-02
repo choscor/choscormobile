@@ -43,14 +43,25 @@ pub fn core_addresses(tree: &[u8]) -> impl Iterator<Item = u64> + '_ {
                 && found.node.starts_with(b"cpu@")
                 && found.name == b"reg"
         })
-        .filter_map(|found| {
-            let address = tree.get(found.place)?;
-            match address.len() {
-                WORD => word_at(address, 0).map(u64::from),
-                TWO_WORDS => Some(u64::from_be_bytes(address.try_into().ok()?)),
-                _ => None,
-            }
-        })
+        .filter_map(|found| number(tree.get(found.place)?))
+}
+
+fn number(bytes: &[u8]) -> Option<u64> {
+    match bytes.len() {
+        WORD => word_at(bytes, 0).map(u64::from),
+        TWO_WORDS => Some(u64::from_be_bytes(bytes.try_into().ok()?)),
+        _ => None,
+    }
+}
+
+pub fn file_from_firmware(tree: &[u8]) -> Option<Range<u64>> {
+    let [start, end] = [&b"linux,initrd-start"[..], b"linux,initrd-end"]
+        .map(|name| number(tree.get(find_property(tree, b"chosen", name)?)?));
+    let file = start?..end?;
+    memory(tree)
+        .any(|memory| memory.start <= file.start && file.end <= memory.end)
+        .then_some(file)
+        .filter(|file| !file.is_empty())
 }
 
 pub fn memory(tree: &[u8]) -> impl Iterator<Item = Range<u64>> + Clone + '_ {
