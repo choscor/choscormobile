@@ -3,15 +3,15 @@
 
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_shell::{
-    Alarms, AppId, Area, Attempt, CONTACTS, Edges, Effect, FILES, Guard, Light, MESSAGES, NewTexts,
-    Outcome, PHOTOS, Phase as Contact, Preferences, Report, Request, Ringer, Shell,
-    Slot as AppSlot, Surface, Touch as Contacted, is_passcode,
+    Alarms, AppId, Area, Attempt, Background, CONTACTS, Edges, Effect, FILES, Guard, Light,
+    MESSAGES, NewTexts, Outcome, PHOTOS, Phase as Contact, Preferences, Report, Request, Ringer,
+    Shell, Slot as AppSlot, Surface, Touch as Contacted, Turn, is_passcode,
 };
 use choscormobile_user::button::ButtonService;
 use choscormobile_user::clock::{minute_of_day, ticks, ticks_per_second, ticks_to_ns};
 use choscormobile_user::kernel::{
-    Received, Slot, is_stopped, notify, random_words, receive_until, reply, restart, stop,
-    unix_time_ns,
+    Received, Slot, freeze, is_stopped, notify, random_words, receive_until, reply, restart, stop,
+    thaw, unix_time_ns,
 };
 use choscormobile_user::layout::SURFACES_TO_READ;
 use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
@@ -114,6 +114,8 @@ struct System {
     orders: Orders,
     tickets: [Option<Ticket>; APPS],
     shell: Shell<APPS>,
+    background: Background<APPS>,
+    background_rested_at: u64,
     waiting: [Waiting; SURFACES],
     place: Place,
     picked: Picked,
@@ -312,6 +314,8 @@ fn main(_: u64) {
         orders: Orders::default(),
         tickets: [None; APPS],
         shell: Shell::new(edges).locked(),
+        background: Background::EMPTY,
+        background_rested_at: milliseconds(),
         waiting: [Waiting::EMPTY; SURFACES],
         place: Place {
             bytes: [0; LONGEST_PLACE],
@@ -422,6 +426,7 @@ impl System {
             self.notice_button();
             self.notice_stopped();
         }
+        self.rest_background();
         self.keep_alarms();
         self.sound();
         self.show();
@@ -447,6 +452,7 @@ impl System {
             self.light.next_change(),
             self.alarms.next_change(),
             self.ringer.next_change(),
+            self.background.next_change(),
         ];
         let longest = if is_on {
             LONGEST_SLEEP
@@ -472,6 +478,20 @@ impl System {
         for effect in effects.all.into_iter().flatten() {
             self.apply(effect);
         }
+    }
+
+    fn rest_background(&mut self) {
+        let elapsed = u32::try_from(self.now - self.background_rested_at).unwrap_or(u32::MAX);
+        self.background_rested_at = self.now;
+        self.background
+            .advance(&self.shell, elapsed, |turn| match turn {
+                Turn::Freeze(slot) => {
+                    freeze(process(Surface::App(slot)));
+                }
+                Turn::Thaw(slot) => {
+                    thaw(process(Surface::App(slot)));
+                }
+            });
     }
 
     fn pass_time(&mut self) {
@@ -1188,6 +1208,11 @@ impl System {
     fn send(&mut self, surface: Surface, event: Event) {
         if surface == Surface::Home {
             self.light.home_has_news();
+        }
+        if let Surface::App(slot) = surface
+            && self.background.has_news(slot)
+        {
+            thaw(process(surface));
         }
         if self.waiting[number(surface)].push(event) {
             notify(endpoint(surface));

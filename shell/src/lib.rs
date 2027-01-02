@@ -2,6 +2,7 @@
 
 mod alarms;
 mod area;
+mod background;
 mod compose;
 mod guard;
 mod light;
@@ -14,6 +15,7 @@ mod shell;
 
 pub use alarms::Alarms;
 pub use area::{Area, Edges};
+pub use background::{Background, TIME_TO_FINISH, Turn};
 pub use guard::{Attempt, FREE_TRIES, Guard, Key, LONGEST_PASSCODE, Outcome, is_passcode};
 pub use light::Light;
 pub use new_texts::NewTexts;

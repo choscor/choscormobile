@@ -24,6 +24,7 @@ pub struct Cores<const CORES: usize, const PROCESSES: usize> {
     mixed: bool,
     pub(crate) running: [Option<ProcessId>; CORES],
     pub(crate) taken: [bool; PROCESSES],
+    pub(crate) frozen: [bool; PROCESSES],
     pub(crate) alarms: [u64; CORES],
 }
 
@@ -36,6 +37,7 @@ impl<const CORES: usize, const PROCESSES: usize> Cores<CORES, PROCESSES> {
             mixed: false,
             running: [None; CORES],
             taken: [false; PROCESSES],
+            frozen: [false; PROCESSES],
             alarms: [u64::MAX; CORES],
         }
     }
@@ -77,9 +79,19 @@ impl<const CORES: usize, const PROCESSES: usize> Cores<CORES, PROCESSES> {
     pub const fn take(&mut self, core: usize) -> Option<ProcessId> {
         let process = self.running[core].take();
         if let Some(process) = process {
-            self.taken[process.index()] = false;
+            self.taken[process.index()] = self.frozen[process.index()];
         }
         process
+    }
+
+    pub const fn freeze(&mut self, process: ProcessId) {
+        self.frozen[process.index()] = true;
+        self.taken[process.index()] = true;
+    }
+
+    pub fn thaw(&mut self, process: ProcessId) {
+        self.frozen[process.index()] = false;
+        self.taken[process.index()] = self.core_of(process).is_some();
     }
 
     pub fn core_of(&self, process: ProcessId) -> Option<usize> {
@@ -147,7 +159,7 @@ impl<const CORES: usize, const PROCESSES: usize> Cores<CORES, PROCESSES> {
         let runs = |process| (0..CORES).filter(move |core| self.running[*core] == Some(process));
         (0..PROCESSES).all(|index| {
             let times = runs(ProcessId::from_index(index)).count();
-            times == usize::from(self.taken[index])
+            times <= 1 && self.taken[index] == (times == 1 || self.frozen[index])
         }) && (0..CORES).all(|core| {
             let is_known = |process: ProcessId| process.index() < PROCESSES;
             self.running[core].is_none_or(|process| self.started[core] && is_known(process))

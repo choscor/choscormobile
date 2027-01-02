@@ -7,12 +7,14 @@ use choscormobile_user::button::ButtonService;
 use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
 use choscormobile_user::disk::{BLOCK_BYTES, Disk, SLOTS};
 use choscormobile_user::echo::{
-    ANSWER_LATE, OPEN_SESSION, READ_SHARED_WORD, REPORT_ARGUMENT, REPORT_BADGE, SPIN_FOREVER,
+    ANSWER_LATE, COUNT_OF_SPINS, OPEN_SESSION, READ_SHARED_WORD, REPORT_ARGUMENT, REPORT_BADGE,
+    SPIN_FOREVER,
 };
 use choscormobile_user::kernel::{
-    Slot, call, call_with_right, create_send_right, drop_right, enter_kernel, give_pages_back,
-    is_stopped, map_memory, map_pages, notify, power_off, random_words, receive, receive_until,
-    reply, restart, start_device, stop, unix_time_ns, wait_for_notice, wait_for_stop, yield_now,
+    Slot, call, call_with_right, create_send_right, drop_right, enter_kernel, freeze,
+    give_pages_back, is_stopped, map_memory, map_pages, notify, power_off, random_words, receive,
+    receive_until, reply, restart, start_device, stop, thaw, unix_time_ns, wait_for_notice,
+    wait_for_stop, yield_now,
 };
 use choscormobile_user::layout::{
     DELIVERED, DELIVERED_LENGTH, PAGE_SIZE, PRIVATE_VIEW, SCRATCH_PAGES, SECRET_PAGE, SHARED_VIEW,
@@ -321,6 +323,10 @@ fn check_supervision(checks: &mut Checks) {
     let is_busy = call(SPARE, Message([SPIN_FOREVER, 0, 0, 0])).status == Status::Completed;
     let has_run = let_others_run();
     yield_now();
+    checks.record(
+        "a supervisor can freeze a busy process, and it goes on where it was",
+        freezes_and_goes_on(),
+    );
     checks.record(
         "a supervisor can stop a process that never pauses",
         is_busy
@@ -633,6 +639,31 @@ fn check_restart(checks: &mut Checks) {
             && wait_for_stop(again) == Status::Completed
             && restart(again, Attack::ReadKernelCode as u64) == Status::Completed,
     );
+}
+
+fn freezes_and_goes_on() -> bool {
+    let spins = || {
+        let_others_run();
+        unsafe { (COUNT_OF_SPINS as *const u64).read_volatile() }
+    };
+    let before = spins();
+    let is_refused = freeze(SPARE) == Status::Denied && thaw(SPARE) == Status::Denied;
+    let goes_on_after_refusal = spins() > before;
+    let is_frozen = freeze(SPARE_SUPERVISION) == Status::Completed;
+    let frozen_at = spins();
+    let stays_frozen = spins() == frozen_at && !is_stopped(SPARE_SUPERVISION);
+    let is_thawed = thaw(SPARE_SUPERVISION) == Status::Completed;
+    let goes_on = spins() > frozen_at;
+    let is_frozen_again = freeze(SPARE_SUPERVISION) == Status::Completed;
+    before > 0
+        && is_refused
+        && goes_on_after_refusal
+        && is_frozen
+        && frozen_at > before
+        && stays_frozen
+        && is_thawed
+        && goes_on
+        && is_frozen_again
 }
 
 fn let_others_run() -> bool {

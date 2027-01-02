@@ -4,10 +4,11 @@
 use choscormobile_kcore::system::Message;
 use choscormobile_user::clock::{ticks, ticks_per_second};
 use choscormobile_user::echo::{
-    ANSWER_LATE, OPEN_SESSION, READ_SHARED_WORD, REPORT_ARGUMENT, REPORT_BADGE, SPIN_FOREVER,
+    ANSWER_LATE, COUNT_OF_SPINS, OPEN_SESSION, READ_SHARED_WORD, REPORT_ARGUMENT, REPORT_BADGE,
+    SPIN_FOREVER,
 };
 use choscormobile_user::kernel::{
-    Slot, create_send_right, drop_right, receive, reply, reply_and_receive,
+    Slot, create_send_right, drop_right, exit, receive, reply, reply_and_receive,
     reply_with_right_and_receive, wait_for_notice,
 };
 use choscormobile_user::layout::{SHARED_VIEW, SHARED_VIEW_BYTES};
@@ -42,9 +43,11 @@ fn main(argument: u64) {
 
 fn spin_forever() -> ! {
     reply(Message::default());
-    loop {
+    for count in 1_u64..=u64::MAX {
+        unsafe { (COUNT_OF_SPINS as *mut u64).write_volatile(count) };
         core::hint::spin_loop();
     }
+    exit()
 }
 
 fn shared_word(offset: u64) -> u64 {

@@ -541,6 +541,7 @@ fn any_consistent_cores() -> Cores<3, 3> {
     cores.slow = kani::any();
     cores.running = kani::any();
     cores.taken = kani::any();
+    cores.frozen = kani::any();
     kani::assume(cores.is_consistent());
     cores
 }
@@ -575,7 +576,16 @@ fn a_process_never_runs_on_two_cores() {
     } else if kani::any() {
         cores.take(core);
         assert!(cores.running[core].is_none());
+    } else if kani::any() {
+        cores.freeze(process);
+        assert!(cores.taken[process.index()]);
+    } else if kani::any() {
+        let was_running = cores.core_of(process);
+        cores.thaw(process);
+        assert!(cores.taken[process.index()] == was_running.is_some());
+        kani::cover!();
     } else if may_be_put {
+        assert!(!cores.frozen[process.index()]);
         cores.put(core, process);
         assert!(cores.core_of(process) == Some(core));
         kani::cover!();

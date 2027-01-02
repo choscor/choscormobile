@@ -19,6 +19,13 @@ fn every_reachable_state() -> HashSet<Few> {
             assert_eq!(taken.take(core), before.running(core));
             let mut next = vec![started, taken];
             for process in (0..PROCESSES).map(ProcessId::from_index) {
+                let mut frozen = before.clone();
+                frozen.freeze(process);
+                let mut thawed = frozen.clone();
+                thawed.thaw(process);
+                assert!(frozen.taken()[process.index()]);
+                assert_eq!(thawed.core_of(process), before.core_of(process));
+                next.extend([frozen, thawed]);
                 let is_free = !before.taken()[process.index()] && before.running(core).is_none();
                 if before.has_started(core) && is_free {
                     let mut put = before.clone();
