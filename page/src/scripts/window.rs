@@ -10,9 +10,9 @@ use choscormobile_script::{Call, Done, Engine, Native, Thrown, method, numbers};
 
 use super::classes::Sort;
 use super::{
-    Action, World, document, elements, events, fail, held, inside, maybe_string, named,
-    node_argument, number, number_argument, page, places, string, styles, text_argument, text_of,
-    this_held, this_node, timers, world, wrap,
+    Action, Key, World, document, elements, events, fail, held, inside, maybe_string, named,
+    node_argument, number, number_argument, page, places, same_object, string, styles,
+    text_argument, text_of, this_held, this_node, timers, world, wrap,
 };
 use crate::address::{Parts, join};
 use crate::css::conditions;
@@ -44,6 +44,12 @@ pub static WINDOW: &[Native] = &[
     method("get frameElement", 0, |_, _| Ok(Value::Null)),
     method("get length", 0, |_, _| Ok(Value::Number(0.0))),
     method("get closed", 0, |_, _| Ok(Value::Bool(false))),
+    method("get customElements", 0, |e, _| {
+        let global = e.global;
+        Ok(same_object(e, global, Key::Registry, |e| {
+            held(e, Sort::CustomElementRegistry, Vec::new())
+        }))
+    }),
     method("get document", 0, |e, _| Ok(wrap(e, Document::ROOT))),
     method("get innerWidth", 0, |e, _| Ok(number(page(e).view().0))),
     method("get innerHeight", 0, |e, _| Ok(number(page(e).view().1))),

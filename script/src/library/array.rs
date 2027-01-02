@@ -84,7 +84,12 @@ static STATICS: &[Native] = &[
         Ok(Value::Object(result))
     }),
     method("fromAsync", 1, |engine, call| {
-        let work = engine.new_function("async function", "values, work, self", FROM_ASYNC)?;
+        let work = engine.new_function(
+            "async function",
+            "anonymous",
+            "values, work, self",
+            FROM_ASYNC,
+        )?;
         let values = engine.arguments(call, 0);
         engine.call(work, call.this, &values)
     }),
@@ -168,7 +173,10 @@ macro_rules! shared {
             }),
             method("join", 1, |e, c| on(e, c, $subject, array::join)),
             method("toLocaleString", 0, |e, c| {
-                on(e, c, $subject, |e, s, _| e.join_list(s, None))
+                on(e, c, $subject, |e, s, c| {
+                    let words = [e.argument(c, 0), e.argument(c, 1)];
+                    e.join_list(s, Err(words))
+                })
             }),
             method("reduce", 1, |e, c| {
                 on(e, c, $subject, |e, s, c| e.reduce_list(s, c, false))
@@ -605,7 +613,7 @@ pub fn join(engine: &mut Engine, subject: Subject, call: &Call) -> Done<Value> {
         Value::Undefined => Letters::of(","),
         between => engine.letters(between)?,
     };
-    engine.join_list(subject, Some(&between))
+    engine.join_list(subject, Ok(&between))
 }
 
 pub fn reverse(engine: &mut Engine, (object, length): Subject, _: &Call) -> Done<Value> {
@@ -971,7 +979,7 @@ impl Engine {
     pub fn join_list(
         &mut self,
         (object, length): Subject,
-        between: Option<&Letters>,
+        between: Result<&Letters, [Value; 2]>,
     ) -> Done<Value> {
         if self.joining.contains(&object) {
             return Ok(self.heap.str(""));
@@ -986,7 +994,7 @@ impl Engine {
         &mut self,
         object: ObjectRef,
         length: f64,
-        between: Option<&Letters>,
+        between: Result<&Letters, [Value; 2]>,
     ) -> Done<Value> {
         let comma = Letters::of(",");
         let mut all = Builder::default();
@@ -997,8 +1005,8 @@ impl Engine {
             }
             let mut value = self.at(object, place)?;
             if !value.is_nothing() {
-                if between.is_none() {
-                    value = self.invoke(value, "toLocaleString", &[])?;
+                if let Err(words) = between {
+                    value = self.invoke(value, "toLocaleString", &words)?;
                 }
                 let letters = self.letters(value)?;
                 all.push(&letters);

@@ -278,3 +278,97 @@ fn a_page_cannot_see_the_clock_or_the_host_unless_it_is_given_one() {
     );
     assert!(matches!(stopped, Err(Thrown::Stop(Stop::TooSlow))));
 }
+
+#[test]
+fn numbers_and_dates_are_written_like_in_each_language() {
+    check(&[
+        ("(1234567.891).toLocaleString('vi')", "1.234.567,891"),
+        (
+            "new Intl.NumberFormat('vi', { style: 'currency', currency: 'VND' }).format(1250000)",
+            "1.250.000\u{a0}₫",
+        ),
+        (
+            "new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(-0.5)",
+            "-$0.50",
+        ),
+        (
+            "new Intl.NumberFormat('en', { notation: 'compact' }).format(1234567)",
+            "1.2M",
+        ),
+        ("(123456789012345678901n).toLocaleString('de')", "123.456.789.012.345.678.901"),
+        (
+            "const zone = { timeZone: 'Asia/Ho_Chi_Minh' };
+             new Date(Date.UTC(2026, 11, 31, 17, 5)).toLocaleDateString('vi', { ...zone, dateStyle: 'full' })",
+            "Thứ Sáu, 1 tháng 1, 2027",
+        ),
+        (
+            "[6, 0].map(month => new Date(Date.UTC(2026, month, 1)).toLocaleTimeString('en-US', { timeZone: 'America/New_York', timeStyle: 'short' })) + ''",
+            "8:00 PM,7:00 PM",
+        ),
+        ("new Date(0).toLocaleDateString('de', { timeZone: 'UTC' })", "1.1.1970"),
+        ("new Date(NaN).toLocaleString()", "Invalid Date"),
+        (
+            "new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 2, roundingIncrement: 5 }).format(1.275) + [0.5, 2].toLocaleString('de')",
+            "1.300,5,2",
+        ),
+    ]);
+}
+
+#[test]
+fn words_are_chosen_ordered_and_cut_like_in_each_language() {
+    check(&[
+        (
+            "['đ', 'z', 'á', 'a', 'e', 'd'].sort(new Intl.Collator('vi').compare).join('')",
+            "aádđez",
+        ),
+        (
+            "['a10', 'a9'].sort(new Intl.Collator('en', { numeric: true }).compare) + ''",
+            "a9,a10",
+        ),
+        ("'a'.localeCompare('A', 'en', { sensitivity: 'base' })", "0"),
+        (
+            "new Intl.PluralRules('en', { type: 'ordinal' }).select(22)",
+            "two",
+        ),
+        ("new Intl.PluralRules('vi').select(1)", "other"),
+        (
+            "new Intl.RelativeTimeFormat('vi', { numeric: 'auto' }).format(-1, 'day')",
+            "hôm qua",
+        ),
+        (
+            "new Intl.RelativeTimeFormat('en').format(-1, 'day')",
+            "1 day ago",
+        ),
+        (
+            "new Intl.ListFormat('vi').format(['a', 'b', 'c'])",
+            "a, b và c",
+        ),
+        (
+            "[...new Intl.Segmenter().segment('e\\u0301👨‍👩‍👧🇻🇳')].length",
+            "3",
+        ),
+        (
+            "[...new Intl.Segmenter('en', { granularity: 'word' }).segment('Hi, you')].filter(cut => cut.isWordLike).length",
+            "2",
+        ),
+        ("new Intl.Locale('vi').maximize().toString()", "vi-Latn-VN"),
+        ("Intl.getCanonicalLocales('EN-us') + ''", "en-US"),
+    ]);
+}
+
+#[test]
+fn wrong_choices_for_a_language_are_refused() {
+    for source in [
+        "'a'.toLocaleUpperCase && new Intl.NumberFormat('e')",
+        "new Intl.DateTimeFormat('en', { timeZone: 'Mars/Base' })",
+        "new Intl.DateTimeFormat('en', { timeZone: '+aéb' })",
+        "new Intl.DateTimeFormat('en', { timeZone: '+é12' })",
+        "new Intl.NumberFormat('en', { maximumFractionDigits: 101 })",
+        "new Intl.NumberFormat('en', { style: 'currency', currency: 'dong' })",
+        "new Intl.DateTimeFormat('en').format(NaN)",
+        "new Intl.PluralRules('en', { type: 'many' })",
+    ] {
+        let caught = format!("try {{ {source}; 'none' }} catch (error) {{ error.name }}");
+        assert_eq!(value_of(&caught), "RangeError", "{source}");
+    }
+}

@@ -16,12 +16,12 @@ fn fetch(address: &str) -> Option<Vec<u8>> {
         .arg(address)
         .output()
         .ok()?;
-    (found.status.success() && !found.stdout.is_empty()).then_some(found.stdout)
+    found.status.success().then_some(found.stdout)
 }
 
 fn settled(tab: &mut Tab, canvas: &mut Canvas) -> Vec<Wish> {
     let mut left = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..40 {
         tab.draw(canvas);
         let mut is_done = true;
         for wish in tab.wishes() {

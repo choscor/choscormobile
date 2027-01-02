@@ -7,9 +7,9 @@ use choscormobile_script::{Call, Done, Engine, Native, method, numbers};
 use super::classes::Sort;
 use super::collections::{self, Filter};
 use super::{
-    Ready, World, bool_argument, create, document, elements, events, fail, held, inside, markup,
-    maybe_wrap, node_argument, node_or_null, nodes, set_inside, stage, string, text_argument,
-    text_of, this_held, this_node, world, wrap, wrapped,
+    Ready, World, bool_argument, create, customs, document, elements, events, fail, held, inside,
+    markup, maybe_wrap, node_argument, node_or_null, nodes, set_inside, stage, string,
+    text_argument, text_of, this_held, this_node, world, wrap, wrapped,
 };
 use crate::dom::{Content, Document, NodeId, Quirks, Space};
 use crate::html;
@@ -149,6 +149,7 @@ pub static DOCUMENT: &[Native] = &[
     method("get designMode", 0, |e, _| Ok(string(e, "off"))),
     method("get activeElement", 0, |e, _| {
         let focused = super::page(e).situation.focused;
+        let focused = focused.map(|id| document(e).told(id, Document::ROOT));
         let found = focused.or_else(|| body(e));
         Ok(maybe_wrap(e, found))
     }),
@@ -167,13 +168,15 @@ pub static DOCUMENT: &[Native] = &[
     method("get implementation", 0, |e, _| {
         Ok(Value::Object(held(e, Sort::DOMImplementation, Vec::new())))
     }),
-    method("get styleSheets", 0, |e, _| super::styles::sheets(e)),
+    method("get styleSheets", 0, |e, _| {
+        super::styles::sheets(e, Document::ROOT)
+    }),
     method("get adoptedStyleSheets", 0, |e, _| {
-        Ok(super::styles::adopted(e))
+        Ok(super::styles::adopted(e, Document::ROOT))
     }),
     method("set adoptedStyleSheets", 1, |e, c| {
         let list = e.argument(c, 0);
-        super::styles::adopt(e, list)?;
+        super::styles::adopt(e, Document::ROOT, list)?;
         Ok(Value::Undefined)
     }),
     method("get cookie", 0, |e, _| {
@@ -188,7 +191,13 @@ pub static DOCUMENT: &[Native] = &[
     method("createElement", 1, |e, c| {
         let name = text_argument(e, c, 0)?;
         check_name(e, &name)?;
-        let id = elements::make(e, &name.to_ascii_lowercase(), Space::Html);
+        let options = e.argument(c, 1);
+        let name = name.to_ascii_lowercase();
+        let id = if this_node(e, c)? == Document::ROOT {
+            customs::create(e, &name, options)?
+        } else {
+            elements::make(e, &name, Space::Html)
+        };
         Ok(wrap(e, id))
     }),
     method("createElementNS", 2, |e, c| {
@@ -203,7 +212,12 @@ pub static DOCUMENT: &[Native] = &[
         let space = elements::space_at(&space);
         let local = name.rsplit(':').next().unwrap_or(&name);
         let name = if space == Space::Html { &name } else { local };
-        let id = elements::make(e, name, space);
+        let id = if space == Space::Html {
+            let (name, options) = (String::from(name), e.argument(c, 2));
+            customs::create(e, &name, options)?
+        } else {
+            elements::make(e, name, space)
+        };
         Ok(wrap(e, id))
     }),
     method("createTextNode", 1, |e, c| {
@@ -298,10 +312,12 @@ pub static DOCUMENT: &[Native] = &[
     method("queryCommandEnabled", 1, |_, _| Ok(Value::Bool(false))),
     method("elementFromPoint", 2, |e, c| {
         let found = super::places::elements_at(e, c)?;
+        let found = super::shadows::seen_from(e, Document::ROOT, found);
         Ok(maybe_wrap(e, found.first().copied()))
     }),
     method("elementsFromPoint", 2, |e, c| {
         let found = super::places::elements_at(e, c)?;
+        let found = super::shadows::seen_from(e, Document::ROOT, found);
         let found = found.into_iter().map(|id| wrap(e, id)).collect();
         Ok(e.array(found))
     }),

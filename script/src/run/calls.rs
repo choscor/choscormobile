@@ -288,6 +288,11 @@ impl Engine {
             Ok(value) | Err(Thrown::Value(value)) => self.heap.kept.push(value),
             _ => {}
         }
+        if self.has_errands
+            && let Some(run) = self.run_errands
+        {
+            self.deeper(run)?;
+        }
         result
     }
 

@@ -159,7 +159,8 @@ impl Engine {
         }
         let body = parts.pop().unwrap_or_default();
         let parameters = parts.join(",");
-        let value = self.new_function(start, &parameters, &body)?;
+        let name = self.caller_name();
+        let value = self.new_function(start, &name, &parameters, &body)?;
         if let (Value::Object(function), Some(new_target)) = (value, call.new_target)
             && new_target != call.function
         {

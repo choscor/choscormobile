@@ -201,6 +201,7 @@ pub enum Kind {
     View(Box<View>),
     Data(Box<View>),
     Module(u32),
+    Speaker(Box<crate::speech::Speaker>),
     Host(u32, u64),
     Held(u32, Vec<Value>),
     Named(u32, Vec<Value>),

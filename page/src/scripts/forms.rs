@@ -1080,6 +1080,7 @@ fn reset(engine: &mut Engine, form: NodeId) -> Done<()> {
     let event = events::new(engine, Sort::Event, "reset", (true, true), &[]);
     if events::dispatch(engine, target, event)? {
         page(engine).reset(form);
+        super::customs::was_reset(engine, form);
     }
     Ok(())
 }
@@ -1120,7 +1121,7 @@ pub fn click(engine: &mut Engine, this: Value, event: ObjectRef) -> Done<bool> {
         return Ok(true);
     };
     let held = document(engine);
-    let active = held.up(id).find(|at| is_active(held, *at));
+    let active = held.shown_up(id).find(|at| is_active(held, *at));
     let before = active.and_then(|active| toggle(engine, active));
     let is_wanted = events::dispatch(engine, target, event)?;
     let Some(active) = active else {
@@ -1189,7 +1190,7 @@ fn activate(engine: &mut Engine, id: NodeId, target: NodeId) -> Done<()> {
         }
     } else if element.is("label") {
         let held = document(engine);
-        let inner = held.up(target).take_while(|at| *at != id);
+        let inner = held.shown_up(target).take_while(|at| *at != id);
         let is_inside = { inner }.any(|at| is_active(held, at));
         if let Some(control) = labelled(held, id)
             && !is_inside

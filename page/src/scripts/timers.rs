@@ -46,7 +46,8 @@ pub fn add_from(engine: &mut Engine, call: &Call, repeats: bool) -> Done<Value> 
     let mut work = engine.argument(call, 0);
     if !engine.is_callable(work) {
         let text = text_of(engine, work)?;
-        work = engine.new_function("function", "", &text)?;
+        let name = engine.caller_name();
+        work = engine.new_function("function", &name, "", &text)?;
     }
     let wait = engine.argument(call, 1);
     let wait = f64::from(numbers::to_i32(engine.to_number(wait)?));

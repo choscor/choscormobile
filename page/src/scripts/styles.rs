@@ -14,12 +14,13 @@ use super::{
 };
 use crate::css::color;
 use crate::css::conditions;
-use crate::css::kinds::{BoxSizing, Position, Resolve as _};
+use crate::css::kinds::{BoxSizing, ContentPart, Contents, Position, Resolve as _};
 use crate::css::properties::{Property, Style};
+use crate::css::selectors::{Pseudo, element_pseudo};
 use crate::css::sheet::{self, Entry};
 use crate::css::shorthands;
 use crate::css::tokens::Cursor;
-use crate::dom::{Document, NodeId, Space};
+use crate::dom::{NodeId, Space};
 
 const INLINE: f64 = 0.0;
 const COMPUTED: f64 = 1.0;
@@ -405,7 +406,14 @@ fn change(
 fn value_of(engine: &mut Engine, object: ObjectRef, name: &str) -> Option<String> {
     if inside(engine, object, 1) == Value::Number(COMPUTED) {
         let id = wrapped(engine, inside(engine, object, 0))?;
-        return Some(computed_value(engine, id, name));
+        let part = inside(engine, object, 2);
+        let part = match part {
+            Value::Text(_) => text_of(engine, part).unwrap_or_default(),
+            _ => String::new(),
+        };
+        let is_element = part.starts_with("::");
+        let part = element_pseudo(part.trim_start_matches(':'), is_element);
+        return Some(computed_value(engine, (id, part), name));
     }
     let entries = entries_of(engine, object);
     if let Some(found) = entries.iter().find(|entry| entry.name == name) {
@@ -461,7 +469,59 @@ pub fn names(engine: &mut Engine, object: ObjectRef) -> Vec<String> {
     (0..entries.len()).map(|place| format!("{place}")).collect()
 }
 
-fn computed_value(engine: &mut Engine, id: NodeId, name: &str) -> String {
+fn quoted(text: &str) -> String {
+    let text = text.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("\"{text}\"")
+}
+
+fn contents(style: &Style, is_part: bool) -> String {
+    match &style.shape.contents {
+        Contents::Normal if !is_part => "normal".into(),
+        Contents::Normal | Contents::None => "none".into(),
+        Contents::Parts(parts) => {
+            let parts = parts.iter().filter_map(|part| match part {
+                ContentPart::Text(text) => Some(quoted(text)),
+                ContentPart::Image(address) => Some(format!("url({})", quoted(address))),
+                _ => None,
+            });
+            parts.collect::<Vec<_>>().join(" ")
+        }
+    }
+}
+
+fn unset(name: &str, style: &Style) -> String {
+    if name.ends_with("-color") {
+        color::Color::said(&style.text.color)
+    } else if matches!(name, "column-gap" | "content") {
+        "normal".into()
+    } else if matches!(
+        name,
+        "translate"
+            | "scale"
+            | "rotate"
+            | "transform"
+            | "filter"
+            | "clip-path"
+            | "box-shadow"
+            | "text-shadow"
+            | "grid-template-columns"
+            | "grid-template-rows"
+            | "grid-template-areas"
+            | "-webkit-line-clamp"
+            | "container-name"
+            | "animation-name"
+            | "counter-reset"
+            | "counter-increment"
+            | "backdrop-filter"
+            | "stroke-dasharray"
+    ) {
+        "none".into()
+    } else {
+        "auto".into()
+    }
+}
+
+fn computed_value(engine: &mut Engine, (id, part): (NodeId, Option<Pseudo>), name: &str) -> String {
     if !nodes::is_connected(document(engine), id) {
         return String::new();
     }
@@ -470,6 +530,14 @@ fn computed_value(engine: &mut Engine, id: NodeId, name: &str) -> String {
         Some(style) => Rc::clone(style),
         None => Rc::new(Style::initial()),
     };
+    let style = match part.map(|part| drawn.styles.pseudo(id, part)) {
+        Some(Some(style)) => Rc::clone(style),
+        Some(None) => Rc::new(style.child(&Style::initial())),
+        None => style,
+    };
+    if name == "content" {
+        return contents(&style, part.is_some());
+    }
     if name.starts_with("--") {
         let value = style.custom.get(name);
         return value.map_or_else(String::new, |value| value.trim().into());
@@ -479,13 +547,14 @@ fn computed_value(engine: &mut Engine, id: NodeId, name: &str) -> String {
             .iter()
             .map(|name| Entry {
                 name: (*name).into(),
-                value: computed_value(engine, id, name),
+                value: computed_value(engine, (id, part), name),
                 is_important: false,
             })
             .collect();
         return joined(&entries, names).map_or_else(String::new, |(value, _)| value);
     }
-    if matches!(name, "width" | "height" | "inline-size" | "block-size")
+    if part.is_none()
+        && matches!(name, "width" | "height" | "inline-size" | "block-size")
         && let Some(size) = places::inner_size(engine, id)
     {
         let is_across = matches!(name, "width" | "inline-size");
@@ -497,7 +566,8 @@ fn computed_value(engine: &mut Engine, id: NodeId, name: &str) -> String {
         };
         return format!("{}px", if is_across { size.0 } else { size.1 });
     }
-    if matches!(name, "top" | "right" | "bottom" | "left")
+    if part.is_none()
+        && matches!(name, "top" | "right" | "bottom" | "left")
         && style.shape.position != Position::Static
         && let Some(place) = places::inset(engine, id, name, &style)
     {
@@ -513,44 +583,16 @@ fn computed_value(engine: &mut Engine, id: NodeId, name: &str) -> String {
             "text-decoration" => "text-decoration-line",
             "border" => {
                 let parts = ["width", "style", "color"]
-                    .map(|part| computed_value(engine, id, &format!("border-top-{part}")));
+                    .map(|side| computed_value(engine, (id, part), &format!("border-top-{side}")));
                 return parts.join(" ");
             }
             _ => return String::new(),
         };
-        return computed_value(engine, id, long);
+        return computed_value(engine, (id, part), long);
     };
     let said = property.said(&style);
     if said.is_empty() {
-        return if name.ends_with("-color") {
-            color::Color::said(&style.text.color)
-        } else if matches!(name, "column-gap" | "content") {
-            "normal".into()
-        } else if matches!(
-            name,
-            "translate"
-                | "scale"
-                | "rotate"
-                | "transform"
-                | "filter"
-                | "clip-path"
-                | "box-shadow"
-                | "text-shadow"
-                | "grid-template-columns"
-                | "grid-template-rows"
-                | "grid-template-areas"
-                | "-webkit-line-clamp"
-                | "container-name"
-                | "animation-name"
-                | "counter-reset"
-                | "counter-increment"
-                | "backdrop-filter"
-                | "stroke-dasharray"
-        ) {
-            "none".into()
-        } else {
-            "auto".into()
-        };
+        return unset(name, &style);
     }
     if name.ends_with("-duration") || name.ends_with("-delay") {
         let times: Vec<String> = said.split(", ").map(|time| format!("{time}s")).collect();
@@ -558,7 +600,7 @@ fn computed_value(engine: &mut Engine, id: NodeId, name: &str) -> String {
     }
     let is_bare = name.starts_with("border-") && name.ends_with("-width");
     let line = name.replace("-width", "-style");
-    if is_bare && computed_value(engine, id, &line) == "none" {
+    if is_bare && computed_value(engine, (id, part), &line) == "none" {
         return "0px".into();
     }
     said
@@ -765,10 +807,10 @@ pub static SHEET: &[Native] = &[method("get sheet", 0, |e, c| {
 })];
 
 #[expect(clippy::unnecessary_wraps)]
-pub fn sheets(engine: &mut Engine) -> Done<Value> {
+pub fn sheets(engine: &mut Engine, root: NodeId) -> Done<Value> {
     let held = document(engine);
     let found: Vec<NodeId> = held
-        .descendants(Document::ROOT)
+        .descendants(root)
         .filter(|id| {
             held.element(*id)
                 .is_some_and(|element| element.is("style") || crate::page::is_sheet(element))
@@ -784,13 +826,15 @@ pub fn new_sheet(engine: &mut Engine) -> Value {
     sheet_of(engine, id)
 }
 
-pub fn adopted(engine: &mut Engine) -> Value {
-    let all = page(engine).adopted.clone();
+pub fn adopted(engine: &mut Engine, root: NodeId) -> Value {
+    let shadow = document(engine).shadows.get(&root);
+    let all = shadow.map(|shadow| shadow.sheets.clone());
+    let all = all.unwrap_or_else(|| page(engine).adopted.clone());
     let all = all.into_iter().map(|id| sheet_of(engine, id)).collect();
     engine.array(all)
 }
 
-pub fn adopt(engine: &mut Engine, list: Value) -> Done<()> {
+pub fn adopt(engine: &mut Engine, root: NodeId, list: Value) -> Done<()> {
     let mut all = Vec::new();
     for sheet in engine.list_from(list)? {
         let id = match sheet {
@@ -804,7 +848,10 @@ pub fn adopt(engine: &mut Engine, list: Value) -> Done<()> {
         };
         all.push(id);
     }
-    page(engine).adopted = all;
+    match document(engine).shadows.get_mut(&root) {
+        Some(shadow) => shadow.sheets = all,
+        None => page(engine).adopted = all,
+    }
     page(engine).touch();
     Ok(())
 }

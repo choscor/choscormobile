@@ -14,8 +14,8 @@ use super::classes::Sort;
 use super::window::{base64, parted};
 use super::{
     Key, World, bool_argument, bytes, document, elements, fail, held, inside, narrow, number,
-    number_argument, option, page, same_object, set_inside, sort_of, string, text_argument,
-    text_of, this_held, this_node, timers, world, wrap, wrapped,
+    number_argument, option, page, reflected, same_object, set_inside, sort_of, string,
+    text_argument, text_of, this_held, this_node, timers, world, wrap, wrapped,
 };
 use crate::board::{self, Board, Ink, Tiles, Track, mix_named};
 use crate::css::color::Palette;
@@ -78,14 +78,8 @@ enum Way {
 fn sides(engine: &mut Engine, id: NodeId) -> (i32, i32) {
     let mut side = |name: &str, missing: i32| {
         let text = elements::attribute(engine, id, name);
-        let side = text.and_then(|text| {
-            let digits = text.trim_start().trim_start_matches('+');
-            let end = digits
-                .find(|letter: char| !letter.is_ascii_digit())
-                .unwrap_or(digits.len());
-            digits.get(..end)?.parse::<i32>().ok()
-        });
-        side.unwrap_or(missing)
+        let side = text.and_then(|text| reflected::whole(&text));
+        side.filter(|side| *side >= 0).unwrap_or(missing)
     };
     (side("width", 300), side("height", 150))
 }

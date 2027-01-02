@@ -22,8 +22,9 @@ fn fragment_of(name: &str, text: &str) -> String {
         name,
         attributes: Vec::new(),
         contents: None,
+        shadow: None,
     }));
-    let (document, fragment) = parse_fragment(document, context, text, true);
+    let (document, fragment) = parse_fragment(document, context, text, (true, false));
     outline(&document, fragment)
 }
 

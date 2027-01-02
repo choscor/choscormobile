@@ -20,7 +20,7 @@ use crate::css::values::{Extent, Length};
 use crate::dom::{AttributeSpace, Content, Document, Element, NodeId, Space};
 use crate::layout::tree::Natural;
 use crate::paint::shades;
-use crate::style::{Origin, Rules, Styler, Styles, Worn, plain_sheet};
+use crate::style::{Origin, Rules, Styler, Styles, Wardrobe, Worn, plain_sheet};
 use crate::xml;
 use steps::{Numbers, shift, stretch, transform};
 
@@ -124,7 +124,7 @@ pub type Sprites<'d> = dyn Fn(&str) -> Option<Rc<Sprite>> + 'd;
 
 pub struct Sprite {
     document: Document,
-    rules: Rules,
+    rules: Wardrobe,
     around: Surroundings,
 }
 
@@ -312,7 +312,7 @@ impl<'d> Drawer<'d> {
         sprites: &'d Sprites<'d>,
     ) -> Self {
         let mut names = BTreeMap::new();
-        for id in document.descendants(Document::ROOT) {
+        for id in document.deep(Document::ROOT) {
             if let Some(element) = document.element(id)
                 && element.space == Space::Svg
                 && let Some(name) = element.attribute("id")
@@ -1072,7 +1072,10 @@ impl Sprite {
                 });
             }
         }
-        let rules = Rules::new(&worn, &around);
+        let rules = Wardrobe {
+            main: Rules::new(&worn, &around),
+            ..Wardrobe::default()
+        };
         Self {
             document,
             rules,

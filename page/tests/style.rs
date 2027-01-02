@@ -10,7 +10,7 @@ use choscormobile_page::css::sheet::Sheet;
 use choscormobile_page::css::values::{Extent, Length};
 use choscormobile_page::dom::Document;
 use choscormobile_page::html;
-use choscormobile_page::style::{Origin, Rules, Styler, Styles, Worn, plain_sheet};
+use choscormobile_page::style::{Origin, Rules, Styler, Styles, Wardrobe, Worn, plain_sheet};
 use choscormobile_ui::Rgba;
 
 fn dressed(css: &str, body: &str) -> (Document, Styles) {
@@ -25,7 +25,10 @@ fn dressed(css: &str, body: &str) -> (Document, Styles) {
         },
     ];
     let around = Surroundings::default();
-    let rules = Rules::new(&worn, &around);
+    let rules = Wardrobe {
+        main: Rules::new(&worn, &around),
+        ..Wardrobe::default()
+    };
     let (situation, containers) = (Situation::default(), BTreeMap::new());
     let styles = Styler::new(&document, &rules, &situation, around, &containers).all();
     (document, styles)

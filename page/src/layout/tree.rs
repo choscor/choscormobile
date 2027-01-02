@@ -279,7 +279,7 @@ impl<'b> Builder<'b> {
         let style = if let Some(style) = self.field(id, element, &style, &mut children) {
             style
         } else {
-            for child in self.document.children(id) {
+            for child in self.document.flat_children(id) {
                 self.node(child, &style, &mut children, depth);
             }
             style
@@ -674,10 +674,7 @@ impl<'b> Builder<'b> {
                     .is_some_and(|option| option.is("option"))
             })
         };
-        let matcher = Matcher {
-            document: self.document,
-            situation: self.situation,
-        };
+        let matcher = Matcher::new(self.document, self.situation);
         if let Some(value) = self.situation.values.get(&id) {
             return value.clone();
         }

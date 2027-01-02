@@ -19,6 +19,7 @@ mod parser;
 mod pattern;
 mod run;
 pub mod shape;
+mod speech;
 mod table;
 mod tree;
 

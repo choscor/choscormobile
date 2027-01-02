@@ -36,6 +36,7 @@ enum Source {
 
 #[derive(Clone)]
 struct Job {
+    base: String,
     id: NodeId,
     address: Option<String>,
     text: Rc<str>,
@@ -230,6 +231,7 @@ fn prepare(engine: &mut Engine, id: NodeId, is_parsed: bool) -> Done<()> {
         id,
         text: Rc::from(text),
         is_module,
+        base: world.page.address.clone(),
         address,
     };
     let loader = &mut world.loader;
@@ -282,7 +284,6 @@ fn add_map(engine: &mut Engine, text: &str) -> Done<()> {
 }
 
 fn is_ready(engine: &mut Engine, job: &Job) -> bool {
-    let base = page(engine).address.clone();
     let loader = &mut world(engine).loader;
     let (from, text) = match &job.address {
         Some(address) => match loader.sources.get(address) {
@@ -290,7 +291,7 @@ fn is_ready(engine: &mut Engine, job: &Job) -> bool {
             Some(Source::Text(text)) => (address.clone(), Rc::clone(text)),
             _ => return true,
         },
-        None => (base, Rc::clone(&job.text)),
+        None => (job.base.clone(), Rc::clone(&job.text)),
     };
     !job.is_module || has_all(engine, &from, &text)
 }
@@ -353,7 +354,7 @@ fn wait_module(engine: &mut Engine, request: &str, from: &str, promise: ObjectRe
 }
 
 fn run_job(engine: &mut Engine, job: &Job) -> Done<()> {
-    let base = page(engine).address.clone();
+    let base = &job.base;
     let loader = &mut world(engine).loader;
     let (address, text) = if let Some(address) = &job.address {
         if let Some(Source::Text(text)) = loader.sources.get(address) {
@@ -425,6 +426,7 @@ fn finish_imports(engine: &mut Engine) -> Done<()> {
             address: Some(address.clone()),
             text: Rc::from(""),
             is_module: true,
+            base: String::new(),
         };
         if is_ready(engine, &job) {
             world(engine).loader.imports.remove(place);
@@ -464,6 +466,7 @@ fn parse(engine: &mut Engine) -> Done<()> {
         match advance(engine) {
             Some(Progress::Script(id)) => {
                 page(engine).rebase();
+                upgrade(engine)?;
                 run_written(engine, |engine| prepare(engine, id, true))?;
             }
             Some(Progress::Finished) => {
@@ -471,11 +474,17 @@ fn parse(engine: &mut Engine) -> Done<()> {
                 world.loader.parser = None;
                 world.loader.is_parsed = true;
                 world.page.rebase();
-                return Ok(());
+                return upgrade(engine);
             }
             Some(Progress::NeedsMore) | None => return Ok(()),
         }
     }
+}
+
+fn upgrade(engine: &mut Engine) -> Done<()> {
+    super::shadows::note_new(engine);
+    super::customs::seek(engine, Document::ROOT);
+    super::customs::run(engine)
 }
 
 fn run_written(engine: &mut Engine, work: impl FnOnce(&mut Engine) -> Done<()>) -> Done<()> {
@@ -606,12 +615,13 @@ pub fn added(engine: &mut Engine, parent: NodeId, new: &[NodeId]) -> Done<()> {
     if is_disconnected(engine, parent) {
         return Ok(());
     }
+    super::customs::joined(engine, new);
     let world = world(engine);
     let held = &world.page.document;
     let mut scripts = Vec::new();
     let mut others = Vec::new();
     for id in new {
-        for at in core::iter::once(*id).chain(held.descendants(*id)) {
+        for at in core::iter::once(*id).chain(held.deep(*id)) {
             let Some(element) = held.element(at) else {
                 continue;
             };
@@ -785,6 +795,8 @@ fn furnish(engine: &mut Engine) {
     engine.set_prototype(named, Some(above)).ok();
     engine.set_prototype(window, Some(named)).ok();
     engine.set_prototype(global, Some(window)).ok();
+    super::shadows::prepare(engine);
+    engine.run_errands = Some(super::customs::run);
     engine.naming = Some(names::NAMING);
     engine.load_module = Some(load_module);
     engine.wait_module = Some(wait_module);
@@ -806,6 +818,7 @@ impl Stage {
         let Start { address, now, .. } = start;
         let mut engine = Engine::new(start.most_bytes);
         engine.zone = start.zone;
+        engine.language = start.language.into();
         engine.seed = start.seed | 1;
         engine.heap.atoms.is_pinning = true;
         let keys = (0..KEYS).map(|_| engine.heap.atoms.symbol(Letters::of(""), true));
@@ -849,6 +862,7 @@ impl Stage {
                 name: Rc::from(""),
                 attributes: Vec::new(),
                 contents: None,
+                shadow: None,
             },
             current_script: None,
             observers: Vec::new(),
@@ -860,6 +874,8 @@ impl Stage {
             media: Vec::new(),
             face_waits: Vec::new(),
             selection: None,
+            customs: super::customs::Customs::default(),
+            slots: super::shadows::Slots::default(),
             silenced: BTreeSet::new(),
             boards: BTreeMap::new(),
             tracks: BTreeMap::new(),
@@ -1289,7 +1305,7 @@ fn tell_click(engine: &mut Engine, id: NodeId, point: Point) -> Done<bool> {
         return Ok(false);
     }
     let target = match places::event_target(engine, point) {
-        Some((found, target)) if document(engine).is_within(found, id) => target,
+        Some((found, target)) if document(engine).is_shown_within(found, id) => target,
         _ => match wrap(engine, id) {
             Value::Object(target) => target,
             _ => return Ok(true),

@@ -3,6 +3,7 @@ mod bytes;
 mod classes;
 mod collections;
 mod copies;
+mod customs;
 mod documents;
 mod elements;
 mod events;
@@ -17,7 +18,9 @@ mod observers;
 mod pairs;
 mod places;
 mod reflected;
+mod searches;
 mod secrets;
+mod shadows;
 mod stage;
 mod streams;
 mod styles;
@@ -75,9 +78,10 @@ pub enum Key {
     Options,
     Returned,
     Extra,
+    Registry,
 }
 
-const KEYS: usize = Key::Extra as usize + 1;
+const KEYS: usize = Key::Registry as usize + 1;
 
 #[derive(Clone, Debug)]
 pub enum Action {
@@ -144,6 +148,8 @@ pub struct World {
     media: Vec<ObjectRef>,
     face_waits: Vec<(ObjectRef, Value)>,
     selection: Option<ObjectRef>,
+    customs: customs::Customs,
+    slots: shadows::Slots,
     silenced: BTreeSet<(NodeId, String)>,
     boards: BTreeMap<NodeId, boards::Canvas>,
     tracks: BTreeMap<ObjectRef, Track>,
@@ -177,15 +183,20 @@ impl Host for World {
             found.extend([Value::Object(*promise), *value]);
         }
         self.keep_tree(Document::ROOT, found);
+        let shadows = self.page.document.shadows.values();
+        let sheets = shadows.flat_map(|shadow| shadow.sheets.iter().copied());
         let extra = self.loader.nodes().chain(self.page.adopted.iter().copied());
         let extra: Vec<NodeId> = extra
             .chain(self.observers.iter().map(|watch| watch.node))
             .chain(self.sights.iter().map(|sight| sight.node))
             .chain(self.current_script)
+            .chain(self.customs.nodes())
+            .chain(self.slots.changed.iter().copied())
+            .chain(sheets)
             .chain(self.touched)
             .collect();
         for id in extra {
-            self.keep_tree(self.page.document.root_of(id), found);
+            self.keep_tree(self.page.document.top_of(id), found);
         }
         found.extend(self.prototypes.iter().map(|object| Value::Object(*object)));
         found.extend(
@@ -197,6 +208,7 @@ impl Host for World {
         found.extend(self.loads.iter().map(|load| Value::Object(load.target)));
         found.extend(self.media.iter().map(|object| Value::Object(*object)));
         found.extend(self.selection.map(Value::Object));
+        self.customs.values(found);
         found.extend(self.entries.iter().map(|(_, state)| *state));
         found.extend(self.loader.values());
         for (target, event) in &self.tasks {
@@ -211,7 +223,7 @@ impl Host for World {
     fn reach(&mut self, id: u64, found: &mut Vec<Value>) {
         let mut at = NodeId::of_number(id);
         while !self.has_seen(at) {
-            let Some(parent) = self.page.document.parent(at) else {
+            let Some(parent) = self.page.document.outward(at) else {
                 self.keep_tree(at, found);
                 return;
             };
@@ -251,6 +263,13 @@ impl Host for World {
         ] {
             scripts.retain(|id| has(*id));
         }
+        self.customs.forget(&has);
+        self.slots.forget(&has);
+        for shadow in self.page.document.shadows.values_mut() {
+            for chosen in shadow.chosen.values_mut() {
+                chosen.retain(|id| has(*id));
+            }
+        }
         self.silenced.retain(|(id, _)| has(*id));
         self.scrolls.retain(|id, _| has(*id));
         self.picked.retain(|id, _| has(*id));
@@ -282,7 +301,7 @@ impl World {
                 self.bytes += NODE_BYTES;
                 match &self.page.document.node(id).content {
                     Content::Element(element) => {
-                        waiting.extend(element.contents);
+                        waiting.extend(element.contents.iter().chain(&element.shadow));
                         let sizes = element.attributes.iter().map(|held| held.value.len() + 48);
                         self.bytes += sizes.sum::<usize>();
                     }
@@ -580,9 +599,11 @@ fn run(engine: &mut Engine, work: Value, this: Value, values: &[Value]) -> Done<
 }
 
 fn finish_task(engine: &mut Engine) -> Done<()> {
+    customs::run(engine)?;
     for _ in 0..1000 {
         engine.run_jobs()?;
-        if !observers::deliver(engine)? && engine.jobs.is_empty() {
+        let has_told = observers::deliver(engine)? | shadows::tell_slots(engine)?;
+        if !has_told && engine.jobs.is_empty() {
             break;
         }
     }

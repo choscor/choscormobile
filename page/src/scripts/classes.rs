@@ -5,9 +5,9 @@ use choscormobile_script::object::Kind;
 use choscormobile_script::{Call, Done, Engine, Known, Native, class};
 
 use super::{
-    boards, bytes, collections, copies, documents, elements, events, fields, forms, links, loads,
-    nodes, observers, pairs, places, reflected, secrets, streams, styles, text, watchers, window,
-    world,
+    boards, bytes, collections, copies, customs, documents, elements, events, fields, forms, links,
+    loads, nodes, observers, pairs, places, reflected, searches, secrets, shadows, streams, styles,
+    text, watchers, window, world,
 };
 use crate::dom::{Content, Document, NodeId, Space};
 
@@ -46,18 +46,18 @@ classes! {
     EventTarget "" "" &[], [events::TARGET];
     Window < EventTarget "" "" &[], [window::WINDOW, loads::FETCH, copies::CLONE, boards::MAKERS];
     Node < EventTarget "" "ELEMENT_NODE:1 ATTRIBUTE_NODE:2 TEXT_NODE:3 CDATA_SECTION_NODE:4 ENTITY_REFERENCE_NODE:5 ENTITY_NODE:6 PROCESSING_INSTRUCTION_NODE:7 COMMENT_NODE:8 DOCUMENT_NODE:9 DOCUMENT_TYPE_NODE:10 DOCUMENT_FRAGMENT_NODE:11 NOTATION_NODE:12 DOCUMENT_POSITION_DISCONNECTED:1 DOCUMENT_POSITION_PRECEDING:2 DOCUMENT_POSITION_FOLLOWING:4 DOCUMENT_POSITION_CONTAINS:8 DOCUMENT_POSITION_CONTAINED_BY:16 DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC:32" &[], [nodes::NODE];
-    Document < Node "" "" &[], [documents::DOCUMENT, nodes::PARENT];
+    Document < Node "" "" &[], [documents::DOCUMENT, nodes::PARENT, searches::MAKERS];
     HTMLDocument < Document "" "" &[], [];
     XMLDocument < Document "" "" &[], [];
     DocumentType < Node "" "" &[], [nodes::DOCTYPE, nodes::CHILD];
     DocumentFragment < Node "" "" &[], [nodes::PARENT, documents::BY_ID];
-    ShadowRoot < DocumentFragment "" "" &[], [];
+    ShadowRoot < DocumentFragment "" "" &[], [shadows::ROOT];
     CharacterData < Node "" "" &[], [text::DATA, nodes::CHILD];
-    Text < CharacterData "" "" &[], [text::TEXT];
+    Text < CharacterData "" "" &[], [text::TEXT, shadows::SLOTTED];
     CDATASection < Text "" "" &[], [];
     Comment < CharacterData "" "" &[], [];
     ProcessingInstruction < CharacterData "" "" &[], [text::INSTRUCTION];
-    Element < Node "" "id className=class slot ~role ~ariaLabel ~ariaHidden ~ariaExpanded ~ariaChecked ~ariaSelected ~ariaDisabled ~ariaCurrent ~ariaPressed ~ariaLive ~ariaModal ~ariaValueNow ~ariaValueMin ~ariaValueMax ~ariaValueText ~ariaHasPopup ~ariaInvalid ~ariaRequired ~ariaReadOnly ~ariaBusy ~ariaLevel ~ariaOrientation ~ariaDescription ~ariaRoleDescription ~ariaPosInSet ~ariaSetSize ~ariaSort ~ariaAtomic ~ariaAutoComplete ~ariaMultiLine ~ariaMultiSelectable ~ariaPlaceholder ~ariaKeyShortcuts ~ariaRelevant ~ariaColCount ~ariaColIndex ~ariaColSpan ~ariaRowCount ~ariaRowIndex ~ariaRowSpan" &[], [elements::ELEMENT, nodes::PARENT, nodes::CHILD, places::ELEMENT];
+    Element < Node "" "id className=class slot ~role ~ariaLabel ~ariaHidden ~ariaExpanded ~ariaChecked ~ariaSelected ~ariaDisabled ~ariaCurrent ~ariaPressed ~ariaLive ~ariaModal ~ariaValueNow ~ariaValueMin ~ariaValueMax ~ariaValueText ~ariaHasPopup ~ariaInvalid ~ariaRequired ~ariaReadOnly ~ariaBusy ~ariaLevel ~ariaOrientation ~ariaDescription ~ariaRoleDescription ~ariaPosInSet ~ariaSetSize ~ariaSort ~ariaAtomic ~ariaAutoComplete ~ariaMultiLine ~ariaMultiSelectable ~ariaPlaceholder ~ariaKeyShortcuts ~ariaRelevant ~ariaColCount ~ariaColIndex ~ariaColSpan ~ariaRowCount ~ariaRowIndex ~ariaRowSpan" &[], [elements::ELEMENT, shadows::ELEMENT, shadows::SLOTTED, nodes::PARENT, nodes::CHILD, places::ELEMENT];
     HTMLElement < Element "" "title lang ?hidden ?inert ?autofocus accessKey nonce enterKeyHint inputMode autocapitalize ~popover" &[], [elements::HTML, places::HTML];
     SVGElement < Element "" "nonce ?autofocus" &[], [elements::SVG];
     MathMLElement < Element "" "nonce ?autofocus" &[], [elements::SVG];
@@ -122,8 +122,8 @@ classes! {
     HTMLDetailsElement < HTMLElement "details" "?open name" &[], [];
     HTMLDialogElement < HTMLElement "dialog" "?open" &[], [elements::DIALOG];
     HTMLScriptElement < HTMLElement "script" "@src type ?noModule ?defer ~crossOrigin integrity referrerPolicy fetchPriority charset event htmlFor=for" elements::SCRIPT_KINDS, [elements::TEXT, elements::SCRIPT];
-    HTMLTemplateElement < HTMLElement "template" "" &[], [elements::TEMPLATE];
-    HTMLSlotElement < HTMLElement "slot" "name" &[], [elements::SLOT];
+    HTMLTemplateElement < HTMLElement "template" "shadowRootMode=shadowrootmode ?shadowRootDelegatesFocus=shadowrootdelegatesfocus ?shadowRootClonable=shadowrootclonable ?shadowRootSerializable=shadowrootserializable shadowRootSlotAssignment=shadowrootslotassignment" &[], [elements::TEMPLATE];
+    HTMLSlotElement < HTMLElement "slot" "name" &[], [shadows::SLOT];
     HTMLCanvasElement < HTMLElement "canvas" "" &[], [boards::SIDES, boards::CANVAS];
     OffscreenCanvas < EventTarget "" "" &[], [boards::SIDES, boards::CANVAS, boards::LOOSE_CANVAS];
     CanvasRenderingContext2D "" "" &[], [boards::PARTS, boards::CONTEXT, boards::TRACK];
@@ -167,9 +167,15 @@ classes! {
     DOMException "" "INDEX_SIZE_ERR:1 HIERARCHY_REQUEST_ERR:3 WRONG_DOCUMENT_ERR:4 INVALID_CHARACTER_ERR:5 NOT_FOUND_ERR:8 NOT_SUPPORTED_ERR:9 INVALID_STATE_ERR:11 SYNTAX_ERR:12 NAMESPACE_ERR:14 SECURITY_ERR:18 NETWORK_ERR:19 ABORT_ERR:20 QUOTA_EXCEEDED_ERR:22 TIMEOUT_ERR:23 DATA_CLONE_ERR:25" &[], [];
     Range "" "START_TO_START:0 START_TO_END:1 END_TO_END:2 END_TO_START:3" &[], [documents::RANGE];
     Selection "" "" &[], [documents::SELECTION];
+    XPathEvaluator "" "" &[], [searches::MAKERS];
+    XPathExpression "" "" &[], [searches::EXPRESSION];
+    XPathResult "" "ANY_TYPE:0 NUMBER_TYPE:1 STRING_TYPE:2 BOOLEAN_TYPE:3 UNORDERED_NODE_ITERATOR_TYPE:4 ORDERED_NODE_ITERATOR_TYPE:5 UNORDERED_NODE_SNAPSHOT_TYPE:6 ORDERED_NODE_SNAPSHOT_TYPE:7 ANY_UNORDERED_NODE_TYPE:8 FIRST_ORDERED_NODE_TYPE:9" &[], [searches::RESULT];
     NodeIterator "" "" &[], [nodes::ITERATOR];
     TreeWalker "" "" &[], [nodes::WALKER];
     NodeFilter "" "FILTER_ACCEPT:1 FILTER_REJECT:2 FILTER_SKIP:3 SHOW_ALL:4294967295 SHOW_ELEMENT:1 SHOW_ATTRIBUTE:2 SHOW_TEXT:4 SHOW_CDATA_SECTION:8 SHOW_PROCESSING_INSTRUCTION:64 SHOW_COMMENT:128 SHOW_DOCUMENT:256 SHOW_DOCUMENT_TYPE:512 SHOW_DOCUMENT_FRAGMENT:1024" &[], [];
+    CustomElementRegistry "" "" &[], [customs::REGISTRY];
+    ElementInternals "" "" &[], [customs::INTERNALS];
+    CustomStateSet "" "" &[], [customs::STATE_SET];
     Location "" "" &[], [window::LOCATION, window::LOCATION_PARTS];
     History "" "" &[], [window::HISTORY];
     Navigator "" "" &[], [window::NAVIGATOR];
@@ -262,10 +268,73 @@ impl Sort {
     }
 }
 
+const PLAIN_TAGS: &[&str] = &[
+    "abbr",
+    "acronym",
+    "address",
+    "article",
+    "aside",
+    "b",
+    "basefont",
+    "bdi",
+    "bdo",
+    "big",
+    "center",
+    "cite",
+    "code",
+    "dd",
+    "dfn",
+    "dt",
+    "em",
+    "figcaption",
+    "figure",
+    "footer",
+    "header",
+    "hgroup",
+    "i",
+    "kbd",
+    "main",
+    "mark",
+    "nav",
+    "nobr",
+    "noembed",
+    "noframes",
+    "noscript",
+    "plaintext",
+    "rb",
+    "rp",
+    "rt",
+    "rtc",
+    "ruby",
+    "s",
+    "samp",
+    "search",
+    "section",
+    "small",
+    "strike",
+    "strong",
+    "sub",
+    "summary",
+    "sup",
+    "tt",
+    "u",
+    "var",
+    "wbr",
+];
+
+pub fn is_known_tag(name: &str) -> bool {
+    Sort::of_tag(name).is_some() || PLAIN_TAGS.contains(&name)
+}
+
+pub fn sort_of_tag(name: &str) -> Sort {
+    Sort::of_tag(name).unwrap_or(Sort::HTMLElement)
+}
+
 pub fn sort_of_node(document: &Document, id: NodeId) -> Sort {
     match &document.node(id).content {
         Content::Document if id == Document::ROOT => Sort::HTMLDocument,
         Content::Document => Sort::XMLDocument,
+        Content::Fragment if document.host_of(id).is_some() => Sort::ShadowRoot,
         Content::Fragment => Sort::DocumentFragment,
         Content::Doctype { .. } => Sort::DocumentType,
         Content::Text(_) => Sort::Text,
@@ -275,60 +344,7 @@ pub fn sort_of_node(document: &Document, id: NodeId) -> Sort {
             Space::Svg => Sort::SVGElement,
             Space::MathMl => Sort::MathMLElement,
             Space::Html => Sort::of_tag(&element.name).unwrap_or_else(|| {
-                let is_known = [
-                    "abbr",
-                    "acronym",
-                    "address",
-                    "article",
-                    "aside",
-                    "b",
-                    "basefont",
-                    "bdi",
-                    "bdo",
-                    "big",
-                    "center",
-                    "cite",
-                    "code",
-                    "dd",
-                    "dfn",
-                    "dt",
-                    "em",
-                    "figcaption",
-                    "figure",
-                    "footer",
-                    "header",
-                    "hgroup",
-                    "i",
-                    "kbd",
-                    "main",
-                    "mark",
-                    "nav",
-                    "nobr",
-                    "noembed",
-                    "noframes",
-                    "noscript",
-                    "plaintext",
-                    "rb",
-                    "rp",
-                    "rt",
-                    "rtc",
-                    "ruby",
-                    "s",
-                    "samp",
-                    "search",
-                    "section",
-                    "small",
-                    "strike",
-                    "strong",
-                    "sub",
-                    "summary",
-                    "sup",
-                    "tt",
-                    "u",
-                    "var",
-                    "wbr",
-                ]
-                .contains(&&*element.name);
+                let is_known = PLAIN_TAGS.contains(&&*element.name);
                 if is_known || element.name.contains('-') {
                     Sort::HTMLElement
                 } else {
@@ -385,6 +401,8 @@ fn make(engine: &mut Engine, call: &Call) -> Done<Value> {
     };
     let made = if sort.is_a(Sort::Event) {
         events::construct(engine, call, sort)?
+    } else if sort.is_a(Sort::HTMLElement) {
+        customs::construct(engine, call, sort)?
     } else {
         match sort {
             Sort::EventTarget => Value::Object(engine.new_object()),
@@ -393,7 +411,7 @@ fn make(engine: &mut Engine, call: &Call) -> Done<Value> {
             }
             Sort::DOMException => documents::new_exception(engine, call)?,
             Sort::DOMRect | Sort::DOMRectReadOnly => places::new_rect(engine, call, sort)?,
-            Sort::DOMParser | Sort::XMLSerializer => {
+            Sort::DOMParser | Sort::XMLSerializer | Sort::TextEncoder | Sort::XPathEvaluator => {
                 Value::Object(super::held(engine, sort, Vec::new()))
             }
             Sort::Range => documents::new_range(engine),
@@ -418,7 +436,6 @@ fn make(engine: &mut Engine, call: &Call) -> Done<Value> {
             Sort::XMLHttpRequest => loads::new_loader(engine),
             Sort::Blob | Sort::File => bytes::construct(engine, call, sort)?,
             Sort::FileReader => bytes::new_reader(engine),
-            Sort::TextEncoder => Value::Object(super::held(engine, sort, Vec::new())),
             Sort::Path2D => boards::new_track(engine, call)?,
             Sort::ImageData => boards::construct_data(engine, call)?,
             Sort::OffscreenCanvas => boards::construct_loose(engine, call)?,

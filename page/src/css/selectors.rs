@@ -1,11 +1,12 @@
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::tokens::{Cursor, Token};
 use crate::dom::{AttributeSpace, Content, Document, Element, NodeId, Quirks, Space};
+use crate::shadow::is_custom_name;
 
 const DEEPEST: u8 = 32;
 
@@ -57,7 +58,6 @@ pub struct AttributeTest {
 pub enum State {
     Root,
     Scope,
-    Host,
     Empty,
     Hover,
     Active,
@@ -83,7 +83,8 @@ pub enum State {
     OutOfRange,
     Open,
     Modal,
-    Always,
+    Defined,
+    HasSlotted,
     Never,
 }
 
@@ -110,6 +111,11 @@ pub enum Part {
     State(State),
     Language(Box<[Rc<str>]>),
     Direction(bool),
+    Host(Option<List>),
+    Around(List),
+    Holds(Rc<str>),
+    Slotted(List),
+    Piece(Box<[Rc<str>]>, List),
     Join(Join),
 }
 
@@ -135,6 +141,8 @@ pub struct Situation {
     pub modal: Vec<NodeId>,
     pub sources: BTreeMap<NodeId, Rc<str>>,
     pub problems: BTreeMap<NodeId, String>,
+    pub defined: BTreeSet<NodeId>,
+    pub states: BTreeMap<NodeId, BTreeSet<String>>,
 }
 
 impl Weight {
@@ -238,6 +246,7 @@ impl<'p> Reader<'p> {
                     self.part(&mut cursor, &mut group, &mut weight, &mut ignored)?;
                 }
             }
+            let is_last = matches!(group.first(), Some(Part::Slotted(_) | Part::Piece(..)));
             groups.push(group);
             let Some(next) = join(&mut cursor) else {
                 break;
@@ -245,7 +254,7 @@ impl<'p> Reader<'p> {
             if cursor.is_finished() && next == Join::Within {
                 break;
             }
-            if pseudo.is_some() {
+            if pseudo.is_some() || is_last {
                 return None;
             }
             joins.push(next);
@@ -334,9 +343,15 @@ impl<'p> Reader<'p> {
                     Token::Function(name) => {
                         let inside = ahead.inside('(');
                         let name = name.to_ascii_lowercase();
+                        if is_element && matches!(&*name, "slotted" | "part") {
+                            let found = self.reaching(&name, inside, &mut ahead, pseudo)?;
+                            *weight = weight.plus(found.1);
+                            *cursor = ahead;
+                            group.insert(0, found.0);
+                            return Some(false);
+                        }
                         if is_element {
-                            matches!(&*name, "slotted" | "part" | "cue" | "highlight")
-                                .then_some(())?;
+                            matches!(&*name, "cue" | "highlight").then_some(())?;
                             *pseudo = Some(Pseudo::Other);
                             *cursor = ahead;
                             return Some(true);
@@ -352,6 +367,38 @@ impl<'p> Reader<'p> {
         *weight = weight.plus(more);
         group.push(part);
         Some(true)
+    }
+
+    fn reaching(
+        &self,
+        name: &str,
+        mut inside: Cursor<'_>,
+        ahead: &mut Cursor<'_>,
+        pseudo: &mut Option<Pseudo>,
+    ) -> Option<(Part, Weight)> {
+        (!self.is_inside).then_some(())?;
+        let inner = self.deeper(false)?;
+        let (mut states, mut weight) = (Vec::new(), Weight::NAME);
+        while pseudo.is_none() && ahead.rest().starts_with(':') {
+            self.part(ahead, &mut states, &mut weight, pseudo)?;
+        }
+        if name == "slotted" {
+            let list = inner.list(inside)?;
+            states.is_empty().then_some(())?;
+            let weight = weight.plus(heaviest(&list));
+            return Some((Part::Slotted(list), weight));
+        }
+        let mut names = Vec::new();
+        while let Some(word) = inside.word() {
+            names.push(Rc::from(&*word));
+        }
+        (inside.is_finished() && !names.is_empty()).then_some(())?;
+        let states = Selector {
+            parts: states.into(),
+            weight: Weight::default(),
+            pseudo: None,
+        };
+        Some((Part::Piece(names.into(), Rc::from([states])), weight))
     }
 
     fn function(&self, name: &str, mut inside: Cursor<'_>) -> Option<(Part, Weight)> {
@@ -419,8 +466,21 @@ impl<'p> Reader<'p> {
                 };
                 (part, Weight::CLASS)
             }
-            "host" | "host-context" => (Part::State(State::Host), Weight::CLASS),
-            "state" | "active-view-transition-type" => (Part::State(State::Never), Weight::CLASS),
+            "host" => {
+                let list = inner.list(inside)?;
+                let weight = Weight::CLASS.plus(heaviest(&list));
+                (Part::Host(Some(list)), weight)
+            }
+            "host-context" => {
+                let list = inner.list(inside)?;
+                let weight = Weight::CLASS.plus(heaviest(&list));
+                (Part::Around(list), weight)
+            }
+            "state" => {
+                let word = inside.word()?;
+                (Part::Holds(Rc::from(&*word)), Weight::CLASS)
+            }
+            "active-view-transition-type" => (Part::State(State::Never), Weight::CLASS),
             _ => return None,
         })
     }
@@ -555,7 +615,8 @@ fn formula(cursor: &mut Cursor<'_>) -> Option<(i32, i32)> {
     Some((step, if sign == '-' { -offset } else { offset }))
 }
 
-fn element_pseudo(name: &str, is_element: bool) -> Option<Pseudo> {
+#[must_use]
+pub fn element_pseudo(name: &str, is_element: bool) -> Option<Pseudo> {
     Some(match name {
         "before" => Pseudo::Before,
         "after" => Pseudo::After,
@@ -603,7 +664,7 @@ fn simple_state(name: &str) -> Option<Part> {
         }
         "root" => State::Root,
         "scope" => State::Scope,
-        "host" => State::Host,
+        "host" => return Some(Part::Host(None)),
         "empty" => State::Empty,
         "hover" => State::Hover,
         "active" => State::Active,
@@ -650,17 +711,33 @@ fn simple_state(name: &str) -> Option<Part> {
         "out-of-range" => State::OutOfRange,
         "open" => State::Open,
         "modal" => State::Modal,
-        "defined" => State::Always,
+        "defined" => State::Defined,
+        "has-slotted" => State::HasSlotted,
         _ => return None,
     }))
 }
 
+#[derive(Clone, Copy)]
 pub struct Matcher<'d> {
     pub document: &'d Document,
     pub situation: &'d Situation,
+    pub host: Option<NodeId>,
+    pub through: Option<NodeId>,
+    pub pieces: &'d [String],
 }
 
-impl Matcher<'_> {
+impl<'d> Matcher<'d> {
+    #[must_use]
+    pub const fn new(document: &'d Document, situation: &'d Situation) -> Self {
+        Self {
+            document,
+            situation,
+            host: None,
+            through: None,
+            pieces: &[],
+        }
+    }
+
     #[must_use]
     pub fn matches(&self, selector: &Selector, id: NodeId) -> bool {
         self.run(&selector.parts, id, self.situation.scope)
@@ -682,8 +759,22 @@ impl Matcher<'_> {
     }
 
     fn up(&self, id: NodeId) -> Option<NodeId> {
+        if self.host == Some(id) {
+            return None;
+        }
         let parent = self.document.parent(id)?;
-        self.document.element(parent).map(|_| parent)
+        if self.document.element(parent).is_some() {
+            return Some(parent);
+        }
+        self.host
+            .filter(|host| self.document.host_of(parent) == Some(*host))
+    }
+
+    fn is_top(&self, id: NodeId) -> bool {
+        let parent = self.document.parent(id);
+        parent.is_none_or(|parent| {
+            self.document.element(parent).is_none() && self.document.host_of(parent).is_none()
+        })
     }
 
     fn before(&self, id: NodeId) -> Option<NodeId> {
@@ -700,15 +791,35 @@ impl Matcher<'_> {
         .find(|at| self.document.element(*at).is_some())
     }
 
-    fn run(&self, parts: &[Part], id: NodeId, scope: Option<NodeId>) -> bool {
+    fn run(&self, parts: &[Part], mut id: NodeId, scope: Option<NodeId>) -> bool {
         for (index, part) in parts.iter().enumerate() {
             let Part::Join(join) = part else {
+                if let Part::Slotted(list) | Part::Piece(_, list) = part {
+                    let Some(through) = self.through else {
+                        return false;
+                    };
+                    let has_names = match part {
+                        Part::Piece(names, _) => names
+                            .iter()
+                            .all(|name| self.pieces.iter().any(|piece| **piece == **name)),
+                        _ => self.pieces.is_empty(),
+                    };
+                    let outside = Self::new(self.document, self.situation);
+                    if !has_names || !outside.any_from(list, id, scope) {
+                        return false;
+                    }
+                    id = through;
+                    continue;
+                }
                 if self.test(part, id, scope) {
                     continue;
                 }
                 return false;
             };
             let rest = parts.get(index + 1..).unwrap_or_default();
+            if self.host == Some(id) {
+                return false;
+            }
             return match join {
                 Join::Child => self
                     .up(id)
@@ -730,6 +841,20 @@ impl Matcher<'_> {
             return false;
         };
         let is_loose = self.document.quirks == Quirks::Full;
+        if self.host == Some(id) {
+            let outside = Self::new(self.document, self.situation);
+            return match part {
+                Part::Host(None) => true,
+                Part::Host(Some(list)) => outside.any_from(list, id, None),
+                Part::Around(list) => self
+                    .document
+                    .shown_up(id)
+                    .any(|at| outside.any_from(list, at, None)),
+                Part::Is(list) => self.any_from(list, id, scope),
+                Part::Not(list) => !self.any_from(list, id, scope),
+                _ => false,
+            };
+        }
         match part {
             Part::Any => true,
             Part::Name(name, lower) => {
@@ -759,7 +884,15 @@ impl Matcher<'_> {
                 wanted.iter().any(|wanted| speaks(&language, wanted))
             }
             Part::Direction(is_right_to_left) => self.is_right_to_left(id) == *is_right_to_left,
-            Part::Join(_) => false,
+            Part::Holds(name) => {
+                let states = self.situation.states.get(&id);
+                states.is_some_and(|states| states.contains(&**name))
+            }
+            Part::Join(_)
+            | Part::Host(_)
+            | Part::Around(_)
+            | Part::Slotted(_)
+            | Part::Piece(..) => false,
         }
     }
 
@@ -823,7 +956,8 @@ impl Matcher<'_> {
     }
 
     fn inherited<'a>(&'a self, id: NodeId, name: &str) -> Option<&'a str> {
-        core::iter::successors(Some(id), |at| self.up(*at))
+        self.document
+            .shown_up(id)
             .find_map(|at| self.document.element(at)?.attribute(name))
     }
 
@@ -945,15 +1079,22 @@ impl Matcher<'_> {
 
     fn state(&self, state: State, id: NodeId, element: &Element, scope: Option<NodeId>) -> bool {
         let situation = self.situation;
-        let holds =
-            |inner: Option<NodeId>| inner.is_some_and(|inner| self.document.is_within(inner, id));
+        let holds = |inner: Option<NodeId>| {
+            inner.is_some_and(|inner| self.document.is_shown_within(inner, id))
+        };
+        let is_focused = || {
+            let focused = situation.focused;
+            focused.is_some_and(|focused| {
+                focused == id || element.shadow.is_some() && self.document.told(focused, id) == id
+            })
+        };
         match state {
-            State::Root => self.up(id).is_none(),
+            State::Root => self.is_top(id),
             State::Scope => match scope {
                 Some(scope) => scope == id,
-                None => self.up(id).is_none(),
+                None => self.is_top(id),
             },
-            State::Host | State::Never | State::Visited => false,
+            State::Never | State::Visited => false,
             State::Empty => {
                 self.document
                     .children(id)
@@ -965,8 +1106,8 @@ impl Matcher<'_> {
             }
             State::Hover => holds(situation.hovered),
             State::Active => holds(situation.active),
-            State::Focus => situation.focused == Some(id),
-            State::FocusVisible => situation.shows_focus && situation.focused == Some(id),
+            State::Focus => is_focused(),
+            State::FocusVisible => situation.shows_focus && is_focused(),
             State::FocusWithin => holds(situation.focused),
             State::Target => situation.target == Some(id),
             State::Link => {
@@ -995,7 +1136,19 @@ impl Matcher<'_> {
                     && element.attribute("open").is_some()
             }
             State::Modal => situation.modal.contains(&id),
-            State::Always => true,
+            State::HasSlotted => {
+                element.is("slot")
+                    && self.document.given_to(id).iter().any(|at| {
+                        let slot = self.document.element(*at);
+                        let slot = slot.filter(|element| element.is("slot"));
+                        slot.is_none_or(|slot| self.state(state, *at, slot, scope))
+                    })
+            }
+            State::Defined => {
+                element.space != Space::Html
+                    || situation.defined.contains(&id)
+                    || !is_custom_name(&element.name) && element.attribute("is").is_none()
+            }
         }
     }
 }

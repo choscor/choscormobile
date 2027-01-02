@@ -1,7 +1,10 @@
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::RefCell;
+
+use crate::shadow::{Given, Shadow};
 
 pub type Name = Rc<str>;
 
@@ -44,6 +47,7 @@ pub struct Element {
     pub name: Name,
     pub attributes: Vec<Attribute>,
     pub contents: Option<NodeId>,
+    pub shadow: Option<NodeId>,
 }
 
 #[derive(Clone, Debug)]
@@ -80,6 +84,8 @@ pub struct Document {
     free: Vec<NodeId>,
     changes: u64,
     pub quirks: Quirks,
+    pub shadows: BTreeMap<NodeId, Shadow>,
+    pub(crate) given: RefCell<Option<(u64, Rc<Given>)>>,
 }
 
 impl NodeId {
@@ -128,6 +134,8 @@ impl Document {
             free: Vec::new(),
             changes: 0,
             quirks: Quirks::None,
+            shadows: BTreeMap::new(),
+            given: RefCell::default(),
         };
         document.create(Content::Document);
         document
@@ -161,6 +169,8 @@ impl Document {
     }
 
     pub fn keep_only(&mut self, is_alive: impl Fn(NodeId) -> bool) {
+        self.shadows.retain(|root, _| is_alive(*root));
+        self.given.take();
         self.free.clear();
         for place in (0..u32::try_from(self.nodes.len()).unwrap_or(0)).rev() {
             let id = NodeId(place);
@@ -296,7 +306,7 @@ impl Document {
     }
 
     pub fn insert(&mut self, parent: NodeId, child: NodeId, before: Option<NodeId>) {
-        if self.is_within(parent, child) || before == Some(child) {
+        if self.is_deep_within(parent, child) || before == Some(child) {
             return;
         }
         self.detach(child);
@@ -339,10 +349,12 @@ impl Document {
             for child in other.children(from) {
                 let mut content = other.node(child).content.clone();
                 let mut contents = None;
+                let mut shadow = None;
                 let mut is_script = false;
                 if let Content::Element(element) = &mut content {
                     element.name = self.name(&element.name);
                     is_script = &*element.name == "script";
+                    shadow = element.shadow.take();
                     contents = element.contents.take();
                     if contents.is_some() {
                         element.contents = Some(self.create(Content::Fragment));
@@ -358,6 +370,11 @@ impl Document {
                     scripts.insert(new);
                 }
                 waiting.push((child, new));
+                let known = shadow.and_then(|root| Some((root, other.shadows.get(&root)?.clone())));
+                if let Some((root, mut shadow)) = known {
+                    shadow.host = new;
+                    waiting.extend(self.attach(shadow).map(|to| (root, to)));
+                }
                 waiting.extend(contents.zip(inner));
             }
         }

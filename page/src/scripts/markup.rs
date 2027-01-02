@@ -140,9 +140,19 @@ pub fn inner(document: &Document, id: NodeId) -> String {
 }
 
 pub fn fragment(engine: &mut Engine, context: NodeId, text: &str, runs: bool) -> NodeId {
+    fragment_with(engine, context, text, runs, false)
+}
+
+pub fn fragment_with(
+    engine: &mut Engine,
+    context: NodeId,
+    text: &str,
+    runs: bool,
+    allows_shadows: bool,
+) -> NodeId {
     engine.heap.count(text.len() * 2);
     let taken = core::mem::take(document(engine));
-    let (held, fragment) = html::parse_fragment(taken, context, text, true);
+    let (held, fragment) = html::parse_fragment(taken, context, text, (true, allows_shadows));
     page(engine).document = held;
     let world = world(engine);
     let document = &world.page.document;

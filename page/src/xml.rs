@@ -227,6 +227,7 @@ impl<'t> Reader<'t> {
             name,
             attributes,
             contents,
+            shadow: None,
         }));
         if !is_empty && self.open.len() < DEEPEST {
             self.open.push(Open {

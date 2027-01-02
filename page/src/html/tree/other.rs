@@ -190,7 +190,9 @@ impl Parser {
                 "noscript" | "noframes" | "style" => return self.read_raw(tag, Reading::Raw),
                 "script" => return self.read_raw(tag, Reading::Script),
                 "template" => {
-                    self.insert(tag);
+                    if !self.open_shadow(tag) {
+                        self.insert(tag);
+                    }
                     self.formats.push(None);
                     self.mode = Mode::InTemplate;
                     self.template_modes.push(Mode::InTemplate);
