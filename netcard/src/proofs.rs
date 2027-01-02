@@ -21,6 +21,18 @@ fn a_buffer_is_never_offered_to_the_card_twice() {
 }
 
 #[kani::proof]
+fn a_free_buffer_is_never_with_the_card() {
+    let ring: Ring = kani::any();
+    let free = ring.free();
+    match free {
+        Some(buffer) => assert!(buffer < BUFFERS && !ring.is_with_card(buffer)),
+        None => assert!(ring.count_with_card() == u32::from(BUFFERS)),
+    }
+    kani::cover!(free.is_some());
+    kani::cover!(free.is_none());
+}
+
+#[kani::proof]
 fn a_lying_card_never_returns_a_buffer_it_does_not_have() {
     let before: Ring = kani::any();
     let other: u16 = kani::any();

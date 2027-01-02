@@ -172,8 +172,7 @@ fn reads_file(app: &mut Internet, line: Ticket) -> bool {
             let count = match app.read(line, &mut part) {
                 Some(Read::Bytes(count)) => count,
                 Some(Read::NothingYet) => return None,
-                Some(Read::Finished) => return Some(received == FILE_BYTES),
-                Some(Read::Failed(_)) | None => return Some(false),
+                Some(Read::Finished | Read::Failed(_)) | None => return Some(false),
             };
             let is_right = part[..count].iter().enumerate().all(|(offset, byte)| {
                 *byte == LINE_OF_FILE[(received + offset) % LINE_OF_FILE.len()]
@@ -182,6 +181,9 @@ fn reads_file(app: &mut Internet, line: Ticket) -> bool {
                 return Some(false);
             }
             received += count;
+            if received >= FILE_BYTES {
+                return Some(received == FILE_BYTES);
+            }
         }
     });
     is_right == Some(true)

@@ -408,11 +408,11 @@ fn question_about_router(own: [u8; ADDRESS_BYTES]) -> [u8; QUESTION_BYTES] {
     frame
 }
 
-fn router_answers(card: &mut NetworkCard, buffer: u16) -> bool {
+fn router_answers(card: &mut NetworkCard) -> bool {
     let Some(own) = card.address() else {
         return false;
     };
-    if !card.send(buffer, &question_about_router(own)) {
+    if !card.send(&question_about_router(own)) {
         return false;
     }
     let give_up = ticks() + SECONDS_FOR_ROUTER * ticks_per_second();
@@ -435,27 +435,30 @@ fn router_answers(card: &mut NetworkCard, buffer: u16) -> bool {
 }
 
 fn check_network(checks: &mut Checks) {
-    let mut card = NetworkCard(NETWORK);
+    let mut card = NetworkCard::new(NETWORK);
     checks.record(
         "the router answers through the network card, again and again",
-        (0..ROUNDS_WITH_ROUTER).all(|round| router_answers(&mut card, round % BUFFERS)),
+        (0..ROUNDS_WITH_ROUTER).all(|_| router_answers(&mut card)),
     );
     let too_long = [0; LONGEST as usize + 1];
     checks.record(
         "the network card sends only whole packets from its own buffers",
-        !card.send(0, &too_long)
-            && !card.send(0, &too_long[..13])
-            && !card.send(BUFFERS, &too_long[..60])
+        !card.send(&too_long)
+            && !card.send(&too_long[..13])
+            && call(NETWORK, Message([2, u64::from(BUFFERS), 60, 0]))
+                .message
+                .0[0]
+                == 0
             && call(NETWORK, Message([2, u64::MAX, 60, 0])).message.0[0] == 0
-            && card.send(0, &too_long[..usize::from(LONGEST)])
-            && router_answers(&mut card, 1),
+            && card.send(&too_long[..usize::from(LONGEST)])
+            && router_answers(&mut card),
     );
     checks.record(
         "a restarted network driver starts afresh",
         stop(NETWORK_SUPERVISION) == Status::Completed
             && card.address().is_none()
             && restart(NETWORK_SUPERVISION, 0) == Status::Completed
-            && router_answers(&mut card, 0),
+            && router_answers(&mut card),
     );
 }
 
