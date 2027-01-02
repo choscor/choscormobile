@@ -898,6 +898,7 @@ impl Change {
             clip: mark.clip.map(|clip| Clip {
                 area: self.area(clip.area),
                 corner: self.length(clip.corner),
+                ..clip
             }),
         }
     }

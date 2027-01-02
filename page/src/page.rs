@@ -1,0 +1,567 @@
+use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use choscormobile_ui::{Picture, PictureLimits, Point as Dot, Scene};
+
+use crate::address;
+use crate::css::conditions::{self, Surroundings};
+use crate::css::kinds::{ContainerKind, ContentPart, Contents, Image};
+use crate::css::selectors::{Situation, input_kind};
+use crate::css::sheet::Sheet;
+use crate::css::tokens::Cursor;
+use crate::dom::{Document, Element, NodeId};
+use crate::fonts::Fonts;
+use crate::html;
+use crate::layout::tree::{Builder, Tree};
+use crate::layout::{Fragment, Layouter, Piece};
+use crate::paint::Painter;
+use crate::style::{Container, Origin, Rules, Styler, Worn, plain_sheet};
+
+const DEEPEST_IMPORT: u8 = 6;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Sheet,
+    Picture,
+    Face,
+}
+
+enum Resource {
+    Asked,
+    Missing,
+    Sheet(Rc<Sheet>),
+    Picture(Picture),
+    Face,
+}
+
+pub struct Page {
+    pub address: String,
+    pub document: Document,
+    pub situation: Situation,
+    pub fonts: Fonts,
+    around: Surroundings,
+    resources: BTreeMap<Rc<str>, Resource>,
+    inline: BTreeMap<NodeId, (usize, Rc<Sheet>)>,
+    wants: Vec<(Kind, Rc<str>)>,
+    containers: BTreeMap<NodeId, Container>,
+}
+
+pub struct Drawn {
+    pub tree: Tree,
+    pub root: Rc<Fragment>,
+}
+
+impl Page {
+    #[must_use]
+    pub fn new(address: &str, text: &str, around: Surroundings) -> Self {
+        let document = html::parse(text, around.runs_scripts);
+        Self::of(address, document, around)
+    }
+
+    #[must_use]
+    pub fn of(address: &str, document: Document, around: Surroundings) -> Self {
+        let mut page = Self {
+            address: String::from(address),
+            document,
+            situation: Situation::default(),
+            fonts: Fonts::new(around.density),
+            around,
+            resources: BTreeMap::new(),
+            inline: BTreeMap::new(),
+            wants: Vec::new(),
+            containers: BTreeMap::new(),
+        };
+        page.base();
+        page
+    }
+
+    fn base(&mut self) {
+        let found = self.document.descendants(Document::ROOT).find_map(|id| {
+            let element = self
+                .document
+                .element(id)
+                .filter(|element| element.is("base"))?;
+            address::join(&self.address, element.attribute("href")?)
+        });
+        if let Some(base) = found {
+            self.address = base;
+        }
+    }
+
+    #[must_use]
+    pub fn wants(&mut self) -> Vec<(Kind, Rc<str>)> {
+        core::mem::take(&mut self.wants)
+    }
+
+    fn ask(&mut self, kind: Kind, address: &str) {
+        if address.is_empty() || self.resources.contains_key(address) {
+            return;
+        }
+        let address: Rc<str> = Rc::from(address);
+        self.resources.insert(Rc::clone(&address), Resource::Asked);
+        if let Some(data) = address.strip_prefix("data:") {
+            let found = data_of(data);
+            self.give(kind, &address, found.as_deref());
+            return;
+        }
+        self.wants.push((kind, address));
+    }
+
+    pub fn give(&mut self, kind: Kind, address: &str, data: Option<&[u8]>) {
+        let resource = match (kind, data) {
+            (_, None) => Resource::Missing,
+            (Kind::Sheet, Some(data)) => {
+                let text = address::rooted(&String::from_utf8_lossy(data), address);
+                Resource::Sheet(Rc::new(Sheet::read(&text)))
+            }
+            (Kind::Picture, Some(data)) => Picture::decode_within(data, &PictureLimits::NONE)
+                .map_or(Resource::Missing, Resource::Picture),
+            (Kind::Face, Some(data)) => {
+                let faces: Vec<_> = self
+                    .worn()
+                    .iter()
+                    .flat_map(|worn| worn.sheet.faces.clone())
+                    .filter(|face| face.sources.iter().any(|source| *source.0 == *address))
+                    .collect();
+                let mut is_used = false;
+                for face in faces {
+                    is_used |= self.fonts.add(face, data.to_vec());
+                }
+                if is_used {
+                    Resource::Face
+                } else {
+                    Resource::Missing
+                }
+            }
+        };
+        self.resources.insert(Rc::from(address), resource);
+    }
+
+    fn sheet_at(
+        &mut self,
+        address: &str,
+        media: &str,
+        layer: Option<Rc<str>>,
+        depth: u8,
+        out: &mut Vec<Worn>,
+    ) {
+        self.ask(Kind::Sheet, address);
+        if let Some(Resource::Sheet(sheet)) = self.resources.get(address) {
+            let sheet = Rc::clone(sheet);
+            self.wear(sheet, media, layer, depth, out);
+        }
+    }
+
+    fn wear(
+        &mut self,
+        sheet: Rc<Sheet>,
+        media: &str,
+        layer: Option<Rc<str>>,
+        depth: u8,
+        out: &mut Vec<Worn>,
+    ) {
+        if let Some(depth) = depth.checked_sub(1) {
+            for import in &sheet.imports {
+                let layer = import.layer.clone().or_else(|| layer.clone());
+                if conditions::media(Cursor::new(&import.media), &self.around) {
+                    self.sheet_at(&import.address, &import.media, layer, depth, out);
+                }
+            }
+        }
+        out.push(Worn {
+            origin: Origin::Author,
+            sheet,
+            media: Rc::from(media),
+            layer,
+        });
+    }
+
+    fn worn(&mut self) -> Vec<Worn> {
+        let mut out = alloc::vec![plain_sheet()];
+        let ids: Vec<NodeId> = self.document.descendants(Document::ROOT).collect();
+        for id in ids {
+            let Some(element) = self.document.element(id) else {
+                continue;
+            };
+            let media = String::from(element.attribute("media").unwrap_or_default());
+            if element.is("style") {
+                let text = self.document.text(id);
+                let known = self
+                    .inline
+                    .get(&id)
+                    .filter(|(length, _)| *length == text.len())
+                    .map(|(_, sheet)| Rc::clone(sheet));
+                let sheet = known.unwrap_or_else(|| {
+                    Rc::new(Sheet::read(&address::rooted(&text, &self.address)))
+                });
+                self.inline.insert(id, (text.len(), Rc::clone(&sheet)));
+                self.wear(sheet, &media, None, DEEPEST_IMPORT, &mut out);
+            } else if is_sheet(element)
+                && let Some(target) = element.attribute("href")
+                && let Some(target) = address::join(&self.address, target)
+            {
+                self.sheet_at(&target, &media, None, DEEPEST_IMPORT, &mut out);
+            }
+        }
+        out
+    }
+
+    fn sources(&mut self) {
+        let mut found = Vec::new();
+        for id in self.document.descendants(Document::ROOT) {
+            let Some(element) = self.document.element(id) else {
+                continue;
+            };
+            let is_picture = element.is("img")
+                || element.is("input") && input_kind(element) == "image"
+                || element.is("video");
+            if is_picture
+                && let Some(source) = self.source(id, element)
+                && let Some(source) = address::join(&self.address, &source)
+            {
+                found.push((id, source));
+            }
+        }
+        for (id, source) in found {
+            self.ask(Kind::Picture, &source);
+            self.situation.sources.insert(id, Rc::from(source));
+        }
+    }
+
+    fn source(&self, id: NodeId, element: &Element) -> Option<String> {
+        if element.is("video") {
+            return element.attribute("poster").map(String::from);
+        }
+        if let Some(parent) = self.document.parent(id)
+            && self
+                .document
+                .element(parent)
+                .is_some_and(|parent| parent.is("picture"))
+        {
+            for child in self.document.children(parent) {
+                let Some(source) = self.document.element(child) else {
+                    continue;
+                };
+                if child == id {
+                    break;
+                }
+                let fits = source.is("source")
+                    && source
+                        .attribute("media")
+                        .is_none_or(|media| conditions::media(Cursor::new(media), &self.around))
+                    && source.attribute("type").is_none_or(is_known_picture);
+                if fits
+                    && let Some(set) = source.attribute("srcset")
+                    && let Some(chosen) = self.chosen(set, source.attribute("sizes"))
+                {
+                    return Some(chosen);
+                }
+            }
+        }
+        element
+            .attribute("srcset")
+            .and_then(|set| self.chosen(set, element.attribute("sizes")))
+            .or_else(|| element.attribute("src").map(String::from))
+            .filter(|source| !source.trim().is_empty())
+    }
+
+    fn chosen(&self, set: &str, sizes: Option<&str>) -> Option<String> {
+        let width = self.slot(sizes);
+        let mut best: Option<(f32, &str)> = None;
+        for candidate in candidates(set) {
+            let (address, detail) = candidate;
+            let density = match detail.split_at_checked(detail.len().saturating_sub(1)) {
+                Some((number, "w")) => number.parse::<f32>().ok()? / width.max(1.0),
+                Some((number, "x")) => number.parse().ok()?,
+                _ => 1.0,
+            };
+            let wanted = self.around.density;
+            let is_better = best.is_none_or(|(known, _)| {
+                if known >= wanted {
+                    density >= wanted && density < known
+                } else {
+                    density > known
+                }
+            });
+            if is_better {
+                best = Some((density, address));
+            }
+        }
+        best.map(|(_, address)| String::from(address))
+    }
+
+    fn slot(&self, sizes: Option<&str>) -> f32 {
+        let view = self.around.view.0;
+        let Some(sizes) = sizes else {
+            return view;
+        };
+        for entry in sizes.split(',') {
+            let entry = entry.trim();
+            let split = entry.rfind(')').map_or(0, |place| place + 1);
+            let (media, length) = entry.split_at_checked(split).unwrap_or(("", entry));
+            let (media, length) = if length.trim().is_empty() {
+                ("", entry)
+            } else {
+                (media, length.trim())
+            };
+            if !media.is_empty() && !conditions::media(Cursor::new(media), &self.around) {
+                continue;
+            }
+            let share = |unit: &str, whole: f32| {
+                let number = length.strip_suffix(unit)?.parse::<f32>().ok()?;
+                Some(number * whole)
+            };
+            return share("vw", view / 100.0)
+                .or_else(|| share("px", 1.0))
+                .or_else(|| share("em", 16.0))
+                .unwrap_or(view);
+        }
+        view
+    }
+
+    fn faces(&mut self, worn: &[Worn]) {
+        let mut wanted = Vec::new();
+        for face in worn.iter().flat_map(|worn| &worn.sheet.faces) {
+            let source = face.sources.iter().find(|(address, format)| {
+                let is_known = format.as_ref().map_or_else(
+                    || {
+                        let plain = address.split(['?', '#']).next().unwrap_or_default();
+                        plain
+                            .rsplit_once('.')
+                            .is_none_or(|(_, end)| !matches!(end, "eot" | "svg"))
+                    },
+                    |format| {
+                        matches!(
+                            format.to_ascii_lowercase().as_str(),
+                            "truetype" | "opentype" | "woff" | "woff2"
+                        )
+                    },
+                );
+                is_known && !matches!(self.resources.get(address), Some(Resource::Missing))
+            });
+            if let Some((address, _)) = source {
+                wanted.push(Rc::clone(address));
+            }
+        }
+        for address in wanted {
+            self.ask(Kind::Face, &address);
+        }
+    }
+
+    fn ground_pictures(&mut self, tree: &Tree) {
+        let mut wanted: Vec<Rc<str>> = Vec::new();
+        for found in &tree.boxes {
+            let style = &found.style;
+            let images = style
+                .paint
+                .background_image
+                .iter()
+                .chain(style.effects.mask_image.iter())
+                .chain([&style.text.list_image]);
+            for image in images {
+                if let Image::Address(address) = image {
+                    wanted.push(Rc::clone(address));
+                }
+            }
+            if let Contents::Parts(parts) = &style.shape.contents {
+                for part in parts.iter() {
+                    if let ContentPart::Image(address) = part {
+                        wanted.push(Rc::clone(address));
+                    }
+                }
+            }
+        }
+        for address in wanted {
+            self.ask(Kind::Picture, &address);
+        }
+    }
+
+    fn picture(&self, address: &str) -> Option<&Picture> {
+        match self.resources.get(address) {
+            Some(Resource::Picture(picture)) => Some(picture),
+            _ => None,
+        }
+    }
+
+    pub fn arrange(&mut self) -> Drawn {
+        let worn = self.worn();
+        self.faces(&worn);
+        self.sources();
+        let rules = Rules::new(&worn, &self.around);
+        let mut drawn = self.pass(&rules);
+        let containers = sizes(&drawn);
+        let has_changed = containers.len() != self.containers.len()
+            || containers
+                .iter()
+                .zip(&self.containers)
+                .any(|(one, two)| one.0 != two.0 || one.1.size != two.1.size);
+        if has_changed {
+            self.containers = containers;
+            drawn = self.pass(&rules);
+        }
+        self.ground_pictures(&drawn.tree);
+        drawn
+    }
+
+    fn pass(&self, rules: &Rules) -> Drawn {
+        let found = Styler::new(
+            &self.document,
+            rules,
+            &self.situation,
+            self.around,
+            &self.containers,
+        );
+        let styles = found.all();
+        let pictures = |address: &str| {
+            let size = self.picture(address)?.size();
+            Some((size.width, size.height))
+        };
+        let tree = Builder::new(&self.document, &styles, &self.situation, &pictures).build();
+        let root = Layouter::new(&tree, &self.fonts, self.around.view).run();
+        Drawn { tree, root }
+    }
+
+    #[must_use]
+    pub fn paint(&self, drawn: &Drawn, scroll: Dot) -> Scene {
+        self.paint_tall(drawn, scroll, self.around.view.1)
+    }
+
+    #[must_use]
+    pub fn paint_tall(&self, drawn: &Drawn, scroll: Dot, height: f32) -> Scene {
+        let pictures = |address: &str| self.picture(address).cloned();
+        Painter::new(&drawn.tree, &self.fonts, &pictures, self.around.density).paint(
+            &drawn.root,
+            (scroll.x, scroll.y),
+            (self.around.view.0, height),
+        )
+    }
+}
+
+fn is_sheet(element: &Element) -> bool {
+    let rel = element.attribute("rel").unwrap_or_default();
+    let has = |wanted: &str| {
+        rel.split_ascii_whitespace()
+            .any(|word| word.eq_ignore_ascii_case(wanted))
+    };
+    element.is("link")
+        && has("stylesheet")
+        && !has("alternate")
+        && element.attribute("disabled").is_none()
+}
+
+fn is_known_picture(kind: &str) -> bool {
+    matches!(
+        kind.trim(),
+        "image/png" | "image/jpeg" | "image/jpg" | "image/gif" | "image/webp" | "image/svg+xml"
+    )
+}
+
+fn candidates(set: &str) -> Vec<(&str, &str)> {
+    let mut found = Vec::new();
+    let mut rest = set;
+    loop {
+        rest =
+            rest.trim_start_matches(|letter: char| letter.is_ascii_whitespace() || letter == ',');
+        if rest.is_empty() {
+            return found;
+        }
+        let end = rest
+            .find(|letter: char| letter.is_ascii_whitespace())
+            .unwrap_or(rest.len());
+        let (address, after) = rest.split_at_checked(end).unwrap_or((rest, ""));
+        if let Some(address) = address.strip_suffix(',') {
+            found.push((address.trim_end_matches(','), ""));
+            rest = after;
+            continue;
+        }
+        let (detail, after) = after.split_once(',').unwrap_or((after, ""));
+        found.push((address, detail.trim()));
+        rest = after;
+    }
+}
+
+fn sizes(drawn: &Drawn) -> BTreeMap<NodeId, Container> {
+    let mut found = BTreeMap::new();
+    let mut open = alloc::vec![&*drawn.root];
+    while let Some(fragment) = open.pop() {
+        let held = &drawn.tree.boxes[fragment.id];
+        let shape = &held.style.shape;
+        if let (Some(source), None, Piece::Box) = (held.source, held.pseudo, &fragment.piece)
+            && shape.container_kind != ContainerKind::Normal
+        {
+            let edges = |one: usize, two: usize| {
+                fragment.border[one]
+                    + fragment.border[two]
+                    + fragment.padding[one]
+                    + fragment.padding[two]
+            };
+            let is_size = shape.container_kind == ContainerKind::Size;
+            found.insert(
+                source,
+                Container {
+                    size: (
+                        Some(fragment.size.0 - edges(1, 3)),
+                        is_size.then(|| fragment.size.1 - edges(0, 2)),
+                    ),
+                    names: Rc::clone(&shape.container_name),
+                    custom: Rc::clone(&held.style.custom),
+                },
+            );
+        }
+        open.extend(fragment.children.iter().map(|child| &*child.fragment));
+    }
+    found
+}
+
+#[must_use]
+pub fn data_of(data: &str) -> Option<Vec<u8>> {
+    let (kind, body) = data.split_once(',')?;
+    let plain = percents(body);
+    if !kind.trim_end().to_ascii_lowercase().ends_with("base64") {
+        return Some(plain);
+    }
+    let mut out = Vec::new();
+    let (mut held, mut bits) = (0_u32, 0);
+    for byte in plain {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' | b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return None,
+        };
+        held = (held << 6) | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((held >> bits).to_le_bytes()[0]);
+        }
+    }
+    Some(out)
+}
+
+fn percents(text: &str) -> Vec<u8> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut index = 0;
+    while let Some(byte) = bytes.get(index) {
+        let digit = |place: usize| {
+            let digit = char::from(*bytes.get(place)?).to_digit(16)?;
+            u8::try_from(digit).ok()
+        };
+        if *byte == b'%'
+            && let (Some(high), Some(low)) = (digit(index + 1), digit(index + 2))
+        {
+            out.push(high * 16 + low);
+            index += 3;
+            continue;
+        }
+        out.push(*byte);
+        index += 1;
+    }
+    out
+}

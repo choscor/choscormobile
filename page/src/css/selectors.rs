@@ -133,6 +133,7 @@ pub struct Situation {
     pub checked: BTreeMap<NodeId, bool>,
     pub values: BTreeMap<NodeId, String>,
     pub modal: Vec<NodeId>,
+    pub sources: BTreeMap<NodeId, Rc<str>>,
 }
 
 impl Weight {

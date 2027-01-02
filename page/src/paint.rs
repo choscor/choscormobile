@@ -1,0 +1,613 @@
+mod borders;
+mod grounds;
+mod pen;
+mod shades;
+mod signs;
+
+use alloc::rc::Rc;
+use alloc::vec::Vec;
+
+use choscormobile_ui::{Blending, Finish, Mark, Picture, PixelRect, Rgba, Scene};
+
+use crate::css::kinds::{
+    Backface, Blend, ClipPath, Decoration, DecorationStyle, Display, Isolation, Overflow, Position,
+    Visibility,
+};
+use crate::css::properties::Style;
+use crate::fonts::Fonts;
+use crate::layout::tree::{Kind, LayoutBox, Replaced, Tree};
+use crate::layout::{Fragment, Piece, Point, Words, hides};
+use pen::{Area, Limit, Pen};
+
+const DEEPEST: u16 = 300;
+const EVERYWHERE: PixelRect = PixelRect {
+    left: -(1 << 20),
+    top: -(1 << 20),
+    right: 1 << 20,
+    bottom: 1 << 20,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Rule {
+    which: Decoration,
+    style: DecorationStyle,
+    color: Rgba,
+    thickness: Option<f32>,
+    offset: Option<f32>,
+    size: f32,
+}
+
+#[derive(Clone, Default)]
+struct View {
+    limit: Limit,
+    rules: Rc<[Rule]>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    Blocks,
+    Floats,
+    Lines,
+}
+
+struct Later<'f> {
+    level: i32,
+    fragment: &'f Fragment,
+    at: Point,
+    view: View,
+}
+
+pub struct Painter<'p> {
+    pub tree: &'p Tree,
+    pub fonts: &'p Fonts,
+    pub pictures: &'p dyn Fn(&str) -> Option<Picture>,
+    pen: Pen,
+    depth: u16,
+    ground: Option<usize>,
+    window: Area,
+}
+
+fn transforms(style: &Style) -> bool {
+    let effects = &style.effects;
+    !effects.transform.is_empty()
+        || effects.translate.is_some()
+        || effects.scale.is_some()
+        || effects.rotate != 0.0
+}
+
+fn is_layer(style: &Style) -> bool {
+    let effects = &style.effects;
+    style.paint.opacity < 1.0
+        || transforms(style)
+        || !effects.filter.is_empty()
+        || !effects.backdrop.is_empty()
+        || effects.mix_blend != Blend::Normal
+        || effects.clip_path != ClipPath::None
+        || effects
+            .mask_image
+            .iter()
+            .any(|image| *image != crate::css::kinds::Image::None)
+}
+
+fn is_context(style: &Style) -> bool {
+    let effects = &style.effects;
+    let position = style.shape.position;
+    is_layer(style)
+        || effects.isolation == Isolation::Isolate
+        || matches!(position, Position::Fixed | Position::Sticky)
+        || style.shape.contain.paint
+        || style.shape.contain.layout
+        || effects
+            .will_change
+            .iter()
+            .any(|name| matches!(&**name, "transform" | "opacity" | "filter"))
+}
+
+const fn arranges(display: Display) -> bool {
+    matches!(
+        display,
+        Display::Flex
+            | Display::InlineFlex
+            | Display::Grid
+            | Display::InlineGrid
+            | Display::OldFlex
+            | Display::InlineOldFlex
+    )
+}
+
+impl<'p> Painter<'p> {
+    #[must_use]
+    pub fn new(
+        tree: &'p Tree,
+        fonts: &'p Fonts,
+        pictures: &'p dyn Fn(&str) -> Option<Picture>,
+        scale: f32,
+    ) -> Self {
+        Self {
+            tree,
+            fonts,
+            pictures,
+            pen: Pen::new(scale),
+            depth: DEEPEST,
+            ground: None,
+            window: Area {
+                at: (0.0, 0.0),
+                size: (0.0, 0.0),
+            },
+        }
+    }
+
+    #[must_use]
+    pub fn paint(mut self, root: &Fragment, scroll: Point, size: (f32, f32)) -> Scene {
+        let window = Area {
+            at: (0.0, 0.0),
+            size,
+        };
+        self.window = window;
+        let view = View {
+            limit: Limit {
+                area: self.pen.snap(&window),
+                ..Limit::default()
+            },
+            ..View::default()
+        };
+        self.pen
+            .fill(&window, Rgba::from_hex(0xFFFF_FFFF), view.limit);
+        let at = (-scroll.0, -scroll.1);
+        self.canvas(root, at, &view);
+        self.context(root, at, &view);
+        Scene {
+            marks: self.pen.marks,
+            ..Scene::default()
+        }
+    }
+
+    fn of(&self, fragment: &Fragment) -> &'p LayoutBox {
+        &self.tree.boxes[fragment.id]
+    }
+
+    fn canvas(&mut self, root: &Fragment, at: Point, view: &View) {
+        let is_plain = |found: &LayoutBox| {
+            let paint = &found.style.paint;
+            paint.background_color.alpha == 0
+                && paint
+                    .background_image
+                    .iter()
+                    .all(|image| *image == crate::css::kinds::Image::None)
+        };
+        let Some(top) = self.tree.boxes[root.id].children.first().copied() else {
+            return;
+        };
+        let mut chosen = top;
+        if is_plain(&self.tree.boxes[top]) {
+            let body = self.tree.boxes[top].children.iter().find(|child| {
+                let found = &self.tree.boxes[**child];
+                found.source.is_some() && !is_plain(found)
+            });
+            match body {
+                Some(body) => chosen = *body,
+                None => return,
+            }
+        }
+        self.ground = Some(chosen);
+        let style = Rc::clone(&self.tree.boxes[chosen].style);
+        let whole = Area {
+            at,
+            size: (root.reach.0.max(root.size.0), root.reach.1.max(root.size.1)),
+        };
+        let mut boxes = [whole; 3];
+        if let Some(element) = root.children.iter().find(|child| child.fragment.id == top) {
+            let border = Area {
+                at: (at.0 + element.at.0, at.1 + element.at.1),
+                size: element.fragment.size,
+            };
+            boxes[1] = border.inset(element.fragment.border);
+            boxes[2] = boxes[1].inset(element.fragment.padding);
+        }
+        self.grounds(&style, boxes, &[(0.0, 0.0); 4], view, true);
+    }
+
+    fn is_later(&self, child: &Fragment, parent: &Fragment) -> Option<i32> {
+        if matches!(child.piece, Piece::Words(_)) || child.id == parent.id {
+            return None;
+        }
+        let style = &self.of(child).style;
+        let shape = &style.shape;
+        if shape.position != Position::Static {
+            return Some(shape.z_index.unwrap_or(0));
+        }
+        if arranges(self.of(parent).style.shape.display) && shape.z_index.is_some() {
+            return shape.z_index;
+        }
+        is_context(style).then_some(0)
+    }
+
+    fn is_whole(&self, child: &Fragment, parent: &Fragment) -> bool {
+        let style = &self.of(child).style;
+        if matches!(child.piece, Piece::Words(_)) {
+            return false;
+        }
+        let has_level = style.shape.z_index.is_some()
+            && (style.shape.position != Position::Static
+                || arranges(self.of(parent).style.shape.display));
+        has_level || is_context(style)
+    }
+
+    fn inside(&self, fragment: &Fragment, at: Point, view: &View) -> View {
+        let found = self.of(fragment);
+        let mut view = view.clone();
+        if !matches!(fragment.piece, Piece::Box) {
+            return self.ruled(fragment, view);
+        }
+        let style = &found.style;
+        let shape = &style.shape;
+        let cuts = hides(style)
+            || shape.overflow_x == Overflow::Clip
+            || shape.contain.paint
+            || matches!(found.kind, Kind::Replaced(_));
+        if cuts {
+            let area = Area {
+                at,
+                size: fragment.size,
+            };
+            let inner = area.inset(fragment.border);
+            let corners = borders::inner(&borders::corners(style, &area), fragment.border);
+            view.limit = self.pen.limited(view.limit, &inner, &corners);
+        }
+        self.ruled(fragment, view)
+    }
+
+    fn ruled(&self, fragment: &Fragment, mut view: View) -> View {
+        let style = &self.of(fragment).style;
+        let which = style.paint.decoration_line;
+        if which != Decoration::default() && !matches!(fragment.piece, Piece::Words(_)) {
+            let mut rules = view.rules.to_vec();
+            rules.push(Rule {
+                which,
+                style: style.paint.decoration_style,
+                color: style.paint.decoration_color.unwrap_or(style.text.color),
+                thickness: style.paint.decoration_thickness,
+                offset: style.text.underline_offset,
+                size: style.text.font_size,
+            });
+            view.rules = rules.into();
+        }
+        view
+    }
+
+    fn collect<'f>(
+        &self,
+        fragment: &'f Fragment,
+        at: Point,
+        view: &View,
+        out: &mut Vec<Later<'f>>,
+    ) {
+        if fragment.children.is_empty() {
+            return;
+        }
+        let view = self.inside(fragment, at, view);
+        for child in &fragment.children {
+            let inner = &*child.fragment;
+            let at = (at.0 + child.at.0, at.1 + child.at.1);
+            if let Some(level) = self.is_later(inner, fragment) {
+                let mut view = view.clone();
+                if self.of(inner).is_out() {
+                    view.rules = Rc::default();
+                }
+                out.push(Later {
+                    level,
+                    fragment: inner,
+                    at,
+                    view: view.clone(),
+                });
+                if self.is_whole(inner, fragment) {
+                    continue;
+                }
+                self.collect(inner, at, &view, out);
+            } else {
+                self.collect(inner, at, &view, out);
+            }
+        }
+    }
+
+    fn context(&mut self, fragment: &Fragment, at: Point, view: &View) {
+        let Some(depth) = self.depth.checked_sub(1) else {
+            return;
+        };
+        self.depth = depth;
+        let style = Rc::clone(&self.of(fragment).style);
+        if is_layer(&style) && !matches!(fragment.piece, Piece::Words(_)) {
+            self.layer(fragment, &style, at, view);
+        } else {
+            self.contents(fragment, at, view);
+        }
+        self.depth = depth + 1;
+    }
+
+    fn contents(&mut self, fragment: &Fragment, at: Point, view: &View) {
+        let mut later = Vec::new();
+        self.collect(fragment, at, view, &mut later);
+        later.sort_by_key(|later| (later.level, self.tree.order[later.fragment.id]));
+        self.decorate(fragment, at, view);
+        let split = later.partition_point(|later| later.level < 0);
+        let (below, above) = later.split_at(split);
+        for later in below {
+            self.stacked(later);
+        }
+        self.phases(fragment, at, view);
+        for later in above {
+            self.stacked(later);
+        }
+    }
+
+    fn stacked(&mut self, later: &Later<'_>) {
+        let style = &self.of(later.fragment).style;
+        if is_context(style) || style.shape.z_index.is_some() {
+            self.context(later.fragment, later.at, &later.view);
+        } else {
+            self.decorate(later.fragment, later.at, &later.view);
+            self.phases(later.fragment, later.at, &later.view);
+        }
+    }
+
+    fn phases(&mut self, fragment: &Fragment, at: Point, view: &View) {
+        if fragment.children.is_empty() {
+            self.rim(fragment, at, view);
+            return;
+        }
+        for phase in [Phase::Blocks, Phase::Floats, Phase::Lines] {
+            self.phase(fragment, at, view, phase);
+        }
+        self.rim(fragment, at, view);
+    }
+
+    fn whole(&mut self, fragment: &Fragment, at: Point, view: &View) {
+        let Some(depth) = self.depth.checked_sub(1) else {
+            return;
+        };
+        self.depth = depth;
+        let view = View {
+            rules: if matches!(fragment.piece, Piece::Box) {
+                Rc::default()
+            } else {
+                Rc::clone(&view.rules)
+            },
+            ..view.clone()
+        };
+        self.decorate(fragment, at, &view);
+        self.phases(fragment, at, &view);
+        self.depth = depth + 1;
+    }
+
+    fn phase(&mut self, fragment: &Fragment, at: Point, view: &View, phase: Phase) {
+        let Some(depth) = self.depth.checked_sub(1) else {
+            return;
+        };
+        self.depth = depth;
+        let view = self.inside(fragment, at, view);
+        let is_arranged =
+            arranges(self.of(fragment).style.shape.display) && matches!(fragment.piece, Piece::Box);
+        for child in &fragment.children {
+            let inner = &*child.fragment;
+            let at = (at.0 + child.at.0, at.1 + child.at.1);
+            if self.is_later(inner, fragment).is_some() {
+                continue;
+            }
+            let found = self.of(inner);
+            match &inner.piece {
+                Piece::Words(words) => {
+                    if phase == Phase::Lines {
+                        self.words(inner, words, at, &view);
+                    }
+                }
+                Piece::Inline { .. } => {
+                    if phase == Phase::Lines {
+                        self.decorate(inner, at, &view);
+                        self.phase(inner, at, &view, phase);
+                        self.rim(inner, at, &view);
+                    }
+                }
+                Piece::Box | Piece::Wrapper => {
+                    if found.is_floating() && !is_arranged {
+                        if phase == Phase::Floats {
+                            self.whole(inner, at, &view);
+                        }
+                    } else if is_arranged || found.is_inline() && inner.id != fragment.id {
+                        if phase == Phase::Lines {
+                            self.whole(inner, at, &view);
+                        }
+                    } else {
+                        if phase == Phase::Blocks {
+                            self.decorate(inner, at, &view);
+                        }
+                        self.phase(inner, at, &view, phase);
+                        if phase == Phase::Lines {
+                            self.rim(inner, at, &view);
+                        }
+                    }
+                }
+            }
+        }
+        self.depth = depth + 1;
+    }
+
+    fn decorate(&mut self, fragment: &Fragment, at: Point, view: &View) {
+        let found = self.of(fragment);
+        let style = &found.style;
+        if matches!(fragment.piece, Piece::Words(_) | Piece::Wrapper)
+            || style.text.visibility != Visibility::Visible
+            || fragment.id == self.tree.root
+        {
+            return;
+        }
+        let area = Area {
+            at,
+            size: fragment.size,
+        };
+        if area.size.0 <= 0.0 && area.size.1 <= 0.0 {
+            return;
+        }
+        let corners = borders::corners(style, &area);
+        let is_cell = style.shape.display == Display::Cell;
+        let collapses =
+            is_cell && style.text.border_collapse == crate::css::kinds::BorderCollapse::Collapse;
+        self.shadows(style, &area, &corners, view);
+        if self.ground != Some(fragment.id) {
+            let padding = area.inset(fragment.border);
+            let content = padding.inset(fragment.padding);
+            self.grounds(style, [area, padding, content], &corners, view, false);
+        }
+        self.inner_shadows(
+            style,
+            &area.inset(fragment.border),
+            &borders::inner(&corners, fragment.border),
+            view,
+        );
+        if !collapses {
+            self.borders(fragment, style, &area, &corners, view);
+        }
+        if let Kind::Replaced(replaced) = &found.kind {
+            let content = area.inset(fragment.border).inset(fragment.padding);
+            self.replaced(replaced, style, &content, found, view);
+        }
+    }
+
+    fn rim(&mut self, fragment: &Fragment, at: Point, view: &View) {
+        for line in &fragment.lines {
+            self.table_line(line, at, view);
+        }
+        let style = Rc::clone(&self.of(fragment).style);
+        if style.text.visibility == Visibility::Visible
+            && matches!(fragment.piece, Piece::Box | Piece::Inline { .. })
+        {
+            let area = Area {
+                at,
+                size: fragment.size,
+            };
+            self.outline(&style, &area, view);
+        }
+    }
+
+    fn replaced(
+        &mut self,
+        replaced: &Replaced,
+        style: &Style,
+        content: &Area,
+        found: &LayoutBox,
+        view: &View,
+    ) {
+        match replaced {
+            Replaced::Picture(address) => {
+                let Some(picture) = (self.pictures)(address) else {
+                    return;
+                };
+                let corners = borders::corners(style, content);
+                let limit = self.pen.limited(view.limit, content, &corners);
+                let natural = (found.natural.width, found.natural.height);
+                let natural = (
+                    natural.0.unwrap_or(content.size.0),
+                    natural.1.unwrap_or(content.size.1),
+                );
+                let size = grounds::fitted(style.paint.object_fit, natural, content.size);
+                let place = &style.paint.object_position;
+                let at = (
+                    content.at.0 + place.0.at(content.size.0 - size.0),
+                    content.at.1 + place.1.at(content.size.1 - size.1),
+                );
+                self.pen.picture(picture, &Area { at, size }, limit);
+            }
+            _ => self.control(replaced, style, content, found, view),
+        }
+    }
+
+    fn layer(&mut self, fragment: &Fragment, style: &Style, at: Point, view: &View) {
+        let effects = &style.effects;
+        let area = Area {
+            at,
+            size: fragment.size,
+        };
+        let bend = if transforms(style) {
+            let Some(bend) = shades::matrix(style, &area, self.pen.scale) else {
+                return;
+            };
+            if effects.backface == Backface::Hidden && shades::is_mirrored(&bend) {
+                return;
+            }
+            Some(bend)
+        } else {
+            None
+        };
+        let mut inner = view.clone();
+        if bend.is_some() {
+            inner.limit = Limit {
+                area: EVERYWHERE,
+                round: None,
+            };
+        }
+        let passes = shades::passes(&effects.filter, self.pen.scale);
+        let spread = passes.iter().map(|pass| pass.blur).fold(0.0, f32::max);
+        if spread > 0.0 && bend.is_none() {
+            let more = self.pen.whole(spread * 3.0 / self.pen.scale);
+            inner.limit = Limit {
+                area: view.limit.area.shrink(-more),
+                round: None,
+            };
+        }
+        self.backdrop(style, &area, view);
+        let count = passes.len().max(1);
+        let opened: Vec<usize> = (0..count).map(|_| self.pen.open()).collect();
+        self.contents(fragment, at, &inner);
+        self.cut(style, &area);
+        for (index, start) in opened.iter().rev().enumerate() {
+            let is_last = index + 1 == count;
+            let finish = Finish {
+                effects: passes
+                    .get(index)
+                    .copied()
+                    .unwrap_or(choscormobile_ui::Effects::NONE),
+                blending: if is_last {
+                    shades::blending(effects.mix_blend)
+                } else {
+                    Blending::Normal
+                },
+                bend: bend.filter(|_| is_last).map(Into::into),
+            };
+            let limit = if is_last { view.limit } else { inner.limit };
+            let opacity = if is_last {
+                style.paint.opacity * shades::strength(&effects.filter)
+            } else {
+                1.0
+            };
+            self.pen.close(*start, finish, limit, opacity);
+        }
+    }
+
+    fn words(&mut self, fragment: &Fragment, words: &Words, at: Point, view: &View) {
+        let style = if let Some((_, style)) = &self.of(fragment).marker {
+            Rc::clone(style)
+        } else {
+            Rc::clone(&self.of(fragment).style)
+        };
+        if style.text.visibility != Visibility::Visible {
+            return;
+        }
+        let area = Area {
+            at,
+            size: fragment.size,
+        };
+        let baseline = at.1 + words.choice.ascent;
+        let color = style.text.text_fill.unwrap_or(style.text.color);
+        for shadow in style.text.text_shadow.iter().rev() {
+            self.word_shadow(words, (at.0, baseline), shadow, view);
+        }
+        for rule in view.rules.iter() {
+            self.rule(rule, &area, baseline, words, view, false);
+        }
+        self.letters(words, (at.0, baseline), color, view.limit);
+        for rule in view.rules.iter() {
+            self.rule(rule, &area, baseline, words, view, true);
+        }
+    }
+}
+
+pub type Marks = Vec<Mark>;

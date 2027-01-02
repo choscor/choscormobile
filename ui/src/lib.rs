@@ -31,24 +31,27 @@ mod view;
 mod wire;
 mod words;
 
+pub use bend::Matrix;
 pub use canvas::Canvas;
 pub use color::{Color, Rgba, Theme};
 pub use comfort::Comfort;
 pub use drawing::{Cap, Drawing, Join, Outline, Step, Stroke};
-pub use effect::{Blending, Effects};
+pub use effect::{Blending, Effects, Finish};
 pub use frame::read_frame;
 pub use geometry::{Insets, PixelRect, Point, Rect, Size};
 pub use icon::Icon;
 pub use keyboard::Press as KeyPress;
 pub use motion::{Curve, Pose, Timing, Transition};
-pub use paint::{Gradient, Spread};
+pub use paint::{Blend, Gradient, Pattern, Spread};
+pub use path::Path;
 pub use picture::{Picture, PictureError, PictureLimits};
+pub use scene::{Clip as SceneClip, Mark, Scene, Shape};
 pub use screen::{Clip, Event, Pace, Press, Screen, Touch};
 pub use spoken::Spoken;
-pub use text::{Dots, dots_of};
+pub use text::{Dots, Glyph, Lettering, Typesetter, dots_of};
 pub use view::{
-    Align, Axis, Border, Capitals, Field, Font, Key, Keyboard, Kind, Limits, Role, Style, Submit,
-    TouchUse, View, Weight,
+    Align, Axis, Border, Capitals, Field, Font, Hand, Key, Keyboard, Kind, Limits, Role, Style,
+    Submit, TouchUse, View, Weight,
 };
 pub use wire::{WireError, decode, encode};
 pub use words::Language;

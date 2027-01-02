@@ -36,6 +36,7 @@ struct RoundedRect {
     area: PixelRect,
     corner: i32,
     mask: Mask,
+    is_sharp: [bool; 4],
 }
 
 pub const fn mix(under: u8, over: u8, amount: u8) -> u8 {
@@ -119,8 +120,8 @@ impl Canvas {
                     if let Some(back) = &finish.bend {
                         upper = upper.bent(back, mark.visible.intersect(clip));
                     }
-                    if let Some(Clip { area, corner }) = mark.clip {
-                        upper.round_off(&RoundedRect::new(area, corner));
+                    if let Some(clip) = mark.clip {
+                        upper.round_off(&RoundedRect::clipping(clip));
                     }
                     canvas.lay(&upper, clip, mark.color.alpha, finish.blending);
                 }
@@ -157,9 +158,7 @@ impl Canvas {
     }
 
     fn draw(&mut self, mark: &Mark, type_setter: &mut Typesetter, scale: f32, clip: PixelRect) {
-        let rounded = mark
-            .clip
-            .map(|clip| RoundedRect::new(clip.area, clip.corner));
+        let rounded = mark.clip.map(RoundedRect::clipping);
         let ink = Ink {
             color: mark.color,
             pattern: mark.pattern.as_ref(),
@@ -415,11 +414,23 @@ fn shade(area: PixelRect, corner: i32, blur: i32, x: i32, y: i32) -> u8 {
 }
 
 impl RoundedRect {
+    fn clipping(clip: Clip) -> Self {
+        Self {
+            is_sharp: clip.is_sharp,
+            ..Self::new(clip.area, clip.corner)
+        }
+    }
+
     fn new(area: PixelRect, corner: i32) -> Self {
         let most = LARGEST_CORNER.min(area.width().min(area.height()) / 2);
         let corner = corner.clamp(0, most);
         let mask = Path::top_leading_corner(to_f32(corner)).rasterize(|point| point);
-        Self { area, corner, mask }
+        Self {
+            area,
+            corner,
+            mask,
+            is_sharp: [false; 4],
+        }
     }
 
     fn full_part(&self, row: PixelRect) -> PixelRect {
@@ -439,6 +450,14 @@ impl RoundedRect {
         if across < 0 || down < 0 {
             0
         } else if across < self.corner && down < self.corner {
+            let is_right = x - self.area.left > across;
+            let place = match (y - self.area.top > down, is_right) {
+                (false, is_right) => usize::from(is_right),
+                (true, is_right) => 3 - usize::from(is_right),
+            };
+            if self.is_sharp[place] {
+                return u8::MAX;
+            }
             self.mask.at(across, down)
         } else {
             u8::MAX

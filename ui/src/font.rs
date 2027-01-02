@@ -75,6 +75,12 @@ impl<'a> Table<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GlyphId(u16);
 
+impl GlyphId {
+    pub const fn is_missing(self) -> bool {
+        self.0 == 0
+    }
+}
+
 pub struct Face<'a> {
     characters: Table<'a>,
     advances: Table<'a>,
