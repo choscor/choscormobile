@@ -9,6 +9,7 @@ members = [
     "heap",
     "kcore",
     "keeper",
+    "lock",
     "kernel",
     "loader",
     "luau",

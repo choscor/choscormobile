@@ -1426,7 +1426,7 @@ app_test() {
 }
 
 last_save() {
-    tr -d '\r' <"$1" | sed -n "s/^$2 save \([0-9]*\)$/\1/p" | tail -n 1
+    { cat "$1"; echo ', cut off'; } | tr -d '\r' | sed -n "s/^$2 save \([0-9]*\)$/\1/p" | tail -n 1
 }
 
 kill_while_saving() {

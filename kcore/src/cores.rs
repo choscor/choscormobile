@@ -4,8 +4,8 @@ use crate::system::Urgency;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Cores<const CORES: usize, const PROCESSES: usize> {
     pub(crate) started: [bool; CORES],
-    running: [Option<ProcessId>; CORES],
-    taken: [bool; PROCESSES],
+    pub(crate) running: [Option<ProcessId>; CORES],
+    pub(crate) taken: [bool; PROCESSES],
     pub(crate) alarms: [u64; CORES],
 }
 
@@ -41,6 +41,7 @@ impl<const CORES: usize, const PROCESSES: usize> Cores<CORES, PROCESSES> {
     }
 
     pub const fn put(&mut self, core: usize, process: ProcessId) {
+        assert!(self.started[core]);
         assert!(self.running[core].is_none() && !self.taken[process.index()]);
         self.running[core] = Some(process);
         self.taken[process.index()] = true;
@@ -97,6 +98,9 @@ impl<const CORES: usize, const PROCESSES: usize> Cores<CORES, PROCESSES> {
         (0..PROCESSES).all(|index| {
             let times = runs(ProcessId::from_index(index)).count();
             times == usize::from(self.taken[index])
-        }) && (0..CORES).all(|core| self.started[core] || self.running[core].is_none())
+        }) && (0..CORES).all(|core| {
+            let is_known = |process: ProcessId| process.index() < PROCESSES;
+            self.running[core].is_none_or(|process| self.started[core] && is_known(process))
+        })
     }
 }
