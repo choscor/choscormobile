@@ -34,7 +34,6 @@ jobs:
       kernel: ${{ steps.decide.outputs.kernel }}
       phone: ${{ steps.decide.outputs.phone }}
       proofs: ${{ steps.decide.outputs.proofs }}
-      macos: ${{ steps.decide.outputs.macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -65,7 +64,6 @@ jobs:
           needs kernel "${built[@]}" "${only_apps[@]}"
           needs phone "${built[@]}"
           needs proofs disk kcore sms sound store store-api touch proofs prove.sh Cargo.lock rust-toolchain.toml .github
-          [ "$GITHUB_EVENT_NAME" = push ] || needs macos sim.sh rust-toolchain.toml .cargo .github
 
   code:
     needs: plan
@@ -164,22 +162,6 @@ jobs:
           SHARE: ${{ strategy.job-index }}
           SHARES: ${{ strategy.job-total }}
 
-  macos:
-    needs: plan
-    if: needs.plan.outputs.macos == 'true'
-    runs-on: ${{ github.event_name == 'pull_request' && 'macos-15-intel' || 'macos-15' }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          submodules: true
-      - run: ./sim.sh test --yes
-      - if: env.EVERYTHING == 'true'
-        run: ./check.sh
-      - if: env.EVERYTHING == 'true'
-        run: ./sim.sh measure
-
   storms:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
@@ -202,7 +184,7 @@ jobs:
       - run: ./sim.sh long --yes
 
   gate:
-    needs: [plan, code, tests, core, kernel, phone, proofs, macos]
+    needs: [plan, code, tests, core, kernel, phone, proofs]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -216,7 +198,7 @@ jobs:
               .plan.outputs as $planned
               | .plan.result == "success" and (
                   del(.plan) | to_entries
-                  | length == 7 and all(.value.result == (if $planned[.key] == "true" then "success" else "skipped" end))
+                  | length == 6 and all(.value.result == (if $planned[.key] == "true" then "success" else "skipped" end))
               )' <<<"$JOBS"
       - if: github.event_name == 'pull_request'
         run: echo "$TREE" >passed

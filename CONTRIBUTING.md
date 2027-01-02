@@ -62,7 +62,7 @@ checks that every finished save is still there.
 |---|---|
 | Ubuntu 24.04 (x86-64, QEMU 8.2) | Tested on every pull request that can affect the boot, including a first install |
 | Other Ubuntu or Debian, Fedora, Arch | Supported by the script, not tested yet |
-| macOS 15 with Homebrew (Apple silicon) | Tested daily, and when `sim.sh` or the Rust setup changes. The test doesn't check there how late a process wakes after the processor sleeps |
+| macOS 15 with Homebrew (Apple silicon) | Tested daily, and on main after `sim.sh`, `app.sh` or the Rust setup changes. Merging does not wait for it. The test doesn't check there how late a process wakes after the processor sleeps |
 | Windows | Only inside WSL2, not tested yet |
 
 ## Check it
