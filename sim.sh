@@ -1003,7 +1003,7 @@ read_after_restart() {
     echo '{"execute":"quit"}'
 }
 
-what_was_read() { tr -d '\r' <"$1" | sed -n 's/^.*\(not read [a-zA-Z]*\|read [0-9 ]*\)$/\1/p' | tr '\n' ','; }
+what_was_read() { tr -d '\r' <"$1" | grep -o -E '(not read [a-zA-Z]+|read [0-9 ]+)$' | tr '\n' ','; }
 
 online_test() {
     local refused_log=target/online-refused.log log=target/online.log second_log=target/online-after-restart.log
