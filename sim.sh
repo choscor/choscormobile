@@ -46,7 +46,7 @@ WAITING_PICTURE=target/locked-waiting.ppm
 GUESSES_PICTURE=target/app-guesses.ppm
 GUESSES_PICTURE_AFTER_RESTART=target/app-guesses-after-restart.ppm
 BYTES_ABOVE_APP=$((15 + 360 * 32 * 3))
-BYTES_ABOVE_KEYS=$((15 + 360 * 200 * 3))
+BYTES_ABOVE_KEYS=$((15 + 360 * 225 * 3))
 BYTES_ABOVE_CARD=$((15 + 360 * 180 * 3))
 BYTES_ABOVE_ICONS=$((15 + 360 * 300 * 3))
 FIRST_APP=52,340
@@ -1719,11 +1719,12 @@ meet_raiders() {
         tap "$HOME_STRIP"
         sleep "$SECONDS_TO_SETTLE"
     done
+    wait_for_count 1 'raider .* sent' "$log"
     sleep "$SECONDS_TO_FREEZE"
-    number=$(grep -c 'raider .* sent' "$log")
+    number=$(grep -c 'raider .* sent' "$log" || true)
     sleep "$SECONDS_TO_RAID"
     [ "$(grep -c 'raider .* sent' "$log")" = "$number" ] || echo 'never saw the raiders freeze' >>"$log"
-    number=$(grep -c '^texts: ' "$log")
+    number=$(grep -c '^texts: ' "$log" || true)
     press_button
     wait_for_count $((number + 1)) '^texts: ' "$log"
     wait_for_picture "$APP_PICTURE" "$BLACK_PICTURE" "$BYTES_OF_HEADER"
