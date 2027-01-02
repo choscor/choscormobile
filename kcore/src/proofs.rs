@@ -520,6 +520,9 @@ fn work_goes_to_a_started_core_with_something_less_urgent() {
     let waiting: ProcessId = kani::any();
     kani::assume(waiting.index() < 3);
     let chosen = cores.core_for(waiting, &urgencies);
+    let is_every_core_busy = chosen.is_none() & cores.started[1];
+    kani::cover!(chosen.is_some());
+    kani::cover!(is_every_core_busy);
     let has_room = |core: usize| {
         let is_less_urgent =
             |process: ProcessId| urgencies[process.index()].0 < urgencies[waiting.index()].0;
@@ -529,8 +532,6 @@ fn work_goes_to_a_started_core_with_something_less_urgent() {
         Some(core) => assert!(has_room(core)),
         None => assert!(!has_room(0) && !has_room(1) && !has_room(2)),
     }
-    kani::cover!(chosen.is_some());
-    kani::cover!(chosen.is_none() && cores.started[1]);
 }
 
 #[kani::proof]
