@@ -14,9 +14,9 @@ fn lines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\n', "\r\n")
 }
 
-fn escaped(text: &str) -> String {
+pub fn escaped(text: &str) -> String {
     let mut out = String::new();
-    for byte in lines(text).bytes() {
+    for byte in text.bytes() {
         match byte {
             b' ' => out.push('+'),
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => {
@@ -30,10 +30,14 @@ fn escaped(text: &str) -> String {
     out
 }
 
+pub fn unescaped(text: &str) -> String {
+    address::plain(&text.replace('+', " "))
+}
+
 fn joined(entries: &[(String, String)]) -> String {
     let pairs: Vec<String> = entries
         .iter()
-        .map(|(name, value)| format!("{}={}", escaped(name), escaped(value)))
+        .map(|(name, value)| format!("{}={}", escaped(&lines(name)), escaped(&lines(value))))
         .collect();
     pairs.join("&")
 }

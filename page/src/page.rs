@@ -12,6 +12,7 @@ use crate::css::properties::Style;
 use crate::css::selectors::{Situation, input_kind};
 use crate::css::sheet::{self, Sheet};
 use crate::css::tokens::Cursor;
+use crate::digest;
 use crate::dom::{Document, Element, NodeId, Space};
 use crate::fonts::Fonts;
 use crate::html;
@@ -55,6 +56,7 @@ pub struct Page {
     containers: BTreeMap<NodeId, Container>,
     rules: BTreeMap<NodeId, Vec<Rc<str>>>,
     pub adopted: Vec<NodeId>,
+    pub files: BTreeMap<String, (String, Rc<[u8]>)>,
     touches: u64,
     drawn: Option<((u64, u64), Rc<Drawn>)>,
 }
@@ -87,6 +89,7 @@ impl Page {
             containers: BTreeMap::new(),
             rules: BTreeMap::new(),
             adopted: Vec::new(),
+            files: BTreeMap::new(),
             touches: 0,
             drawn: None,
         };
@@ -102,9 +105,12 @@ impl Page {
                 .filter(|element| element.is("base"))?;
             address::join(&self.own_address, element.attribute("href")?)
         });
-        if let Some(base) = found {
-            self.address = base;
-        }
+        self.address = found.unwrap_or_else(|| self.own_address.clone());
+    }
+
+    pub fn moved(&mut self, address: &str) {
+        self.own_address = String::from(address);
+        self.rebase();
     }
 
     #[must_use]
@@ -123,6 +129,10 @@ impl Page {
             self.give(kind, &address, found.as_deref());
             return;
         }
+        if let Some((_, data)) = self.files.get(&*address).cloned() {
+            self.give(kind, &address, Some(&data));
+            return;
+        }
         self.wants.push((kind, address));
     }
 
@@ -130,6 +140,23 @@ impl Page {
         self.touch();
         self.around.view = view;
         self.around.density = density;
+    }
+
+    #[must_use]
+    pub fn is_intact(&self, address: &str, data: &[u8]) -> bool {
+        let mut elements = self
+            .document
+            .descendants(Document::ROOT)
+            .filter_map(|id| self.document.element(id));
+        elements.all(|element| {
+            let Some(wanted) = element.attribute("integrity") else {
+                return true;
+            };
+            let name = if element.is("script") { "src" } else { "href" };
+            let target = element.attribute(name);
+            let whole = target.and_then(|target| address::join(&self.address, target));
+            whole.as_deref() != Some(address) || digest::is_intact(wanted, data)
+        })
     }
 
     pub fn give(&mut self, kind: Kind, address: &str, data: Option<&[u8]>) {

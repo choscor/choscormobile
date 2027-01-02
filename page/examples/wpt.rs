@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{env, fs};
 
-use choscormobile_page::tab::{Opening, Tab, Wish};
+use choscormobile_page::tab::{Answer, Opening, Question, Tab, Wish};
 
 const SITE: &str = "https://web-platform.test/";
 const LONGEST: Duration = Duration::from_secs(10);
@@ -50,6 +50,47 @@ fn wrapped(root: &Path, script: &str) -> Option<Vec<u8>> {
     Some(page.into_bytes())
 }
 
+fn answer(root: &Path, question: &Question) -> Option<Answer> {
+    let place = question.address.strip_prefix(SITE)?;
+    let path = place.split(['?', '#']).next()?;
+    if path.ends_with(".py") {
+        return None;
+    }
+    let file = read(root, &question.address);
+    let kind = match path.rsplit('.').next().unwrap_or_default() {
+        "html" | "htm" => "text/html",
+        "json" => "application/json",
+        "js" => "text/javascript",
+        "css" => "text/css",
+        "xml" => "text/xml",
+        "txt" => "text/plain",
+        "png" => "image/png",
+        _ => "application/octet-stream",
+    };
+    let (status, reason) = if file.is_some() {
+        (200, "OK")
+    } else {
+        (404, "Not Found")
+    };
+    let body = file.unwrap_or_default();
+    Some(Answer {
+        status,
+        reason: reason.into(),
+        address: question.address.clone(),
+        kind: "basic".into(),
+        was_moved: false,
+        headers: vec![
+            ("content-type".into(), kind.into()),
+            ("content-length".into(), body.len().to_string()),
+        ],
+        body: if question.method == "HEAD" {
+            Vec::new()
+        } else {
+            body
+        },
+    })
+}
+
 fn run(root: &Path, name: &str) -> Vec<String> {
     let address = format!("{SITE}{name}");
     let Some(file) = read(root, &address) else {
@@ -72,6 +113,14 @@ fn run(root: &Path, name: &str) -> Vec<String> {
         let wishes = tab.wishes();
         let mut has_given = false;
         for wish in wishes {
+            if let Wish::Ask(question) = &wish {
+                let answer = answer(root, question);
+                if answer.is_none() && shows {
+                    println!("unanswered {} {:.120}", question.method, question.address);
+                }
+                tab.answer(question.id, "", answer);
+                has_given = true;
+            }
             if let Wish::Fetch { kind, address } = wish {
                 let data = read(root, &address);
                 if data.is_none() && shows {

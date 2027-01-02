@@ -2410,7 +2410,10 @@ const deep = (left) => left ? 'a'.replace(/a/, () => deep(left - 1)) : document.
 let inner = document.querySelector('section');
 for (let level = 0; level < 480; level++) inner = inner.appendChild(Object.assign(document.createElement('div'), { style: level % 2 ? 'display:flex' : 'display:grid' }));
 inner.textContent = 'Sâu';
-document.querySelector('p').textContent = 'Đã mở từ một liên kết, rộng ' + deep(30);
+fetch('/2').then((answer) => answer.text()).then((text) => {
+localStorage.size = text.length;
+document.querySelector('p').textContent = 'Đã mở từ một liên kết, rộng ' + deep(30) + ', tải ' + localStorage.size;
+});
 </script>"
     yes '<p>' 2>/dev/null | head -c "$BYTES_OF_HUNGRY_PAGE" | write_page "$1/4" text/html || true
 }
@@ -2478,7 +2481,7 @@ browser_test() {
     ! grep 'never saw\|PANIC\|stopped [^w]' "$log" || die "the browser went wrong, see $log and $INSTALL_PICTURE"
     [ "$(grep -c 'stopped webbox .*finished' "$log")" = 1 ] || die "the page that needs too much memory was not stopped once, see $log"
     [ "$(grep -c 'stopped webbox .*supervisor' "$log")" = 2 ] || die "the browser did not ask for a fresh start once for each site, see $log"
-    say 'Browser test passed: the browser opened a page from OpenSSL with its styles, followed a link and went back, and after a page that needs too much memory only the part that draws pages was stopped and started again'
+    say 'Browser test passed: the browser opened a page from OpenSSL with its styles, followed a link to a page whose script loaded something more, and went back, and after a page that needs too much memory only the part that draws pages was stopped and started again'
 }
 
 phone_tests() {

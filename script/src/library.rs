@@ -186,7 +186,7 @@ impl Engine {
         self.mistake(Mistake::Type, text)
     }
 
-    fn out_of_range(&mut self, text: &str) -> Thrown {
+    pub fn out_of_range(&mut self, text: &str) -> Thrown {
         self.mistake(Mistake::Range, text)
     }
 
@@ -283,4 +283,9 @@ impl Engine {
             }
         }
     }
+}
+
+#[must_use]
+pub fn composed(text: &str) -> alloc::string::String {
+    global::normalized(&crate::letters::Letters::of(text), false).text()
 }

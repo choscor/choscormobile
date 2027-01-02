@@ -2,6 +2,8 @@
 #![no_main]
 #![expect(clippy::float_arithmetic)]
 
+use core::array;
+
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_user::clock::{ticks, ticks_to_ns};
 use choscormobile_user::heap::Heap;
@@ -61,6 +63,14 @@ fn tell(client: u64) {
     notify(Slot(client));
 }
 
+fn secret() -> [u32; 8] {
+    let words = random_words().unwrap_or_default();
+    array::from_fn(|place| {
+        let [low, high] = [0, 32].map(|shift| (words[place / 2] >> shift) & 0xFFFF_FFFF);
+        u32::try_from(if place.is_multiple_of(2) { low } else { high }).unwrap_or_default()
+    })
+}
+
 fn main(_: u64) {
     #[expect(clippy::cast_precision_loss)]
     let scale = SCALE_PERCENT as f32 / 100.0;
@@ -90,6 +100,7 @@ fn main(_: u64) {
                 now: ticks_to_ns(ticks()) / NANOSECONDS_PER_MILLISECOND,
                 unix: unix_time_ns() / NANOSECONDS_PER_MILLISECOND,
                 seed: random_words().map_or(0, |words| words[0]),
+                secret: secret(),
             };
             counter.work(moment, &mut place);
             HEAP.give_back();

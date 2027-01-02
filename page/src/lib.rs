@@ -5,6 +5,7 @@ extern crate alloc;
 
 pub mod address;
 pub mod css;
+mod digest;
 pub mod dom;
 pub mod fonts;
 pub mod forms;

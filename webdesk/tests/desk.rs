@@ -12,13 +12,14 @@ fn order(desk: &mut Desk, kind: &str, text: &str, data: &[u8], now: u64) -> Opti
             now,
             unix: now,
             seed: 1,
+            secret: [7; 8],
         },
     })
 }
 
 fn open(kind: &str, packing: &str, data: &[u8]) -> (Desk, Option<Vec<String>>) {
     let mut desk = Desk::new(1.0);
-    let text = format!("100 200\nlight\n0\n{kind}\n{packing}\nhttps://a.example/");
+    let text = format!("100 200\nlight\n0\n{kind}\n{packing}\nhttps://a.example/\n\n0 0");
     let reply = order(&mut desk, "page open", &text, data, 0);
     (desk, reply.map(words))
 }
@@ -60,6 +61,46 @@ fn styles_come_before_the_first_picture() {
 }
 
 #[test]
+fn loads_cookies_and_storage_pass_through() {
+    let mut desk = Desk::new(1.0);
+    let stored = b"\x01\0\0\0a\x01\0\0\0b";
+    let page = b"<script>const all = [localStorage.a, sessionStorage.length, document.cookie];\
+        document.cookie = 'c=d'; localStorage.a = 'e';\
+        fetch('/x', { method: 'PUT', body: 'hi', headers: { 'X-One': '1' } })\
+        .then((answer) => answer.text().then((text) =>\
+        { document.title = [...all, answer.status, answer.headers.get('b'), text, document.cookie] }))</script>";
+    let text = "100 200\nlight\n0\ntext/html\n\nhttps://a.example/\nk=v\n10 0";
+    let data = [&stored[..], page].concat();
+    let reply = words(order(&mut desk, "page open", text, &data, 0).unwrap());
+    let place = reply.iter().position(|part| part == "ask").unwrap();
+    let ask = [
+        "ask",
+        &reply[place + 1],
+        "PUT",
+        "https://a.example/x",
+        "cors",
+        "same-origin",
+        "follow",
+    ];
+    assert_eq!(reply[place..place + 7], ask);
+    assert!(
+        reply[place + 7].contains("x-one: 1"),
+        "{}",
+        reply[place + 7]
+    );
+    assert_eq!(reply[place + 8], "hi");
+    assert!(reply.join("\n").contains("cookie\nc=d"));
+    let keep = "keep\nlocal\n\u{1}\0\0\0a\u{1}\0\0\0e";
+    assert!(reply.join("\n").contains(keep));
+    let text = format!(
+        "{}\n201\n\nhttps://a.example/x\nbasic\nno\nk=w\n\nb: c",
+        reply[place + 1]
+    );
+    let reply = words(order(&mut desk, "page answer", &text, b"yes", 5).unwrap());
+    assert_eq!(reply[3], "b,0,k=v,201,c,yes,k=w");
+}
+
+#[test]
 fn strange_orders_never_stop_the_desk() {
     let mut state = 0x9E37_79B9_7F4A_7C15_u64;
     let mut dice = |most: usize| {
@@ -71,6 +112,7 @@ fn strange_orders_never_stop_the_desk() {
     let kinds = [
         "open",
         "join",
+        "answer",
         "close",
         "size",
         "give",
@@ -106,8 +148,10 @@ fn strange_orders_never_stop_the_desk() {
         "face\ngzip\nhttps://a.example/f",
         "sheet\nbr\n",
         "https://a.example/\n../x#y",
-        "100 200\ndark\nNaN\ntext/html\n\nhttps://a.example/",
-        "100 200\nlight\n1e38\nimage/png\n\nhttps://a.example/",
+        "100 200\ndark\nNaN\ntext/html\n\nhttps://a.example/\na=b\n3 1",
+        "1\n200\nOK\nhttps://a.example/\nbasic\nno\na=b\ngzip\nx: y",
+        "100 200\nlight\n0\ntext/html\n\nhttps://a.example/\n\n9999999999999 9",
+        "100 200\nlight\n1e38\nimage/png\n\nhttps://a.example/\n\n0 0",
         "4096 1\nlight\n-5\n\n\n",
     ];
     let (mut desk, _) = open("text/html", "", PAGE.as_bytes());

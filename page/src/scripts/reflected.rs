@@ -22,8 +22,10 @@ static READ: Native = method("", 0, |e, c| {
             found.map_or_else(|| e.data(c, 2), |found| Value::Number(found.into()))
         }
         '@' => {
+            let is_link = elements::this_element(e, id).is("a") && value.is_some();
             let value = value.unwrap_or_default();
-            let whole = address::join(&page(e).address, &value).filter(|_| !value.is_empty());
+            let whole = address::join(&page(e).address, &value);
+            let whole = whole.filter(|_| is_link || !value.is_empty());
             string(e, whole.as_deref().unwrap_or(&value))
         }
         '~' => value.map_or(Value::Null, |value| string(e, &value)),

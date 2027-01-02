@@ -184,7 +184,13 @@ fn whole(rects: &[(Point, Point)]) -> Option<(Point, Point)> {
     Some((from, (to.0 - from.0, to.1 - from.1)))
 }
 
-fn rect(engine: &mut Engine, (at, size): (Point, Point)) -> Value {
+pub fn holders(engine: &mut Engine, id: NodeId) -> Vec<NodeId> {
+    let places = places(engine);
+    let above = |id: NodeId| places.of_node(id).next().and_then(|place| place.within);
+    core::iter::successors(above(id), |id| above(*id)).collect()
+}
+
+pub fn rect(engine: &mut Engine, (at, size): (Point, Point)) -> Value {
     let values = [at.0, at.1, size.0, size.1].map(number);
     Value::Object(held(engine, Sort::DOMRect, Vec::from(values)))
 }

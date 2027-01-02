@@ -419,3 +419,103 @@ fn a_page_that_never_ends_is_stopped_and_stays_readable() {
         assert_eq!(trial.tap((50.0, 20.0)), [next], "{source}");
     }
 }
+
+#[test]
+fn changed_scripts_and_styles_are_refused() {
+    let right = "sha384-ywB1P0WjXou1oD1pmsZQBycsMqsO3tFjGotgWkP/W+2AhgcroefMI1i67KE0yCWn";
+    let text = format!(
+        "<script>const log = []</script>\
+        <script src=/one.js integrity='{right}' onerror='log.push(1)'></script>\
+        <script src=/two.js integrity='{right}' onerror='log.push(2)'></script>\
+        <link rel=stylesheet href=/s.css integrity='{right}' onerror='log.push(3)'><div class=tall></div>"
+    );
+    let mut trial = page(&text);
+    let give = |trial: &mut Trial, kind: Kind, name: &str, data: &[u8]| {
+        let address = format!("https://example.test/{name}");
+        trial.tab.give(kind, &address, Some(data));
+    };
+    give(&mut trial, Kind::Script, "one.js", b"abc");
+    give(&mut trial, Kind::Script, "two.js", b"log.push('bad')");
+    give(
+        &mut trial,
+        Kind::Sheet,
+        "s.css",
+        b".tall { background: red }",
+    );
+    trial.tab.tick();
+    trial.tab.draw(&mut trial.canvas);
+    assert_eq!(says(&mut trial, "log.sort().join()"), "2,3");
+    assert_eq!(trial.color(50, 50), WHITE);
+}
+
+#[test]
+fn scripts_make_addresses_files_and_copies() {
+    let mut trial = page("<script>let all</script>");
+    let steps = [
+        (
+            "const u = new URL('../x y?a=1&b=%C3%A9#z', location); u.searchParams.append('c', 'ă&'); u.href",
+            "https://example.test/x%20y?a=1&b=%C3%A9&c=%C4%83%26#z",
+        ),
+        (
+            "new URL('http://user:pa@Bücher.Example:80/').href",
+            "http://user:pa@xn--bcher-kva.example/",
+        ),
+        (
+            "new URL('https://tênmiền.vn').host",
+            "xn--tnmin-hsa0954c.vn",
+        ),
+        (
+            "[URL.canParse('https://a b/'), URL.canParse('//x')].join()",
+            "false,false",
+        ),
+        ("new URL('http://0x7f.1/').host", "127.0.0.1"),
+        ("new URL('http://[1:0::0:2]/').host", "[1::2]"),
+        (
+            "const copy = structuredClone({ a: [1, new Date(5)], m: new Map([[1, 2]]) }); copy.a[1].getTime() + copy.m.get(1)",
+            "7",
+        ),
+        (
+            "new TextDecoder().decode(new TextEncoder().encode('Chợ'))",
+            "Chợ",
+        ),
+        ("new Headers({ 'X-A': '1' }).get('x-a')", "1"),
+        (
+            "const b = crypto.randomUUID(); [b.length, b[14], crypto.randomUUID() === b].join()",
+            "36,4,false",
+        ),
+        (
+            "let heard = ''; (async () => { const part = new Blob(['ab', 'cd']).slice(1, 3);\
+            heard += await part.text();\
+            const reader = new Response('xy').body.getReader(); heard += (await reader.read()).value.length;\
+            const hash = await crypto.subtle.digest('SHA-256', new Uint8Array()); heard += new Uint8Array(hash)[0];\
+            const place = URL.createObjectURL(new Blob(['in'])); heard += await (await fetch(place)).text();\
+            heard += await (await fetch('data:,out')).text() })(); ''",
+            "",
+        ),
+    ];
+    for (source, wanted) in steps {
+        assert_eq!(says(&mut trial, source), wanted, "{source}");
+    }
+    for _ in 0..3 {
+        trial.now += 50;
+        trial.tab.set_time(trial.now);
+        trial.tab.tick();
+    }
+    assert_eq!(says(&mut trial, "heard"), "bc2227inout");
+}
+
+#[test]
+fn scripts_are_told_when_parts_come_into_view_or_change_size() {
+    let mut trial = page(
+        "<div class=tall></div><div id=low style='height:50px'></div><script>const log = [];
+        new IntersectionObserver((all) => log.push(all[0].isIntersecting)).observe(low);
+        new ResizeObserver((all) => log.push(all[0].contentRect.height)).observe(low);</script>",
+    );
+    assert_eq!(says(&mut trial, "log.sort().join()"), "50,false");
+    says(
+        &mut trial,
+        "log.length = 0; scrollTo(0, 900); low.style.height = '60px'",
+    );
+    trial.tab.draw(&mut trial.canvas);
+    assert_eq!(says(&mut trial, "log.sort().join()"), "60,true");
+}

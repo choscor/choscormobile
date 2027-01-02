@@ -125,7 +125,7 @@ impl Place {
     }
 
     fn opens(&mut self, counter: &mut Counter, page: &str) -> Finished {
-        let text = "300 400\nlight\n0\ntext/html\n\nhttps://a.example/";
+        let text = "300 400\nlight\n0\ntext/html\n\nhttps://a.example/\n\n0 0";
         self.orders(counter, "page open", text, page.as_bytes())
     }
 }
@@ -183,7 +183,7 @@ fn another_site_gets_a_fresh_service_and_the_same_one_keeps_it() {
     let before = place.starts;
     place.opens(&mut counter, PAGE);
     assert_eq!(place.starts, before);
-    let text = "300 400\nlight\n0\ntext/html\n\nhttps://b.example/";
+    let text = "300 400\nlight\n0\ntext/html\n\nhttps://b.example/\n\n0 0";
     let finished = place.orders(&mut counter, "page open elsewhere", text, PAGE.as_bytes());
     assert!(finished.has_drawn);
     assert_eq!(place.starts, before + 1);
@@ -228,7 +228,7 @@ fn strange_words_never_stop_the_counter() {
     let mut memory = Memory::new();
     let numbers = [0, 1, 2, 9, 200, 1 << 17, (1 << 17) + 1, 1 << 32, u64::MAX];
     for _ in 0..3000 {
-        let text = format!("page open50 50\nlight\n0\n\n\nhttps://a.example/{PAGE}");
+        let text = format!("page open50 50\nlight\n0\n\n\nhttps://a.example/\n\n0 0{PAGE}");
         memory.store(text.as_bytes());
         let mut number = || numbers[usize::try_from(dice(9)).unwrap()];
         let words = [number(), 1, number(), number()];

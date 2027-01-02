@@ -11,8 +11,9 @@ use choscormobile_script::{Done, Engine, Thrown, numbers};
 
 use super::classes::{self, Sort};
 use super::{
-    Action, KEYS, Ready, World, collections, document, elements, events, finish_task, names, nodes,
-    number, page, places, report, string, timers, window, world, wrap,
+    Action, Answer, KEYS, Ready, Secrets, World, collections, document, elements, events,
+    finish_task, names, nodes, number, page, places, report, string, timers, watchers, window,
+    world, wrap,
 };
 use crate::address::join;
 use crate::css::selectors::input_kind;
@@ -710,6 +711,9 @@ pub struct Start<'a> {
     pub now: f64,
     pub zone: f64,
     pub seed: u64,
+    pub secret: [u32; 8],
+    pub cookies: &'a str,
+    pub stored: [&'a [u8]; 2],
     pub most_bytes: usize,
     pub most_steps: u64,
 }
@@ -745,6 +749,23 @@ fn furnish(engine: &mut Engine) {
     events::add_handler(engine, media, "change");
     let ready = world(engine).prototype(Sort::Document);
     events::add_handler(engine, ready, "readystatechange");
+    for (sort, names) in [
+        (
+            Sort::XMLHttpRequestEventTarget,
+            "loadstart progress abort error load timeout loadend",
+        ),
+        (Sort::XMLHttpRequest, "readystatechange"),
+        (
+            Sort::FileReader,
+            "loadstart progress load abort error loadend",
+        ),
+        (Sort::MessagePort, "message messageerror close"),
+    ] {
+        let prototype = world(engine).prototype(sort);
+        for name in names.split(' ') {
+            events::add_handler(engine, prototype, name);
+        }
+    }
     window::prepare(engine);
     let named = super::named(engine, Sort::Window, Vec::new());
     let above = world(engine).prototype(Sort::EventTarget);
@@ -820,6 +841,11 @@ impl Stage {
             },
             current_script: None,
             observers: Vec::new(),
+            sights: Vec::new(),
+            watched: None,
+            loads: Vec::new(),
+            last_load: 0,
+            secrets: Secrets::new(start.secret),
             media: Vec::new(),
             selection: None,
             silenced: BTreeSet::new(),
@@ -833,8 +859,14 @@ impl Stage {
             name: String::new(),
             entries: Vec::from([(address.into(), Value::Null)]),
             entry: 0,
-            storage: [BTreeMap::new(), BTreeMap::new()],
-            cookies: Vec::new(),
+            storage: start.stored.map(window::unpacked),
+            has_stored: [false; 2],
+            cookies: start
+                .cookies
+                .split("; ")
+                .filter(|cookie| !cookie.is_empty())
+                .map(String::from)
+                .collect(),
             seen: Vec::new(),
             bytes: 0,
             steps: 0,
@@ -871,6 +903,7 @@ impl Stage {
             finish_task(engine)?;
             Ok(result)
         });
+        window::keep_stored(engine);
         let spent = (engine.clock)(engine);
         super::world(engine).now = spent;
         engine.heap.kept.clear();
@@ -882,6 +915,8 @@ impl Stage {
                 let text = format!("The page's scripts were stopped: {stop:?}");
                 world.logs.push(text);
                 world.timers.clear();
+                world.sights.clear();
+                world.loads.clear();
                 world.tasks.clear();
                 finish_without_scripts(engine);
                 None
@@ -920,6 +955,24 @@ impl Stage {
             }
             settle(engine)
         });
+    }
+
+    pub fn answered(&mut self, id: u32, cookies: &str, answer: Option<Answer>, now: f64) {
+        let known = cookies.split("; ").filter(|cookie| !cookie.is_empty());
+        world(&mut self.engine).cookies = known.map(String::from).collect();
+        self.act(now, |engine| {
+            super::loads::answered(engine, id, answer)?;
+            finish_task(engine)?;
+            settle(engine)
+        });
+    }
+
+    pub fn watches(&mut self) -> bool {
+        !self.is_over && watchers::is_waiting(&mut self.engine)
+    }
+
+    pub fn watch(&mut self, now: f64) {
+        self.act(now, watchers::watch);
     }
 
     pub fn actions(&mut self) -> Vec<Action> {

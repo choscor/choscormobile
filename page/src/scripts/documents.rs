@@ -943,7 +943,7 @@ fn listed(engine: &mut Engine, call: &Call, filter: Filter) -> Done<Value> {
     Ok(Value::Object(made))
 }
 
-fn parsed(engine: &mut Engine, text: &str) -> NodeId {
+pub fn parsed(engine: &mut Engine, text: &str) -> NodeId {
     let new = html::parse(text, false);
     engine.heap.count(text.len() * 2);
     let id = create(engine, Content::Document);

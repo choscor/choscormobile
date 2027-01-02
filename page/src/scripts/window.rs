@@ -1,3 +1,4 @@
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -20,7 +21,7 @@ use crate::css::tokens::Cursor;
 use crate::dom::{Content, Document, NodeId, Space};
 
 const AGENT: &str = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36";
-const MOST_STORED: usize = 5 << 20;
+const MOST_STORED: usize = 256 << 10;
 
 #[expect(clippy::unnecessary_wraps)]
 const fn own(engine: &mut Engine, _: &Call) -> Done<Value> {
@@ -144,16 +145,10 @@ pub static WINDOW: &[Native] = &[
         Ok(Value::Null)
     }),
     method("postMessage", 1, |e, c| {
-        let data = e.argument(c, 0);
         let origin = Parts::of(&world(e).address).origin();
         let origin = string(e, &origin);
         let window = e.global;
-        let given = [
-            ("data", data),
-            ("origin", origin),
-            ("source", Value::Object(window)),
-        ];
-        timers::later_event(e, window, Sort::MessageEvent, "message", &given);
+        super::copies::post(e, window, c, [origin, Value::Object(window)])?;
         Ok(Value::Undefined)
     }),
     method("atob", 1, |e, c| {
@@ -192,7 +187,7 @@ pub static WINDOW: &[Native] = &[
     }),
 ];
 
-fn base64(bytes: &[u8]) -> String {
+pub fn base64(bytes: &[u8]) -> String {
     const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for part in bytes.chunks(3) {
@@ -315,6 +310,8 @@ macro_rules! parted {
     };
 }
 
+pub(super) use parted;
+
 pub static LINK_PARTS: &[Native] = parted!(link_part set_link: "protocol" "username" "password" "host" "hostname" "port" "pathname" "search" "hash");
 
 pub static LINK: &[Native] = &[
@@ -380,6 +377,7 @@ fn set_state(engine: &mut Engine, call: &Call, is_new: bool) -> Done<Value> {
         let Some(new) = new else {
             return Err(fail(engine, "SecurityError", "This is another site"));
         };
+        world(engine).page.moved(&new);
         world(engine).address = new;
     }
     let world = world(engine);
@@ -406,6 +404,7 @@ pub fn travelled(engine: &mut Engine, by: i32) {
     };
     world.entry = place;
     let old = core::mem::replace(&mut world.address, address.clone());
+    world.page.moved(&address);
     let window = engine.global;
     timers::later_event(
         engine,
@@ -497,7 +496,15 @@ pub static NAVIGATOR: &[Native] = &[
     method("get webdriver", 0, |_, _| Ok(Value::Bool(false))),
     method("get pdfViewerEnabled", 0, |_, _| Ok(Value::Bool(false))),
     method("javaEnabled", 0, |_, _| Ok(Value::Bool(false))),
-    method("sendBeacon", 1, |_, _| Ok(Value::Bool(true))),
+    method("sendBeacon", 1, |e, c| {
+        let target = text_argument(e, c, 0)?;
+        let base = page(e).address.clone();
+        let whole = join(&base, &target).map(|whole| Parts::of(&whole).origin());
+        match whole.filter(|origin| origin != "null") {
+            Some(_) => Ok(Value::Bool(true)),
+            None => Err(e.wrong("Invalid URL")),
+        }
+    }),
     method("vibrate", 1, |_, _| Ok(Value::Bool(false))),
 ];
 
@@ -582,11 +589,15 @@ pub fn stored(engine: &mut Engine, object: ObjectRef, name: &str) -> Option<Stri
 
 pub fn store(engine: &mut Engine, object: ObjectRef, name: &str, value: Option<&str>) -> Done<()> {
     let shelf = shelf(engine, object);
-    let held = &mut world(engine).storage[shelf];
+    let world = world(engine);
+    let held = &mut world.storage[shelf];
     let Some(value) = value else {
-        held.remove(name);
+        world.has_stored[shelf] |= held.remove(name).is_some();
         return Ok(());
     };
+    if held.get(name).is_some_and(|known| known == value) {
+        return Ok(());
+    }
     let used: usize = held
         .iter()
         .filter(|(known, _)| *known != name)
@@ -596,6 +607,7 @@ pub fn store(engine: &mut Engine, object: ObjectRef, name: &str, value: Option<&
         return Err(fail(engine, "QuotaExceededError", "The storage is full"));
     }
     held.insert(name.into(), value.into());
+    world.has_stored[shelf] = true;
     engine.heap.count(name.len() + value.len());
     Ok(())
 }
@@ -638,11 +650,43 @@ pub static STORAGE: &[Native] = &[
         let object = this_held(e, c, Sort::Storage)?;
         let shelf = shelf(e, object);
         world(e).storage[shelf].clear();
+        world(e).has_stored[shelf] = true;
         Ok(Value::Undefined)
     }),
 ];
 
+pub fn unpacked(mut data: &[u8]) -> BTreeMap<String, String> {
+    let mut words = Vec::new();
+    while let Some((length, rest)) = data.split_first_chunk() {
+        let length = usize::try_from(u32::from_le_bytes(*length)).unwrap_or(0);
+        let Some((word, rest)) = rest.split_at_checked(length) else {
+            break;
+        };
+        words.push(String::from_utf8_lossy(word).into_owned());
+        data = rest;
+    }
+    let pairs = words.as_chunks::<2>().0.iter();
+    pairs
+        .map(|[name, value]| (name.clone(), value.clone()))
+        .collect()
+}
+
+pub fn keep_stored(engine: &mut Engine) {
+    let world = world(engine);
+    for shelf in 0..world.storage.len() {
+        if core::mem::take(&mut world.has_stored[shelf]) {
+            let mut data = Vec::new();
+            for word in world.storage[shelf].iter().flat_map(<[&String; 2]>::from) {
+                data.extend(u32::try_from(word.len()).unwrap_or(0).to_le_bytes());
+                data.extend(word.as_bytes());
+            }
+            world.actions.push(Action::Keep(shelf, data));
+        }
+    }
+}
+
 pub fn set_cookie(engine: &mut Engine, text: &str) {
+    world(engine).actions.push(Action::Cookie(text.into()));
     let first = text.split(';').next().unwrap_or_default().trim();
     let (name, _) = first.split_once('=').unwrap_or(("", first));
     let is_gone = text.split(';').skip(1).any(|part| {
@@ -855,6 +899,7 @@ pub fn prepare(engine: &mut Engine) {
         ("navigator", Sort::Navigator, None),
         ("screen", Sort::Screen, None),
         ("performance", Sort::Performance, None),
+        ("crypto", Sort::Crypto, None),
         ("localStorage", Sort::Storage, Some(0.0)),
         ("sessionStorage", Sort::Storage, Some(1.0)),
     ] {

@@ -464,7 +464,8 @@ export type ChartOptions = {
 	over: ((place: (x: any, y: number) -> Point, Size) -> View)?,
 }
 export type ChartParts = { plot: View, legend: { { name: string, color: Color, opacity: number } } }
-export type Cookie = { read site: string, read onlyHere: boolean, read path: string, read name: string, read value: string, read ends: number?, read sharing: string? }
+export type Cookie = { read site: string, read onlyHere: boolean, read path: string, read name: string, read value: string, read ends: number?, read sharing: string?, read isHidden: boolean? }
+export type Stored = { read origin: string, read data: string }
 export type WebPage = {
 	read address: State<string>,
 	read title: State<string>,
@@ -661,7 +662,7 @@ type Ui = {
 	Menu: (string | View, { Action }, { indicator: boolean?, nearestFirst: boolean? }?) -> View,
 	DatesPicker: (State<{ Date }>) -> View,
 	finder: () -> Finder,
-	webPage: ({ cookies: State<{ Cookie }>? }?) -> WebPage,
+	webPage: ({ cookies: State<{ Cookie }>?, stored: State<{ Stored }>? }?) -> WebPage,
 	WebView: (WebPage) -> View,
 	RichText: (string, { marks: boolean?, links: (false | { "link" | "email" | "phone" })?, show: (() -> ())? }?) -> View,
 	Chart: ({ Mark }, ChartOptions?) -> View,
