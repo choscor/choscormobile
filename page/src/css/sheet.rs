@@ -4,6 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::conditions;
+use super::kinds;
 use super::selectors::{List, Reader};
 use super::shorthands::{Declaration, declare};
 use super::tokens::{Cursor, Token};
@@ -391,8 +392,9 @@ fn face(mut cursor: Cursor<'_>) -> Option<Face> {
         };
         match &*name.to_ascii_lowercase() {
             "font-family" => {
-                let family = values::text(&mut value).unwrap_or_else(|| value.source().into());
-                face.family = Rc::from(family);
+                if let Some([family, ..]) = kinds::families(&mut value).as_deref() {
+                    face.family = family.clone();
+                }
             }
             "src" => face.sources = sources(value),
             "font-weight" => {

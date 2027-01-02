@@ -36,6 +36,7 @@ members = [
     "tlsbox",
     "touch",
     "ui",
+    "unpack",
     "user",
     "web",
 ]
@@ -55,6 +56,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.choscormobile-math]
+opt-level = 2
+
+[profile.dev.package.choscormobile-unpack]
 opt-level = 2
 
 [profile.dev.package.choscormobile-shell]

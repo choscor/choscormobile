@@ -21,6 +21,7 @@ pub enum Language {
     Html,
     Svg,
     Font,
+    Packed,
 }
 
 pub struct Repository {
@@ -38,6 +39,7 @@ const ROOT_DOCUMENTS: [&str; 6] = [
 ];
 const LICENCE_NAMES: [&str; 4] = ["LICENSE", "LICENCE", "COPYING", "NOTICE"];
 const FONT_LICENCE: &str = "OFL.txt";
+const PACKED_WORDS: &str = "unpack/src/words.zlib";
 const ICON: &str = ".github/images/icon.svg";
 const CPP_HEADER: &str = "#pragma once\n";
 const CLAUDE_HARNESS: &str = ".claude/";
@@ -81,7 +83,7 @@ impl Repository {
         let bytes = fs::read(self.root.join(file)).map_err(|error| format!("{file}: {error}"))?;
         let text = String::from_utf8_lossy(&bytes);
         let language = language(file, &text)?;
-        if matches!(text, Cow::Owned(_)) && language != Language::Font {
+        if matches!(text, Cow::Owned(_)) && !matches!(language, Language::Font | Language::Packed) {
             return Err(format!("{file}: not valid UTF-8 text"));
         }
         Ok((language, text.into_owned()))
@@ -123,6 +125,9 @@ fn language(path: &str, text: &str) -> Result<Language, String> {
     }
     if path == ICON {
         return Ok(Language::Svg);
+    }
+    if path == PACKED_WORDS {
+        return Ok(Language::Packed);
     }
     match extension {
         Some("rs") => Ok(Language::Rust),

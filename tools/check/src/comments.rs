@@ -28,7 +28,7 @@ pub fn find(language: Language, text: &str) -> Vec<Found> {
         Language::Markdown => markdown(text),
         Language::Html => html(text),
         Language::Svg => svg::problems(text),
-        Language::Licence | Language::Font => Vec::new(),
+        Language::Licence | Language::Font | Language::Packed => Vec::new(),
     }
 }
 

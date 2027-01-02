@@ -283,6 +283,7 @@ version = "0.0.0"
 dependencies = [
  "choscormobile-math",
  "choscormobile-ui",
+ "choscormobile-unpack",
 ]
 
 [[package]]
@@ -392,6 +393,13 @@ version = "0.0.0"
 
 [[package]]
 name = "choscormobile-ui"
+version = "0.0.0"
+dependencies = [
+ "choscormobile-unpack",
+]
+
+[[package]]
+name = "choscormobile-unpack"
 version = "0.0.0"
 
 [[package]]
