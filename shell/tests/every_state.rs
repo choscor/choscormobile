@@ -3,7 +3,7 @@ use std::thread;
 
 use choscormobile_shell::{
     AppId, Area, Attempt, Edges, Effect, FREE_TRIES, Guard, Key, Light, Outcome, Phase, Request,
-    Shell, Slot, Surface, Touch, View, WAIT_FOR_ANSWER, WAIT_FOR_TOUCH,
+    Shell, Slot, Surface, Touch, View, WAIT_FOR_ANSWER,
 };
 
 const SLOTS: usize = 2;
@@ -29,6 +29,7 @@ enum Input {
     Wait(u32),
     Lock,
     Unlock,
+    GoBack(Slot, bool),
     Darken,
     Wake,
 }
@@ -57,6 +58,13 @@ fn every_input() -> Vec<Input> {
             inputs.extend(PLACES.map(|place| touch(finger, phase, place)));
         }
     }
+    for (surface, are_dark) in [
+        (SURFACES[0], true),
+        (SURFACES[1], true),
+        (SURFACES[1], false),
+    ] {
+        inputs.push(Input::Request(surface, Request::DarkBars(are_dark)));
+    }
     for surface in SURFACES {
         for app in (0..INSTALLED).map(AppId) {
             inputs.push(Input::Request(surface, Request::Open(app)));
@@ -76,6 +84,9 @@ fn every_input() -> Vec<Input> {
         Input::Wait(WAIT_FOR_ANSWER),
         Input::Lock,
         Input::Unlock,
+        Input::GoBack(Slot(0), true),
+        Input::GoBack(Slot(0), false),
+        Input::GoBack(Slot(1), true),
         Input::Darken,
         Input::Wake,
     ]);
@@ -102,7 +113,19 @@ fn apply(shell: &mut Small, input: Input) -> Vec<Effect> {
                 let running = |shell: &Small| shell.recent().count();
                 assert_eq!(running(&before) - running(shell), usize::from(is_allowed));
             }
-            if before.is_locked() || !may_ask || before.in_front() != from {
+            if let Request::DarkBars(are_dark) = request {
+                let is_running =
+                    matches!(from, Surface::App(slot) if before.app_in(slot).is_some());
+                assert_eq!(is_allowed, is_running, "an app turns only its own bars");
+                let is_seen = is_allowed && before.in_front() == from;
+                let expected = if is_seen {
+                    are_dark
+                } else {
+                    before.has_dark_bars()
+                };
+                assert_eq!(shell.has_dark_bars(), expected);
+                assert_eq!(shell.view(), before.view());
+            } else if before.is_locked() || !may_ask || before.in_front() != from {
                 assert!(
                     !is_allowed,
                     "only what is in front on an unlocked phone may ask, and each for its own"
@@ -117,6 +140,7 @@ fn apply(shell: &mut Small, input: Input) -> Vec<Effect> {
         Input::Wait(time) => shell.advance(time, &mut effect),
         Input::Lock => shell.lock(&mut effect),
         Input::Unlock => shell.unlock(&mut effect),
+        Input::GoBack(slot, is_wanted) => shell.go_back(slot, is_wanted, &mut effect),
         Input::Darken => shell.darken(&mut effect),
         Input::Wake => shell.wake(&mut effect),
     }
@@ -251,6 +275,7 @@ fn check_valid(before: &World, input: Input, after: &World, held: &Held, effects
             "the shown app runs and is the latest"
         );
     }
+    check_return(before, input, shell);
     if shell.is_locked() {
         assert_eq!(shell.view(), View::Home, "a locked phone shows no app");
         assert_eq!(shell.motion(), None, "a locked phone shows no app");
@@ -280,6 +305,40 @@ fn check_valid(before: &World, input: Input, after: &World, held: &Held, effects
     if shell.view() != before.shell.view() {
         assert!(effects.contains(&Effect::Report));
         assert!(effects.contains(&Effect::Draw(EDGES.screen)));
+    }
+}
+
+fn check_return(before: &World, input: Input, shell: &Small) {
+    let returns_to = shell.returns_to();
+    if let Some(slot) = returns_to {
+        assert!(
+            shell.app_in(slot).is_some(),
+            "only a running app comes back"
+        );
+        assert!(shell.picks_for(slot).is_none(), "a picker never comes back");
+        assert_eq!(shell.view(), View::Home);
+    }
+    let was = before.shell.returns_to();
+    if matches!(input, Input::Lock) {
+        let expected = match before.shell.view() {
+            View::App(slot) => Some(before.shell.picks_for(slot).unwrap_or(slot)),
+            _ => was,
+        };
+        assert_eq!(returns_to, expected, "the app that was open is remembered");
+    } else {
+        assert!(returns_to.is_none() || returns_to == was);
+    }
+    if let Input::GoBack(slot, is_wanted) = input {
+        let may = is_wanted
+            && was == Some(slot)
+            && !before.shell.is_locked()
+            && before.shell.trouble().is_none();
+        let expected = if may {
+            View::App(slot)
+        } else {
+            before.shell.view()
+        };
+        assert_eq!(shell.view(), expected);
     }
 }
 
@@ -435,6 +494,7 @@ fn only_a_checked_passcode_opens_the_phone() {
             next.learn(outcome);
             let was_checked = guard.key() == Key::Checking && outcome == Outcome::Opened;
             assert!(!next.is_open() || guard.is_open() || was_checked);
+            assert!(!next.has_opened_store() || guard.has_opened_store() || was_checked);
             found.push(next);
         }
         for wrong in 0..=FREE_TRIES + 1 {
@@ -457,10 +517,21 @@ fn only_a_checked_passcode_opens_the_phone() {
                 "only a new phone gets a passcode"
             );
         }
+        if attempt == Some(Attempt::Renew) {
+            assert_eq!(guard.key(), Key::Renewing, "the old passcode comes first");
+        }
+        found.push(next);
+        let mut next = guard;
+        assert_eq!(next.renew(), guard.key() == Key::Open);
+        assert!(next == guard || next.key() == Key::Closed && next.will_renew());
+        found.push(next);
+        let mut next = guard;
+        assert_eq!(next.keep_passcode(), guard.key() == Key::Renewing);
+        assert!(next == guard || next.is_open());
         found.push(next);
         let mut next = guard;
         next.close();
-        assert!(!next.is_open());
+        assert!(!next.is_open() && !next.has_opened_store() && !next.will_renew());
         found.push(next);
         let mut next = guard;
         next.advance(u32::MAX);
@@ -478,26 +549,27 @@ fn only_a_checked_passcode_opens_the_phone() {
 
 #[test]
 fn the_screen_lights_up_only_after_home_drew_what_it_was_told() {
-    let mut light = Light::NEW;
-    assert!(!light.advance(WAIT_FOR_TOUCH - 1));
-    light.touched();
-    assert!(!light.advance(WAIT_FOR_TOUCH - 1));
+    let wait = 30_000;
+    let mut light = Light::On { left: wait };
+    assert!(!light.advance(wait - 1));
+    light.touched(wait);
+    assert!(!light.advance(wait - 1));
     assert!(light.advance(1), "nobody touched it for long enough");
     light.darken();
-    light.touched();
-    assert!(!light.home_answered());
+    light.touched(wait);
+    assert!(!light.home_answered(wait));
     assert!(!light.advance(u32::MAX));
     assert_eq!(light, Light::Off, "only waking ends the darkness");
     assert_eq!(light.next_change(), None, "a dark screen waits for nothing");
     assert!(light.wake());
     assert!(!light.wake(), "a phone that wakes is not woken again");
     for _ in 0..3 {
-        assert!(light.home_answered() && !light.is_on());
+        assert!(light.home_answered(wait) && !light.is_on());
         light.home_has_news();
     }
-    assert!(light.home_answered() && !light.is_on());
-    assert!(light.home_answered() && light.is_on());
-    assert!(!light.home_answered());
+    assert!(light.home_answered(wait) && !light.is_on());
+    assert!(light.home_answered(wait) && light.is_on());
+    assert!(!light.home_answered(wait));
     assert!(!light.wake(), "a lit phone needs no waking");
 }
 

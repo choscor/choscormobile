@@ -139,11 +139,27 @@ pub enum KernelAccess {
     Device,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
+pub enum Visibility {
+    InEveryTable,
+    OnlyInKernelTables,
+}
+
+impl Visibility {
+    const fn bits(self) -> u64 {
+        match self {
+            Self::InEveryTable => 0,
+            Self::OnlyInKernelTables => NOT_GLOBAL,
+        }
+    }
+}
+
 impl KernelAccess {
     pub const ALL: [Self; 4] = [Self::Execute, Self::ReadOnly, Self::ReadWrite, Self::Device];
 
-    pub const fn descriptor(self, target: PhysicalPage) -> Descriptor {
-        Descriptor(target.0 | self.bits() | VALID_TABLE_OR_PAGE)
+    pub const fn descriptor(self, target: PhysicalPage, visibility: Visibility) -> Descriptor {
+        Descriptor(target.0 | self.bits() | visibility.bits() | VALID_TABLE_OR_PAGE)
     }
 
     const fn bits(self) -> u64 {
@@ -183,6 +199,10 @@ impl Descriptor {
 
     pub const fn user_may_execute(self) -> bool {
         self.user_may_access() && self.0 & USER_MAY_NOT_EXECUTE == 0
+    }
+
+    pub const fn is_kept_for_every_table(self) -> bool {
+        self.is_valid() && self.0 & NOT_GLOBAL == 0
     }
 
     pub const fn kernel_may_execute(self) -> bool {
@@ -235,7 +255,7 @@ pub fn map_kernel_block<Memory: TableMemory, AllocationError>(
     memory: &mut Memory,
     root: PhysicalPage,
     block: KernelBlock,
-    access: KernelAccess,
+    (access, visibility): (KernelAccess, Visibility),
     zeroed_table: impl FnMut(&mut Memory) -> Result<PhysicalPage, AllocationError>,
 ) -> Result<(), MapError<AllocationError>> {
     map(
@@ -243,7 +263,7 @@ pub fn map_kernel_block<Memory: TableMemory, AllocationError>(
         root,
         block.address,
         BLOCK_LEVEL,
-        Descriptor(block.target | access.bits() | VALID_BLOCK),
+        Descriptor(block.target | access.bits() | visibility.bits() | VALID_BLOCK),
         zeroed_table,
     )
 }
@@ -253,7 +273,7 @@ pub fn map_kernel<Memory: TableMemory, AllocationError>(
     root: PhysicalPage,
     page: KernelPage,
     target: PhysicalPage,
-    access: KernelAccess,
+    (access, visibility): (KernelAccess, Visibility),
     zeroed_table: impl FnMut(&mut Memory) -> Result<PhysicalPage, AllocationError>,
 ) -> Result<(), MapError<AllocationError>> {
     map(
@@ -261,7 +281,7 @@ pub fn map_kernel<Memory: TableMemory, AllocationError>(
         root,
         page.0,
         LEVELS,
-        access.descriptor(target),
+        access.descriptor(target, visibility),
         zeroed_table,
     )
 }

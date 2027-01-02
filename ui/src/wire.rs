@@ -37,6 +37,7 @@ pub enum WireError {
     LeftOver,
     TooDeep,
     TooManyViews,
+    TooMuchInFrame,
     UnknownKind(u8),
     UnknownIcon(String),
     UnknownProperty(u8),
@@ -55,6 +56,8 @@ impl fmt::Display for WireError {
             Self::UnknownIcon(name) => write!(formatter, "there is no icon '{name}'"),
             Self::TooDeep => write!(formatter, "views are nested more than {DEEPEST_VIEW} deep"),
             Self::TooManyViews => write!(formatter, "a screen holds more than {MOST_VIEWS} views"),
+            Self::TooMuchInFrame => formatter
+                .write_str("a widget holds too many views, too much text or too many effects"),
             Self::UnknownValue { property, value } => {
                 write!(formatter, "property {property} can't be {value}")
             }

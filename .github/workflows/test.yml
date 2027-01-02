@@ -63,7 +63,7 @@ jobs:
           needs core "${built[@]}" "${only_apps[@]}" ':!kernel' ':!shell' ':!sim.sh' ':!storebox' ':!user'
           needs kernel "${built[@]}" "${only_apps[@]}"
           needs phone "${built[@]}"
-          needs proofs disk kcore sms sound store store-api touch proofs prove.sh Cargo.lock rust-toolchain.toml .github
+          needs proofs disk kcore netcard sms sound store store-api touch proofs prove.sh Cargo.lock rust-toolchain.toml .github
 
   code:
     needs: plan
@@ -176,12 +176,18 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        cores: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           submodules: true
       - run: ./sim.sh long --yes
+        env:
+          LONG_CORES: ${{ matrix.cores }}
 
   gate:
     needs: [plan, code, tests, core, kernel, phone, proofs]

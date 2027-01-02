@@ -2,14 +2,15 @@
 #![no_main]
 
 use choscormobile_kcore::system::{Message, Status};
-use choscormobile_shell::Outcome;
+use choscormobile_shell::{Outcome, Preferences};
 use choscormobile_user::kernel::{Slot, call, exit, is_stopped, receive, stop};
 use choscormobile_user::layout::{DRAWING, PACKAGE, PACKAGE_BYTES, SURFACE, SURFACES_TO_READ};
 use choscormobile_user::screen::{DESCRIBE, HEIGHT, Rectangle, WIDTH};
 use choscormobile_user::shell::{
-    CANT_OPEN, CLOSE, COPIED, DECLINE, DISMISS, END_PICK, Event, GIVE, GO_HOME, INSTALL,
-    KeeperService, LAUNCH, LISTED, LOCK, NEXT_ORDER, READ_PICKED, READ_PLACE, REMOVE, SILENCE,
-    SURFACE_SPACING, ShellService, Ticket, claim_store,
+    ASK_TO_REMOVE, CANT_OPEN, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE, COPIED, DECLINE, DISMISS,
+    END_PICK, Event, GIVE, GO_HOME, HIDE_LIVE, INSTALL, KEEP_PASSCODE, KeeperService, LAUNCH,
+    LISTED, LOCK, NEXT_ORDER, OPEN_WIDGET, PLACE_WIDGET, READ_PICKED, READ_PLACE, REMOVE, SILENCE,
+    SURFACE_SPACING, ShellService, TAKE_WIDGET, Ticket, claim_store, read_about_apps,
 };
 use choscormobile_user::text::Console;
 use choscormobile_user::texts::claim_texts;
@@ -80,7 +81,22 @@ fn freeze(console: &mut Console) {
     if claim_texts(KEEPER, ticket.0).is_some() {
         let _ = writeln!(console, "FAILED an app other than Messages can use SMS");
     }
+    let mut learned = 0;
+    for guess in (0..GUESSES).map(Ticket).chain([ticket]) {
+        read_about_apps(KEEPER, guess, |part| learned += part.len());
+    }
+    if learned > 0 {
+        let _ = writeln!(console, "FAILED an app learned which apps are installed");
+    }
     KeeperService(SHELL).report(Outcome::Failed, 0);
+    let dark = Preferences::NEW.with("colors", "dark").unwrap_or_default();
+    KeeperService(SHELL).knows_settings(dark.to_word());
+    if shell.ask(CHANGE_SETTINGS, dark.to_word()) || shell.settings() != Some(Preferences::NEW) {
+        let _ = writeln!(
+            console,
+            "FAILED an app other than Settings changed the settings"
+        );
+    }
     for slot in (0..SLOTS).map(Slot) {
         let is_known = [CONSOLE.0, SHELL.0, OWN_REQUESTS.0, KEEPER.0].contains(&slot.0);
         let answers = call(slot, Message([DESCRIBE, 0, 0, 0])).status != Status::Denied;
@@ -108,8 +124,26 @@ fn wait_for_ticket(shell: &ShellService) -> Ticket {
 
 fn ask_for_everything(shell: &mut ShellService, console: &mut Console) {
     for request in [
-        LAUNCH, CLOSE, GO_HOME, DISMISS, LOCK, INSTALL, DECLINE, REMOVE, LISTED, CANT_OPEN,
-        END_PICK, COPIED, SILENCE,
+        LAUNCH,
+        CLOSE,
+        GO_HOME,
+        DISMISS,
+        LOCK,
+        INSTALL,
+        DECLINE,
+        REMOVE,
+        LISTED,
+        CANT_OPEN,
+        END_PICK,
+        COPIED,
+        SILENCE,
+        CHANGE_PASSCODE,
+        KEEP_PASSCODE,
+        ASK_TO_REMOVE,
+        PLACE_WIDGET,
+        TAKE_WIDGET,
+        OPEN_WIDGET,
+        HIDE_LIVE,
     ] {
         if shell.ask(request, 1) {
             let _ = writeln!(console, "FAILED the shell did what an app asked");

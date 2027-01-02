@@ -22,6 +22,10 @@ end
 
 look.onTint = ON_TINT
 
+function look.onBlack(screen: ui.View): ui.View
+	return screen:frame(WHOLE):background({ hex = "#000000" }):color("white"):theme("dark"):systemBars("dark")
+end
+
 local function colorOf(role: ui.Role): ui.Color
 	return if role == "danger" then "danger" else "accent"
 end

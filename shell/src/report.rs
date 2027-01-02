@@ -19,6 +19,7 @@ impl<const SLOTS: usize, const ALARMS: usize> Display for Report<'_, SLOTS, ALAR
             let lock = match guard.key() {
                 Key::Unknown | Key::Open | Key::Unused => "wait",
                 Key::Missing => "new",
+                Key::Renewing => "renew",
                 Key::Closed => "closed",
                 Key::Checking => "checking",
                 Key::Failed => "failed",
@@ -26,6 +27,9 @@ impl<const SLOTS: usize, const ALARMS: usize> Display for Report<'_, SLOTS, ALAR
             write!(formatter, "view=lock lock={lock}")?;
             let seconds = guard.rests().div_ceil(1000);
             write!(formatter, " wrong={} rest={seconds}", guard.wrong_tries())?;
+            if guard.will_renew() {
+                formatter.write_str(" renews=1")?;
+            }
             return write_notices(alarms, texts, formatter);
         }
         match shell.view() {
@@ -35,6 +39,9 @@ impl<const SLOTS: usize, const ALARMS: usize> Display for Report<'_, SLOTS, ALAR
                 formatter.write_str("view=app")?;
                 if let Some(app) = shell.app_in(slot) {
                     write!(formatter, " front={}", app.0)?;
+                }
+                if shell.has_dark_bars() {
+                    formatter.write_str(" dark=1")?;
                 }
                 let asker = shell.picks_for(slot).and_then(|asker| shell.app_in(asker));
                 if let Some(asker) = asker {
@@ -49,6 +56,9 @@ impl<const SLOTS: usize, const ALARMS: usize> Display for Report<'_, SLOTS, ALAR
             Some(Trouble::Stopped(app)) => write!(formatter, " stopped={}", app.0)?,
             Some(Trouble::NoAnswer(app)) => write!(formatter, " silent={}", app.0)?,
             None => {}
+        }
+        if let Some(app) = shell.may_remove() {
+            write!(formatter, " removes={}", app.0)?;
         }
         for (_, app, area) in shell.cards() {
             write!(

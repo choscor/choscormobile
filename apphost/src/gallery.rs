@@ -41,7 +41,12 @@ pub fn open(app: &mut App, screen: Screen, milliseconds: u64) -> Result<App, App
     for widgets in [widgets, live] {
         for widget in widgets.unwrap_or_default() {
             for face in &widget.faces {
-                let Some(moment) = face.at(minute) else {
+                let now = if face.extent.is_live() {
+                    u32::MAX
+                } else {
+                    minute
+                };
+                let Some(moment) = face.at(now) else {
                     continue;
                 };
                 let (width, height) = size(face.extent);

@@ -3,7 +3,7 @@ use crate::layout::{PAGE_SIZE, SURFACE};
 use crate::screen::{HEIGHT, Rectangle, WIDTH};
 use crate::touch::TimedTouch;
 use choscormobile_kcore::system::{MESSAGE_WORDS, Message, Status};
-use choscormobile_shell::{LONGEST_PASSCODE, Outcome};
+use choscormobile_shell::{LONGEST_PASSCODE, Outcome, Preferences};
 
 pub const BAR: usize = 32;
 pub const STRIP: usize = 24;
@@ -39,7 +39,21 @@ pub const CANCEL_ALARM: u64 = 24;
 pub const SILENCE: u64 = 25;
 pub const MAKE_ROOM: u64 = 26;
 pub const TEXTS_WAITING: u64 = 28;
+pub const DARK_BARS: u64 = 29;
 pub const READ_OFFERED: u64 = 27;
+pub const READ_SETTINGS: u64 = 34;
+pub const CHANGE_SETTINGS: u64 = 30;
+pub const CHANGE_PASSCODE: u64 = 31;
+pub const KEEP_PASSCODE: u64 = 32;
+pub const KNOWN_SETTINGS: u64 = 33;
+pub const ASK_TO_REMOVE: u64 = 35;
+pub const PLACE_WIDGET: u64 = 36;
+pub const TAKE_WIDGET: u64 = 37;
+pub const OPEN_WIDGET: u64 = 38;
+pub const HIDE_LIVE: u64 = 39;
+pub const KNOWN_ALARM: u64 = 40;
+pub const LIVE: &[u8] = b"live";
+pub const WIDGETS: &[u8] = b"widgets";
 pub const GIVES_FILE: u64 = 1;
 pub const KEEPS_FILE: u64 = 2;
 pub const FILE: &[u8] = b"file/";
@@ -52,6 +66,9 @@ pub const TEXTS: u64 = KEEPER + 1;
 pub const STORE_WINDOWS_IN_USE: u64 = SURFACES as u64 + 1;
 pub const NO_APP: u64 = u64::MAX;
 
+const ABOUT_APPS: u64 = 2;
+const NEW_WIDGETS: u64 = 3;
+const NEW_LIVE: u64 = 4;
 const NOTHING: u64 = 0;
 const PAUSE: u64 = 5;
 const RESUME: u64 = 6;
@@ -60,6 +77,8 @@ const STORAGE: u64 = 8;
 const LIST: u64 = 9;
 const PICKED: u64 = 10;
 const TEXTS_CHANGED: u64 = 11;
+const SETTINGS_CHANGED: u64 = 12;
+const WIDGET_OPENED: u64 = 13;
 const GIVEN_WORDS: usize = MESSAGE_WORDS - 2;
 const ORDER_CREATE: u64 = 1;
 const ORDER_UNLOCK: u64 = 2;
@@ -71,6 +90,12 @@ const ORDER_INSTALL: u64 = 7;
 const ORDER_DECLINE: u64 = 8;
 const ORDER_REMOVE: u64 = 9;
 const ORDER_COPY: u64 = 10;
+const ORDER_RENEW: u64 = 11;
+const ORDER_KEEP_SETTINGS: u64 = 12;
+const ORDER_PLACE_WIDGET: u64 = 13;
+const ORDER_TAKE_WIDGET: u64 = 14;
+const ORDER_HIDE_LIVE: u64 = 15;
+const ORDER_KEEP_ALARM: u64 = 16;
 const NEEDS_PACKAGE: u64 = 1 << 32;
 const OUTCOMES: [Outcome; 5] = [
     Outcome::Missing,
@@ -79,7 +104,7 @@ const OUTCOMES: [Outcome; 5] = [
     Outcome::Wrong,
     Outcome::Failed,
 ];
-pub const PLACE_BYTES_PER_MESSAGE: usize = (MESSAGE_WORDS - 1) * size_of::<u64>();
+const PLACE_BYTES_PER_MESSAGE: usize = (MESSAGE_WORDS - 1) * size_of::<u64>();
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Ticket(pub u64);
@@ -94,6 +119,8 @@ pub enum Event {
     List,
     Picked,
     Texts,
+    Settings(Preferences),
+    Widget { index: u64, extent: u64 },
 }
 
 impl Event {
@@ -107,6 +134,8 @@ impl Event {
             Some(Self::List) => Message([LIST, 0, 0, 0]),
             Some(Self::Picked) => Message([PICKED, 0, 0, 0]),
             Some(Self::Texts) => Message([TEXTS_CHANGED, 0, 0, 0]),
+            Some(Self::Settings(settings)) => Message([SETTINGS_CHANGED, settings.to_word(), 0, 0]),
+            Some(Self::Widget { index, extent }) => Message([WIDGET_OPENED, index, extent, 0]),
             Some(Self::Storage(Ticket(ticket))) => Message([STORAGE, ticket, 0, 0]),
         }
     }
@@ -119,6 +148,11 @@ impl Event {
             LIST => Some(Self::List),
             PICKED => Some(Self::Picked),
             TEXTS_CHANGED => Some(Self::Texts),
+            SETTINGS_CHANGED => Preferences::from_word(message.0[1]).map(Self::Settings),
+            WIDGET_OPENED => Some(Self::Widget {
+                index: message.0[1],
+                extent: message.0[2],
+            }),
             STORAGE => Some(Self::Storage(Ticket(message.0[1]))),
             _ => TimedTouch::from_message(message).map(Self::Touch),
         }
@@ -149,6 +183,17 @@ impl ShellService {
     pub fn ask(&self, request: u64, app: u64) -> bool {
         let answer = call(self.0, Message([request, app, 0, 0]));
         answer.status == Status::Completed && answer.message.0[0] == 1
+    }
+
+    pub fn ask_about_widget(&self, request: u64, [app, index, extent]: [u64; 3]) {
+        call(self.0, Message([request, app, index, extent]));
+    }
+
+    pub fn settings(&self) -> Option<Preferences> {
+        let answer = call(self.0, Message([READ_SETTINGS, 0, 0, 0]));
+        (answer.status == Status::Completed)
+            .then(|| Preferences::from_word(answer.message.0[0]))
+            .flatten()
     }
 
     pub fn unlock(&self, passcode: &[u8]) -> bool {
@@ -201,10 +246,14 @@ impl ShellService {
     }
 }
 
-fn read(shell: Slot, kind: u64, mut take: impl FnMut(&[u8])) {
+fn read(shell: Slot, kind: u64, take: impl FnMut(&[u8])) {
+    read_with(shell, |offset| [kind, offset, 0, 0], take);
+}
+
+fn read_with(service: Slot, ask: impl Fn(u64) -> [u64; 4], mut take: impl FnMut(&[u8])) {
     let mut offset = 0;
     loop {
-        let answer = call(shell, Message([kind, offset, 0, 0]));
+        let answer = call(service, Message(ask(offset)));
         let [length, words @ ..] = answer.message.0;
         if answer.status != Status::Completed || offset >= length {
             return;
@@ -266,6 +315,9 @@ pub struct Grant {
 pub enum Order {
     Create(Passcode),
     Unlock(Passcode),
+    Renew(Passcode),
+    KeepSettings(u64),
+    KeepAlarm { place: u64, word: u64 },
     Lock,
     Check,
     Grant(Grant),
@@ -273,6 +325,9 @@ pub enum Order {
     Install,
     Decline,
     Remove(u32),
+    PlaceWidget { app: u32, index: u64, extent: u64 },
+    TakeWidget(u32),
+    HideLive(u32),
     Copy { from: u32, to: u32, is_offer: bool },
 }
 
@@ -283,6 +338,9 @@ impl Order {
             None => Message::default(),
             Some(Self::Create(passcode)) => with(ORDER_CREATE, passcode.to_words()),
             Some(Self::Unlock(passcode)) => with(ORDER_UNLOCK, passcode.to_words()),
+            Some(Self::Renew(passcode)) => with(ORDER_RENEW, passcode.to_words()),
+            Some(Self::KeepSettings(word)) => with(ORDER_KEEP_SETTINGS, [word, 0, 0]),
+            Some(Self::KeepAlarm { place, word }) => with(ORDER_KEEP_ALARM, [place, word, 0]),
             Some(Self::Lock) => with(ORDER_LOCK, [0; 3]),
             Some(Self::Check) => with(ORDER_CHECK, [0; 3]),
             Some(Self::Grant(grant)) => {
@@ -298,6 +356,11 @@ impl Order {
             Some(Self::Install) => with(ORDER_INSTALL, [0; 3]),
             Some(Self::Decline) => with(ORDER_DECLINE, [0; 3]),
             Some(Self::Remove(app)) => with(ORDER_REMOVE, [app.into(), 0, 0]),
+            Some(Self::PlaceWidget { app, index, extent }) => {
+                with(ORDER_PLACE_WIDGET, [app.into(), index, extent])
+            }
+            Some(Self::HideLive(app)) => with(ORDER_HIDE_LIVE, [app.into(), 0, 0]),
+            Some(Self::TakeWidget(number)) => with(ORDER_TAKE_WIDGET, [number.into(), 0, 0]),
             Some(Self::Copy { from, to, is_offer }) => {
                 with(ORDER_COPY, [from.into(), to.into(), is_offer.into()])
             }
@@ -309,6 +372,12 @@ impl Order {
         match kind {
             ORDER_CREATE => passcode().map(Self::Create),
             ORDER_UNLOCK => passcode().map(Self::Unlock),
+            ORDER_RENEW => passcode().map(Self::Renew),
+            ORDER_KEEP_SETTINGS => Some(Self::KeepSettings(first)),
+            ORDER_KEEP_ALARM => Some(Self::KeepAlarm {
+                place: first,
+                word: second,
+            }),
             ORDER_LOCK => Some(Self::Lock),
             ORDER_CHECK => Some(Self::Check),
             ORDER_GRANT => Some(Self::Grant(Grant {
@@ -321,6 +390,13 @@ impl Order {
             ORDER_INSTALL => Some(Self::Install),
             ORDER_DECLINE => Some(Self::Decline),
             ORDER_REMOVE => u32::try_from(first).ok().map(Self::Remove),
+            ORDER_PLACE_WIDGET => Some(Self::PlaceWidget {
+                app: u32::try_from(first).ok()?,
+                index: second,
+                extent: third,
+            }),
+            ORDER_HIDE_LIVE => u32::try_from(first).ok().map(Self::HideLive),
+            ORDER_TAKE_WIDGET => u32::try_from(first).ok().map(Self::TakeWidget),
             ORDER_COPY => Some(Self::Copy {
                 from: u32::try_from(first).ok()?,
                 to: u32::try_from(second).ok()?,
@@ -348,6 +424,14 @@ impl KeeperService {
         );
     }
 
+    pub fn knows_settings(&self, word: u64) {
+        call(self.0, Message([KNOWN_SETTINGS, word, 0, 0]));
+    }
+
+    pub fn knows_alarm(&self, place: u64, word: u64) {
+        call(self.0, Message([KNOWN_ALARM, place, word, 0]));
+    }
+
     pub fn is_ready(&self, slot: u8, ticket: Ticket) {
         call(self.0, Message([READY, slot.into(), ticket.0, 0]));
     }
@@ -367,6 +451,45 @@ impl KeeperService {
     pub fn listed(&self) {
         call(self.0, Message([LISTED, 0, 0, 0]));
     }
+}
+
+pub fn read_about_apps(keeper: Slot, ticket: Ticket, take: impl FnMut(&[u8])) {
+    read_with(keeper, |offset| [ticket.0, ABOUT_APPS, offset, 0], take);
+}
+
+pub fn tell_about_widgets(keeper: Slot, ticket: Ticket, are_live: bool) {
+    let kind = if are_live { NEW_LIVE } else { NEW_WIDGETS };
+    call(keeper, Message([ticket.0, kind, 0, 0]));
+}
+
+pub const fn has_new_widgets(message: [u64; 4]) -> Option<(Ticket, bool)> {
+    let [ticket, kind, ..] = message;
+    match kind {
+        NEW_WIDGETS => Some((Ticket(ticket), false)),
+        NEW_LIVE => Some((Ticket(ticket), true)),
+        _ => None,
+    }
+}
+
+pub const fn asked_about_apps(message: [u64; 4]) -> Option<(Ticket, u64)> {
+    let [ticket, kind, offset, _] = message;
+    if kind == ABOUT_APPS {
+        Some((Ticket(ticket), offset))
+    } else {
+        None
+    }
+}
+
+pub fn part_of(written: &[u8], offset: u64) -> Message {
+    let rest = usize::try_from(offset)
+        .ok()
+        .and_then(|offset| written.get(offset..))
+        .unwrap_or_default();
+    let mut words = [written.len() as u64, 0, 0, 0];
+    for (position, byte) in rest.iter().take(PLACE_BYTES_PER_MESSAGE).enumerate() {
+        words[1 + position / 8] |= u64::from(*byte) << (position % 8 * 8);
+    }
+    Message(words)
 }
 
 pub fn outcome_from(number: u64) -> Option<Outcome> {

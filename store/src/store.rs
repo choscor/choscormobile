@@ -11,6 +11,7 @@ use crate::tries::{FIRST_FREE_BLOCK, Tries};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+use choscormobile_store_api::OPEN_WORDS;
 
 pub const LEAST_BLOCKS: u32 = 2 * (FIRST_FREE_BLOCK + KEPT_FOR_REMOVING);
 pub const MOST_BLOCKS: u32 = 1 << 24;
@@ -68,8 +69,20 @@ pub fn exists(disk: &mut impl Disk) -> Result<bool, StoreError> {
 }
 
 pub fn wrong_tries(disk: &mut impl Disk) -> Result<u64, StoreError> {
+    Ok(tries(disk)?.wrong)
+}
+
+pub fn open_words(disk: &mut impl Disk) -> Result<[u64; OPEN_WORDS], StoreError> {
+    Ok(tries(disk)?.open_words)
+}
+
+pub fn keep_open_word(disk: &mut impl Disk, place: usize, word: u64) -> Result<(), StoreError> {
+    tries(disk)?.keep(disk, place, word).map(|_| ())
+}
+
+fn tries(disk: &mut impl Disk) -> Result<Tries, StoreError> {
     if exists(disk)? {
-        Ok(Tries::load(disk)?.wrong)
+        Tries::load(disk)
     } else {
         Err(StoreError::NoStore)
     }
@@ -103,7 +116,7 @@ impl<D: Disk, R: Randomness> Store<D, R> {
             return Err(StoreError::DiskTooSmall);
         }
         erase(&mut disk)?;
-        Tries::load(&mut disk)?.save(&mut disk, 0)?;
+        Tries::load(&mut disk)?.count(&mut disk, 0)?;
         let master = Key::new(random.bytes());
         let lock = Lock::new(&master, passcode, effort, &mut random)?;
         let space = Space::new(FIRST_FREE_BLOCK, blocks, FIRST_FREE_BLOCK)?;
@@ -175,6 +188,10 @@ impl<D: Disk, R: Randomness> Store<D, R> {
 
     pub const fn free_blocks(&self) -> u32 {
         self.space.free()
+    }
+
+    pub fn used_blocks(&self, app: u32) -> u32 {
+        self.apps.get(&app).map_or(0, App::blocks)
     }
 
     pub const fn generation(&self) -> u64 {
@@ -486,10 +503,10 @@ fn unlock_counted(
         return Err(StoreError::NoStore);
     }
     let before = Tries::load(disk)?;
-    let counted = before.save(disk, before.wrong.saturating_add(1))?;
+    let counted = before.count(disk, before.wrong.saturating_add(1))?;
     let unlocked = unlock_newest(found, passcode);
     if matches!(unlocked, Ok(_) | Err(StoreError::Damaged)) {
-        counted.save(disk, 0)?;
+        counted.count(disk, 0)?;
     }
     unlocked
 }

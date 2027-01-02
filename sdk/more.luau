@@ -401,6 +401,7 @@ end
 more.phone = system.phone
 more.files = system.files
 more.texts = system.texts
+more.settings = system.settings
 
 local tableKey, TableStyle = styled("table", function(given)
 	return column({ given.header, controls.Divider(), given.rows }):frame(WHOLE)

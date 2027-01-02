@@ -107,3 +107,63 @@ fn a_ringing_alarm_is_reported_locked_or_not() {
     shell.lock(|_| {});
     assert!(report(&shell, &alarms).contains(" ring=1"));
 }
+
+const NOW: u64 = 1_798_000_000_123;
+
+fn restarted(words: &[u64; 2], now: u64) -> Alarms<2> {
+    let mut alarms = Alarms::<2>::NONE;
+    for (place, word) in words.iter().enumerate() {
+        alarms.restore(place, *word, now);
+    }
+    alarms
+}
+
+#[test]
+fn an_alarm_rings_at_its_time_after_a_restart() {
+    let shell = shell_with(&[CLOCK]);
+    let mut alarms = Alarms::<2>::NONE;
+    assert_eq!(alarms.to_words(NOW), [0; 2]);
+    alarms.set(&shell, FIRST, Some(60_000));
+    let words = alarms.to_words(NOW);
+    alarms.advance(20_000);
+    assert_eq!(alarms.to_words(NOW + 20_500), words, "its time stays");
+    let mut later = restarted(&words, NOW + 50_000);
+    assert_eq!(later.next_change(), Some(10_877), "up to a second late");
+    assert_eq!(later.to_words(NOW + 50_000), words);
+    assert!(later.advance(10_877));
+    assert_eq!(ringing(&later), [CLOCK]);
+}
+
+#[test]
+fn an_alarm_that_was_missed_or_still_rings_goes_on_until_it_is_silenced() {
+    let shell = shell_with(&[CLOCK]);
+    let mut alarms = Alarms::<2>::NONE;
+    alarms.set(&shell, FIRST, Some(1000));
+    let words = alarms.to_words(NOW);
+    let mut missed = restarted(&words, NOW + 3_600_000);
+    assert!(missed.advance(1));
+    assert_eq!(ringing(&missed), [CLOCK]);
+    assert_eq!(missed.to_words(NOW + 3_600_001), words);
+    missed.silence(CLOCK);
+    assert_eq!(missed.to_words(NOW + 3_600_002), [0; 2]);
+}
+
+#[test]
+fn damaged_words_never_ring_twice_for_an_app_or_crash() {
+    let word = (1 << 40) | (NOW / 1000 + 5);
+    let alarms = restarted(&[word, word], NOW);
+    assert_eq!(alarms.ringing().count(), 0);
+    let count = |mut alarms: Alarms<2>| {
+        alarms.advance(u32::MAX);
+        ringing(&alarms).len()
+    };
+    assert_eq!(count(alarms), 1, "one alarm for each app");
+    assert_eq!(count(restarted(&[1 << 40, 0], NOW)), 0, "no time");
+    for word in [u64::MAX, 1, (1 << 40) - 1, 1 << 63 | 1] {
+        let mut alarms = restarted(&[word, 0], NOW);
+        assert_eq!(alarms.to_words(NOW), [word, 0]);
+        alarms.restore(2, word, NOW);
+        alarms.restore(usize::MAX, word, u64::MAX);
+        assert!(count(alarms) <= 1);
+    }
+}

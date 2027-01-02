@@ -171,6 +171,50 @@ export type Texts = {
 	read keep: (key: number) -> boolean,
 	read change: () -> boolean,
 }
+export type Settings = {
+	read language: "en" | "vi",
+	read colors: "light" | "dark" | "automatic",
+	read textSize: number,
+	read boldText: boolean,
+	read moreContrast: boolean,
+	read reduceMotion: boolean,
+	read reduceTransparency: boolean,
+	read screenOffAfter: number,
+}
+export type SettingsChange = {
+	read language: ("en" | "vi")?,
+	read colors: ("light" | "dark" | "automatic")?,
+	read textSize: number?,
+	read boldText: boolean?,
+	read moreContrast: boolean?,
+	read reduceMotion: boolean?,
+	read reduceTransparency: boolean?,
+	read screenOffAfter: number?,
+}
+export type StoredApp = {
+	read id: number,
+	read size: number,
+	read icon: string,
+	read color: string,
+	read name: string,
+	read vietnamese: string,
+	read canRemove: boolean,
+}
+export type Storage = {
+	read free: number,
+	read total: number,
+	read version: string,
+	read apps: { StoredApp },
+}
+export type SystemSettings = {
+	read storage: () -> Storage?,
+	read removeApp: (id: number) -> boolean,
+	read textSizes: { number },
+	read screenTimes: { number },
+	read read: () -> Settings?,
+	read change: (changes: SettingsChange) -> boolean,
+	read changePasscode: () -> boolean,
+}
 export type PictureOptions = { fit: ("natural" | "inside" | "cover" | "stretch")?, density: number? }
 export type RemoteOptions = PictureOptions & { placeholder: View?, failed: View? }
 export type Child = View | false
@@ -295,6 +339,7 @@ export type View = {
 	popover: (self: View, State<boolean>, () -> View) -> View,
 	onTap: (self: View, (at: Point) -> (), count: number?) -> View,
 	ignoreSafeArea: (self: View, ("top" | "bottom" | "leading" | "trailing")?) -> View,
+	systemBars: (self: View, ("dark" | "plain")?) -> View,
 	safeAreaInset: (self: View, "top" | "bottom", View) -> View,
 	contentMargins: (self: View, number | Insets) -> View,
 	touches: (self: View, "first" | "along" | "usual") -> View,
@@ -495,6 +540,7 @@ type Ui = {
 	phone: Phone,
 	files: Files,
 	texts: Texts,
+	settings: SystemSettings,
 	query: <T>(List<T> | State<{ T }>, { where: ((T) -> boolean)?, sort: (string | (T, T) -> boolean)?, most: number? }) -> Computed<{ T }>,
 	parts: (View) -> { View },
 	computed: <T>(() -> T) -> Computed<T>,
@@ -507,7 +553,7 @@ type Ui = {
 	buzz: (("light" | "medium" | "strong" | "success" | "warning" | "failure")?) -> (),
 	saved: <T>(name: string, initial: T) -> State<T>,
 	widget: (name: string, WidgetOptions) -> (),
-	liveCard: (name: string, { title: string, about: string?, views: ("compact" | "expanded") -> View? }) -> (),
+	liveCard: (name: string, { title: string, about: string?, views: ("compact" | "expanded") -> View | { view: View, ends: Date | number } | nil }) -> (),
 	quickControl: (name: string, { title: string, icon: string, on: (() -> boolean)?, run: () -> () }) -> (),
 	onLink: ((link: string) -> ()) -> (),
 	render: (View, Size) -> string?,

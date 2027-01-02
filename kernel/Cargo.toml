@@ -8,6 +8,8 @@ publish = false
 [features]
 app = []
 census = ["app"]
+crash = ["app"]
+hide = []
 hoarder = ["app"]
 intruder = ["app"]
 storage = []
@@ -16,6 +18,8 @@ storm = []
 [dependencies]
 choscormobile-disk = { path = "../disk" }
 choscormobile-kcore = { path = "../kcore" }
+choscormobile-settings = { path = "../settings" }
+choscormobile-netcard = { path = "../netcard" }
 choscormobile-sound = { path = "../sound" }
 choscormobile-touch = { path = "../touch" }
 

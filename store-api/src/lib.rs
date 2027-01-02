@@ -2,6 +2,7 @@
 
 pub const WINDOW_BYTES: usize = 64 * 1024;
 
+pub const OPEN_WORDS: usize = 17;
 pub const MOST_DEPOSITED_BYTES: usize = 1024;
 
 const MANAGES: u64 = 1 << 63;
@@ -55,10 +56,14 @@ pub enum Operation {
     Erase = 21,
     Grant = 22,
     WrongTries = 23,
+    OpenWord = 24,
+    KeepOpenWord = 25,
+    Space = 26,
+    Used = 27,
 }
 
 impl Operation {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 22] = [
         Self::State,
         Self::Read,
         Self::Start,
@@ -77,6 +82,10 @@ impl Operation {
         Self::Erase,
         Self::Grant,
         Self::WrongTries,
+        Self::OpenWord,
+        Self::KeepOpenWord,
+        Self::Space,
+        Self::Used,
     ];
 
     pub fn from_number(number: u64) -> Option<Self> {

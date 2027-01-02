@@ -5,6 +5,7 @@ pub const CONTACTS: AppId = AppId(3);
 pub const MESSAGES: AppId = AppId(5);
 pub const PHOTOS: AppId = AppId(6);
 pub const FILES: AppId = AppId(7);
+pub const SETTINGS: AppId = AppId(8);
 pub const WAIT_FOR_ANSWER: u32 = 4000;
 const REST_OF_HOME: u32 = 1000;
 const FINGERS: usize = 10;
@@ -54,6 +55,8 @@ pub enum Request {
     Pick(AppId),
     EndPick,
     MakeRoom,
+    DarkBars(bool),
+    AskToRemove(AppId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -89,6 +92,7 @@ struct Running {
     app: AppId,
     picks_for: Option<Slot>,
     has_picture: bool,
+    has_dark_bars: bool,
     unanswered: Option<u32>,
 }
 
@@ -106,6 +110,8 @@ pub struct Shell<const SLOTS: usize> {
     home_unanswered: Option<u32>,
     home_rests: u32,
     is_locked: bool,
+    may_remove: Option<AppId>,
+    returns_to: Option<Slot>,
 }
 
 impl<const SLOTS: usize> Shell<SLOTS> {
@@ -125,6 +131,8 @@ impl<const SLOTS: usize> Shell<SLOTS> {
             home_unanswered: None,
             home_rests: 0,
             is_locked: false,
+            may_remove: None,
+            returns_to: None,
         }
     }
 
@@ -155,6 +163,11 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     }
 
     #[must_use]
+    pub const fn may_remove(&self) -> Option<AppId> {
+        self.may_remove
+    }
+
+    #[must_use]
     pub const fn motion(&self) -> Option<&Motion> {
         self.motion.as_ref()
     }
@@ -173,6 +186,16 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     }
 
     #[must_use]
+    pub fn may_change_settings(&self, from: Surface) -> bool {
+        let Surface::App(slot) = from else {
+            return false;
+        };
+        self.in_front() == from
+            && self.app_in(slot) == Some(SETTINGS)
+            && self.picks_for(slot).is_none()
+    }
+
+    #[must_use]
     pub fn picks_for(&self, slot: Slot) -> Option<Slot> {
         self.slot(slot)?.picks_for
     }
@@ -182,6 +205,14 @@ impl<const SLOTS: usize> Shell<SLOTS> {
             .iter()
             .flatten()
             .filter_map(|slot| Some((*slot, self.app_in(*slot)?)))
+    }
+
+    #[must_use]
+    pub fn has_dark_bars(&self) -> bool {
+        match self.view {
+            View::App(slot) => self.slot(slot).is_some_and(|running| running.has_dark_bars),
+            View::Home | View::Switcher => false,
+        }
     }
 
     pub(crate) fn has_picture(&self, slot: Slot) -> bool {
@@ -209,8 +240,14 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     }
 
     pub fn lock(&mut self, mut effect: impl FnMut(Effect)) {
+        let returns_to = match self.view {
+            View::App(slot) => Some(self.picks_for(slot).unwrap_or(slot)),
+            View::Home | View::Switcher => self.returns_to,
+        };
         self.show(View::Home, &mut effect);
+        self.returns_to = returns_to;
         self.is_locked = true;
+        self.may_remove = None;
         self.motion = None;
         effect(Effect::Report);
         effect(Effect::Draw(self.edges.screen));
@@ -219,6 +256,21 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     pub fn unlock(&mut self, mut effect: impl FnMut(Effect)) {
         self.is_locked = false;
         effect(Effect::Report);
+    }
+
+    #[must_use]
+    pub const fn returns_to(&self) -> Option<Slot> {
+        self.returns_to
+    }
+
+    pub fn go_back(&mut self, slot: Slot, is_wanted: bool, mut effect: impl FnMut(Effect)) {
+        if self.is_locked || self.returns_to != Some(slot) {
+            return;
+        }
+        self.returns_to = None;
+        if is_wanted && self.trouble.is_none() {
+            self.show(View::App(slot), &mut effect);
+        }
     }
 
     pub fn darken(&mut self, mut effect: impl FnMut(Effect)) {
@@ -249,6 +301,15 @@ impl<const SLOTS: usize> Shell<SLOTS> {
             Request::Pick(app) => return self.pick(from, app, &mut effect),
             Request::EndPick => return self.end_pick(from, &mut effect),
             Request::MakeRoom => return self.close_another(from, &mut effect),
+            Request::DarkBars(are_dark) => return self.turn_bars(from, are_dark, &mut effect),
+            Request::AskToRemove(app) => {
+                let is_asked = self.may_change_settings(from);
+                if is_asked {
+                    self.may_remove = Some(app);
+                    self.show(View::Home, &mut effect);
+                }
+                return is_asked;
+            }
             _ => {}
         }
         if self.is_locked || from != Surface::Home || self.in_front() != Surface::Home {
@@ -269,10 +330,11 @@ impl<const SLOTS: usize> Shell<SLOTS> {
             }
             Request::Dismiss => {
                 self.trouble = None;
+                self.may_remove = None;
                 effect(Effect::Report);
                 true
             }
-            Request::Pick(_) | Request::EndPick | Request::MakeRoom => false,
+            _ => false,
         }
     }
 
@@ -405,6 +467,9 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     }
 
     fn press(&mut self, touch: Touch, effect: &mut impl FnMut(Effect)) {
+        if !self.is_locked {
+            self.returns_to = None;
+        }
         let Touch { finger, x, y, .. } = touch;
         let owner = self.in_front();
         let accepts = self.motion.is_none() && (owner != Surface::Home || self.home_runs);
@@ -490,6 +555,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
             app,
             picks_for,
             has_picture: false,
+            has_dark_bars: false,
             unanswered: Some(WAIT_FOR_ANSWER),
         });
     }
@@ -507,6 +573,25 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     fn oldest_except(&self, kept: [Option<Slot>; 2]) -> Option<Slot> {
         let mut oldest_first = self.recent.iter().rev().flatten().copied();
         oldest_first.find(|slot| !kept.contains(&Some(*slot)))
+    }
+
+    fn turn_bars(
+        &mut self,
+        from: Surface,
+        are_dark: bool,
+        effect: &mut impl FnMut(Effect),
+    ) -> bool {
+        let Surface::App(slot) = from else {
+            return false;
+        };
+        let Some(running) = self.slot_mut(slot) else {
+            return false;
+        };
+        let were_dark = core::mem::replace(&mut running.has_dark_bars, are_dark);
+        if were_dark != are_dark && self.view == View::App(slot) {
+            effect(Effect::Report);
+        }
+        true
     }
 
     fn close_another(&mut self, from: Surface, effect: &mut impl FnMut(Effect)) -> bool {
@@ -536,6 +621,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
         }
         let asker = self.picks_for(slot);
         self.running[usize::from(slot.0)] = None;
+        self.returns_to.take_if(|returns_to| *returns_to == slot);
         self.leave_recent(slot);
         let picker = (0..SLOTS)
             .map(self::slot)
@@ -559,6 +645,9 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     }
 
     fn show(&mut self, view: View, effect: &mut impl FnMut(Effect)) {
+        if !self.is_locked {
+            self.returns_to = None;
+        }
         let before = self.view;
         if before == view {
             return;
@@ -581,6 +670,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
         self.view = view;
         if let View::App(slot) = view {
             self.trouble = None;
+            self.may_remove = None;
             if self.picks_for(slot).is_none() {
                 self.leave_recent(slot);
                 self.recent.rotate_right(1);

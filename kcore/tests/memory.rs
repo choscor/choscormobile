@@ -1,14 +1,23 @@
 use choscormobile_kcore::capability::ProcessId;
-use choscormobile_kcore::frames::{FrameError, FrameIndex, FramePool};
+use choscormobile_kcore::frames::{FrameError, FrameIndex, FrameMemory, FramePool};
 use choscormobile_kcore::paging::{
     Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelPage, MapError, PAGE_SIZE,
-    PhysicalPage, TableMemory, USER_END, USER_START, UserAccess, UserPage, lookup, map_kernel,
-    map_user,
+    PhysicalPage, TableMemory, USER_END, USER_START, UserAccess, UserPage, Visibility, lookup,
+    map_kernel, map_user,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 
 const FIRST: ProcessId = ProcessId(0);
 const SECOND: ProcessId = ProcessId(1);
+
+#[derive(Default)]
+struct Cleared(Vec<FrameIndex>);
+
+impl FrameMemory for Cleared {
+    fn clear(&mut self, frame: FrameIndex) {
+        self.0.push(frame);
+    }
+}
 
 fn pool_with_quotas(first: u16, second: u16) -> FramePool<5, 2> {
     let mut pool = FramePool::new();
@@ -20,16 +29,37 @@ fn pool_with_quotas(first: u16, second: u16) -> FramePool<5, 2> {
 #[test]
 fn quotas_and_exhaustion_are_reported() {
     let mut pool = pool_with_quotas(2, 9);
-    assert!(pool.allocate(FIRST).is_ok());
-    assert!(pool.allocate(FIRST).is_ok());
-    assert_eq!(pool.allocate(FIRST), Err(FrameError::QuotaReached));
+    assert!(pool.allocate(FIRST, &mut Cleared::default()).is_ok());
+    assert!(pool.allocate(FIRST, &mut Cleared::default()).is_ok());
+    assert_eq!(
+        pool.allocate(FIRST, &mut Cleared::default()),
+        Err(FrameError::QuotaReached)
+    );
     for _ in 0..3 {
-        assert!(pool.allocate(SECOND).is_ok());
+        assert!(pool.allocate(SECOND, &mut Cleared::default()).is_ok());
     }
-    assert_eq!(pool.allocate(SECOND), Err(FrameError::OutOfMemory));
-    assert_eq!(pool.allocate(ProcessId(2)), Err(FrameError::UnknownOwner));
+    assert_eq!(
+        pool.allocate(SECOND, &mut Cleared::default()),
+        Err(FrameError::OutOfMemory)
+    );
+    assert_eq!(
+        pool.allocate(ProcessId(2), &mut Cleared::default()),
+        Err(FrameError::UnknownOwner)
+    );
     assert_eq!(pool.release_all(FIRST), 2);
-    assert!(pool.allocate(SECOND).is_ok());
+    assert!(pool.allocate(SECOND, &mut Cleared::default()).is_ok());
+}
+
+#[test]
+fn exactly_the_page_that_is_handed_out_is_cleared_each_time() {
+    let mut pool = pool_with_quotas(1, 1);
+    let mut cleared = Cleared::default();
+    let first = pool.allocate(FIRST, &mut cleared).unwrap();
+    assert!(pool.allocate(FIRST, &mut cleared).is_err());
+    pool.release_all(FIRST);
+    let again = pool.allocate(SECOND, &mut cleared).unwrap();
+    assert_eq!(cleared.0, [first, again]);
+    assert_eq!(first, again);
 }
 
 #[test]
@@ -39,20 +69,26 @@ fn a_greedy_owner_cannot_take_what_another_is_guaranteed() {
     pool.set_quota(SECOND, 2, 3).unwrap();
     assert_eq!(pool.set_quota(FIRST, 4, 5), Err(FrameError::OutOfMemory));
     for _ in 0..3 {
-        assert!(pool.allocate(FIRST).is_ok());
+        assert!(pool.allocate(FIRST, &mut Cleared::default()).is_ok());
     }
-    assert_eq!(pool.allocate(FIRST), Err(FrameError::OutOfMemory));
+    assert_eq!(
+        pool.allocate(FIRST, &mut Cleared::default()),
+        Err(FrameError::OutOfMemory)
+    );
     for _ in 0..2 {
-        assert!(pool.allocate(SECOND).is_ok());
+        assert!(pool.allocate(SECOND, &mut Cleared::default()).is_ok());
     }
-    assert_eq!(pool.allocate(SECOND), Err(FrameError::OutOfMemory));
+    assert_eq!(
+        pool.allocate(SECOND, &mut Cleared::default()),
+        Err(FrameError::OutOfMemory)
+    );
     assert!(pool.release_one(FIRST).is_some());
     assert!(
-        pool.allocate(SECOND).is_ok(),
+        pool.allocate(SECOND, &mut Cleared::default()).is_ok(),
         "what was shared is free again"
     );
     assert_eq!(pool.release_all(FIRST), 2);
-    assert!(pool.allocate(FIRST).is_ok());
+    assert!(pool.allocate(FIRST, &mut Cleared::default()).is_ok());
 }
 
 #[test]
@@ -65,7 +101,7 @@ fn every_reachable_pool_keeps_its_owners_apart_and_its_guarantees() {
     while let Some(before) = waiting.pop_front() {
         for owner in [FIRST, SECOND] {
             let mut allocated = before.clone();
-            if let Ok(frame) = allocated.allocate(owner) {
+            if let Ok(frame) = allocated.allocate(owner, &mut Cleared::default()) {
                 assert_eq!(before.owner_of(frame), None);
                 assert_eq!(allocated.owner_of(frame), Some(owner));
             }
@@ -189,7 +225,7 @@ fn running_out_of_tables_is_reported() {
         root,
         page,
         target,
-        KernelAccess::ReadWrite,
+        (KernelAccess::ReadWrite, Visibility::InEveryTable),
         |_| Err("none left"),
     );
     assert_eq!(result, Err(MapError::NoTable("none left")));
@@ -205,7 +241,7 @@ fn no_access_kind_is_both_writable_and_executable() {
         assert_eq!(page.target(), target);
     }
     for access in KernelAccess::ALL {
-        let page = access.descriptor(target);
+        let page = access.descriptor(target, Visibility::InEveryTable);
         assert!(!page.user_may_access());
         assert!(!(page.anyone_may_write() && page.kernel_may_execute()));
     }

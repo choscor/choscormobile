@@ -1,19 +1,25 @@
 use crate::board::{
     DEVICE_PAGES, DEVICE_TREE, FRAME_POOL_END, FRAME_POOL_FRAMES, FRAME_POOL_START,
-    MOST_DEVICE_TREE_BYTES, SHARED_MEMORY_END, SHARED_MEMORY_START,
+    KERNEL_HAS_OWN_TABLES, MOST_DEVICE_TREE_BYTES, SHARED_MEMORY_END, SHARED_MEMORY_START,
 };
-use choscormobile_kcore::frames::FrameIndex;
+use crate::lock::MOST_CORES;
+#[cfg(feature = "hide")]
+use crate::processor::is_visible_with;
+use choscormobile_kcore::frames::{FrameIndex, FrameMemory};
 use choscormobile_kcore::paging::{
     BLOCK_SIZE, Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelBlock, KernelPage,
-    PAGE_BYTES, PAGE_SIZE, PhysicalPage, TableMemory, map_kernel, map_kernel_block,
+    PAGE_BYTES, PAGE_SIZE, PhysicalPage, TableMemory, Visibility, map_kernel, map_kernel_block,
 };
+use core::ops::Range;
 use core::ptr::addr_of;
 
 const KERNEL_TABLES: usize = 16;
+const BYTES_OF_OTHER_STACK: usize = 4 * PAGE_BYTES;
 
 #[repr(C, align(4096))]
 struct TablePool([[u64; ENTRIES_PER_TABLE]; KERNEL_TABLES]);
 
+#[unsafe(export_name = "kernel_tables")]
 static mut TABLE_POOL: TablePool = TablePool([[0; ENTRIES_PER_TABLE]; KERNEL_TABLES]);
 
 unsafe extern "C" {
@@ -25,6 +31,9 @@ unsafe extern "C" {
     static __stack_start: u8;
     static __stack_top: u8;
     static __image_end: u8;
+    static __other_stacks_start: u8;
+    static seen_by_processes_start: u8;
+    static seen_by_processes_end: u8;
 }
 
 pub const fn kernel_address(physical: u64) -> *mut u8 {
@@ -110,6 +119,12 @@ impl PhysicalMemory {
     }
 }
 
+impl FrameMemory for PhysicalMemory {
+    fn clear(&mut self, frame: FrameIndex) {
+        clear_page(frame_page(frame));
+    }
+}
+
 impl TableMemory for PhysicalMemory {
     fn read(&self, table: PhysicalPage, index: usize) -> Descriptor {
         Descriptor(unsafe { Self::entry(table, index).read_volatile() })
@@ -120,24 +135,56 @@ impl TableMemory for PhysicalMemory {
     }
 }
 
-pub struct KernelTables {
-    pub kernel_root: PhysicalPage,
-    pub empty_user_root: PhysicalPage,
+pub fn kernel_root() -> PhysicalPage {
+    kernel_table(0)
 }
 
-pub fn build_kernel_tables() -> KernelTables {
+pub fn empty_user_root() -> PhysicalPage {
+    kernel_table(1)
+}
+
+pub fn is_outside_kernel(address: u64) -> bool {
+    let shown = addr_of!(seen_by_processes_start) as u64..addr_of!(seen_by_processes_end) as u64;
+    address < KERNEL_START || shown.contains(&address)
+}
+
+pub fn table_outside() -> PhysicalPage {
+    kernel_table(2)
+}
+
+fn stack_of(core: usize) -> Range<*const u8> {
+    match core.checked_sub(1) {
+        None => addr_of!(__stack_start)..addr_of!(__stack_top),
+        Some(other) => {
+            let guard = other * (PAGE_BYTES + BYTES_OF_OTHER_STACK);
+            let start = addr_of!(__other_stacks_start).wrapping_add(guard + PAGE_BYTES);
+            start..start.wrapping_add(BYTES_OF_OTHER_STACK)
+        }
+    }
+}
+
+pub fn stack_top(core: usize) -> u64 {
+    stack_of(core).end as u64
+}
+
+pub fn build_kernel_tables() {
     assert!(physical_address(addr_of!(__image_end)) <= FRAME_POOL_START);
-    let mut builder = KernelTableBuilder { used: 2 };
+    let mut builder = KernelTableBuilder {
+        root: kernel_root(),
+        used: 3,
+    };
     let text = addr_of!(__image_start)..addr_of!(__text_end);
     let constants = addr_of!(__text_end)..addr_of!(__rodata_end);
     let variables = addr_of!(__rodata_end)..addr_of!(__bss_end);
-    let stack = addr_of!(__stack_start)..addr_of!(__stack_top);
+    assert!(stack_of(MOST_CORES - 1).end <= addr_of!(__image_end));
     for (range, access) in [
         (text, KernelAccess::Execute),
         (constants, KernelAccess::ReadOnly),
         (variables, KernelAccess::ReadWrite),
-        (stack, KernelAccess::ReadWrite),
-    ] {
+    ]
+    .into_iter()
+    .chain((0..MOST_CORES).map(|core| (stack_of(core), KernelAccess::ReadWrite)))
+    {
         builder.map_range(
             physical_address(range.start),
             physical_address(range.end),
@@ -162,10 +209,34 @@ pub fn build_kernel_tables() -> KernelTables {
             KernelAccess::Device,
         );
     }
-    KernelTables {
-        kernel_root: kernel_table(0),
-        empty_user_root: kernel_table(1),
+    if KERNEL_HAS_OWN_TABLES {
+        builder.root = table_outside();
+        builder.map_range(
+            physical_address(addr_of!(seen_by_processes_start)),
+            physical_address(addr_of!(seen_by_processes_end)),
+            KernelAccess::Execute,
+        );
     }
+}
+
+#[cfg(feature = "hide")]
+pub fn assert_processes_cannot_see_the_kernel() {
+    let is_visible = |address| is_visible_with(table_outside(), address);
+    let (start, end) = (
+        addr_of!(seen_by_processes_start),
+        addr_of!(seen_by_processes_end),
+    );
+    assert!(is_visible(start) && is_visible(end.wrapping_sub(1)));
+    let image = (addr_of!(__image_start) as usize..addr_of!(__image_end) as usize)
+        .step_by(PAGE_BYTES)
+        .map(|address| address as *const u8)
+        .filter(|address| !(start..end).contains(address));
+    let others = [FRAME_POOL_START, SHARED_MEMORY_START, DEVICE_TREE]
+        .into_iter()
+        .chain(DEVICE_PAGES.map(PhysicalPage::address))
+        .map(|physical| kernel_address(physical).cast_const());
+    assert!(!image.chain(others).any(is_visible));
+    assert!(is_visible_with(kernel_root(), addr_of!(__image_start)));
 }
 
 fn kernel_table(index: usize) -> PhysicalPage {
@@ -173,7 +244,14 @@ fn kernel_table(index: usize) -> PhysicalPage {
     page_at(physical_address(addr_of!(TABLE_POOL).cast()) + index as u64 * PAGE_SIZE)
 }
 
+const VISIBILITY: Visibility = if KERNEL_HAS_OWN_TABLES {
+    Visibility::OnlyInKernelTables
+} else {
+    Visibility::InEveryTable
+};
+
 struct KernelTableBuilder {
+    root: PhysicalPage,
     used: usize,
 }
 
@@ -188,7 +266,8 @@ impl KernelTableBuilder {
                 self.used += 1;
                 Ok::<_, ()>(table)
             };
-            let root = kernel_table(0);
+            let root = self.root;
+            let access = (access, VISIBILITY);
             let mapped = if let Some(block) = block {
                 map_kernel_block(&mut PhysicalMemory, root, block, access, new_table)
             } else {

@@ -1,19 +1,28 @@
-use crate::board::{self, FRAME_POOL_FRAMES, Interrupt, Serial};
+use crate::board::{self, FRAME_POOL_FRAMES, Interrupt, KERNEL_HAS_OWN_TABLES, Serial};
 #[cfg(feature = "census")]
 use crate::census::Census;
+use crate::lock::{self, MOST_CORES};
+use crate::log::Log;
 use crate::manifest::{
-    BUTTON_ENDPOINT, DISK_ENDPOINT, Driven, MANIFEST, PROCESSES, Region, SCREEN_PIXELS,
-    SHARED_REGIONS, SPEAKER_ENDPOINT, TOUCH_ENDPOINT, URGENCIES,
+    BUTTON_ENDPOINT, CONSOLE_PROCESS, DISK_ENDPOINT, Driven, MANIFEST, NETWORK_ENDPOINT, PROCESSES,
+    Region, SCREEN_PIXELS, SHARED_REGIONS, SPEAKER_ENDPOINT, TOUCH_ENDPOINT, URGENCIES,
 };
-use crate::memory::{PhysicalMemory, clear_page, constant_page, fill_frame, frame_page};
-use crate::processor;
+use crate::memory::{
+    PhysicalMemory, clear_page, constant_page, empty_user_root, fill_frame, frame_page,
+    is_outside_kernel, table_outside,
+};
+use crate::processor::{
+    self, CLASS_DATA_ACCESS, CLASS_INSTRUCTION_ACCESS, CLASS_KERNEL_CALL, EXCEPTION_CLASS_SHIFT,
+};
 use crate::programs::{PROGRAMS, Segment};
 use crate::screen;
 use crate::touch;
 use crate::vectors::VectorRegisters;
-use crate::{delivery, disk, sound};
+use crate::{delivery, disk, netcard, sound};
 use choscormobile_kcore::abi::KernelCall;
+use choscormobile_kcore::budgets::{Budgets, Limits};
 use choscormobile_kcore::capability::{Badge, Capability, EndpointId, ProcessId};
+use choscormobile_kcore::cores::Cores;
 use choscormobile_kcore::frames::{FrameError, FramePool};
 use choscormobile_kcore::paging::{
     MapError, PAGE_BYTES, PAGE_SIZE, PhysicalPage, UserAccess, UserPage, map_user,
@@ -27,12 +36,11 @@ use core::mem::size_of;
 const ENDPOINTS: usize = PROCESSES;
 const SLOTS: usize = 64;
 const NANOSECONDS_PER_SECOND: u64 = 1_000_000_000;
+const MILLISECONDS_PER_PERIOD: u64 = 100;
 const MOST_PAGES_PER_CALL: u64 = 64;
 const USER_STACK_TOP: u64 = 0x7000_0000;
-const EXCEPTION_CLASS_SHIFT: u32 = 26;
-const CLASS_KERNEL_CALL: u64 = 0x15;
-const CLASS_INSTRUCTION_ACCESS: u64 = 0x20;
-const CLASS_DATA_ACCESS: u64 = 0x24;
+#[cfg(feature = "crash")]
+const SOUND_INTERRUPTS_BEFORE_CRASH: u32 = 6;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -42,19 +50,19 @@ pub struct Context {
     program_counter: u64,
     processor_state: u64,
     thread_pointer: u64,
-    _padding: u64,
+    tables_outside: u64,
 }
 
 const _: () = assert!(size_of::<Context>() == 288);
 
 impl Context {
-    const EMPTY: Self = Self {
+    pub const EMPTY: Self = Self {
         registers: [0; 31],
         stack_pointer: 0,
         program_counter: 0,
         processor_state: 0,
         thread_pointer: 0,
-        _padding: 0,
+        tables_outside: 0,
     };
 
     const fn message(&self) -> Message {
@@ -120,14 +128,24 @@ pub struct Kernel {
     contexts: [Context; PROCESSES],
     vectors: [VectorRegisters; PROCESSES],
     user_roots: [Option<PhysicalPage>; PROCESSES],
-    empty_user_root: Option<PhysicalPage>,
+    log: Log,
+    cores: Cores<MOST_CORES, PROCESSES>,
+    core: usize,
     current: ProcessId,
-    slice_end: u64,
+    is_loaded: bool,
+    has_user_tables: bool,
+    latest: [ProcessId; MOST_CORES],
+    slice_ends: [u64; MOST_CORES],
+    budgets: Budgets<PROCESSES>,
+    limits: Limits,
+    running_since: [u64; MOST_CORES],
     waits: Waits<PROCESSES, ENDPOINTS>,
     randomness: Generator,
     unix_ns_at_start: u64,
     #[cfg(feature = "census")]
     census: Census,
+    #[cfg(feature = "crash")]
+    sound_interrupts: u32,
 }
 
 impl Kernel {
@@ -138,19 +156,46 @@ impl Kernel {
             contexts: [Context::EMPTY; PROCESSES],
             vectors: [VectorRegisters::EMPTY; PROCESSES],
             user_roots: [None; PROCESSES],
-            empty_user_root: None,
+            log: Log::EMPTY,
+            cores: Cores::none_started(),
+            core: 0,
             current: ProcessId(0),
-            slice_end: 0,
+            is_loaded: false,
+            has_user_tables: false,
+            latest: [ProcessId(0); MOST_CORES],
+            slice_ends: [0; MOST_CORES],
+            budgets: Budgets::new(URGENCIES),
+            limits: Limits {
+                period: 0,
+                alone: 0,
+                together: 0,
+            },
+            running_since: [0; MOST_CORES],
             waits: Waits::nobody(),
             randomness: Generator::WITHOUT_SEED,
             unix_ns_at_start: 0,
             #[cfg(feature = "census")]
             census: Census::NOTHING_COUNTED,
+            #[cfg(feature = "crash")]
+            sound_interrupts: 0,
         }
     }
 
-    pub const fn set_empty_user_root(&mut self, root: PhysicalPage) {
-        self.empty_user_root = Some(root);
+    pub const fn enter(&mut self, core: usize, waited: Option<u64>) {
+        self.core = core;
+        self.current = self.latest[core];
+        self.is_loaded = self.cores.take(core).is_some();
+        self.has_user_tables = waited.is_none();
+        if let Some(ticks) = waited {
+            self.running_since[core] += ticks;
+        }
+    }
+
+    pub const fn start_core(&mut self) {
+        self.cores.start(self.core);
+        if self.core != 0 {
+            self.limits.together += self.limits.period;
+        }
     }
 
     pub const fn set_randomness(&mut self, randomness: Generator) {
@@ -172,6 +217,12 @@ impl Kernel {
     }
 
     pub fn start_every_process(&mut self) {
+        let period = processor::ticks_in(MILLISECONDS_PER_PERIOD);
+        self.limits = Limits {
+            period,
+            alone: period / 2,
+            together: period / 5 * 4,
+        };
         let segments = PROGRAMS.iter().flat_map(|program| program.segments);
         for code in segments.filter(|segment| segment.access == UserAccess::Execute) {
             processor::publish_code(code.stored.as_ptr(), code.stored.len());
@@ -237,6 +288,7 @@ impl Kernel {
         }
         match entry.drives {
             Some(Driven::Disk) => disk::restart(),
+            Some(Driven::Network) => netcard::restart(),
             Some(Driven::Speaker) => sound::restart(),
             None => {}
         }
@@ -276,9 +328,8 @@ impl Kernel {
     }
 
     fn new_frame(&mut self, process: ProcessId) -> Result<PhysicalPage, FrameError> {
-        let page = frame_page(self.frames.allocate(process)?);
-        clear_page(page);
-        Ok(page)
+        let frame = self.frames.allocate(process, &mut PhysicalMemory)?;
+        Ok(frame_page(frame))
     }
 
     fn map(
@@ -334,63 +385,96 @@ impl Kernel {
         }
     }
 
-    pub fn first_context(&mut self) -> Context {
-        let mut context = Context::EMPTY;
-        let first = self
-            .system
-            .next_to_run_after(self.current, &URGENCIES)
-            .expect("the manifest starts at least one process");
-        self.switch_to(first, &mut context);
-        context
+    const fn next_to_run(&self) -> Option<ProcessId> {
+        self.system
+            .next_to_run_after(self.current, &self.budgets.urgencies, self.cores.taken())
     }
 
-    pub fn handle_synchronous(&mut self, context: &mut Context) {
+    pub fn handle_synchronous(&mut self, context: &mut Context) -> Option<ProcessId> {
+        if !self.is_loaded {
+            return None;
+        }
         let cause = processor::exception_cause();
         let address = processor::fault_address();
-        let preferred = match cause >> EXCEPTION_CLASS_SHIFT {
+        assert!(
+            !KERNEL_HAS_OWN_TABLES
+                || !processor::was_only_forbidden(cause)
+                || is_outside_kernel(address),
+            "the tables of a process show the kernel at {address:#x}"
+        );
+        match cause >> EXCEPTION_CLASS_SHIFT {
             CLASS_KERNEL_CALL => self.handle_call(context),
             CLASS_DATA_ACCESS => self.stop_current(StopReason::DataAccess { address }),
             CLASS_INSTRUCTION_ACCESS => {
                 self.stop_current(StopReason::InstructionAccess { address })
             }
             _ => self.stop_current(StopReason::ForbiddenInstruction { cause }),
-        };
-        self.resume(context, preferred);
+        }
     }
 
-    pub fn handle_interrupt(&mut self, context: &mut Context) {
+    pub fn handle_interrupt(&mut self) -> Option<ProcessId> {
         let mut slice_is_over = false;
         let mut woken = None;
         board::handle_interrupt(|interrupt| match interrupt {
             Interrupt::Timer => slice_is_over = self.handle_timer(),
             other => woken = self.handle_device(other),
         });
-        let next = self.system.next_to_run_after(self.current, &URGENCIES);
-        self.resume(context, woken.or_else(|| next.filter(|_| slice_is_over)));
+        let next = self.next_to_run();
+        woken.or_else(|| next.filter(|_| slice_is_over))
+    }
+
+    pub fn handle_interrupt_while_idle(&mut self) {
+        #[cfg(feature = "census")]
+        self.census.wake(self.core);
+        board::handle_interrupt(|interrupt| {
+            self.handle_device(interrupt);
+        });
+        self.wake_receivers_past_their_deadline();
     }
 
     fn handle_device(&mut self, interrupt: Interrupt) -> Option<ProcessId> {
         #[cfg(feature = "census")]
         if interrupt == Interrupt::Button {
-            self.census.write(&self.system, self.frames);
+            self.census.write(
+                &self.system,
+                self.frames,
+                self.cores.started(),
+                &mut self.log,
+            );
         }
         let endpoint = match interrupt {
             Interrupt::Button => BUTTON_ENDPOINT,
             Interrupt::Device { slot } if touch::take_interrupt(slot) => TOUCH_ENDPOINT,
             Interrupt::Device { slot } if disk::take_interrupt(slot) => DISK_ENDPOINT,
+            Interrupt::Device { slot } if netcard::take_interrupt(slot) => NETWORK_ENDPOINT,
             Interrupt::Device { slot } if sound::take_interrupt(slot) => SPEAKER_ENDPOINT,
-            Interrupt::Device { .. } | Interrupt::Timer | Interrupt::Unexpected => return None,
+            Interrupt::Device { .. }
+            | Interrupt::Timer
+            | Interrupt::AnotherCore
+            | Interrupt::Unexpected => return None,
         };
+        #[cfg(feature = "crash")]
+        if endpoint == SPEAKER_ENDPOINT {
+            self.sound_interrupts += 1;
+            if self.sound_interrupts == SOUND_INTERRUPTS_BEFORE_CRASH {
+                self.stop(
+                    ProcessId::from_index(SPEAKER_ENDPOINT.index()),
+                    StopReason::Finished,
+                );
+                return None;
+            }
+        }
         self.notify(endpoint)
     }
 
     fn handle_timer(&mut self) -> bool {
         self.wake_receivers_past_their_deadline();
-        let slice_is_over = processor::clock_ticks() >= self.slice_end;
+        self.charge_current();
+        let slice_is_over = processor::clock_ticks() >= self.slice_ends[self.core];
         if slice_is_over {
-            self.slice_end = processor::end_of_time_slice();
+            self.slice_ends[self.core] = processor::end_of_time_slice();
         }
-        self.set_timer(self.slice_end);
+        self.set_timer(self.slice_ends[self.core]);
         slice_is_over
     }
 
@@ -466,8 +550,19 @@ impl Kernel {
         }
     }
 
-    fn set_timer(&self, latest: u64) {
-        processor::interrupt_at(latest.min(self.waits.earliest_deadline()));
+    fn charge_current(&mut self) {
+        let now = processor::clock_ticks();
+        if self.is_loaded {
+            let ran_for = now.saturating_sub(self.running_since[self.core]);
+            self.budgets
+                .charge(self.current, ran_for, now, self.limits, &URGENCIES);
+        }
+        self.running_since[self.core] = now;
+    }
+
+    fn set_timer(&mut self, latest: u64) {
+        let deadline = self.waits.earliest_deadline();
+        processor::interrupt_at(self.cores.plan_alarm(self.core, latest, deadline));
     }
 
     fn note_deadline(&mut self, receiver: ProcessId, deadline: u64) {
@@ -478,26 +573,7 @@ impl Kernel {
         if waiting && deadline != 0 {
             self.waits.wait_until(receiver, deadline);
             self.wake_receivers_past_their_deadline();
-            self.set_timer(self.slice_end);
-        }
-    }
-
-    fn sleep_until_a_process_is_ready(&mut self) -> ProcessId {
-        loop {
-            processor::interrupt_at(self.waits.earliest_deadline());
-            #[cfg(not(feature = "census"))]
-            processor::sleep_until_interrupt();
-            #[cfg(feature = "census")]
-            self.census.sleep(processor::sleep_until_interrupt);
-            board::handle_interrupt(|interrupt| {
-                self.handle_device(interrupt);
-            });
-            self.wake_receivers_past_their_deadline();
-            if let Some(ready) = self.system.next_to_run_after(self.current, &URGENCIES) {
-                self.slice_end = processor::end_of_time_slice();
-                self.set_timer(self.slice_end);
-                return ready;
-            }
+            self.set_timer(self.slice_ends[self.core]);
         }
     }
 
@@ -505,29 +581,31 @@ impl Kernel {
         let caller = self.current;
         let first = context.registers[0];
         let message = context.message();
+        let slot = processor::at_most(first, SLOTS as u64);
         let number = KernelCall::from_number(context.registers[8]);
-        if number == Some(KernelCall::Call) && context.attached(number) != 0 {
+        let attached = processor::at_most(context.attached(number), SLOTS as u64 + 1);
+        if number == Some(KernelCall::Call) && attached != 0 {
             context.deliver(Delivery::status_only(Status::Denied));
             return None;
         }
-        let Some(parcel) = self.system.pack(caller, message, context.attached(number)) else {
+        let Some(parcel) = self.system.pack(caller, message, attached) else {
             context.deliver(Delivery::status_only(Status::Denied));
             return None;
         };
         match number {
             Some(KernelCall::Call) => {
-                self.system.call(caller, first, parcel);
+                self.system.call(caller, slot, parcel);
                 match self.system.processes[caller.index()].activity {
                     Activity::AwaitingReply { server } => Some(server),
                     _ => None,
                 }
             }
             Some(KernelCall::Receive) => {
-                if self.take_notice(caller, first) {
+                if self.take_notice(caller, slot) {
                     context.deliver(Delivery::status_only(Status::Notified));
                     return None;
                 }
-                self.system.receive(caller, first);
+                self.system.receive(caller, slot);
                 self.note_deadline(caller, context.deadline());
                 None
             }
@@ -538,32 +616,32 @@ impl Kernel {
             }
             Some(KernelCall::ReplyAndReceive) => {
                 let client = self.system.processes[caller.index()].owes_reply_to;
-                if self.take_notice(caller, first) {
+                if self.take_notice(caller, slot) {
                     self.system.reply(caller, parcel);
                     context.deliver(Delivery::status_only(Status::Notified));
                     return None;
                 }
-                self.system.reply_and_receive(caller, first, parcel);
+                self.system.reply_and_receive(caller, slot, parcel);
                 self.note_deadline(caller, context.deadline());
                 client
             }
             Some(KernelCall::Yield) => {
                 context.deliver(Delivery::status_only(Status::Completed));
-                self.system.next_to_run_after(caller, &URGENCIES)
+                self.next_to_run()
             }
             Some(KernelCall::Exit) => self.stop_current(StopReason::Finished),
             Some(KernelCall::WaitForStop) => {
-                self.system.wait_for_stop(caller, first);
+                self.system.wait_for_stop(caller, slot);
                 None
             }
             Some(KernelCall::WaitForNotice) => {
-                if let Some(status) = self.wait_for_notice(caller, first, context.deadline()) {
+                if let Some(status) = self.wait_for_notice(caller, slot, context.deadline()) {
                     context.deliver(Delivery::status_only(status));
                 }
                 None
             }
             Some(immediate) => {
-                context.deliver(self.answer_at_once(immediate, caller, first, message));
+                context.deliver(self.answer_at_once(immediate, caller, slot, first, message));
                 None
             }
             None => {
@@ -577,38 +655,41 @@ impl Kernel {
         &mut self,
         call: KernelCall,
         caller: ProcessId,
-        first: u64,
+        slot: u64,
+        address: u64,
         message: Message,
     ) -> Delivery {
         let status = match call {
             KernelCall::MapMemory => {
-                let (status, mapped) = self.map_new_pages(caller, first, message.0[0]);
+                let (status, mapped) = self.map_new_pages(caller, address, message.0[0]);
                 return Delivery {
                     message: Message([mapped, 0, 0, 0]),
                     ..Delivery::status_only(status)
                 };
             }
             KernelCall::CreateSendRight => {
-                return self.create_send_right(caller, first, Badge(message.0[0]));
+                return self.create_send_right(caller, slot, Badge(message.0[0]));
             }
             KernelCall::UnixTime => return self.unix_time(),
             KernelCall::Random => return self.random_words(),
             KernelCall::PowerOff => {
-                if self.system.capability(caller, first) == Capability::PowerOff {
+                if self.system.capability(caller, slot) == Capability::PowerOff {
+                    self.log.print();
                     finish(message.0[0] == 1);
                 }
                 Status::Denied
             }
-            KernelCall::DropRight => self.system.drop_right(caller, first),
-            KernelCall::Restart => self.restart(caller, first, message.0[0]),
-            KernelCall::Stop => self.stop_supervised(caller, first),
-            KernelCall::IsStopped => match self.system.may_restart(caller, first) {
+            KernelCall::DropRight => self.system.drop_right(caller, slot),
+            KernelCall::Restart => self.restart(caller, slot, message.0[0]),
+            KernelCall::Stop => self.stop_supervised(caller, slot),
+            KernelCall::IsStopped => match self.system.may_restart(caller, slot) {
                 Ok(_) => Status::Completed,
                 Err(refused) => refused,
             },
             KernelCall::StartDevice => {
                 let has_started = match MANIFEST[caller.index()].drives {
                     Some(Driven::Disk) => disk::look_at_requests(),
+                    Some(Driven::Network) => netcard::look_at_requests(),
                     Some(Driven::Speaker) => sound::look_at_requests(),
                     None => false,
                 };
@@ -618,7 +699,7 @@ impl Kernel {
                     Status::Denied
                 }
             }
-            KernelCall::Notify => self.notify_through(caller, first),
+            KernelCall::Notify => self.notify_through(caller, slot),
             KernelCall::Call
             | KernelCall::Receive
             | KernelCall::Reply
@@ -662,26 +743,30 @@ impl Kernel {
     fn stop(&mut self, stopped: ProcessId, reason: StopReason) {
         let entry = &MANIFEST[stopped.index()];
         let _ = writeln!(
-            Serial,
+            self.log,
             "  [kernel] stopped {} {}: {reason}",
             entry.name, stopped.0
         );
-        let empty_root = self.empty_user_root.expect("the kernel tables exist");
+        if let Some(core) = self.cores.core_of(stopped) {
+            board::interrupt_core(core);
+            lock::wait_until_parked(core);
+            self.cores.take(core);
+        }
+        self.is_loaded &= stopped != self.current;
         match entry.drives {
             Some(Driven::Disk) => disk::stop(),
+            Some(Driven::Network) => netcard::stop(),
             Some(Driven::Speaker) => sound::stop(),
             None => {}
         }
-        processor::forget_user_tables(stopped, empty_root);
+        processor::forget_user_tables(stopped, empty_user_root());
         self.user_roots[stopped.index()] = None;
         self.contexts[stopped.index()] = Context::EMPTY;
         self.waits.stop_waiting(stopped);
         self.system.stop(stopped);
         self.frames.release_all(stopped);
         debug_assert!(self.frames.is_consistent());
-        if let Some(root) = self.user_roots[self.current.index()] {
-            processor::use_user_tables(self.current, root);
-        }
+        self.has_user_tables = false;
         if let Some(endpoint) = entry.reports_to {
             self.notify(endpoint);
         }
@@ -696,38 +781,98 @@ impl Kernel {
         })
     }
 
-    fn resume(&mut self, context: &mut Context, preferred: Option<ProcessId>) {
+    pub fn resume(&mut self, context: &mut Context, preferred: Option<ProcessId>) -> bool {
         debug_assert_eq!(self.system.violation(), None);
         debug_assert!(self.stopped_processes_keep_nothing());
-        let system = &self.system;
-        let may_run = |process: &ProcessId| system.may_run(*process, &URGENCIES);
+        debug_assert!(self.cores.is_consistent());
+        self.print_between_lines();
+        let may_run = |process: &ProcessId| {
+            let urgencies = &self.budgets.urgencies;
+            self.system.may_run(*process, urgencies, self.cores.taken())
+        };
+        let current = self.is_loaded.then_some(self.current);
         let next = preferred
             .filter(may_run)
-            .or_else(|| Some(self.current).filter(may_run))
-            .or_else(|| system.next_to_run_after(self.current, &URGENCIES))
-            .unwrap_or_else(|| self.sleep_until_a_process_is_ready());
-        if next != self.current {
-            self.contexts[self.current.index()] = *context;
+            .or_else(|| current.filter(may_run))
+            .or_else(|| self.next_to_run());
+        let Some(next) = next else {
+            self.rest(context);
+            return false;
+        };
+        if Some(next) != current {
             self.switch_to(next, context);
         } else if let Some(delivery) = self.system.take_delivery(next) {
             context.deliver(delivery);
         }
+        if !self.has_user_tables {
+            let root = self.user_roots[next.index()].expect("a live process has page tables");
+            processor::use_user_tables(next, root);
+        }
+        if KERNEL_HAS_OWN_TABLES {
+            context.tables_outside = processor::tables_outside(next, table_outside());
+        }
+        self.cores.put(self.core, next);
+        self.share_work();
+        debug_assert!(self.cores.wakes_by(self.waits.earliest_deadline()));
+        true
+    }
+
+    fn print_between_lines(&mut self) {
+        let console = &self.system.processes[CONSOLE_PROCESS];
+        if !self.log.is_empty() && !matches!(console.activity, Activity::Ready) {
+            self.log.print();
+        }
+    }
+
+    fn share_work(&self) {
+        if !self.cores.others_started(self.core) {
+            return;
+        }
+        if let Some(waiting) = self.next_to_run()
+            && let Some(core) = self.cores.core_for(waiting, &self.budgets.urgencies)
+        {
+            board::interrupt_core(core);
+        }
+    }
+
+    fn rest(&mut self, context: &Context) {
+        self.charge_current();
+        if self.is_loaded {
+            self.contexts[self.current.index()] = *context;
+            self.vectors[self.current.index()].save();
+            self.is_loaded = false;
+        }
+        processor::leave_user_tables(empty_user_root());
+        self.set_timer(NEVER);
+        #[cfg(feature = "census")]
+        self.census.sleep(self.core);
     }
 
     fn switch_to(&mut self, next: ProcessId, context: &mut Context) {
-        let [save, load] = self
-            .vectors
-            .get_disjoint_mut([self.current.index(), next.index()])
-            .expect("a switch is between two processes");
-        VectorRegisters::save_and_load(save, load);
+        self.charge_current();
+        if self.is_loaded {
+            self.contexts[self.current.index()] = *context;
+            let [save, load] = self
+                .vectors
+                .get_disjoint_mut([self.current.index(), next.index()])
+                .expect("a switch is between two processes");
+            VectorRegisters::save_and_load(save, load);
+        } else {
+            self.vectors[next.index()].load();
+            self.slice_ends[self.core] = processor::end_of_time_slice();
+        }
         *context = self.contexts[next.index()];
         self.waits.wait_until(next, NEVER);
         if let Some(delivery) = self.system.take_delivery(next) {
             context.deliver(delivery);
         }
-        let root = self.user_roots[next.index()].expect("a live process has page tables");
-        processor::use_user_tables(next, root);
+        if !self.is_loaded {
+            self.set_timer(self.slice_ends[self.core]);
+        }
         self.current = next;
+        self.latest[self.core] = next;
+        self.is_loaded = true;
+        self.has_user_tables = false;
     }
 }
 

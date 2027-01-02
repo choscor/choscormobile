@@ -643,6 +643,10 @@ impl Screen {
         self.refresh();
     }
 
+    pub fn set_text_percent(&mut self, percent: u16) {
+        self.set_text_scale(f32::from(percent) / 100.0);
+    }
+
     pub fn set_text_scale(&mut self, text_scale: f32) {
         self.text_scale = text_scale.clamp(SMALLEST_TEXT, LARGEST_TEXT);
         self.view.forget_sizes();

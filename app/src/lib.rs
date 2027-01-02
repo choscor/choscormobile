@@ -12,7 +12,8 @@ use core::ops::BitOr;
 use core::time::Duration;
 
 use choscormobile_luau::{Engine, Limits};
-use choscormobile_package::{split_sized, unpack};
+use choscormobile_package::{LiveCard, split_sized, unpack};
+use choscormobile_shell::Preferences;
 use choscormobile_ui::{
     Canvas, Clip, Comfort, Event, Insets, Key, KeyPress, Language, Picture, PictureError,
     PictureLimits, PixelRect, Screen, Size, Spoken, Theme, Touch, WireError, read_frame,
@@ -20,7 +21,9 @@ use choscormobile_ui::{
 
 mod files;
 mod hand;
+mod preferences;
 mod program;
+mod shown;
 mod texts;
 
 pub use choscormobile_catalog::{LONGEST_FILE_NAME, is_file_name};
@@ -102,6 +105,7 @@ pub struct Program {
     pub seed: u32,
     pub is_picking: bool,
     pub offered: Option<String>,
+    pub preferences: Option<Preferences>,
 }
 
 const CODE: &str = "code:";
@@ -194,6 +198,9 @@ pub struct App {
     sleeps: Option<u32>,
     is_active: bool,
     settings: BTreeSet<Setting>,
+    preferences: Option<Preferences>,
+    shown: Vec<shown::Shown>,
+    cards: Vec<LiveCard>,
     clock: Clock,
     saved: Saved,
     has_saved: bool,
@@ -269,6 +276,9 @@ impl App {
             sleeps: None,
             is_active: true,
             settings: BTreeSet::new(),
+            preferences: None,
+            shown: Vec::new(),
+            cards: Vec::new(),
             clock: program.clock,
             saved: program.saved.clone(),
             has_saved: false,
@@ -279,6 +289,9 @@ impl App {
             notes: String::new(),
             drawn: Vec::new(),
         };
+        if let Some(preferences) = program.preferences {
+            app.follow(preferences);
+        }
         let saved = pack(&app.saved);
         app.run("restore", &saved)?;
         app.run("seed", &program.seed.to_le_bytes())?;
@@ -326,6 +339,9 @@ impl App {
 
     pub fn set_clock(&mut self, clock: Clock) -> Result<(), AppError> {
         self.clock = clock;
+        self.follow_the_sun();
+        self.turn_widgets();
+        self.end_cards()?;
         self.surround()
     }
 
@@ -335,6 +351,11 @@ impl App {
     }
 
     pub fn set_setting(&mut self, setting: Setting, is_on: bool) -> Result<(), AppError> {
+        self.choose(setting, is_on);
+        self.surround()
+    }
+
+    fn choose(&mut self, setting: Setting, is_on: bool) {
         if is_on {
             self.settings.insert(setting);
         } else {
@@ -347,7 +368,6 @@ impl App {
         }
         self.screen
             .set_telex(self.settings.contains(&Setting::Telex));
-        self.surround()
     }
 
     pub fn tell(&mut self, name: &str, text: &str) -> Result<(), AppError> {
@@ -661,6 +681,11 @@ impl App {
         self.sleeps = self
             .sleeps
             .map(|sleeps| sleeps.saturating_sub(milliseconds));
+        if self.follow_the_sun() {
+            self.surround()?;
+        }
+        self.turn_widgets();
+        self.end_cards()?;
         self.settle()
     }
 
@@ -692,7 +717,11 @@ impl App {
         if self.is_moving() {
             Some(0)
         } else {
+            let others = [self.until_sun_moves(), self.until_widgets_turn()];
             self.sleeps
+                .into_iter()
+                .chain(others.into_iter().flatten())
+                .min()
         }
     }
 

@@ -12,17 +12,25 @@ export type Installed = {
 	color: string,
 	canRemove: boolean,
 }
-export type Offer = { app: Installed, refusal: string }
+export type Offer = { app: Installed, refusal: string, updates: boolean }
 export type Card = { id: number, x: number, y: number, width: number, height: number }
+export type Size = "small" | "medium" | "large"
+export type Placed = { number: number, app: number, index: number?, size: Size }
+export type Known = { app: number, index: number, title: string, sizes: { Size } }
+export type Board = { placed: { Placed }, known: { Known } }
+export type Live = { app: number, index: number, title: string, sizes: { "compact" | "expanded" } }
 export type Place = {
 	view: "home" | "switcher" | "app" | "lock",
-	lock: ("wait" | "new" | "closed" | "checking" | "failed")?,
+	lock: ("wait" | "new" | "renew" | "closed" | "checking" | "failed")?,
 	wrong: number?,
 	rest: number?,
 	key: number?,
+	renews: number?,
 	front: number?,
+	dark: number?,
 	asker: number?,
 	stopped: number?,
+	removes: number?,
 	silent: number?,
 	rings: { number },
 	texts: { app: number, count: number }?,
@@ -35,6 +43,8 @@ local installed: reactive.State<{ Installed }> = reactive.state({} :: { Installe
 local offered: reactive.State<Offer?> = reactive.state(nil :: Offer?)
 local place: reactive.State<Place> = reactive.state({ view = "home", rings = {}, cards = {} } :: Place)
 
+local board: reactive.State<Board> = reactive.state({ placed = {}, known = {} } :: Board)
+
 function home.apps(): { Installed }
 	return installed.value
 end
@@ -44,7 +54,8 @@ function home.offer(): Offer?
 end
 
 function home.install()
-	system.ask("install", "")
+	local offer = offered.value
+	system.ask("install", if offer and offer.updates then tostring(offer.app.id) else "")
 end
 
 function home.decline()
@@ -57,6 +68,40 @@ end
 
 function home.place(): Place
 	return place.value
+end
+
+local live: reactive.State<{ Live }> = reactive.state({} :: { Live })
+
+function home.live(): { Live }
+	return live.value
+end
+
+function home.LiveCard(card: Live, size: "compact" | "expanded"): view.View
+	return home.Widget(`{card.app} {card.index} {size}`)
+end
+
+function home.hideLive(app: number)
+	system.ask("hide live", tostring(app))
+end
+
+function home.board(): Board
+	return board.value
+end
+
+function home.placeWidget(known: Known, size: Size)
+	system.ask("place widget", `{known.app} {known.index} {size}`)
+end
+
+function home.takeWidget(placed: Placed)
+	system.ask("take widget", tostring(placed.number))
+end
+
+function home.openWidget(placed: Placed)
+	if placed.index then
+		system.ask("open widget", `{placed.app} {placed.index} {placed.size}`)
+	else
+		system.ask("launch", tostring(placed.app))
+	end
 end
 
 function home.Widget(name: string): any
@@ -75,6 +120,10 @@ end
 
 function home.back()
 	system.ask("home", "")
+end
+
+function home.keepPasscode()
+	system.ask("keep passcode", "")
 end
 
 function home.lock()
@@ -107,7 +156,7 @@ local function readApps(text: string): ({ Installed }, Offer?)
 			canRemove = kind == "installed",
 		}
 		if kind == "offer" then
-			offer = { app = app, refusal = refusal or "" }
+			offer = { app = app, refusal = refusal or "", updates = app.id ~= 0 }
 		else
 			table.insert(found, app)
 		end
@@ -136,11 +185,52 @@ local function readPlace(text: string): Place
 	return found
 end
 
+local function readLive(text: string): { Live }
+	local found: any = {}
+	for line in string.gmatch(text, "[^\n]+") do
+		local app, index, title, sizes = table.unpack(string.split(line, "\t"))
+		table.insert(found, {
+			app = tonumber(app) or 0,
+			index = tonumber(index) or 0,
+			title = title,
+			sizes = string.split(sizes, ","),
+		})
+	end
+	return found
+end
+
+local function readBoard(text: string): Board
+	local found: any = { placed = {}, known = {} }
+	for line in string.gmatch(text, "[^\n]+") do
+		local kind, first, second, third, fourth = table.unpack(string.split(line, "\t"))
+		if kind == "placed" then
+			table.insert(found.placed, {
+				number = tonumber(first) or 0,
+				app = tonumber(second) or 0,
+				index = tonumber(third),
+				size = fourth,
+			})
+		else
+			table.insert(found.known, {
+				app = tonumber(first) or 0,
+				index = tonumber(second) or 0,
+				title = third,
+				sizes = string.split(fourth, ","),
+			})
+		end
+	end
+	return found
+end
+
 function home.update(name: string, text: string)
 	if name == "apps" then
 		installed.value, offered.value = readApps(text)
 	elseif name == "place" then
 		place.value = readPlace(text)
+	elseif name == "widgets" then
+		board.value = readBoard(text)
+	elseif name == "live" then
+		live.value = readLive(text)
 	end
 end
 

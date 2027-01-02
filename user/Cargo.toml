@@ -7,8 +7,10 @@ publish = false
 
 [dependencies]
 choscormobile-disk = { path = "../disk" }
+choscormobile-heap = { path = "../heap" }
 choscormobile-kcore = { path = "../kcore" }
 choscormobile-shell = { path = "../shell" }
+choscormobile-netcard = { path = "../netcard" }
 choscormobile-sound = { path = "../sound" }
 choscormobile-store-api = { path = "../store-api" }
 choscormobile-touch = { path = "../touch" }
@@ -105,5 +107,11 @@ bench = false
 [[bin]]
 name = "choscormobile-wild"
 path = "src/bin/wild.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "choscormobile-network-driver"
+path = "src/bin/network.rs"
 test = false
 bench = false

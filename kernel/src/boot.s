@@ -16,6 +16,18 @@
 _start:
     isb
     mrs     x19, cntvct_el0
+    ldr     x21, =__stack_top
+    ldr     x22, =kernel_main
+    adr     x23, clear_memory
+    b       drop_to_el1
+
+.global _start_other_core
+_start_other_core:
+    mov     x21, x0
+    ldr     x22, =other_core_main
+    adr     x23, use_boot_table
+
+drop_to_el1:
     mrs     x20, CurrentEL
     cmp     x20, #EL2
     b.ne    at_el1
@@ -35,7 +47,9 @@ at_el1:
     ldr     x0, =SCTLR_RESERVED_ONES
     msr     sctlr_el1, x0
     isb
+    br      x23
 
+clear_memory:
     adrp    x0, __bss_start
     add     x0, x0, :lo12:__bss_start
     adrp    x1, __bss_end
@@ -56,6 +70,9 @@ build_boot_table:
     stp     x1, x2, [x0]
     dsb     sy
 
+use_boot_table:
+    adrp    x0, boot_table
+    add     x0, x0, :lo12:boot_table
     ldr     x1, =MEMORY_ATTRIBUTES
     msr     mair_el1, x1
     ldr     x1, =(TCR_39_BIT_4K | TCR_CACHED_WALKS)
@@ -75,8 +92,7 @@ build_boot_table:
     br      x0
 
 at_kernel_address:
-    ldr     x0, =__stack_top
-    mov     sp, x0
+    mov     sp, x21
     ldr     x0, =exception_vectors
     msr     vbar_el1, x0
     isb
@@ -84,7 +100,7 @@ at_kernel_address:
     lsr     x1, x20, #2
     mov     x29, xzr
     mov     x30, xzr
-    b       kernel_main
+    br      x22
 
 .section .bss.boot_table, "aw", @nobits
 .balign 4096

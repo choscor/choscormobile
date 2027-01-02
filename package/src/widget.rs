@@ -4,11 +4,11 @@ use alloc::vec::Vec;
 
 use crate::{ICONS, split_sized};
 
-const MOST_BYTES: usize = 256 << 10;
+pub const MOST_WIDGET_SET_BYTES: usize = 256 << 10;
 const MOST_WIDGET_BYTES: usize = 64 << 10;
 const MOST_WIDGETS: usize = 16;
 const MOST_LIVE: usize = 2;
-const MOST_LIVE_BYTES: usize = 64 << 10;
+pub const MOST_LIVE_BYTES: usize = 64 << 10;
 const MOST_CONTROLS: usize = 8;
 const MOST_MOMENTS: usize = 32;
 const LONGEST_NAME: usize = 64;
@@ -34,6 +34,13 @@ pub struct Widget {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveCard {
+    pub about: String,
+    pub ends: Option<u32>,
+    pub views: Vec<(String, Vec<u8>)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Face {
     pub extent: Extent,
     pub moments: Vec<Moment>,
@@ -55,6 +62,8 @@ impl Extent {
         Self::Expanded,
     ];
 
+    pub const HOME: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+
     #[must_use]
     pub const fn is_live(self) -> bool {
         matches!(self, Self::Compact | Self::Expanded)
@@ -75,7 +84,7 @@ impl Extent {
 impl Widget {
     #[must_use]
     pub fn read_all(bytes: &[u8]) -> Option<Vec<Self>> {
-        let widgets = Self::read_any(bytes, MOST_WIDGETS, MOST_BYTES)?;
+        let widgets = Self::read_any(bytes, MOST_WIDGETS, MOST_WIDGET_SET_BYTES)?;
         let is_home = |face: &Face| !face.extent.is_live();
         let faces = widgets.iter().flat_map(|widget| &widget.faces).all(is_home);
         faces.then_some(widgets)

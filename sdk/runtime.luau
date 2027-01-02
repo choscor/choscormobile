@@ -23,7 +23,9 @@ type Scope = reactive.Reader & {
 	heard: { [string]: { any } },
 	gone: boolean?,
 	widget: any,
-	number: number,
+	names: { [string]: number },
+	olderNames: { [string]: number },
+	newNames: number,
 	environment: Environment?,
 	used: { [any]: any },
 	use: (Scope, any) -> any,
@@ -37,7 +39,8 @@ local KINDS = { Column = 1, Row = 2, Stack = 3, Text = 4, Spacer = 5, Scroll = 6
 local NOT_IN_WIDGETS: { [string]: string } = { Scroll = "a scroll view", Field = "a text field", Picture = "a picture", Frame = "another widget" }
 local TAP_PAUSE = 0.3
 local MOST_PASSES = 16
-local MOST_NAMES = 20000
+local MOST_FLIGHTS = 20000
+local NAMES_BEFORE_FORGETTING = 1000
 local LARGEST = 10000000
 
 local function places(names: { string }): { [string]: number }
@@ -69,9 +72,6 @@ local environment: Environment? = nil
 local overlays: { any } = {}
 local INHERITED = { "tint", "theme", "font", "bold", "textSizes", "direction" }
 local surroundings: { look: any, parent: any }? = nil
-local scopes = 0
-local names: { [string]: number } = {}
-local nameCount = 0
 local slot: number? = nil
 local order: number? = nil
 local nextName = 0
@@ -380,7 +380,7 @@ local writers: { [string]: (any) -> number? } = {
 	shared = function(value)
 		if not flights[value] then
 			flown += 1
-			if flown % MOST_NAMES == 0 then
+			if flown % MOST_FLIGHTS == 0 then
 				table.clear(flights)
 			end
 			flights[value] = flown
@@ -535,7 +535,7 @@ local writers: { [string]: (any) -> number? } = {
 	end,
 }
 
-local HANDLERS = { "onTap", "onPress", "onDrag", "onLongPress", "onPinch", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "onRefresh", "onResize", "onVisible", "onScroll", "onScrollPhase", "onAdjust", "onHeard", "task", "animate" }
+local HANDLERS = { "onTap", "onPress", "onDrag", "onLongPress", "onPinch", "onText", "onSubmit", "onFocus", "onRows", "onAppear", "onDisappear", "onChange", "onRefresh", "onResize", "onVisible", "onScroll", "onScrollPhase", "onAdjust", "onHeard", "task", "animate", "darkBars" }
 
 local function call(action: ((...any) -> ())?, ...: any)
 	if action ~= nil then
@@ -560,7 +560,7 @@ local function hasLook(made: any): boolean
 		return true
 	end
 	for name in made.look do
-		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" or name == "onLongPress" or name == "onPinch" or name == "onResize" or name == "onVisible" or name == "onAdjust" or name == "onHeard" or name == "animate" or name == "touchable" or name == "focusable" then
+		if writers[name] or name == "onTap" or name == "onPress" or name == "onDrag" or name == "onLongPress" or name == "onPinch" or name == "onResize" or name == "onVisible" or name == "onAdjust" or name == "onHeard" or name == "animate" or name == "darkBars" or name == "touchable" or name == "focusable" then
 			return true
 		end
 	end
@@ -579,12 +579,19 @@ local function startTask(entry: Entry)
 	end
 end
 
+local darkViews = 0
+local toldDark = false
+
 local function stopTask(entry: Entry)
 	local thread = entry.thread
 	entry.thread = nil
 	if thread then
 		task.cancel(thread)
 	end
+end
+
+local function countDark(before: any, after: any)
+	darkViews += (if after then 1 else 0) - (if before then 1 else 0)
 end
 
 local function track(made: any, scope: Scope, path: string): Entry
@@ -595,6 +602,7 @@ local function track(made: any, scope: Scope, path: string): Entry
 		entry = fresh
 		nextId += 1
 		scope.entries[path] = fresh
+		countDark(nil, style.darkBars)
 		if style.onAppear then
 			table.insert(afterwards, style.onAppear)
 		end
@@ -602,6 +610,7 @@ local function track(made: any, scope: Scope, path: string): Entry
 	elseif entry.visit == visit then
 		error(`two views have the id '{made.name}'`, 0)
 	end
+	countDark(entry.style.darkBars, style.darkBars)
 	for index, change in style.onChange or {} do
 		local before = entry.changing and entry.changing[index]
 		if before and change.value ~= before.value then
@@ -640,6 +649,7 @@ end
 local function leave(entry: Entry)
 	entries[entry.id] = nil :: any
 	entry.gone = true
+	countDark(entry.style.darkBars, nil)
 	stopTask(entry)
 	if entry.style.onDisappear then
 		table.insert(afterwards, entry.style.onDisappear)
@@ -719,7 +729,6 @@ local function use(scope: Scope, key: any): any
 end
 
 local function newScope(setup: any, props: any): Scope
-	scopes += 1
 	local scope: any = {
 		sources = {},
 		invalidate = invalidate,
@@ -729,7 +738,9 @@ local function newScope(setup: any, props: any): Scope
 		entries = {},
 		effects = {},
 		heard = {},
-		number = scopes,
+		names = {},
+		olderNames = {},
+		newNames = 0,
 		widget = drawn,
 		environment = nil,
 		used = {},
@@ -866,6 +877,9 @@ end
 local function writeScope(scope: Scope): number
 	scope.visit = visit
 	table.insert(visited, scope)
+	if scope.newNames >= NAMES_BEFORE_FORGETTING then
+		scope.olderNames, scope.names, scope.newNames = scope.names, {}, 0
+	end
 	if scope.dirty then
 		table.clear(scope.used)
 		scope.tree = reactive.watch(scope, scope.body)
@@ -899,17 +913,15 @@ local function writeComponent(made: any, scope: Scope, path: string): number
 end
 
 local function nameFor(scope: Scope, place: string): number
-	local full = `{scope.number}{place}`
-	local name = names[full]
+	local name = scope.names[place]
 	if not name then
-		if nameCount >= MOST_NAMES then
-			table.clear(names)
-			nameCount = 0
+		name = scope.olderNames[place]
+		if not name then
+			nextName += 1
+			name = nextName
 		end
-		nextName += 1
-		nameCount += 1
-		name = nextName
-		names[full] = name
+		scope.names[place] = name
+		scope.newNames += 1
 	end
 	return name
 end
@@ -1269,6 +1281,10 @@ local function frame(): string
 			motion.quiet = false
 			if not stale then
 				motion.take()
+			end
+			if toldDark ~= (darkViews > 0) then
+				toldDark = darkViews > 0
+				system.ask("dark bars", if toldDark then "1" else "0")
 			end
 			return answer(buffer.readstring(bytes, 0, length))
 		end

@@ -1,5 +1,6 @@
 use crate::{ICONS, Saved, split_sized};
 use alloc::borrow::ToOwned as _;
+use alloc::format;
 use alloc::string::String;
 
 pub const ABOUT: &str = "about:";
@@ -7,6 +8,8 @@ const COLOR: &str = "about:color";
 const ICON: &str = "about:icon";
 const NAME: &str = "about:name";
 const VIETNAMESE: &str = "about:name:vi";
+const VERSION: &str = "about:version";
+const FIRST_VERSION: u32 = 1;
 const LONGEST_NAME: usize = 24;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +18,7 @@ pub struct About {
     vietnamese: String,
     icon: String,
     color: String,
+    version: u32,
 }
 
 impl About {
@@ -26,6 +30,10 @@ impl About {
         let about = Self::new(name, icon, color)?;
         let (about, rest) = match field(rest, VIETNAMESE) {
             Some((vietnamese, rest)) => (about.in_vietnamese(vietnamese)?, rest),
+            None => (about, rest),
+        };
+        let (about, rest) = match field(rest, VERSION) {
+            Some((version, rest)) => (about.with_version(version)?, rest),
             None => (about, rest),
         };
         let (next, _) = split_sized(rest)?;
@@ -41,6 +49,7 @@ impl About {
             vietnamese: String::new(),
             icon: icon.to_owned(),
             color: color.to_owned(),
+            version: FIRST_VERSION,
         })
     }
 
@@ -50,6 +59,17 @@ impl About {
             vietnamese: name.to_owned(),
             ..self
         })
+    }
+
+    #[must_use]
+    pub fn with_version(self, text: &str) -> Option<Self> {
+        let version = text.parse().ok()?;
+        (version > 0 && format!("{version}") == text).then_some(Self { version, ..self })
+    }
+
+    #[must_use]
+    pub const fn version(&self) -> u32 {
+        self.version
     }
 
     #[must_use]
@@ -79,6 +99,10 @@ impl About {
         if !self.vietnamese.is_empty() {
             let name = self.vietnamese.clone().into_bytes();
             parts.insert(VIETNAMESE.to_owned(), name);
+        }
+        if self.version != FIRST_VERSION {
+            let version = format!("{}", self.version).into_bytes();
+            parts.insert(VERSION.to_owned(), version);
         }
     }
 }

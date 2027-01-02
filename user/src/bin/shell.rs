@@ -4,22 +4,25 @@
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_shell::{
     Alarms, AppId, Area, Attempt, CONTACTS, Edges, Effect, FILES, Guard, Light, MESSAGES, NewTexts,
-    Outcome, PHOTOS, Phase as Contact, Report, Request, Ringer, Shell, Slot as AppSlot, Surface,
-    Touch as Contacted, is_passcode,
+    Outcome, PHOTOS, Phase as Contact, Preferences, Report, Request, Ringer, Shell,
+    Slot as AppSlot, Surface, Touch as Contacted, is_passcode,
 };
 use choscormobile_user::button::ButtonService;
-use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
+use choscormobile_user::clock::{minute_of_day, ticks, ticks_per_second, ticks_to_ns};
 use choscormobile_user::kernel::{
     Received, Slot, is_stopped, notify, random_words, receive_until, reply, restart, stop,
+    unix_time_ns,
 };
 use choscormobile_user::layout::SURFACES_TO_READ;
 use choscormobile_user::screen::{HEIGHT, Rectangle, Screen, WIDTH};
 use choscormobile_user::shell::{
-    APPS, BAR, CANCEL_ALARM, CANT_OPEN, CLOSE, COPIED, DECLINE, DISMISS, DREW, END_PICK, Event,
-    GIVE, GIVES_FILE, GO_HOME, Grant, INSTALL, KEEPER, KEEPS_FILE, LAUNCH, LISTED, LOCK,
-    LONGEST_PICKED, MAKE_ROOM, NEXT, NEXT_ORDER, Order, PICK, PICKING, PLACE_BYTES_PER_MESSAGE,
-    Passcode, READ_OFFERED, READ_PICKED, READ_PLACE, READY, REMOVE, REPORT, SET_ALARM, SILENCE,
-    STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, TEXTS, Ticket, UNLOCK, outcome_from,
+    APPS, ASK_TO_REMOVE, BAR, CANCEL_ALARM, CANT_OPEN, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE,
+    COPIED, DARK_BARS, DECLINE, DISMISS, DREW, END_PICK, Event, GIVE, GIVES_FILE, GO_HOME, Grant,
+    HIDE_LIVE, INSTALL, KEEP_PASSCODE, KEEPER, KEEPS_FILE, KNOWN_ALARM, KNOWN_SETTINGS, LAUNCH,
+    LISTED, LOCK, LONGEST_PICKED, MAKE_ROOM, NEXT, NEXT_ORDER, OPEN_WIDGET, Order, PICK, PICKING,
+    PLACE_WIDGET, Passcode, READ_OFFERED, READ_PICKED, READ_PLACE, READ_SETTINGS, READY, REMOVE,
+    REPORT, SET_ALARM, SILENCE, STORE_CLOSED, STRIP, SURFACE_SPACING, SURFACES, TAKE_WIDGET, TEXTS,
+    Ticket, UNLOCK, outcome_from, part_of,
 };
 use choscormobile_user::sound::{SpeakerService, Tone};
 use choscormobile_user::touch::{Phase, TimedTouch, Touch, TouchService};
@@ -35,7 +38,9 @@ const KEEPER_ENDPOINT: Slot = Slot(FIRST_SUPERVISED + SURFACES as u64);
 const KEEPER_PROCESS: Slot = Slot(KEEPER_ENDPOINT.0 + 1);
 const BUTTON: Slot = Slot(KEEPER_PROCESS.0 + 1);
 const SPEAKER: Slot = Slot(BUTTON.0 + 1);
+const SPEAKER_PROCESS: Slot = Slot(SPEAKER.0 + 1);
 const BLANK: u32 = 0xFFFF_FFFF;
+const DARK_PAPER: u32 = 0xFF00_0000;
 const LONGEST_SLEEP: u32 = 60_000;
 const LONGEST_DARKNESS: u32 = 3_600_000;
 const MILLISECONDS_PER_FRAME: u32 = 16;
@@ -91,6 +96,8 @@ enum HandOver {
 struct Orders {
     must_lock: bool,
     must_check: bool,
+    settings: Option<u64>,
+    alarms: [Option<u64>; ALARMS],
     attempt: Option<(Attempt, Passcode)>,
     must_list: bool,
     change: Option<Order>,
@@ -101,6 +108,7 @@ struct Orders {
 struct System {
     guard: Guard,
     light: Light,
+    preferences: Preferences,
     orders: Orders,
     tickets: [Option<Ticket>; APPS],
     shell: Shell<APPS>,
@@ -110,6 +118,7 @@ struct System {
     offered: Picked,
     offered_by: Option<AppSlot>,
     alarms: Alarms<ALARMS>,
+    kept_alarms: [u64; ALARMS],
     ringer: Ringer,
     speaker_plays: bool,
     texts: NewTexts,
@@ -133,12 +142,30 @@ impl Waiting {
         {
             return true;
         }
+        if let Event::Settings(_) = event
+            && self.replaced_settings(event)
+        {
+            return true;
+        }
         if self.count == WAITING_EVENTS {
             return false;
         }
         self.events[(self.first + self.count) % WAITING_EVENTS] = Some(event);
         self.count += 1;
         true
+    }
+
+    const fn replaced_settings(&mut self, event: Event) -> bool {
+        let mut nth = 0;
+        while nth < self.count {
+            let place = &mut self.events[(self.first + nth) % WAITING_EVENTS];
+            if matches!(place, Some(Event::Settings(_))) {
+                *place = Some(event);
+                return true;
+            }
+            nth += 1;
+        }
+        false
     }
 
     const fn ignores(&mut self, touch: Touch) -> bool {
@@ -173,10 +200,19 @@ impl Orders {
             return Some(match attempt {
                 Attempt::Create => Order::Create(passcode),
                 Attempt::Unlock => Order::Unlock(passcode),
+                Attempt::Renew => Order::Renew(passcode),
             });
         }
         if take(&mut self.must_check) {
             return Some(Order::Check);
+        }
+        if let Some(word) = self.settings.take() {
+            return Some(Order::KeepSettings(word));
+        }
+        for (place, word) in (0..).zip(&mut self.alarms) {
+            if let Some(word) = word.take() {
+                return Some(Order::KeepAlarm { place, word });
+            }
         }
         if let HandOver::Wanted(order) = self.copy {
             self.copy = HandOver::Started;
@@ -256,7 +292,10 @@ fn main(_: u64) {
     let edges = Edges::new(side(WIDTH), side(HEIGHT), side(BAR), side(STRIP));
     let mut system = System {
         guard: Guard::NEW,
-        light: Light::NEW,
+        light: Light::On {
+            left: Preferences::NEW.screen_time(),
+        },
+        preferences: Preferences::NEW,
         orders: Orders::default(),
         tickets: [None; APPS],
         shell: Shell::new(edges).locked(),
@@ -269,6 +308,7 @@ fn main(_: u64) {
         offered: Picked::EMPTY,
         offered_by: None,
         alarms: Alarms::NONE,
+        kept_alarms: [0; ALARMS],
         ringer: Ringer::Quiet,
         speaker_plays: false,
         texts: NewTexts::NONE,
@@ -281,6 +321,10 @@ fn main(_: u64) {
     loop {
         system.turn();
     }
+}
+
+fn unix_milliseconds() -> u64 {
+    unix_time_ns() / 1_000_000
 }
 
 fn milliseconds() -> u64 {
@@ -316,6 +360,13 @@ fn start(surface: Surface, argument: u64) {
     restart(process(surface), argument);
 }
 
+fn play(tone: Tone) {
+    if is_stopped(SPEAKER_PROCESS) {
+        restart(SPEAKER_PROCESS, 0);
+    }
+    SpeakerService(SPEAKER).play(tone);
+}
+
 fn area(rectangle: Rectangle) -> Area {
     let side = |pixels: usize| i32::try_from(pixels).unwrap_or(0);
     Area {
@@ -338,25 +389,15 @@ fn pixel(surface: Surface, x: i32, y: i32) -> u32 {
     unsafe { pixel.read_volatile() }
 }
 
-fn part_of(written: &[u8], offset: u64) -> Message {
-    let rest = usize::try_from(offset)
-        .ok()
-        .and_then(|offset| written.get(offset..))
-        .unwrap_or_default();
-    let mut words = [written.len() as u64, 0, 0, 0];
-    for (position, byte) in rest.iter().take(PLACE_BYTES_PER_MESSAGE).enumerate() {
-        words[1 + position / 8] |= u64::from(*byte) << (position % 8 * 8);
-    }
-    Message(words)
-}
-
 impl System {
     fn turn(&mut self) {
         let request = receive_until(REQUESTS, self.deadline());
         if request.status == Status::Completed && request.badge == TEXTS {
             reply(Message::default());
             let waiting = u32::try_from(request.message.0[1]).unwrap_or(u32::MAX);
-            self.texts.count(waiting);
+            if self.texts.count(waiting) && !self.ringer.is_loud() {
+                play(Tone::Message);
+            }
             self.apply(Effect::Report);
             self.tell_messages();
         } else if request.status == Status::Completed {
@@ -368,8 +409,21 @@ impl System {
             self.notice_button();
             self.notice_stopped();
         }
+        self.keep_alarms();
         self.sound();
         self.show();
+    }
+
+    fn keep_alarms(&mut self) {
+        let words = self.alarms.to_words(unix_milliseconds());
+        let places = self.kept_alarms.iter_mut().zip(&mut self.orders.alarms);
+        for ((kept, order), word) in places.zip(words) {
+            if *kept != word {
+                *kept = word;
+                *order = Some(word);
+                notify(KEEPER_ENDPOINT);
+            }
+        }
     }
 
     fn deadline(&self) -> u64 {
@@ -458,19 +512,26 @@ impl System {
             self.ringer.mute();
         }
         let is_loud = self.ringer.is_loud();
+        if is_loud
+            && self.speaker_plays
+            && is_stopped(SPEAKER_PROCESS)
+            && self.ringer.may_revive_speaker()
+        {
+            self.speaker_plays = false;
+        }
         if is_loud == self.speaker_plays {
             return;
         }
         self.speaker_plays = is_loud;
         if is_loud {
-            SpeakerService(SPEAKER).play(Tone::Alarm);
+            play(Tone::Alarm);
         } else {
             SpeakerService(SPEAKER).silence();
         }
     }
 
     fn must_draw_again(&mut self) -> bool {
-        if !self.light.home_answered() {
+        if !self.light.home_answered(self.preferences.screen_time()) {
             return false;
         }
         let is_drawn = self.light.is_on();
@@ -493,6 +554,12 @@ impl System {
         };
         let [kind, first, second, third] = request.message.0;
         let app = u32::try_from(first).map(AppId).ok();
+        if from == Surface::Home
+            && let Some(is_done) = self.serve_home(kind, [first, second, third])
+        {
+            reply(Message([u64::from(is_done), 0, 0, 0]));
+            return;
+        }
         let wanted = match kind {
             NEXT => {
                 let event = self.waiting[number(from)].pop();
@@ -517,13 +584,9 @@ impl System {
                 reply(part_of(&self.place.bytes[..self.place.length], first));
                 return;
             }
-            UNLOCK | LOCK if from == Surface::Home => {
-                let is_done = if kind == LOCK {
-                    self.shell.in_front() == Surface::Home && self.lock()
-                } else {
-                    self.unlock([first, second, third])
-                };
-                reply(Message([u64::from(is_done), 0, 0, 0]));
+            READ_SETTINGS | CHANGE_SETTINGS | CHANGE_PASSCODE | KEEP_PASSCODE => {
+                let answer = self.use_settings(from, kind, first);
+                reply(Message([answer, 0, 0, 0]));
                 return;
             }
             STORE_CLOSED => {
@@ -532,11 +595,6 @@ impl System {
                     self.orders.must_check = true;
                     notify(KEEPER_ENDPOINT);
                 }
-                return;
-            }
-            INSTALL | DECLINE | REMOVE if from == Surface::Home => {
-                let is_done = self.change_apps(kind, app);
-                reply(Message([u64::from(is_done), 0, 0, 0]));
                 return;
             }
             READ_PICKED => {
@@ -563,6 +621,8 @@ impl System {
             }
             PICK => self.wanted_picker(from, first, second),
             MAKE_ROOM => Some(Request::MakeRoom),
+            DARK_BARS => Some(Request::DarkBars(first == 1)),
+            ASK_TO_REMOVE => app.map(Request::AskToRemove),
             LAUNCH => app.map(Request::Open),
             CLOSE => app.map(Request::Close),
             GO_HOME => Some(Request::GoHome),
@@ -575,6 +635,18 @@ impl System {
                 .is_some_and(|wanted| shell.request(from, wanted, |effect| effects.push(effect)));
         });
         reply(Message([u64::from(is_allowed), 0, 0, 0]));
+    }
+
+    fn serve_home(&mut self, kind: u64, words: [u64; 3]) -> Option<bool> {
+        Some(match kind {
+            LOCK => self.shell.in_front() == Surface::Home && self.lock(),
+            UNLOCK => self.unlock(words),
+            INSTALL | DECLINE | REMOVE => {
+                self.change_apps(kind, u32::try_from(words[0]).map(AppId).ok())
+            }
+            PLACE_WIDGET | TAKE_WIDGET | OPEN_WIDGET | HIDE_LIVE => self.use_widgets(kind, words),
+            _ => return None,
+        })
     }
 
     fn respond_to_keeper(&mut self, request: &Received) {
@@ -592,6 +664,23 @@ impl System {
             && let Some(outcome) = outcome_from(first)
         {
             self.learn(outcome, u8::try_from(second).unwrap_or(u8::MAX));
+            return;
+        }
+        if kind == KNOWN_SETTINGS {
+            if let Some(preferences) = Preferences::from_word(first)
+                && self.orders.settings.is_none()
+            {
+                self.follow(preferences);
+            }
+            return;
+        }
+        if kind == KNOWN_ALARM {
+            if let Ok(place) = usize::try_from(first)
+                && let Some(kept) = self.kept_alarms.get_mut(place)
+            {
+                *kept = second;
+                self.alarms.restore(place, second, unix_milliseconds());
+            }
             return;
         }
         if kind == LISTED {
@@ -620,6 +709,10 @@ impl System {
         let surface = Surface::App(AppSlot(slot));
         if kind == READY {
             self.send(surface, Event::Storage(ticket));
+            let is_quiet = self.alarms.ringing().next().is_none();
+            self.change(|shell, effects| {
+                shell.go_back(AppSlot(slot), is_quiet, |effect| effects.push(effect));
+            });
         } else if kind == CANT_OPEN {
             stop(process(surface));
             self.forget_store(slot);
@@ -681,6 +774,55 @@ impl System {
         self.picked.passes = passes;
     }
 
+    fn use_settings(&mut self, from: Surface, kind: u64, word: u64) -> u64 {
+        match kind {
+            READ_SETTINGS => self.preferences.to_word(),
+            CHANGE_SETTINGS => u64::from(self.change_settings(from, word)),
+            CHANGE_PASSCODE => u64::from(self.change_passcode(from)),
+            _ => u64::from(self.keep_passcode(from)),
+        }
+    }
+
+    fn change_settings(&mut self, from: Surface, word: u64) -> bool {
+        let wanted = Preferences::from_word(word);
+        let Some(wanted) = wanted.filter(|_| self.shell.may_change_settings(from)) else {
+            return false;
+        };
+        if wanted != self.preferences {
+            self.follow(wanted);
+            self.orders.settings = Some(word);
+            notify(KEEPER_ENDPOINT);
+        }
+        true
+    }
+
+    fn follow(&mut self, preferences: Preferences) {
+        self.preferences = preferences;
+        self.light.touched(preferences.screen_time());
+        self.send(Surface::Home, Event::Settings(preferences));
+        for slot in (0..).map(AppSlot).take(APPS) {
+            if self.shell.app_in(slot).is_some() {
+                self.send(Surface::App(slot), Event::Settings(preferences));
+            }
+        }
+    }
+
+    fn change_passcode(&mut self, from: Surface) -> bool {
+        let is_allowed = self.shell.may_change_settings(from) && self.guard.renew();
+        if is_allowed {
+            self.hide_everything();
+        }
+        is_allowed
+    }
+
+    fn keep_passcode(&mut self, from: Surface) -> bool {
+        let is_kept = from == Surface::Home && self.guard.keep_passcode();
+        if is_kept {
+            self.show_everything();
+        }
+        is_kept
+    }
+
     fn change_alarms(&mut self, kind: u64, from: Surface, value: u64) -> bool {
         self.pass_time();
         let value = u32::try_from(value).ok();
@@ -706,21 +848,71 @@ impl System {
             return false;
         }
         self.orders.change = match (kind, app) {
-            (INSTALL, _) => Some(Order::Install),
+            (INSTALL, app) => {
+                if let Some(app) = app {
+                    self.close(app);
+                }
+                Some(Order::Install)
+            }
             (DECLINE, _) => Some(Order::Decline),
             (_, Some(app)) => {
                 self.alarms.forget(app);
-                self.change(|shell, effects| {
-                    shell.request(Surface::Home, Request::Close(app), |effect| {
-                        effects.push(effect);
-                    });
-                });
+                self.close(app);
                 Some(Order::Remove(app.0))
             }
             _ => return false,
         };
         notify(KEEPER_ENDPOINT);
         true
+    }
+
+    fn use_widgets(&mut self, kind: u64, words: [u64; 3]) -> bool {
+        let [first, index, extent] = words;
+        let is_free = !self.shell.is_locked() && self.shell.in_front() == Surface::Home;
+        let Some(number) = u32::try_from(first).ok().filter(|_| is_free) else {
+            return false;
+        };
+        if kind == OPEN_WIDGET {
+            return self.open_widget(AppId(number), Event::Widget { index, extent });
+        }
+        if self.orders.change.is_some() {
+            return false;
+        }
+        self.orders.change = Some(match kind {
+            PLACE_WIDGET => Order::PlaceWidget {
+                app: number,
+                index,
+                extent,
+            },
+            TAKE_WIDGET => Order::TakeWidget(number),
+            _ => Order::HideLive(number),
+        });
+        notify(KEEPER_ENDPOINT);
+        true
+    }
+
+    fn open_widget(&mut self, app: AppId, event: Event) -> bool {
+        self.change(|shell, effects| {
+            shell.request(Surface::Home, Request::Open(app), |effect| {
+                effects.push(effect);
+            });
+        });
+        let Surface::App(slot) = self.shell.in_front() else {
+            return false;
+        };
+        let is_open = self.shell.app_in(slot) == Some(app);
+        if is_open {
+            self.send(Surface::App(slot), event);
+        }
+        is_open
+    }
+
+    fn close(&mut self, app: AppId) {
+        self.change(|shell, effects| {
+            shell.request(Surface::Home, Request::Close(app), |effect| {
+                effects.push(effect);
+            });
+        });
     }
 
     fn order_store(&mut self, slot: u8, AppId(app): AppId, is_new: bool) {
@@ -748,11 +940,24 @@ impl System {
     fn lock(&mut self) -> bool {
         let is_done = self.guard.close();
         if is_done {
-            self.orders.must_lock = true;
-            notify(KEEPER_ENDPOINT);
-            self.change(|shell, effects| shell.lock(|effect| effects.push(effect)));
+            self.hide_everything();
         }
         is_done
+    }
+
+    fn hide_everything(&mut self) {
+        self.orders.must_lock = true;
+        notify(KEEPER_ENDPOINT);
+        self.change(|shell, effects| shell.lock(|effect| effects.push(effect)));
+    }
+
+    fn show_everything(&mut self) {
+        self.change(|shell, effects| shell.unlock(|effect| effects.push(effect)));
+        for slot in (0..).take(APPS) {
+            if let Some(app) = self.shell.app_in(AppSlot(slot)) {
+                self.order_store(slot, app, false);
+            }
+        }
     }
 
     fn unlock(&mut self, words: [u64; 3]) -> bool {
@@ -775,15 +980,10 @@ impl System {
         let was_open = self.guard.is_open();
         self.guard.learn(outcome);
         self.guard.recall(wrong_tries);
-        if self.guard.is_open() && !self.light.is_on() {
+        if self.guard.has_opened_store() && !self.light.is_on() {
             self.lock();
         } else if self.guard.is_open() && !was_open {
-            self.change(|shell, effects| shell.unlock(|effect| effects.push(effect)));
-            for slot in (0..).take(APPS) {
-                if let Some(app) = self.shell.app_in(AppSlot(slot)) {
-                    self.order_store(slot, app, false);
-                }
-            }
+            self.show_everything();
         } else if was_open && !self.guard.is_open() {
             self.change(|shell, effects| shell.lock(|effect| effects.push(effect)));
         } else {
@@ -810,7 +1010,7 @@ impl System {
             if !self.light.is_on() {
                 continue;
             }
-            self.light.touched();
+            self.light.touched(self.preferences.screen_time());
             let contact = Contacted {
                 finger: touch.finger,
                 phase: match touch.phase {
@@ -955,7 +1155,12 @@ impl System {
         self.damage = None;
         self.drawn_at = self.now;
         let mut screen = Screen(DISPLAY);
-        self.shell.compose(damage, BLANK, pixel, |x, y, color| {
+        let paper = if self.preferences.colors.are_dark(minute_of_day()) {
+            DARK_PAPER
+        } else {
+            BLANK
+        };
+        self.shell.compose(damage, paper, pixel, |x, y, color| {
             if let (Ok(column), Ok(row)) = (usize::try_from(x), usize::try_from(y)) {
                 screen.draw(column, row, color);
             }

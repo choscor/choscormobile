@@ -3,18 +3,20 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt::{Arguments, Write as _};
 use std::io;
 
-use choscormobile_catalog::{Catalog, Offer, free_file_name};
+use choscormobile_catalog::{Board, Catalog, Live, Offer, Refusal, free_file_name};
+use choscormobile_package::Signed;
 use choscormobile_shell::{
-    Alarms, AppId, Area, Attempt, CONTACTS, Edges, Effect, FILES, Guard, MESSAGES, NewTexts,
-    Outcome, PHOTOS, Phase, Report, Request, Shell, Slot, Surface, Touch as FingerTouch,
-    is_passcode,
+    Alarms, AppId, Area, Attempt, CONTACTS, Colors, Edges, Effect, FILES, Guard, MESSAGES,
+    NewTexts, Outcome, PHOTOS, Phase, Preferences, Report, Request, SETTINGS, Shell, Slot, Surface,
+    Touch as FingerTouch, is_passcode,
 };
 use choscormobile_ui::{
     Canvas, Insets, KeyPress, Language, PixelRect, Point, Screen, Size, Theme, Touch,
 };
 
 use crate::app::{
-    App, AppError, Bundle, Clock, HOME_KIT, KIT, Package, Program, Request as Asked, build,
+    App, AppError, Bundle, Clock, Extent, HOME_KIT, KIT, Package, Program, Request as Asked,
+    Widget, build,
 };
 use crate::device::Device;
 use crate::texts::SimulatedTexts;
@@ -23,6 +25,7 @@ pub const SLOTS: usize = 6;
 const ALARMS: usize = 16;
 const BAR: f32 = 32.0;
 const STRIP: f32 = 24.0;
+const DISK_BYTES: u64 = 64 << 20;
 const PICKERS: [AppId; 3] = [CONTACTS, PHOTOS, FILES];
 
 #[derive(Clone, Copy)]
@@ -33,10 +36,26 @@ pub struct Look {
     pub language: Language,
 }
 
+impl Look {
+    fn preferences(self) -> Preferences {
+        let mut preferences = Preferences::NEW;
+        preferences.speaks_vietnamese = self.language == Language::Vietnamese;
+        if self.theme == Theme::Dark {
+            preferences.colors = Colors::Dark;
+        }
+        preferences
+    }
+}
+
 pub struct Phone {
     shell: Shell<SLOTS>,
     look: Look,
+    preferences: Preferences,
     catalog: Catalog,
+    board: Board,
+    shows_board: bool,
+    live: Live,
+    widgets: BTreeMap<u32, Vec<u8>>,
     programs: BTreeMap<u32, Program>,
     files: BTreeMap<u32, BTreeMap<String, Vec<u8>>>,
     delivered: Option<(Program, Offer)>,
@@ -129,7 +148,12 @@ impl Phone {
         let mut phone = Self {
             shell: Shell::new(edges),
             look,
+            preferences: look.preferences(),
             catalog,
+            board: Board::default(),
+            shows_board: true,
+            live: Live::default(),
+            widgets: BTreeMap::new(),
             programs,
             files: BTreeMap::new(),
             delivered: None,
@@ -188,30 +212,30 @@ impl Phone {
         let Look { size, scale, .. } = self.look;
         let mut program = self.home_program.clone();
         program.clock = self.clock;
-        let mut screen = Screen::new(size, scale, self.look.theme);
+        program.preferences = Some(self.preferences);
+        let mut screen = Screen::new(size, scale, Theme::Light);
         screen.set_insets(Insets {
             top: BAR,
             bottom: STRIP,
             ..Insets::default()
         });
         let mut app = App::open(&program, screen)?;
-        app.set_language(self.look.language)?;
         app.tell("apps", &self.list())?;
+        self.show_board_on(&mut app)?;
         Ok(Host::new(app))
     }
 
-    pub fn deliver(&mut self, package: &[u8]) -> Result<(), AppError> {
+    pub fn deliver(&mut self, file: &[u8]) -> Result<(), AppError> {
         let mut program = Program::system(&KIT)?;
-        let mut offer = match Package::unpack(package) {
-            Some(whole) => {
-                program.add(&whole)?;
-                Offer::read(package)
-            }
-            None => Offer::damaged(),
-        };
-        if offer.refusal.is_none() {
-            offer.refusal = self.catalog.check(&offer.app).err();
+        let mut offer = Offer::read(file);
+        if let Ok(signed) = Signed::open(file)
+            && let Some(package) = Package::unpack(signed.contents)
+        {
+            program.add(&package)?;
+        } else {
+            offer.refusal.get_or_insert(Refusal::Damaged);
         }
+        offer.compare(&self.catalog);
         self.delivered = Some((program, offer));
         self.show_apps();
         Ok(())
@@ -228,14 +252,100 @@ impl Phone {
         self.carry_out(effects);
     }
 
+    fn show_board_on(&self, home: &mut App) -> Result<(), AppError> {
+        home.show_cards(self.live.cards())?;
+        if self.shell.is_locked() {
+            home.show_widgets(&[]);
+            return home.tell("widgets", "");
+        }
+        let load = |app| Widget::read_all(self.widgets.get(&app)?);
+        home.show_widgets(&self.board.faces(load));
+        home.tell("widgets", &self.board.describe())
+    }
+
+    fn show_board(&mut self) -> Vec<Effect> {
+        let Some(mut host) = self.home.take() else {
+            return Vec::new();
+        };
+        let outcome = self.show_board_on(&mut host.app);
+        self.home = Some(host);
+        self.settle(Surface::Home, outcome)
+    }
+
+    fn learn_widgets(&mut self, surface: Surface, widgets: &[u8], are_live: bool) -> Vec<Effect> {
+        let Surface::App(slot) = surface else {
+            return Vec::new();
+        };
+        let app = self.shell.app_in(slot);
+        let Some(app) = app.filter(|_| self.shell.picks_for(slot).is_none()) else {
+            return Vec::new();
+        };
+        if are_live {
+            return if self.live.show(app.0, widgets) {
+                self.show_board()
+            } else {
+                Vec::new()
+            };
+        }
+        let read = Widget::read_all(widgets).unwrap_or_default();
+        self.widgets.insert(app.0, widgets.to_vec());
+        if self.board.learn(app.0, &read) | self.board.shows(app.0) {
+            self.show_board()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn change_board(&mut self, kind: &str, text: &str) -> Vec<Effect> {
+        if kind == "take widget" {
+            self.board.take_away(text.parse().unwrap_or(0));
+            return self.show_board();
+        }
+        if kind == "hide live" {
+            self.live.forget(text.parse().unwrap_or(u32::MAX));
+            return self.show_board();
+        }
+        let Some((app, index, extent)) = read_widget(text) else {
+            return Vec::new();
+        };
+        if kind == "place widget" {
+            self.board.place(app, index, extent);
+            return self.show_board();
+        }
+        let minute = u32::try_from(self.clock.milliseconds / 60_000).unwrap_or(u32::MAX);
+        let link = self.widgets.get(&app).and_then(|widgets| {
+            let widget = Widget::read_all(widgets)?.into_iter().nth(index)?;
+            let face = widget
+                .faces
+                .into_iter()
+                .find(|face| face.extent == extent)?;
+            Some(face.at(minute)?.link.clone())
+        });
+        let started = self.respond(Surface::Home, "launch", &app.to_string());
+        self.carry_out(started);
+        if let Surface::App(slot) = self.shell.in_front()
+            && self.shell.app_in(slot) == Some(AppId(app))
+            && let Some(link) = link.filter(|link| !link.is_empty())
+        {
+            return self.ask(Surface::App(slot), |host| host.app.open_link(&link));
+        }
+        Vec::new()
+    }
+
     fn change_apps(&mut self, kind: &str, app: Option<AppId>) -> Vec<Effect> {
         let mut effects = Vec::new();
         match (kind, app) {
             ("install", _) => {
-                if let Some((program, offer)) = self.delivered.take()
-                    && let Ok(number) = self.catalog.install(offer.app)
+                if let Some((mut program, offer)) = self.delivered.take()
+                    && let Ok(placed) = self.catalog.install(offer.app)
                 {
-                    self.programs.insert(number, program);
+                    let close = Request::Close(AppId(placed.number));
+                    self.shell
+                        .request(Surface::Home, close, |effect| effects.push(effect));
+                    if let Some(before) = self.programs.remove(&placed.number) {
+                        program.saved = before.saved;
+                    }
+                    self.programs.insert(placed.number, program);
                 }
             }
             ("decline", _) => self.delivered = None,
@@ -247,6 +357,10 @@ impl Phone {
                     self.programs.remove(&app.0);
                     self.files.remove(&app.0);
                     self.alarms.forget(app);
+                    self.widgets.remove(&app.0);
+                    self.board.forget(app.0);
+                    self.live.forget(app.0);
+                    effects.extend(self.show_board());
                 }
             }
             _ => {}
@@ -266,9 +380,9 @@ impl Phone {
         program.is_picking = asker.is_some();
         let offer = asker.and_then(|asker| self.offer_of(asker));
         program.offered = offer.map(|offer| offer.text.clone());
-        let mut app = App::open(&program, Screen::new(size, scale, self.look.theme))?;
-        app.set_language(self.look.language)?;
-        Ok(Host::new(app))
+        program.preferences = Some(self.preferences);
+        let screen = Screen::new(size, scale, Theme::Light);
+        Ok(Host::new(App::open(&program, screen)?))
     }
 
     fn host(&mut self, surface: Surface) -> Option<&mut Host> {
@@ -336,6 +450,10 @@ impl Phone {
             let more = match request.kind.as_str() {
                 _ if request.is_about_files() => self.use_files(surface, &request),
                 _ if request.is_about_texts() => self.use_texts(surface, &request),
+                "widgets" | "live" => {
+                    self.learn_widgets(surface, &request.data, request.kind == "live")
+                }
+                _ if request.is_about_settings() => self.use_settings(surface, &request),
                 _ if request.picker().is_some() => self.pick(surface, request),
                 "picked" | "picked file" | "keep" => self.finish_picking(surface, &request),
                 kind => self.respond(surface, kind, &request.text),
@@ -354,6 +472,7 @@ impl Phone {
             "close" => app.map(Request::Close),
             "home" => Some(Request::GoHome),
             "dismiss" => Some(Request::Dismiss),
+            "dark bars" => Some(Request::DarkBars(text == "1")),
             _ => None,
         };
         if let Some(wanted) = wanted {
@@ -378,16 +497,33 @@ impl Phone {
             && !self.shell.is_locked()
         {
             effects = self.change_apps(kind, app);
-        } else if surface == Surface::Home && matches!(kind, "lock" | "unlock") {
+        } else if matches!(
+            kind,
+            "place widget" | "take widget" | "open widget" | "hide live"
+        ) && surface == Surface::Home
+            && self.shell.in_front() == surface
+            && !self.shell.is_locked()
+        {
+            effects = self.change_board(kind, text);
+        } else if surface == Surface::Home && matches!(kind, "lock" | "unlock" | "keep passcode") {
             let push = |effect| effects.push(effect);
             if kind == "lock" {
                 if self.guard.close() {
                     self.shell.lock(push);
                 }
             } else {
-                self.try_passcode(text);
+                if kind == "unlock" {
+                    self.try_passcode(text);
+                } else {
+                    self.guard.keep_passcode();
+                }
                 if self.guard.is_open() {
                     self.shell.unlock(push);
+                    if let Some(slot) = self.shell.returns_to() {
+                        let is_quiet = self.alarms.ringing().next().is_none();
+                        let push = |effect| effects.push(effect);
+                        self.shell.go_back(slot, is_quiet, push);
+                    }
                 } else {
                     effects.push(Effect::Report);
                 }
@@ -402,6 +538,77 @@ impl Phone {
         } else {
             self.note(format_args!("The app asks: {kind} {text}"));
         }
+        effects
+    }
+
+    fn describe_space(&self) -> String {
+        let used = |app| {
+            let files = self.files.get(&app).into_iter().flatten();
+            let files: u64 = files.map(|(_, file)| file.len() as u64).sum();
+            let package = self
+                .programs
+                .get(&app)
+                .filter(|_| self.catalog.is_installed(app));
+            files + package.map_or(0, |program| program.pack().len() as u64)
+        };
+        let all: u64 = self.catalog.apps().map(|(app, _)| used(app)).sum();
+        self.catalog
+            .describe_space((DISK_BYTES.saturating_sub(all), DISK_BYTES), used)
+    }
+
+    fn use_settings(&mut self, surface: Surface, request: &Asked) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        let may_change = self.shell.may_change_settings(surface);
+        let before = self.preferences;
+        let found = match request.kind.as_str() {
+            "settings read" => Some(before),
+            "settings change" => request.changed(before).filter(|_| may_change),
+            "settings passcode" => (may_change && self.guard.renew()).then_some(before),
+            _ => None,
+        };
+        let is_settings =
+            matches!(surface, Surface::App(slot) if self.shell.app_in(slot) == Some(SETTINGS));
+        let space = match request.kind.as_str() {
+            "settings apps" => Some(is_settings.then(|| self.describe_space())),
+            "settings remove" => {
+                let app = request.text.parse().unwrap_or(u32::MAX);
+                let wanted = Request::AskToRemove(AppId(app));
+                let is_asked = self
+                    .shell
+                    .request(surface, wanted, |effect| effects.push(effect));
+                Some(is_asked.then(String::new))
+            }
+            _ => None,
+        };
+        if let Some(space) = space {
+            if let Some(host) = self.host(surface) {
+                host.unanswered.retain(|waiting| *waiting != request.number);
+            }
+            effects.extend(self.ask(surface, |host| {
+                let parts = space.as_ref().map(|space| [space.as_bytes()]);
+                host.app.answer(
+                    request.number,
+                    parts.as_ref().map_or(&[], |parts| &parts[..]),
+                )
+            }));
+            return effects;
+        }
+        if request.kind == "settings passcode" && found.is_some() {
+            self.shell.lock(|effect| effects.push(effect));
+        }
+        if let Some(host) = self.host(surface) {
+            host.unanswered.retain(|waiting| *waiting != request.number);
+        }
+        if let Some(changed) = found.filter(|found| *found != before) {
+            self.preferences = changed;
+            let apps = (0..).map(Slot).take(SLOTS).map(Surface::App);
+            for surface in apps.chain([Surface::Home]) {
+                effects.extend(self.ask(surface, |host| host.app.set_preferences(changed)));
+            }
+        }
+        effects.extend(self.ask(surface, |host| {
+            host.app.answer_about_settings(request, found)
+        }));
         effects
     }
 
@@ -535,7 +742,7 @@ impl Phone {
         }
         let outcome = match self.guard.attempt() {
             None => return,
-            Some(Attempt::Create) => {
+            Some(Attempt::Create | Attempt::Renew) => {
                 self.passcode = Some(passcode.to_owned());
                 Outcome::Opened
             }
@@ -597,7 +804,12 @@ impl Phone {
                 self.new_texts.see(&self.shell);
                 let report =
                     Report(&self.shell, &self.guard, &self.alarms, &self.new_texts).to_string();
-                self.ask(Surface::Home, |host| host.app.tell("place", &report))
+                let mut effects = self.ask(Surface::Home, |host| host.app.tell("place", &report));
+                let shows_board = !self.shell.is_locked();
+                if core::mem::replace(&mut self.shows_board, shows_board) != shows_board {
+                    effects.extend(self.show_board());
+                }
+                effects
             }
             Effect::Draw(area) => {
                 self.damage = self.damage.union(&area);
@@ -636,9 +848,11 @@ impl Phone {
     }
 
     fn compose(&mut self) {
-        let blank = match self.look.theme {
-            Theme::Light => 0xFFFF_FFFF,
-            Theme::Dark => 0xFF00_0000,
+        let minute = self.clock.minute_of_day();
+        let blank = if self.preferences.colors.are_dark(minute) {
+            0xFF00_0000
+        } else {
+            0xFFFF_FFFF
         };
         let home = self.home.as_ref().map(|host| host.app.canvas());
         let apps = self
@@ -793,4 +1007,13 @@ fn pixels(length: f32, scale: f32) -> i32 {
     #[expect(clippy::cast_possible_truncation)]
     let pixels = (length * scale).round() as i32;
     pixels
+}
+
+fn read_widget(text: &str) -> Option<(u32, usize, Extent)> {
+    let mut parts = text.split(' ');
+    let (app, index, size) = (parts.next()?, parts.next()?, parts.next()?);
+    let extent = Extent::HOME
+        .into_iter()
+        .find(|extent| extent.name() == size)?;
+    Some((app.parse().ok()?, index.parse().ok()?, extent))
 }

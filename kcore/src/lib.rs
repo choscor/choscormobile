@@ -3,9 +3,12 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod abi;
+pub mod budgets;
 pub mod capability;
+pub mod cores;
 pub mod device_tree;
 pub mod frames;
+pub mod guessing;
 pub mod invariants;
 pub mod paging;
 pub mod queue;

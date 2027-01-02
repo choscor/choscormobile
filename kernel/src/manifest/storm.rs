@@ -1,7 +1,8 @@
 use super::{
-    BUTTON_PROCESS, CONSOLE_PROCESS, DISK_PROCESS, DISPLAY_PROCESS, Entry, Region, SERVICES,
-    SHARED_BY_SERVICES, SPEAKER_PROCESS, TOUCH_PROCESS, URGENCY_OF_APPS, button, console, disk,
-    display, endpoint_of, receive_at, send_to, service, speaker, touch, with_regions_of_services,
+    BUTTON_PROCESS, CONSOLE_PROCESS, DISK_PROCESS, DISPLAY_PROCESS, Entry, NETWORK_PROCESS, Region,
+    SERVICES, SHARED_BY_SERVICES, SPEAKER_PROCESS, TOUCH_PROCESS, URGENCY_OF_APPS, button, console,
+    disk, display, endpoint_of, network, print_as, receive_at, send_to, service, speaker, touch,
+    with_regions_of_services,
 };
 use crate::programs::{WATCHER, WILD};
 use choscormobile_kcore::capability::{Capability, ProcessId};
@@ -41,6 +42,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[TOUCH_PROCESS] = touch();
     entries[BUTTON_PROCESS] = button();
     entries[DISK_PROCESS] = disk();
+    entries[NETWORK_PROCESS] = network();
     entries[SPEAKER_PROCESS] = speaker();
     entries[WATCHER_PROCESS] = Entry {
         urgency: URGENCY_OF_WATCHER,
@@ -73,7 +75,7 @@ const fn every_wild_right() -> [[Capability; RIGHTS_PER_WILD]; WILD_PROCESSES] {
 
 const fn every_watcher_right() -> [Capability; WATCHER_RIGHTS] {
     let mut rights = [Capability::Empty; WATCHER_RIGHTS];
-    rights[0] = send_to(CONSOLE_PROCESS);
+    rights[0] = print_as(WATCHER_PROCESS);
     rights[1] = Capability::PowerOff;
     rights[2] = receive_at(WATCHER_PROCESS);
     rights[3] = send_to(DISPLAY_PROCESS);

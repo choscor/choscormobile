@@ -1,6 +1,6 @@
 use super::{
-    CONSOLE_PROCESS, DISK_DATA, DISK_PROCESS, Entry, Region, SERVICES, SHARED_BY_SERVICES,
-    SOUND_SAMPLES, View, ViewAccess, button, console, disk, display, endpoint_of, receive_at,
+    DISK_DATA, DISK_PROCESS, Entry, Region, SERVICES, SHARED_BY_SERVICES, SOUND_SAMPLES, View,
+    ViewAccess, button, console, disk, display, endpoint_of, network, print_as, receive_at,
     send_to, service, speaker, touch, with_regions_of_services,
 };
 use crate::programs::{STORE_CHECKS, STOREBOX};
@@ -52,7 +52,7 @@ static RIGHTS_OF_STORE: [Capability; 3] = [
     SUPERVISE_DISK,
 ];
 static RIGHTS_OF_CHECKS: [Capability; 4] = [
-    send_to(CONSOLE_PROCESS),
+    print_as(SERVICES + 1),
     Capability::PowerOff,
     Capability::Send {
         endpoint: endpoint_of(STORE_PROCESS),
@@ -71,6 +71,7 @@ pub static MANIFEST: [Entry; PROCESSES] = [
     disk(),
     button(),
     speaker(),
+    network(),
     Entry {
         argument: WINDOWS,
         guaranteed: STORE_QUOTA,

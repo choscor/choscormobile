@@ -9,6 +9,7 @@ pub mod echo;
 pub mod heap;
 pub mod kernel;
 pub mod layout;
+pub mod network;
 pub mod registers;
 pub mod screen;
 pub mod shared;

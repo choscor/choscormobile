@@ -1,6 +1,6 @@
 use super::{
-    Capability, DISK_DESCRIPTORS, Entry, MANIFEST, PAGE_SIZE, PROCESSES, Region, SHARED_REGIONS,
-    SOUND_DESCRIPTORS, TOUCH_DESCRIPTORS, View, board,
+    Capability, DISK_DESCRIPTORS, Entry, MANIFEST, NET_DESCRIPTORS, PAGE_SIZE, PROCESSES, Region,
+    SHARED_REGIONS, SOUND_DESCRIPTORS, TOUCH_DESCRIPTORS, View, board,
 };
 
 const _: () = {
@@ -59,6 +59,7 @@ const fn views_are_sound(entry: &Entry) {
         assert!(
             !overlap(view.region, TOUCH_DESCRIPTORS)
                 && !overlap(view.region, DISK_DESCRIPTORS)
+                && !overlap(view.region, NET_DESCRIPTORS)
                 && !overlap(view.region, SOUND_DESCRIPTORS),
             "a process could choose where a device writes"
         );
@@ -128,7 +129,6 @@ const fn addresses_overlap(one: &View, other: &View) -> bool {
 #[cfg(feature = "app")]
 mod apps {
     use super::{Capability, MANIFEST, PROCESSES, overlap};
-    use crate::manifest::CONSOLE_PROCESS;
     use crate::manifest::app::{is_app, reads_messages_from_strangers};
 
     const _: () = {
@@ -211,7 +211,6 @@ mod apps {
                         badge: claimed,
                     } = theirs[their]
                     && endpoint.index() == same.index()
-                    && endpoint.index() != CONSOLE_PROCESS
                 {
                     assert!(badge.0 != claimed.0, "a service cannot tell two apps apart");
                 }

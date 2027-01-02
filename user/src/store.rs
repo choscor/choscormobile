@@ -2,7 +2,7 @@ use crate::kernel::{Received, Slot, call, drop_right};
 use crate::shared::Shared;
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_store_api::Operation;
-pub use choscormobile_store_api::{Answer, Client, MOST_DEPOSITED_BYTES, WINDOW_BYTES};
+pub use choscormobile_store_api::{Answer, Client, MOST_DEPOSITED_BYTES, OPEN_WORDS, WINDOW_BYTES};
 
 pub struct StoreService {
     right: Slot,
@@ -105,6 +105,25 @@ impl StoreService {
     pub fn wrong_tries(&self) -> Result<u64, Answer> {
         self.ask(Operation::WrongTries, [0; 3])
             .map(|(wrong, _)| wrong)
+    }
+
+    pub fn open_word(&self, place: u64) -> Result<u64, Answer> {
+        self.ask(Operation::OpenWord, [place, 0, 0])
+            .map(|(word, _)| word)
+    }
+
+    pub fn keep_open_word(&self, place: u64, word: u64) -> Result<(), Answer> {
+        self.ask(Operation::KeepOpenWord, [place, word, 0])
+            .map(|_| ())
+    }
+
+    pub fn space(&self) -> Result<(u64, u64), Answer> {
+        self.ask(Operation::Space, [0; 3])
+    }
+
+    pub fn used(&self, app: u32) -> Result<u64, Answer> {
+        self.ask(Operation::Used, [app.into(), 0, 0])
+            .map(|(used, _)| used)
     }
 
     pub fn lock(&self) -> Result<(), Answer> {

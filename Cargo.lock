@@ -86,6 +86,7 @@ dependencies = [
  "choscormobile-catalog",
  "choscormobile-luau",
  "choscormobile-package",
+ "choscormobile-shell",
  "choscormobile-ui",
 ]
 
@@ -94,6 +95,7 @@ name = "choscormobile-appbox"
 version = "0.0.0"
 dependencies = [
  "choscormobile-app",
+ "choscormobile-catalog",
  "choscormobile-kcore",
  "choscormobile-sms",
  "choscormobile-ui",
@@ -107,6 +109,7 @@ dependencies = [
  "choscormobile-app",
  "choscormobile-catalog",
  "choscormobile-modem",
+ "choscormobile-package",
  "choscormobile-shell",
  "choscormobile-sms",
  "choscormobile-ui",
@@ -125,6 +128,10 @@ version = "0.0.0"
 
 [[package]]
 name = "choscormobile-disk"
+version = "0.0.0"
+
+[[package]]
+name = "choscormobile-heap"
 version = "0.0.0"
 
 [[package]]
@@ -148,8 +155,18 @@ version = "0.0.0"
 dependencies = [
  "choscormobile-disk",
  "choscormobile-kcore",
+ "choscormobile-netcard",
+ "choscormobile-settings",
  "choscormobile-sound",
  "choscormobile-touch",
+]
+
+[[package]]
+name = "choscormobile-loader"
+version = "0.0.0"
+dependencies = [
+ "choscormobile-settings",
+ "choscormobile-startup",
 ]
 
 [[package]]
@@ -167,12 +184,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "choscormobile-netcard"
+version = "0.0.0"
+
+[[package]]
 name = "choscormobile-package"
+version = "0.0.0"
+dependencies = [
+ "choscormobile-signature",
+]
+
+[[package]]
+name = "choscormobile-settings"
 version = "0.0.0"
 
 [[package]]
 name = "choscormobile-shell"
 version = "0.0.0"
+
+[[package]]
+name = "choscormobile-signature"
+version = "0.0.0"
+
+[[package]]
+name = "choscormobile-signer"
+version = "0.0.0"
+dependencies = [
+ "choscormobile-startup",
+]
 
 [[package]]
 name = "choscormobile-sms"
@@ -181,6 +220,13 @@ version = "0.0.0"
 [[package]]
 name = "choscormobile-sound"
 version = "0.0.0"
+
+[[package]]
+name = "choscormobile-startup"
+version = "0.0.0"
+dependencies = [
+ "choscormobile-signature",
+]
 
 [[package]]
 name = "choscormobile-store"
@@ -230,7 +276,9 @@ name = "choscormobile-user"
 version = "0.0.0"
 dependencies = [
  "choscormobile-disk",
+ "choscormobile-heap",
  "choscormobile-kcore",
+ "choscormobile-netcard",
  "choscormobile-shell",
  "choscormobile-sound",
  "choscormobile-store-api",

@@ -1,11 +1,16 @@
 use crate::deposits::{Deposits, Front, RESERVED_APP};
+use crate::disk::BLOCK_BYTES;
 use crate::disk::{Disk, Randomness};
 use crate::error::StoreError;
 use crate::seal::Effort;
-use crate::store::{FileWriter, Limits, Store, erase, exists, wrong_tries};
+use crate::store::{
+    FileWriter, Limits, Store, erase, exists, keep_open_word, open_words, wrong_tries,
+};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
-use choscormobile_store_api::{Answer, Client, MOST_DEPOSITED_BYTES, Operation, WINDOW_BYTES};
+use choscormobile_store_api::{
+    Answer, Client, MOST_DEPOSITED_BYTES, OPEN_WORDS, Operation, WINDOW_BYTES,
+};
 use zeroize::Zeroizing;
 
 pub trait Window {
@@ -168,6 +173,23 @@ impl<D: Disk + Clone, R: Randomness + Clone> Service<D, R> {
             Operation::WrongTries => {
                 return Ok(Reply::done(wrong_tries(&mut self.disk)?, 0));
             }
+            Operation::OpenWord => {
+                let words = open_words(&mut self.disk)?;
+                return Ok(Reply::done(words[open_place(first)?], 0));
+            }
+            Operation::KeepOpenWord => {
+                keep_open_word(&mut self.disk, open_place(first)?, second)?;
+            }
+            Operation::Space => {
+                let store = self.opened()?;
+                let (free, all) = (store.free_blocks(), store.blocks());
+                return Ok(Reply::done(bytes_in(free), bytes_in(all)));
+            }
+            Operation::Used => {
+                let app = app_number(first)?;
+                let used = self.opened()?.used_blocks(app);
+                return Ok(Reply::done(bytes_in(used), 0));
+            }
             Operation::Grant => {
                 let app = app_number(first)?;
                 let window = u8::try_from(second).map_err(|_| Answer::BadRequest)?;
@@ -308,6 +330,13 @@ impl<D: Disk + Clone, R: Randomness + Clone> Service<D, R> {
     }
 }
 
+fn open_place(number: u64) -> Result<usize, Answer> {
+    usize::try_from(number)
+        .ok()
+        .filter(|place| *place < OPEN_WORDS)
+        .ok_or(Answer::BadRequest)
+}
+
 fn app_number(number: u64) -> Result<u32, Answer> {
     u32::try_from(number)
         .ok()
@@ -335,6 +364,10 @@ fn take(window: &impl Window, length: u64) -> Result<Zeroizing<Vec<u8>>, Answer>
     let mut bytes = zeroed(length_in_window(length)?)?;
     window.copy_out(&mut bytes);
     Ok(bytes)
+}
+
+fn bytes_in(blocks: u32) -> u64 {
+    u64::from(blocks) * BLOCK_BYTES as u64
 }
 
 fn take_passcode(window: &mut impl Window, length: u64) -> Result<Zeroizing<Vec<u8>>, Answer> {

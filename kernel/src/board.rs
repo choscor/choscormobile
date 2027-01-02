@@ -1,8 +1,11 @@
 use crate::memory::kernel_register;
+use crate::processor::finish_writes;
 use choscormobile_kcore::paging::{PAGE_SIZE, PhysicalPage};
 use core::arch::asm;
 use core::fmt;
 use core::sync::atomic::{AtomicBool, Ordering};
+
+pub const KERNEL_HAS_OWN_TABLES: bool = cfg!(feature = "hide");
 
 pub const SERIAL_PORT: PhysicalPage = device_page(0x0900_0000);
 pub const BUTTONS: PhysicalPage = device_page(0x0903_0000);
@@ -55,7 +58,12 @@ const TIMER_INTERRUPT: u32 = 30;
 const BUTTON_INTERRUPT: u32 = 39;
 const FIRST_DEVICE_INTERRUPT: u32 = 48;
 
+const DISTRIBUTOR_CALL_CORES: u64 = INTERRUPT_DISTRIBUTOR + 0xF00;
+const FIRST_CALLED_CORE_SHIFT: usize = 16;
+const CALL_FROM_ANOTHER_CORE: u32 = 0;
+
 const PSCI_SYSTEM_OFF: u64 = 0x8400_0008;
+const PSCI_START_CORE: u64 = 0xC400_0003;
 
 static FIRMWARE_IS_ABOVE_HYPERVISOR: AtomicBool = AtomicBool::new(false);
 
@@ -103,11 +111,20 @@ pub fn remember_starting_level(level: u64) {
     FIRMWARE_IS_ABOVE_HYPERVISOR.store(level == 2, Ordering::Relaxed);
 }
 
-pub fn enable_timer_interrupt() {
-    write_register(DISTRIBUTOR_ENABLE, 1 << TIMER_INTERRUPT);
+pub fn enable_interrupts_of_this_core() {
+    let wanted = 1 << TIMER_INTERRUPT | 1 << CALL_FROM_ANOTHER_CORE;
+    write_register(DISTRIBUTOR_ENABLE, wanted);
     write_register(DISTRIBUTOR_CONTROL, 1);
     write_register(CPU_PRIORITY_MASK, ACCEPT_EVERY_PRIORITY);
     write_register(CPU_CONTROL, 1);
+}
+
+pub fn interrupt_core(core: usize) {
+    finish_writes();
+    write_register(
+        DISTRIBUTOR_CALL_CORES,
+        1 << (FIRST_CALLED_CORE_SHIFT + core),
+    );
 }
 
 #[expect(clippy::cast_possible_truncation)]
@@ -136,6 +153,7 @@ pub enum Interrupt {
     Timer,
     Button,
     Device { slot: usize },
+    AnotherCore,
     Unexpected,
 }
 
@@ -144,6 +162,7 @@ pub fn handle_interrupt(action: impl FnOnce(Interrupt)) {
     let number = acknowledged & INTERRUPT_NUMBER_MASK;
     action(match number.checked_sub(FIRST_DEVICE_INTERRUPT) {
         _ if number == TIMER_INTERRUPT => Interrupt::Timer,
+        _ if number == CALL_FROM_ANOTHER_CORE => Interrupt::AnotherCore,
         _ if number == BUTTON_INTERRUPT => Interrupt::Button,
         Some(slot) if (slot as usize) < DEVICE_SLOTS => Interrupt::Device {
             slot: slot as usize,
@@ -153,16 +172,28 @@ pub fn handle_interrupt(action: impl FnOnce(Interrupt)) {
     write_register(CPU_END_OF_INTERRUPT, acknowledged);
 }
 
-pub fn power_off() -> ! {
+pub fn start_core(core: usize, entry: u64, stack_top: u64) -> bool {
+    finish_writes();
+    ask_firmware(PSCI_START_CORE, [core as u64, entry, stack_top]) == 0
+}
+
+fn ask_firmware(request: u64, details: [u64; 3]) -> u64 {
+    let [first, second, third] = details;
+    let answer;
     unsafe {
         if FIRMWARE_IS_ABOVE_HYPERVISOR.load(Ordering::Relaxed) {
-            asm!("smc #0", inout("x0") PSCI_SYSTEM_OFF => _,
-                 out("x1") _, out("x2") _, out("x3") _, options(nostack));
+            asm!("smc #0", inout("x0") request => answer, inout("x1") first => _,
+                 inout("x2") second => _, inout("x3") third => _, options(nostack));
         } else {
-            asm!("hvc #0", inout("x0") PSCI_SYSTEM_OFF => _,
-                 out("x1") _, out("x2") _, out("x3") _, options(nostack));
+            asm!("hvc #0", inout("x0") request => answer, inout("x1") first => _,
+                 inout("x2") second => _, inout("x3") third => _, options(nostack));
         }
     }
+    answer
+}
+
+pub fn power_off() -> ! {
+    ask_firmware(PSCI_SYSTEM_OFF, [0; 3]);
     loop {
         unsafe { asm!("wfe", options(nomem, nostack)) };
     }

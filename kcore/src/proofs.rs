@@ -1,10 +1,14 @@
+use crate::budgets::{Budgets, LEAST_URGENT, Limits};
 use crate::capability::ProcessId;
+use crate::cores::Cores;
 use crate::frames::{FrameIndex, FramePool};
+use crate::guessing::{Identity, Protection, protection_for};
 use crate::paging::{
     BLOCK_SIZE, Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelBlock, KernelPage,
-    MapError, PhysicalPage, TableMemory, USER_END, UserAccess, UserPage, index_at, lookup,
-    map_kernel, map_kernel_block, map_user,
+    MapError, PhysicalPage, TableMemory, USER_END, UserAccess, UserPage, Visibility, index_at,
+    lookup, map_kernel, map_kernel_block, map_user,
 };
+use crate::system::Urgency;
 
 const FRAMES: usize = 4;
 const OWNERS: usize = 2;
@@ -22,7 +26,7 @@ fn allocated_frame_was_free_and_no_other_frame_changes_owner() {
     let before = any_consistent_pool();
     let owner: ProcessId = kani::any();
     let mut after = before.clone();
-    let allocated = after.allocate(owner);
+    let allocated = after.take(owner);
     assert!(after.is_consistent());
     for index in 0..FRAMES {
         let frame = FrameIndex::from_index(index);
@@ -163,7 +167,7 @@ fn any_kernel_access() -> KernelAccess {
 fn memory_with_one_block(
     addresses: [PhysicalPage; TABLES],
     block: KernelBlock,
-    access: KernelAccess,
+    access: (KernelAccess, Visibility),
 ) -> EmptyTablesWithFewWrites {
     kani::assume(addresses[0] != addresses[1]);
     kani::assume(addresses[0] != addresses[2]);
@@ -191,8 +195,8 @@ fn mapping_a_block_makes_only_that_block_reachable() {
     let block = KernelBlock::new(kani::any(), target);
     kani::assume(block.is_some());
     let block = block.unwrap();
-    let access = any_kernel_access();
-    let memory = memory_with_one_block(addresses, block, access);
+    let (access, visibility) = (any_kernel_access(), kani::any());
+    let memory = memory_with_one_block(addresses, block, (access, visibility));
     let probe: u64 = kani::any();
     kani::assume(probe >= KERNEL_START);
     let found = lookup(&memory, addresses[0], probe);
@@ -201,7 +205,7 @@ fn mapping_a_block_makes_only_that_block_reachable() {
     if let Some(found) = found {
         let offset = (probe - block.address()) / 4096 * 4096;
         let page = PhysicalPage::new(target.address() + offset).unwrap();
-        assert!(found == access.descriptor(page));
+        assert!(found == access.descriptor(page, visibility));
     }
     kani::cover!(inside);
     kani::cover!(!inside);
@@ -218,7 +222,7 @@ fn no_page_can_be_mapped_over_a_block() {
     let block = KernelBlock::new(kani::any(), any_physical_page());
     kani::assume(block.is_some());
     let block = block.unwrap();
-    let mut memory = memory_with_one_block(addresses, block, any_kernel_access());
+    let mut memory = memory_with_one_block(addresses, block, (any_kernel_access(), kani::any()));
     let page = KernelPage::new(kani::any());
     kani::assume(page.is_some());
     let page = page.unwrap();
@@ -228,7 +232,7 @@ fn no_page_can_be_mapped_over_a_block() {
         addresses[0],
         page,
         any_physical_page(),
-        any_kernel_access(),
+        (any_kernel_access(), kani::any()),
         |memory| Ok::<_, ()>(memory.addresses[2]),
     );
     assert!(mapped == Err(MapError::AlreadyMapped));
@@ -245,8 +249,10 @@ fn no_user_page_is_writable_and_executable_or_runs_as_kernel() {
 #[kani::proof]
 #[kani::unwind(5)]
 fn no_kernel_page_is_user_accessible_or_writable_and_executable() {
-    let found = any_kernel_access().descriptor(any_physical_page());
+    let visibility = kani::any();
+    let found = any_kernel_access().descriptor(any_physical_page(), visibility);
     assert!(!found.user_may_access());
+    assert!(found.is_kept_for_every_table() == (visibility == Visibility::InEveryTable));
     assert!(!(found.anyone_may_write() && found.kernel_may_execute()));
 }
 
@@ -417,4 +423,77 @@ fn mapping_a_page_into_any_tables_changes_no_other_page() {
     kani::cover!(mapped.is_ok() && !same_page && before.is_some());
     kani::cover!(mapped == Err(MapError::AlreadyMapped));
     kani::cover!(mapped == Err(MapError::NoTable(())) && used == 1);
+}
+
+#[kani::proof]
+#[kani::solver(cadical)]
+#[kani::unwind(5)]
+fn no_process_keeps_its_urgency_after_it_used_up_its_time() {
+    const PROCESSES: usize = 3;
+    let usual: [Urgency; PROCESSES] = kani::any();
+    let limits: Limits = kani::any();
+    let before: Budgets<PROCESSES> = kani::any();
+    let is_honest = |budgets: &Budgets<PROCESSES>| {
+        let all_spent = budgets.used_together >= limits.together;
+        (0..PROCESSES).all(|process| {
+            let now = budgets.urgencies[process];
+            let is_spent = all_spent || budgets.used[process] >= limits.alone;
+            now == LEAST_URGENT || now == usual[process] && !is_spent
+        })
+    };
+    kani::assume(limits.alone > 0 && limits.together > 0);
+    kani::assume(is_honest(&before));
+    let (process, ran_for, now) = (kani::any(), kani::any(), kani::any());
+    let mut after = before.clone();
+    after.charge(process, ran_for, now, limits, &usual);
+    assert!(is_honest(&after));
+    if now >= before.period_ends {
+        assert!(after.urgencies == usual);
+    } else {
+        assert!(after.period_ends == before.period_ends);
+        assert!(after.used_together >= before.used_together);
+        for other in 0..PROCESSES {
+            let was_urgent = before.urgencies[other] != LEAST_URGENT;
+            assert!(was_urgent || after.urgencies[other] == LEAST_URGENT);
+        }
+    }
+    kani::cover!(now < before.period_ends && after.urgencies != before.urgencies);
+    kani::cover!(now >= before.period_ends);
+}
+
+#[kani::proof]
+#[kani::unwind(5)]
+fn some_core_always_wakes_up_by_the_earliest_deadline() {
+    let mut cores = Cores::<3, 1>::none_started();
+    cores.started = kani::any();
+    cores.alarms = kani::any();
+    let core: usize = kani::any();
+    kani::assume(core < 3 && cores.started[core]);
+    let own: u64 = kani::any();
+    let deadline: u64 = kani::any();
+    let alarm = cores.plan_alarm(core, own, deadline);
+    assert!(cores.wakes_by(deadline));
+    assert!(alarm <= own);
+    kani::cover!(alarm > deadline);
+    kani::cover!(alarm == deadline && alarm < own);
+}
+
+#[kani::proof]
+fn no_processor_runs_without_a_reason_to_trust_it() {
+    let processor: Identity = kani::any();
+    let separate_tables: bool = kani::any();
+    let keeps_kernel_memory_hidden = separate_tables || processor.features >> 60 != 0;
+    let forgets_history = processor.memory_features >> 60 != 0;
+    let model = processor.main & 0xFF00_FFF0;
+    let is_simple = model == 0x4100_D030 || model == 0x4100_D050;
+    match protection_for(processor, separate_tables) {
+        Some(Protection::NotNeeded) => {
+            assert!(is_simple || (keeps_kernel_memory_hidden && forgets_history));
+        }
+        Some(Protection::ReplaceHistory { rounds }) => {
+            assert!(keeps_kernel_memory_hidden && rounds >= 24);
+        }
+        Some(Protection::ClearHistory) => assert!(keeps_kernel_memory_hidden),
+        None => assert!(!is_simple),
+    }
 }

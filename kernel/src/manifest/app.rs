@@ -1,9 +1,9 @@
 use super::{
-    BUTTON_PROCESS, CONSOLE_PROCESS, DISK_DATA, DISK_PROCESS, DISPLAY_PROCESS, DRAWING_TO_WRITE,
-    Entry, OWNER_PROCESS, Region, SCREEN_PAGES, SERVICES, SHARED_BY_SERVICES, SOUND_SAMPLES,
-    SPEAKER_PROCESS, TOUCH_PROCESS, URGENCY_OF_APPS, View, ViewAccess, button, console,
-    delivery_in, disk, display, endpoint_of, receive_at, send_to, service, speaker, touch,
-    with_regions_of_services,
+    BUTTON_PROCESS, DISK_DATA, DISK_PROCESS, DISPLAY_PROCESS, DRAWING_TO_WRITE, Entry,
+    NETWORK_PROCESS, OWNER_PROCESS, Region, SCREEN_PAGES, SERVICES, SHARED_BY_SERVICES,
+    SOUND_SAMPLES, SPEAKER_PROCESS, TOUCH_PROCESS, URGENCY_OF_APPS, View, ViewAccess, button,
+    console, delivery_in, disk, display, endpoint_of, network, print_as, receive_at, send_to,
+    service, speaker, touch, with_regions_of_services,
 };
 use crate::programs::{
     APPBOX, HOARDER, INTRUDER, KEEPER, MODEMBOX, Program, SHELL_SERVICE, STOREBOX, TEXTBOX,
@@ -26,7 +26,7 @@ const APP_STACK_PAGES: usize = 128;
 const URGENCY_OF_SHELL: Urgency = Urgency(1);
 const SHELL_QUOTA: u16 = 128;
 const SHELL_STACK_PAGES: usize = 32;
-const SHELL_RIGHTS: usize = 7 + 2 * SURFACES;
+const SHELL_RIGHTS: usize = 8 + 2 * SURFACES;
 const STORE_PROCESS: usize = SERVICES;
 const KEEPER_PROCESS: usize = SERVICES + 1;
 const TEXTS_PROCESS: usize = SERVICES + 2;
@@ -48,7 +48,7 @@ const WINDOW_OF_TEXTS: usize = SURFACES;
 const WINDOW_COUNT: usize = SURFACES + 1;
 const MANAGER_OF_STORE: Badge = Badge(1 << 63 | (WINDOW_OF_KEEPER as u64) << 32);
 const WINDOWS: Region = Region::after(SOUND_SAMPLES, WINDOW_COUNT as u64 * PAGES_PER_WINDOW);
-const LIST_PAGES: u64 = 5;
+const LIST_PAGES: u64 = 5 + 17 + 65 + 50;
 const PACKAGE_PAGES: u64 = 1 + (1 << 20) / PAGE_SIZE;
 const PACKAGES: Region = Region::after(DELIVERY_REGION, LIST_PAGES + APPS * PACKAGE_PAGES);
 const PACKAGE_ADDRESS: u64 = 0x6900_0000;
@@ -111,7 +111,7 @@ static RIGHTS_OF_KEEPER: [Capability; 8] = [
         badge: MANAGER_OF_STORE,
     },
     supervise(STORE_PROCESS),
-    send_to(CONSOLE_PROCESS),
+    print_as(KEEPER_PROCESS),
     Capability::Send {
         endpoint: endpoint_of(TEXTS_PROCESS),
         badge: BADGE_OF_MESSAGES,
@@ -138,7 +138,7 @@ static RIGHTS_OF_TEXTS: [Capability; 5] = [
         endpoint: endpoint_of(SHELL_PROCESS),
         badge: BADGE_OF_TEXTS,
     },
-    send_to(CONSOLE_PROCESS),
+    print_as(TEXTS_PROCESS),
 ];
 static RIGHTS_OF_MODEM: [Capability; 2] = [receive_at(MODEM_PROCESS), send_to(TEXTS_PROCESS)];
 static VIEWS_OF_HOME: [View; 2] = [surface_to_draw(0), package_of(0)];
@@ -239,7 +239,7 @@ const fn every_view_of_an_app() -> [[View; 3]; SURFACES] {
 
 const fn rights_of_surface(surface: usize) -> [Capability; 3] {
     [
-        send_to(CONSOLE_PROCESS),
+        print_as(process_of(surface)),
         Capability::Send {
             endpoint: endpoint_of(SHELL_PROCESS),
             badge: Badge(surface as u64),
@@ -293,6 +293,7 @@ const fn every_right_of_the_shell() -> [Capability; SHELL_RIGHTS] {
     rights[4 + 2 * SURFACES] = supervise(KEEPER_PROCESS);
     rights[5 + 2 * SURFACES] = send_to(BUTTON_PROCESS);
     rights[6 + 2 * SURFACES] = send_to(SPEAKER_PROCESS);
+    rights[7 + 2 * SURFACES] = supervise(SPEAKER_PROCESS);
     rights
 }
 
@@ -302,7 +303,11 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[TOUCH_PROCESS] = touch();
     entries[BUTTON_PROCESS] = button();
     entries[DISK_PROCESS] = disk();
-    entries[SPEAKER_PROCESS] = speaker();
+    entries[NETWORK_PROCESS] = network();
+    entries[SPEAKER_PROCESS] = Entry {
+        reports_to: Some(endpoint_of(SHELL_PROCESS)),
+        ..speaker()
+    };
     let mut surface = 0;
     while surface < SURFACES {
         let is_home = surface == 0;

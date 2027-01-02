@@ -26,6 +26,20 @@ local WORDS = {
 		delete = "Delete the last digit",
 		new = "Choose a passcode with 6 or more digits",
 		again = "Type the same passcode again",
+		renew = "Choose a new passcode with 6 or more digits",
+		now = "Enter your current passcode to choose a new one",
+		keep = "Keep the old passcode",
+		widgets = "Widgets",
+		apps = "Apps",
+		add = "Add",
+		done = "Done",
+		empty = "Put what your apps show here. Press Add to choose.",
+		none = "No app offers a widget yet. Open an app once and look again.",
+		hide = "Hide",
+		gone = "This app no longer offers this widget",
+		small = "Small",
+		medium = "Medium",
+		large = "Large",
 		different = "The passcodes were different. Choose one again.",
 		enter = "Enter your passcode",
 		checking = "Checking…",
@@ -35,8 +49,12 @@ local WORDS = {
 		digits = "%d digits entered",
 		seconds = "%d seconds",
 		minutes = "%d minutes",
-		offer = "Install this app? It can only reach its own data.",
+		offer = "Install this app? It can only reach its own data. The phone doesn't know who made it.",
 		install = "Install",
+		newer = "Update this app? It comes from the same maker as the one you have, and keeps what it saved. The phone doesn't know who the maker is.",
+		update = "Update",
+		old = "You already have this version of the app, or a newer one.",
+		unsigned = "This app can't be installed, because nobody signed it.",
 		later = "Not now",
 		name = "This app can't be installed, because its name isn't allowed.",
 		taken = "This app can't be installed, because its name looks like an app that you have.",
@@ -64,6 +82,20 @@ local WORDS = {
 		delete = "Xóa số cuối",
 		new = "Chọn mật mã có ít nhất 6 chữ số",
 		again = "Nhập lại mật mã vừa chọn",
+		renew = "Chọn mật mã mới có ít nhất 6 chữ số",
+		now = "Nhập mật mã hiện tại để chọn mật mã mới",
+		keep = "Giữ mật mã cũ",
+		widgets = "Tiện ích",
+		apps = "Ứng dụng",
+		add = "Thêm",
+		done = "Xong",
+		empty = "Đặt thông tin từ ứng dụng ở đây. Bấm Thêm để chọn.",
+		none = "Chưa ứng dụng nào có tiện ích. Hãy mở một ứng dụng rồi xem lại.",
+		hide = "Ẩn",
+		gone = "Ứng dụng không còn tiện ích này",
+		small = "Nhỏ",
+		medium = "Vừa",
+		large = "Lớn",
 		different = "Hai mật mã khác nhau. Hãy chọn lại.",
 		enter = "Nhập mật mã",
 		checking = "Đang kiểm tra…",
@@ -73,8 +105,12 @@ local WORDS = {
 		digits = "Đã nhập %d chữ số",
 		seconds = "%d giây",
 		minutes = "%d phút",
-		offer = "Cài ứng dụng này? Ứng dụng chỉ truy cập được dữ liệu của chính nó.",
+		offer = "Cài ứng dụng này? Ứng dụng chỉ truy cập được dữ liệu của chính nó. Điện thoại không biết ai tạo ra nó.",
 		install = "Cài đặt",
+		newer = "Cập nhật ứng dụng này? Bản mới đến từ cùng nhà phát triển với bản bạn đang có và giữ lại dữ liệu đã lưu. Điện thoại không biết nhà phát triển là ai.",
+		update = "Cập nhật",
+		old = "Bạn đã có phiên bản này hoặc phiên bản mới hơn.",
+		unsigned = "Không thể cài ứng dụng này vì tệp chưa được ký.",
 		later = "Để sau",
 		name = "Không thể cài ứng dụng này vì tên không hợp lệ.",
 		taken = "Không thể cài ứng dụng này vì tên giống một ứng dụng bạn đã có.",
@@ -120,11 +156,15 @@ end)
 
 local leaving = ui.state(nil :: home.Installed?)
 
+local function nameHeight(): number
+	return math.ceil(16 * math.max(1, ui.env.textSize))
+end
+
 local function launcher(app: home.Installed): ui.View
 	local button = ui.Button(
 		ui.Column {
 			tile(app, 60),
-			ui.Text(nameOf(app)):font(12):color(INK):lineLimit(1),
+			ui.Text(nameOf(app)):font(12):color(INK):lineLimit(1):shrinkText(0.6):frame({ minHeight = nameHeight() }),
 		}
 			:gap(6)
 			:frame({ maxWidth = math.huge }),
@@ -160,10 +200,36 @@ local function counted(texts: { count: number }): string
 	return if texts.count == 1 then word("text") else string.format(word("texts"), texts.count)
 end
 
+local BAR_CARD = { width = 200, height = 36, scale = 0.72 }
+
+local function barCard(place: home.Place): ui.View | false
+	for _, card in home.live() do
+		local app = appWith(card.app)
+		if app and card.app ~= place.front and table.find(card.sizes, "compact") then
+			return ui.Stack {
+				ui.Row { tile(app, 24), home.LiveCard(card, "compact"):grow(1) }
+					:gap(4)
+					:padding({ leading = 6 })
+					:frame({ width = BAR_CARD.width, height = BAR_CARD.height })
+					:color("text")
+					:background("surface")
+					:corner(18)
+					:clip()
+					:scale(BAR_CARD.scale),
+			}
+				:frame({ width = BAR_CARD.width * BAR_CARD.scale, height = ui.env.safeTop })
+				:describe({ group = nameOf(app) })
+		end
+	end
+	return false
+end
+
 local function bar(name: string?, place: home.Place): ui.View
 	local rings, texts = place.rings, place.texts
 	return ui.Row {
 		ui.Text(name or ""):lineLimit(1),
+		ui.Spacer(),
+		if place.view == "app" and not place.dark then barCard(place) else false,
 		ui.Spacer(),
 		name and #rings > 0 and ui.Icon("bell")
 			:font(16)
@@ -179,8 +245,8 @@ local function bar(name: string?, place: home.Place): ui.View
 		:height(ui.env.safeTop)
 end
 
-local function strip(): ui.View
-	return ui.Stack { ui.Capsule():fill("text"):opacity(0.35):width(96):height(4) }
+local function strip(color: string): ui.View
+	return ui.Stack { ui.Capsule():fill(color):opacity(0.35):width(96):height(4) }
 		:height(ui.env.safeBottom)
 		:frame({ maxWidth = math.huge })
 		:describe(HIDDEN)
@@ -262,6 +328,41 @@ local function arrived(place: home.Place): ui.View | false
 		:transition("fade")
 end
 
+local function liveCard(app: home.Installed, card: home.Live, size: "compact" | "expanded"): ui.View
+	local shown = if size == "compact"
+		then ui.Row { tile(app, 24), home.LiveCard(card, size):frame({ maxWidth = math.huge, height = 36 }):clip() }
+			:gap(4)
+			:padding({ top = 6, bottom = 6, leading = 12, trailing = 4 })
+		else ui.Column {
+			ui.Row { tile(app, 20), ui.Text(nameOf(app)):font("footnote"):bold():lineLimit(1) }
+				:gap(6)
+				:padding({ top = 10, leading = 14 }),
+			home.LiveCard(card, size):frame({ maxWidth = math.huge, maxHeight = 110 }):fixedSize("vertical"):clip(),
+		}:align("leading")
+	return shown:color("text"):background("background"):corner(18)
+end
+
+local function liveCards(most: number, place: home.Place): { ui.Child }
+	local isLocked = place.view == "lock"
+	local size: "compact" | "expanded" = if isLocked or ui.env.height < 700 then "compact" else "expanded"
+	local found: { ui.Child } = {}
+	for _, card in home.live() do
+		local app = appWith(card.app)
+		if app and #found < most and table.find(card.sizes, size) then
+			local shown = liveCard(app, card, size)
+			if isLocked then
+				shown = shown:width(300)
+			else
+				shown = ui.Button(shown, function() home.open(app.id) end):contextMenu({
+					{ label = word("hide"), icon = "close", run = function() home.hideLive(app.id) end },
+				})
+			end
+			table.insert(found, shown:describe({ group = nameOf(app) }):transition("fade"):id(`{card.app} {card.index}`))
+		end
+	end
+	return found
+end
+
 local function question(app: home.Installed, text: string, actions: { ui.Child }): ui.View
 	return ui.Column {
 		ui.Row {
@@ -291,11 +392,23 @@ local function choice(label: string, run: () -> ()): ui.View
 	)
 end
 
+local function wanted(): home.Installed?
+	for _, app in home.apps() do
+		if app.id == home.place().removes and app.canRemove then
+			return app
+		end
+	end
+	return nil
+end
+
 local function asked(): ui.View | false
-	local app, offer = leaving.value, home.offer()
+	local app, offer = leaving.value or wanted(), home.offer()
 	if app then
 		local function done()
 			leaving.value = nil
+			if home.place().removes then
+				home.dismiss()
+			end
 		end
 		return question(app, word("confirm"), {
 			choice("cancel", done),
@@ -307,15 +420,18 @@ local function asked(): ui.View | false
 	elseif offer and offer.refusal ~= "" then
 		return question(offer.app, word(offer.refusal), { choice("ok", home.decline) })
 	elseif offer then
-		return question(offer.app, word("offer"), { choice("later", home.decline), choice("install", home.install) })
+		return question(offer.app, word(if offer.updates then "newer" else "offer"), {
+			choice("later", home.decline),
+			choice(if offer.updates then "update" else "install", home.install),
+		})
 	end
 	return false
 end
 
 local function today(): ui.View
 	return ui.Column {
-		ui.Text(clock(now.value)):font(72):evenDigits(),
-		ui.Text(ui.formatDate(now.value, "dddd, d MMMM")):font("heading"),
+		ui.Text(clock(now.value)):font(72):evenDigits():lineLimit(1):shrinkText(0.5),
+		ui.Text(ui.formatDate(now.value, "dddd, d MMMM")):font("heading"):lineLimit(1):shrinkText(0.6),
 	}
 		:align("leading")
 		:color(INK)
@@ -354,13 +470,14 @@ local function watchdog(): ui.View
 		:describe(HIDDEN)
 end
 
-local ROW, ROW_GAP, MOST_ROWS = 82, 20, 3
+local TILE, ROW_GAP, MOST_ROWS = 66, 20, 3
 
 local function launchers(place: home.Place): ui.View
 	local found: { ui.Child } = {}
 	for _, app in home.apps() do
 		table.insert(found, launcher(app):id(app.id))
 	end
+	local row = TILE + nameHeight()
 	local rows = math.clamp(math.ceil(#found / 4), 1, MOST_ROWS)
 	return ui.Column {
 		ui.Row {
@@ -372,12 +489,13 @@ local function launchers(place: home.Place): ui.View
 			:align("top")
 			:padding({ top = 28 }),
 		ui.Spacer(),
+		ui.Group(liveCards(1, place)),
 		ringing(place),
 		arrived(place),
 		troubled(place),
 		asked(),
 		ui.Scroll("vertical", { ui.Grid(4, found):gap(ROW_GAP) })
-			:frame({ minHeight = ROW, maxHeight = rows * (ROW + ROW_GAP) - ROW_GAP })
+			:frame({ minHeight = row, maxHeight = rows * (row + ROW_GAP) - ROW_GAP })
 			:layoutPriority(1),
 	}
 		:gap(24)
@@ -390,6 +508,131 @@ local function launchers(place: home.Place): ui.View
 		:frame({ maxWidth = math.huge, maxHeight = math.huge })
 		:background(watchdog(), "topTrailing")
 		:style(Launcher)
+end
+
+local GAP = 16
+local adding = ui.state(false)
+
+local function widget(placed: home.Placed): ui.View
+	local whole = ui.env.width - 2 * GAP
+	local half = (whole - GAP) / 2
+	local app = appWith(placed.app)
+	return ui.Button(
+		ui.Stack {
+			if placed.index then home.Widget(tostring(placed.number)) else ui.Text(word("gone")):font("footnote"):textAlign("center"):padding(12),
+		}
+			:frame({
+				width = if placed.size == "small" then half else whole,
+				height = if placed.size == "large" then whole else half,
+			})
+			:background("surface")
+			:corner(22)
+			:clip(),
+		function() home.openWidget(placed) end
+	)
+		:describe({ group = if app then nameOf(app) else word("gone") })
+		:contextMenu({
+			{ label = word("remove"), icon = "delete", role = "danger", run = function() home.takeWidget(placed) end },
+		})
+end
+
+local function shelves(all: { home.Placed }): { ui.Child }
+	local rows: { { home.Placed } } = {}
+	local open: { home.Placed }? = nil
+	for _, placed in all do
+		if placed.size == "small" and open then
+			table.insert(open, placed)
+			open = nil
+		else
+			local row = { placed }
+			table.insert(rows, row)
+			if placed.size == "small" then
+				open = row
+			end
+		end
+	end
+	local found: { ui.Child } = {}
+	for _, row in rows do
+		local first, second = row[1], row[2]
+		table.insert(found, ui.Row { widget(first), if second then widget(second) else false, ui.Spacer() }:gap(GAP):id(first.number))
+	end
+	return found
+end
+
+local function offered(known: home.Known): ui.View | false
+	local app = appWith(known.app)
+	if not app then
+		return false
+	end
+	local sizes: { ui.Child } = {}
+	for _, size in known.sizes do
+		table.insert(sizes, choice(size, function()
+			home.placeWidget(known, size)
+			adding.value = false
+		end))
+	end
+	return ui.Row {
+		tile(app, 36),
+		ui.Column {
+			ui.Text(known.title):bold():lineLimit(1),
+			ui.Text(nameOf(app)):font("footnote"):lineLimit(1),
+			ui.Row(sizes):gap(4),
+		}
+			:align("leading")
+			:gap(4),
+		ui.Spacer(),
+	}
+		:gap(12)
+		:padding(12)
+		:background("surface")
+		:corner(16)
+		:id(`{known.app} {known.index}`)
+end
+
+local function board(): ui.View
+	local all = home.board()
+	local shown: { ui.Child } = {}
+	if adding.value then
+		for _, known in all.known do
+			table.insert(shown, offered(known))
+		end
+	else
+		shown = shelves(all.placed)
+	end
+	if #shown == 0 then
+		table.insert(shown, ui.Text(word(if adding.value then "none" else "empty")):font("footnote"):color(INK))
+	end
+	return ui.Column {
+		ui.Row {
+			ui.Text(word("widgets")):font("heading"):color(INK),
+			ui.Spacer(),
+			choice(if adding.value then "done" else "add", function() adding.value = not adding.value end),
+		},
+		ui.Scroll("vertical", { ui.Column(shown):gap(GAP):align("leading"):frame({ maxWidth = math.huge, align = "leading" }) }):grow(1),
+	}
+		:gap(12)
+		:padding({ top = ui.env.safeTop + 12, leading = GAP, trailing = GAP, bottom = ui.env.safeBottom + 20 })
+		:frame({ maxWidth = math.huge, maxHeight = math.huge })
+		:style(Launcher)
+end
+
+local page = ui.state(1)
+local Dots = ui.PagesStyle(function(parts)
+	local dots: { ui.Child } = {}
+	for index = 1, parts.count do
+		dots[index] = ui.Stack({}):width(6):height(6):corner(3):background(INK):opacity(if index == parts.current then 0.8 else 0.25)
+	end
+	return ui.Stack {
+		parts.content,
+		ui.Button(ui.Row(dots):gap(6):frame({ width = 48, height = 24 }), function() page.value = page.value % parts.count + 1 end)
+			:describe({ label = word(if page.value == 1 then "widgets" else "apps") })
+			:padding({ bottom = ui.env.safeBottom }),
+	}
+		:align("bottom")
+end)
+
+local function pages(place: home.Place): ui.View
+	return ui.Pages(page, { launchers(place), board() }):style(Dots)
 end
 
 local SHORTEST, LONGEST = 6, 23
@@ -424,21 +667,25 @@ local function waitText(seconds: number): string
 	return string.format(word("minutes"), math.ceil(seconds / 60))
 end
 
+local function isChoosing(place: home.Place): boolean
+	return place.lock == "new" or place.lock == "renew"
+end
+
 local function prompt(place: home.Place): string
 	if place.lock == "wait" or place.lock == "checking" then
 		return word("checking")
 	elseif place.lock == "failed" then
 		return word("failed")
-	elseif place.lock == "new" then
-		return word(if first.value then "again" elseif differed.value then "different" else "new")
+	elseif isChoosing(place) then
+		return word(if first.value then "again" elseif differed.value then "different" else place.lock :: string)
 	elseif (place.rest or 0) > 0 then
 		return string.format(word("rest"), waitText(place.rest or 0))
 	end
-	return word(if (place.wrong or 0) > 0 and entered.value == "" then "wrong" else "enter")
+	return word(if (place.wrong or 0) > 0 and entered.value == "" then "wrong" elseif place.renews then "now" else "enter")
 end
 
 local function isReady(place: home.Place): boolean
-	return place.lock == "new" or (place.lock == "closed" and (place.rest or 0) == 0)
+	return isChoosing(place) or (place.lock == "closed" and (place.rest or 0) == 0)
 end
 
 local KEYS = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "delete", "0", "done" }
@@ -449,7 +696,7 @@ local function keypad(place: home.Place): ui.View
 		if not isReady(current) then
 			return
 		elseif key == "done" then
-			submit(current.lock == "new")
+			submit(isChoosing(current))
 		elseif key == "delete" then
 			entered.value = string.sub(entered.value, 1, -2)
 		elseif #entered.value < LONGEST then
@@ -486,21 +733,28 @@ end
 
 local function locked(place: home.Place): ui.View
 	local rings, texts = ringing(place), arrived(place)
+	local most = if rings then 0 elseif texts or ui.env.height < 700 then 1 else 2
 	return ui.Column {
-		ui.Text(clock(now.value)):font(56):evenDigits(),
+		ui.Text(clock(now.value)):font(56):evenDigits():lineLimit(1):shrinkText(0.5),
 		ui.Spacer(),
+		ui.Group(liveCards(most, place)),
 		if rings then rings:width(300) else false,
 		if texts then texts:width(300) else false,
-		ui.Text(prompt(place)):font("footnote"):textAlign("center"):frame({ maxWidth = 280, minHeight = 40 }),
+		ui.Text(prompt(place)):font("footnote"):textAlign("center"):frame({ maxWidth = 280, minHeight = math.ceil(40 * math.max(1, ui.env.textSize)) }),
 		dots(),
 		keypad(place),
+		if place.lock == "renew"
+			then ui.Button(ui.Text(word("keep")):font("footnote"):bold():color(INK):padding(8), home.keepPasscode)
+			else false,
 	}
 		:gap(14)
 		:color(INK)
 		:padding({ top = ui.env.safeTop + 20, bottom = ui.env.safeBottom + 16 })
 		:frame({ maxWidth = math.huge, maxHeight = math.huge })
-		:onChange(isReady(place), function()
+		:onChange(`{place.lock} {isReady(place)}`, function()
 			entered.value = ""
+			first.value = nil
+			differed.value = false
 		end)
 end
 
@@ -546,20 +800,21 @@ return function()
 		local place = home.place()
 		local app = if place.view == "app" then appWith(place.front) else nil
 		local asker = appWith(place.asker)
-		local paper: any = if app
-			then "background"
+		local paper: any = if app and place.dark
+			then "black"
+			elseif app then "background"
 			else ui.linearGradient({ PAPER, PAPER_BELOW }, "top", "bottom")
 		return ui.Stack {
 			if place.view == "home"
-				then launchers(place)
+				then pages(place)
 				else false,
 			if place.view == "switcher" then switcher(place) else false,
 			if place.view == "lock" then locked(place) else false,
 			ui.Column {
 				bar(if app and asker then string.format(word("picking"), nameOf(app), nameOf(asker)) elseif app then nameOf(app) elseif place.view == "switcher" then word("running") else nil, place),
 				ui.Spacer(),
-				strip(),
-			}:color(if app then "text" else INK),
+				strip(if app and place.dark then "white" else "text"),
+			}:color(if app and place.dark then "white" elseif app then "text" else INK),
 		}
 			:frame({ maxWidth = math.huge, maxHeight = math.huge })
 			:background(paper)

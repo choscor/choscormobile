@@ -175,13 +175,25 @@ screen and who gets each touch:
   that stops it. Over another app the bar shows a bell. It sounds for
   at most 10 minutes or until the power button mutes it, and stays on the screen. Each app has one alarm,
   up to 30 days ahead, and 16 apps can have one at a time. Only the app in front can set it, so an
-  app that was silenced can't ring again until the person opens it. The phone forgets alarms when it
-  restarts.
+  app that was silenced can't ring again until the person opens it. After a restart it rings at
+  its time even before the passcode is typed, or at once if the phone was off by then, unless the phone
+  lost its power within moments of setting it.
 - `ui.phone.saveFile(name, data)` offers a file to Photos when it is a PNG or JPEG picture, and to
   Files otherwise. That app opens as it does for picking, `ui.phone.offeredFile()` gives it the
   name, and it answers with `ui.phone.finishSaving(true)` or `false`. Only after a yes does the
   keeper copy the file there, under a name that is still free. The app that saves learns only yes or
   no.
+- `ui.settings.read()` gives every app the language, colors, text size, bold text, contrast, motion,
+  transparency and screen time that the person chose. `ui.settings.change({ colors = "dark" })` is
+  true once the home screen and every open app follow it. `ui.settings.textSizes` and `screenTimes`
+  list what can be chosen, and `automatic` colors are dark from 18:00 to 6:00.
+  `ui.settings.changePasscode()` locks the phone, and the lock screen asks for the old passcode and
+  then for a new one. Only built-in number 8, Settings, can change anything, and only while it is
+  in front. No app sees a passcode.
+- `ui.settings.storage()` tells Settings, and no other app, the free and total bytes of the storage,
+  the system's version, and each app with its `id`, name, icon, color, `size` and `canRemove`. The size
+  is what its files take, with the package of an installed app. `ui.settings.removeApp(id)` only goes
+  to the home screen and asks there. The app is removed when the person says so.
 - An app that asks for what was copied gets nothing, because the phone
   can't do that yet. `--give` works only for an app that runs alone.
 
@@ -271,7 +283,8 @@ An app keeps files of its own with `ui.files.save(name, data)`, `read(name)`, `p
 `ui.Picture`, `delete(name)` and `list()`. They wait for an answer too. A name has 1 to 59 bytes, a
 file at most 4 MiB, and an app at most 8 MiB in all. A picture is made smaller until
 it has at most 2 million pixels. `picture(name, 200)` halves it while its longer side stays at 200
-pixels or more, for a grid of many. A picture that needs too much memory gives nothing: an app has
+pixels or more, for a grid of many. A JPEG of 12 million pixels
+fits, as `apps/postcard` shows. A picture that needs too much memory gives nothing: an app has
 40 MiB for opening one, less what the pictures that it still holds take, so call
 `ui.phone.forgetPicture(name)` for those it no longer shows. An app that was opened to pick can read
 its files but not change them. An app that runs alone on this computer forgets its
@@ -317,6 +330,11 @@ Screens keep clear of the camera cut-out and the rounded corners, while backgrou
 rows still reach the edge. `:ignoreSafeArea` fills the edge with the whole view, and
 `:safeAreaInset` keeps a bar in view while the content scrolls behind it.
 
+`:systemBars("dark")` makes the clock line and the home strip black while the view is on screen, for
+photos and video. An app can't hide them. Without them it could draw a lock screen of its own and
+collect the passcode. An app never has to avoid a camera cut-out or the home gesture, because its area
+ends where the two bars begin.
+
 The keyboard writes Vietnamese with Telex after a press on its `EN` key.
 
 ### Widgets
@@ -348,15 +366,23 @@ blurs, masks or other effects. An app can have 16 widgets with 32 entries for ea
 widget and 256 KiB together.
 
 `ui.liveCard` shows what is going on right now, such as a timer. Its `views` gets `"compact"` or
-`"expanded"` and returns a view, or `nil` while there is nothing to show. An app can have two, of 64
-KiB together. `ui.quickControl` is a switch or a button that the system draws itself from a title and an
+`"expanded"` and returns a view, `{ view = view, ends = date }` when it should leave by itself at that
+time, or `nil` while there is nothing to show. An app can have two, of 64 KiB together. `ui.quickControl` is a switch or a button that the system draws itself from a title and an
 icon. `run` is what it does, and `on` says whether it is on. `ui.onLink` gets the link of a widget that
 was tapped.
 
 `./app.sh apps/walks.luau --widgets` shows an app's widgets and live cards on this computer. Each
 `--tap` goes to the app first. `package/src/widget.rs` has the format and
-`apphost/tests/widgets.rs` attacks it. The limits are tested, not proved. The phone doesn't collect
-or show any of these yet.
+`apphost/tests/widgets.rs` attacks it. The limits are tested, not proved.
+
+The phone keeps the widgets that an app described last and shows the ones that the person placed on the
+second page of the home screen, 12 at most. An app that hasn't been opened since it was installed offers
+none. Small, medium and large widgets can be placed, and a tap opens the app at the link of the entry
+on show. Live cards of the three apps that
+showed something last appear on the home screen, and in the compact size on the lock screen and above
+other apps, so anyone who holds the locked phone can read them. A card stays when its app closes, until
+the app takes it back, the person hides it, its time ends or the phone restarts. The phone doesn't show
+quick controls yet. `catalog/src/board.rs` and `live.rs` have the rules.
 
 ### Wait and limits
 
@@ -384,6 +410,7 @@ smallest first. The names are:
 | `about:icon` | The name of one of the system's icons |
 | `about:name` | The app's name, 1 to 24 characters |
 | `about:name:vi` | Its name in Vietnamese, if it has one |
+| `about:version` | A whole number, left out for version 1 |
 | `source:app` | The main file |
 | `source:app/NAME` | Another file that the app loads |
 | `picture:NAME` | A PNG or JPEG picture |
@@ -397,6 +424,7 @@ name = "Notes"
 vietnamese = "Ghi chú"
 icon = "edit"
 color = "#C98A12"
+version = 2
 ```
 
 Anything else is refused, and so is an entry that is out of order or there twice. A package can
@@ -407,15 +435,39 @@ proved, and the time they leave was measured only on a computer.
 ### Installing apps
 
 ```sh
-./app.sh apps/tally --pack tally.pack
+./app.sh --new-key ~/maker.key
+./app.sh apps/tally --pack tally.pack --key ~/maker.key
 ./app.sh --deliver tally.pack
 DELIVER=tally.pack ./sim.sh
 ```
 
-The second line hands the package to the phone in the browser, the third one to the simulated
-phone. The home screen then asks whether to install it. Hold an installed app to remove it.
-There is no store, no signature and no update yet, so the person has to know where a file comes
-from.
+The first line makes a secret key, once. The third line hands the package to the phone in the browser,
+the fourth one to the simulated phone. The home screen then asks whether to install it. Hold an installed app to remove it.
+There is no store yet, so the person has to know where a file comes from.
+
+### Signed apps
+
+The phone installs only packages that their maker signed. A signed file starts with `CHOSAPP1`, the
+maker's public key of 32 bytes and a signature of 7,856 bytes over everything that follows. The phone
+checks the signature before it reads any entry. Apps that are built into the system aren't signed.
+
+- An update needs the same key and the same name as the installed app, and a higher `version`. It
+  keeps the app's data. Another maker can't update the app, and can't install one with a name that looks like it.
+- A signature shows that two files come from the same maker. It doesn't show who that is, or that the
+  app is harmless. The first time, the phone has nothing to compare with.
+- An update is saved beside the old package, and then one write to the list of apps switches to it. A
+  power cut or a disk error between any two steps leaves the old app or the new one, with its data.
+- Removing an app also forgets its maker and its version.
+- The key file isn't encrypted. Whoever has it can update your apps, and without it nobody can. There is
+  no way yet to change a key or to take one back. `--new-key` makes the file readable only by you, never
+  replaces a file, and refuses a folder in a git repository. `--sign FILE --key KEY` signs a packed app
+  later, so the key can stay on another computer.
+
+`signature/` holds the signature: SLH-DSA-SHA2-128s from the standard FIPS 205. We wrote it ourselves
+because it needs nothing but SHA-256, is small enough to read, and is expected to hold against quantum
+computers too. Its keys match an example that NIST published, and its signatures match another program's.
+It is tested, not proved, and nobody outside has reviewed it. Signing doesn't hide the key from a
+program that measures time on the same computer.
 
 - Only the home screen can ask to install or remove, and only the keeper does it.
 - The keeper reads only the `about:` entries. The rest of a package stays closed until the app's
@@ -474,6 +526,31 @@ hardware.
 The first 64 MiB of simulated memory start filled with junk instead of zeros, because a real
 phone's memory isn't cleared either. Code that forgets to clear its memory fails here too.
 
+## Starting only our own system
+
+The emulator doesn't start the kernel. It starts `loader/`, a small program that reads the system from
+the emulator, checks its signature, and only then jumps to it. A system that is missing, unsigned,
+changed, too large or signed by someone else is never started: the loader says so and turns the phone
+off.
+
+- `sim.sh` makes a secret key in `target/` the first time and signs each system it builds. The public
+  half is built into the loader. So each computer trusts only what it built itself, and there is no key
+  for a real release yet.
+- The signature is the same kind that apps have, for a different purpose, so neither counts as the other.
+- This is groundwork for secure boot, not secure boot. Nothing checks the loader itself. On a phone, its
+  chip has to do that, and not every phone lets us put our own key there.
+- Each system carries a number, its age, that the signature covers. The loader refuses a system that is
+  older than the newest one that ran, so nobody can bring back an old fault by starting an old system.
+  Raise `SYSTEM_AGE` in `sim.sh` by one when older systems must no longer start.
+- The newest age is kept in the emulator's flash memory, which stands in for the one-way fuses or the
+  protected counter of a phone. The loader only ever clears bits there, up to 2,048 in all, so a power cut
+  can't lower the age. The kernel gives no process access to it. Whoever can change
+  `target/counter` can still lower it. Deleting that file starts again from zero.
+- The age counts from the first start, before the new system has shown that it works. An update that can be undone
+  needs that step later.
+- What the loader leaves out of the check: the files that the emulator hands to the kernel, and the
+  device tree, which describes the hardware.
+
 ## The kernel
 
 The kernel is a microkernel. It handles memory, processes, messages between them, and time.
@@ -497,7 +574,29 @@ Drivers and services are ordinary processes, and so is the serial console.
   gets a notice when a process it watches stops, and chooses the number that a process starts
   with. Memory that a process shares can be set to be cleared each time it starts.
 - Every 10 ms another process gets a turn, so one that never stops can't freeze the rest.
-- A process can wait for a message until a deadline. When nobody has work, the processor
+- The kernel uses up to 8 processor cores. Only one core at a time is in the kernel: the others wait
+  for one lock, in the order they came. So the kernel's rules and their proofs are the same as on one
+  core. In the emulator with 2 cores, the longest wait was under 2 ms. Finer locks
+  would allow more at once, but each would need new proofs, and a microkernel spends little time
+  in the kernel.
+- The most urgent processes run, one on each core. When a process becomes ready, a resting core
+  gets it, or else the core with the least urgent work, if that is less urgent.
+- Before a core stops a process that runs on another core, it calls that core into the kernel and
+  waits until it no longer uses the memory of that process. A core also leaves that memory while it
+  rests or waits for the lock.
+- Processors guess what a program does next, and a hostile app can train those guesses to learn what the
+  kernel knows. On processors where Arm asks for it, the kernel replaces or clears the history of guesses
+  each time it is entered. It also limits the positions that a process names before it looks them up,
+  in a way that a wrong guess can't skip. On a processor where apps could read the kernel's memory, or
+  that is not on the list in `kcore/src/guessing.rs`, the kernel refuses to start. Cortex-A53 and A55 need
+  none of this. Cortex-A57, A72, A73 and A75, and Qualcomm's own versions of them, are refused for now.
+- The feature `hide` of the kernel gives it its own page tables, for processors where apps could read its
+  memory by wrong guesses. While a process runs, only the 8 KiB of code that enter and leave
+  the kernel are mapped. The choice is made when the kernel is built for a phone, so other phones don't
+  pay for it. No phone uses it yet: Cortex-A75 also needs help from its firmware, which the kernel doesn't
+  ask for yet, so it is still refused.
+- Devices interrupt the first core only. Slow and fast cores are treated alike.
+- A process can wait for a message until a deadline. When a core has no work, it
   sleeps until the next deadline, without a periodic tick.
 - Two processes can share memory, but only a region, address and access fixed when the kernel
   is built. Shared memory is never executable and starts empty. It keeps its contents when
@@ -514,9 +613,10 @@ Drivers and services are ordinary processes, and so is the serial console.
   chooses the addresses it writes to. The touch process can't see or change them.
 - A button process owns the simulator's power button, tells another process about each press,
   and counts the presses until they are collected.
-- The screen goes dark when the button is pressed, or after 30 seconds without a touch, even while
-  someone reads. That locks the phone if it has a passcode, and only the button or an alarm lights the
-  screen again. Touches in the dark do nothing. The screen stays black until the home screen has drawn the
+- The screen goes dark when the button is pressed, or after 30 seconds without a touch, or the
+  15 seconds to 5 minutes that the person chose, even while someone reads. That locks the phone if
+  it has a passcode, and only the button or an alarm lights the screen again. Touches in the dark do
+  nothing. The screen stays black until the home screen has drawn the
   lock with the right time, so if the home screen can't start, the phone stays dark.
 - The display can go dark and refuses drawings until it is turned on again. In the simulator that
   only makes the picture black.
@@ -526,7 +626,17 @@ Drivers and services are ordinary processes, and so is the serial console.
 - A speaker process plays two built-in sounds on the simulator's sound device: an alarm that repeats
   until it is silenced, and a short one for messages. It makes them itself from a list of notes, and
   nobody can play anything else. The kernel chooses which memory the device may touch. The device is
-  off while nothing plays. Only the shell may ask it to play, and it plays the alarm.
+  off while nothing plays. Only the shell may ask it to play, and it plays
+  the alarm, and the short sound when a text arrives while no alarm sounds. If the speaker process
+  stops, the shell starts it again for the next sound, or at once while an alarm sounds, up to 10
+  times for each alarm.
+- A network driver passes whole packets between the simulator's network card and one process, which
+  reads received packets and writes packets to send in two shared buffers of 16 KiB. The driver sees
+  only the length of a packet, not what is in it. The kernel chooses which memory the card may touch and
+  caps the length of each packet. A card that returns a buffer it never got stops the driver, and
+  restarting the driver resets the card. Nothing uses the network yet: on the phone no process may call
+  the driver, and there are no addresses, connections or encryption. In the simulator the card
+  reaches only the emulator itself, not your computer's network.
 - A service can give a right to a process that asks it, in its answer. A request can't carry a
   right, so nobody can fill a service's table of rights.
 - A process can notify another without waiting for it, if it may send to it. A notice carries
@@ -535,6 +645,10 @@ Drivers and services are ordinary processes, and so is the serial console.
 - The most urgent process that can run always runs, and equals take turns of 10 ms. Each process
   gets its urgency when the kernel is built, and apps get the lowest. A service doesn't take on
   the urgency of its callers, so call only processes that are at least as urgent as the caller.
+- In each 100 ms, a process that is more urgent than apps may use 50 ms at its urgency, and all of them
+  together 80 ms. Whoever uses more takes turns with the apps until the next 100 ms begin. So a broken
+  or hostile driver that never stops makes the phone slower, but can't freeze it. It can still drain
+  the battery, because nothing stops it.
 - Any process can ask for the date and time. The kernel reads the board's clock once at boot, to
   the second, and counts on from there. Nothing can set that clock yet.
 - `DELIVER=file ./sim.sh` hands one file from your computer to the simulated phone at boot. The
@@ -545,7 +659,7 @@ Drivers and services are ordinary processes, and so is the serial console.
   that the emulator or boot loader provides, and erases the seed. Without one, it refuses.
 - Processes can use floating point. Their registers are saved and cleared like all others.
 
-Not built yet: taking back a right that was passed on, several processor cores, and protection against speculative execution attacks such as Spectre.
+Not built yet: taking back a right that was passed on, and protection against speculative execution attacks such as Spectre.
 
 ## Encrypted storage
 
@@ -564,6 +678,11 @@ app, and it can't change that name.
 - **Wrong tries.** Each try of a passcode is counted on the disk before it is checked, and the right
   passcode clears the count. The process with the manager right can read it while the store is
   locked, so that a wait after wrong tries can outlast a restart. The store itself makes nobody wait.
+- **Settings.** The language, colors and other settings are stored next to that count without
+  encryption, because the lock screen needs them before the passcode is typed. Only the process with
+  the manager right can read or change them there.
+- **Alarms.** The time of each alarm and the number of its app are stored there too, so that an alarm
+  rings after a restart before the passcode is typed.
 - **While locked.** One process can hold the right to leave short messages, at most 256 of them, for
   texts that arrive on a locked phone. They get a place of their own at the end of the disk. The store
   encrypts each with a key that it replaces afterwards, so what is saved can't be read again before
@@ -577,13 +696,15 @@ What it doesn't protect against:
 - A weak passcode. The simulator has no security chip, so someone with a copy of the disk can guess
   as fast as their computers allow. A six-digit code falls quickly. A phone has to add a key that
   never leaves its hardware.
-- Resetting the count of wrong tries. Anyone who can write to the disk can change it.
+- Resetting the count of wrong tries, or reading and changing the settings and alarms. Anyone who can
+  write to the disk can change them.
 - Putting back an older copy of the whole disk. Noticing that needs a counter in hardware.
 - Recovering deleted data. Old encrypted blocks stay until they are written over, and anyone with
   the passcode could still read them. Flash storage may also keep copies that no software can
   reach, including the lock for an old passcode.
 - Someone who controls the phone while it is unlocked, or changes the system before the passcode
-  is typed. That needs secure boot.
+  is typed. That needs secure boot, which
+  [starting only our own system](#starting-only-our-own-system) prepares.
 - Seeing how much is stored and when it changes.
 
 ## Tested and proved
@@ -600,30 +721,39 @@ tools:
 | Layer | Command | What it covers |
 |---|---|---|
 | Boot test | `./sim.sh test` | The real kernel in the emulator: messages, a file handed over at boot, one that is too large, refused requests, attacks, quotas, passing rights, shared memory, a picture on the screen, two fingers on the touch screen, the power button, the notes of both sounds as the device plays them, a disk, stopping a busy process, restarting a crashed process, and deadlines, and that no process sees another's registers or memory |
-| Fixed permissions | `./check.sh`, and every build of the kernel | The list of processes compiled into each kernel, so the build fails when it breaks a rule. No two apps share memory, call each other or look the same to a service, except in the console's log, and no app holds a device or can stop a process or turn the phone off. Nobody receives another's messages, sees shared memory that wasn't cleared at boot, or can change where a device writes, and everything that is guaranteed fits the memory together. It covers the rights that processes start with, not those that a service gives out later |
-| Random attacks | `./sim.sh storm`, 40 boots every night and 1 for each change to what boots | Six programs make random kernel calls, with random rights, addresses and deadlines, while a watcher stops and restarts them, 5,000 rounds for each boot. The kernel is built with its own checks on, so after every call it tests all its messaging rules, and that stopped programs keep no memory or deadline. `STORM_SEED` repeats the same random choices, but the timing can differ slightly |
-| Long use | `./sim.sh long`, for three hours every night | The whole phone in the emulator, used again and again: six apps open, a seventh stops at once, and the button turns the screen off and on. Every screen has to appear, the first app has to count every tap, and no part of the phone may keep more rights, get more than 10% slower, or take more than 10% and two pages more memory in the second half than in the first. A slower leak goes unnoticed. The kernel is built with a counter that prints this at each press of the button. It installs one app once, and doesn't restart the phone |
+| Fixed permissions | `./check.sh`, and every build of the kernel | The list of processes compiled into each kernel, so the build fails when it breaks a rule. No two apps share memory, call each other or look the same to a service, and no app holds a device or can stop a process or turn the phone off. Nobody receives another's messages, sees shared memory that wasn't cleared at boot, or can change where a device writes, and everything that is guaranteed fits the memory together. It covers the rights that processes start with, not those that a service gives out later |
+| Signed system | `cargo test --release -p choscormobile-startup --target <your computer>`, and `./sim.sh boot` | A change in any tried byte, another signer, and a file that is too short or too long are refused, and so is an older system. The counter reaches every age, never goes back, and a cut at any write leaves an age between the old and the new one. In the emulator, eight wrong systems don't start, and the right one does in every other test. It is tested, not proved |
+| Random attacks | `./sim.sh storm`, 40 boots every night and 1 for each change to what boots | Six programs make random kernel calls, with random rights, addresses and deadlines, while a watcher stops and restarts them, 5,000 rounds for each boot, once on one core and once on four. The kernel is built with its own checks on, so after every call it tests all its messaging rules, and that stopped programs keep no memory or deadline. `STORM_SEED` repeats the same random choices, but the timing can differ slightly, and on four cores it always differs. That an urgent program never waits for a whole turn is checked on one core only, because on four the emulator's own threads wait for this computer |
+| Long use | `./sim.sh long` and `LONG_CORES=2 ./sim.sh long`, each for three hours every night | The whole phone in the emulator, used again and again: six apps open, a seventh stops at once, and the button turns the screen off and on. Every screen has to appear, the first app has to count every tap, and no part of the phone may keep more rights, get more than 10% slower, or take more than 10% and two pages more memory in the second half than in the first. A slower leak goes unnoticed. The kernel is built with a counter that prints this at each press of the button. On 2 cores the time depends on what else the computer does, so there the test prints the time for each round but doesn't check it. It installs one app once, and doesn't restart the phone |
 | App test | `./sim.sh app`, and at the end of `./sim.sh test` | The home screen, the shell, the store and two apps as separate processes of the real kernel in the emulator: the first app keeps its state while the other is open and while the phone is locked. After a restart a wrong passcode opens nothing, and with the right one the app finds what it saved. After 5 wrong ones, a restart doesn't end the wait, so even the right passcode opens nothing. Below the clock the phone's screen has exactly the same pixels as the picture drawn on this computer |
-| Installing apps | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a delivered app is installed after the person agrees, keeps its data after a restart, and is removed. Installed again, it gets a new number and no old data. A damaged file is refused, and a package that was cut off after its first entries stops only its own app and can be removed. It doesn't cover a power cut while an app is installed or removed, and doesn't look at the disk to see that the files of a removed app are gone |
+| Installing apps | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a delivered app is installed after the person agrees, keeps its data after a restart and an update, and is removed. An update from another maker is refused. Installed again, it gets a new number and no old data. A damaged file is refused, and a package that was cut off after its first entries stops only its own app and can be removed. It doesn't cover a power cut (see the next row), and doesn't look at the disk to see that the files of a removed app are gone |
+| Power cuts while apps change | `cargo test --release -p choscormobile-catalog --test every_cut --target <your computer>` | The steps that the phone uses to install, update and remove an app, on a simulated disk. In every order of four changes with two apps, each step is cut, refused, or done but reported as failed. The list always names apps that are there, data stays with its app, and a second try finishes. It counts a single save as all or nothing, which the storage tests check |
 | New texts | `cargo test --release -p choscormobile-shell --test new_texts --target <your computer>` | How the home and lock screens count new texts, that only Messages in front clears the count, and that the screens learn the number alone. The phone forgets the count when it restarts, except for texts that Messages hasn't taken |
-| Alarms | `cargo test --release -p choscormobile-shell --test alarms --test ringer --target <your computer>`, and `./sim.sh app` | Who can set and silence an alarm, that it rings on time and once, and that its sound ends after 10 minutes. On the real kernel in the emulator, a timer of one minute in Clock lights the dark phone, sounds until the power button mutes it, stays on the lock screen and is stopped there. That test doesn't check that Stop ends a sound that wasn't muted. It doesn't cover a wait of more than a minute on the kernel |
-| Files and picking them | `cargo test --release -p choscormobile-apphost --test phone --target <your computer>` | On this computer: each app reaches only its own files, an app installed later finds none of a removed one, an app gets only the photo or file that the person picks, and a file is saved into Photos or Files only after a yes, without replacing another. On the kernel, `./sim.sh app` checks that the file of an installed app is there after a restart. Handing a picked or saved file over on the kernel has no test that runs by itself until Photos or Files is built |
+| Alarms | `cargo test --release -p choscormobile-shell --test alarms --test ringer --target <your computer>`, and `./sim.sh app` | Who can set and silence an alarm, that it rings on time and once, and that its sound ends after 10 minutes. On the real kernel in the emulator, a timer of one minute in Clock lights the dark phone, sounds until the power button mutes it, stays on the lock screen and is stopped there. Another timer rings at its time after a restart, before the passcode is typed, and once it is stopped it doesn't ring after the next restart. That an alarm rings at once when the phone was off at its time is tested only on this computer. In a further test, the kernel stops the speaker process 0.3 seconds into the alarm, and the alarm has to be heard all the same. No test checks that Stop ends a sound that wasn't muted, or covers a speaker that still runs but whose device no longer answers: that one stays silent. They don't cover a wait of more than a minute on the kernel |
+| Settings | `cargo test --release -p choscormobile-shell --test preferences --target <your computer>`, and the phone test of the row below | Every choice comes back from its saved form, and only Settings in front can change one. On this computer the home screen and open apps follow a change at once, another app changes nothing, a new passcode needs the old one, only Settings learns which apps are installed, and an app it wants to remove stays until the person agrees. On the kernel, `./sim.sh app` checks that an app other than Settings is refused. There, dark colors and Vietnamese change Settings and the home screen at once and are still there after a restart. The other settings, a new passcode, and removing an app from Settings have no test on the kernel |
+| Widgets | `cargo test --release -p choscormobile-catalog --test board --target <your computer>`, and the phone test of the row below | What the phone keeps about widgets comes back from its saved form, damaged forms are refused, and a removed app takes its widgets along. On this computer a widget follows its app and the time, opens its app at its link, and no other app can place, remove or open one. On the kernel, `./sim.sh app` places one of Calendar, finds it after a restart with exactly the pixels drawn on this computer, sees only the lock while the phone is locked, and opens Calendar with a tap. Links, several widgets and the change at a later time have no test on the kernel |
+| Live cards | `cargo test --release -p choscormobile-catalog --test live --target <your computer>`, and the phone test of the row below | Which cards are shown and in which order, and that damaged forms are refused. On this computer a card appears at home, above another app and on the lock screen, leaves when the app, the person or its end says so, and a tap on it while the phone is locked opens nothing. On the kernel, `./sim.sh app` checks that a timer in Clock puts something on the lock screen, but not what it says |
+| Files and picking them | `cargo test --release -p choscormobile-apphost --test phone --target <your computer>` | On this computer: each app reaches only its own files, an app installed later finds none of a removed one, an app gets only the photo or file that the person picks, and a file is saved into Photos or Files only after a yes, without replacing another. On the kernel, `./sim.sh app` checks that the file of an installed app is there after a restart. An app also saves a photo of 12 million pixels in Photos there, gets it back when it is chosen, and Photos shows it. Files has no such test on the kernel |
 | Picking a contact | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: a contact is typed in, Messages asks for one, and after a tap in Contacts both screens have exactly the pixels drawn on this computer. When the person asks again and leaves, Messages gets nothing. Cancelling and a Contacts that crashes are tested only on this computer |
-| Texting | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: two texts typed in Messages reach a number that answers, the second while the phone is locked. Both are delivered, the lock and home screens show one new text until Messages opens, Messages takes both answers, and after a restart the phone still knows what it sent. The network is simulated, so nothing here shows that a real modem works |
+| Texting | `./sim.sh app`, and as part of `./sim.sh test` | On the real kernel in the emulator: two texts typed in Messages reach a number that answers, the second while the phone is locked. Both are delivered, the short sound is heard, the lock and home screens show one new text until Messages opens, Messages takes both answers, and after a restart the phone still knows what it sent. The network is simulated, so nothing here shows that a real modem works |
 | Apps that attack | `./sim.sh app`, and as part of `./sim.sh test` | Six hostile programs in place of the apps: one asks the shell and the keeper for everything that only the home screen, the keeper or Messages may ask, and five reach for pictures, the screen and packages that aren't theirs. All are stopped and the home screen goes on |
 | Idle phone | `./sim.sh app`, and as part of `./sim.sh test` | The whole phone in the emulator with the home screen open and nobody touching it: programs enter the kernel at most 3 times in 15 seconds that don't include a change of the clock. It doesn't measure battery use, and it doesn't see a wake-up that the kernel handles alone |
-| Dark screen | `./sim.sh app`, and as part of `./sim.sh test` | The whole phone in the emulator: the button and 30 seconds without a touch both turn the screen black and lock the phone with an app open or the home screen open, a touch in the dark does nothing, 20 pictures taken while it lights up show only the lock or black, and programs enter the kernel at most 3 times in 15 dark seconds. A test of every state checks that no finger stays down. The top of the screen with the clock is compared only on this computer |
+| Dark screen | `./sim.sh app`, and as part of `./sim.sh test` | The whole phone in the emulator: the button and 30 seconds without a touch both turn the screen black and lock the phone with an app open or the home screen open, a touch in the dark does nothing, 20 pictures taken while it lights up show only the lock or black, the passcode leads back to the app that was open, and programs enter the kernel at most 3 times in 15 dark seconds. A test of every state checks that no finger stays down. The top of the screen with the clock is compared only on this computer |
 | Much memory | `./sim.sh app`, and as part of `./sim.sh test` | Four programs in place of the apps, each taking 50 MiB and reading all of it back. The one in front always gets its memory, because the shell closes the app in the background that was used longest ago, and nothing else stops |
+| Reusing memory | `cargo test --release -p choscormobile-heap --target <your computer>` | 200,000 random steps from each of three starts: memory in use is never given out again, freed pieces join into one, and a full list of free pieces forgets memory instead of giving it out twice. The code that hands out the memory itself, in `user/src/heap.rs`, is only tested by the programs that run |
 | Storage tests | `cargo test --release -p choscormobile-store --target <your computer>` | The store that runs on the phone, on a simulated disk: a power cut at every write of eleven different steps, and for large files at the first, last and some middle writes, with the unfinished writes kept, lost or torn. Also thousands of cuts, restarts and disk errors in a row, changed, moved and outdated blocks, a full disk, wear, random requests, and a power cut at every write of counting a wrong or right passcode, and of leaving or clearing messages on a locked phone |
 | Storage on the phone | `./sim.sh storage`, and as part of `./sim.sh test` | The store, disk driver and kernel in the emulator: files survive a restart, apps can't reach each other's files, a stopped driver loses nothing, and killing the emulator while it saves loses no finished save. Killing it doesn't lose what the computer still holds in memory, so only the tests above cover that |
+| Network card | `cargo test --release -p choscormobile-netcard --target <your computer>`, `./prove.sh` (Kani) and `./sim.sh boot` | Proved for everything a card can say and every state of its queues: the driver never gives the card a buffer twice, never takes back one that the card doesn't have, and passes on only lengths that fit. On the real kernel, the emulator's router answers 40 questions in a row, packets that are too short, too long or from no buffer are refused, and the driver works again after a restart. No check covers that the contents of a packet are harmless |
 | Text messages | `cargo test --release -p choscormobile-sms --target <your computer>` | Reading and writing SMS: every letter of the basic alphabet, every Vietnamese letter, where a long text is cut, Vietnamese numbers in every usual form, company names, delivery reports, and 800,000 random or damaged messages. `every_delivery.rs` runs the SMS service through every order of events for one text in and one text out, of two parts each, with a full disk, a phone that locks and unlocks, and up to two power cuts, modem restarts or app crashes: no text is lost, and neither the network nor the app gets anything twice. With locking, it tries at most one busy network answer, and eight without. The service remembers the last 16 parts the app took, so an older one that the network repeats would show again. |
 | Simulated mobile network | `cargo test --release -p choscormobile-modem --target <your computer>` | The same service against a small mobile network that answers, refuses, is busy, and repeats what the phone didn't confirm. Also a flood of texts, a modem that never runs out of events, a missing part, and two long texts with the same number |
 | Every valid state | `cargo test --release -p choscormobile-kcore --target <your computer>` | Rights and messages: every step from every valid state of a system with 3 processes, 2 endpoints and 2 rights per process. Each step keeps the system valid, delivers only to the process that the right names, and gives a process a new right only if the sender held it, the process created it for its own endpoint, or a supervisor restarted it. Message contents are fixed, and a waiting message carries one of 3 rights |
 | Proofs of the design | `./prove.sh` ([Verus](https://github.com/verus-lang/verus)) | Rights and messages, for any number of processes, endpoints and rights: each step keeps the system valid, calls, replies and received messages give away only the right that was attached, and nobody keeps waiting for a stopped process |
-| Proofs of the messaging code | `./prove.sh` (Verus) | The code in `kcore/src/system.rs` and `queue.rs` does what that design says in every case, for up to 256 processes, endpoints and rights per process. It can't crash, read outside an array or loop forever. Messages arrive unchanged with the sender's badge, and a call, reply or receive changes no process that isn't part of it |
+| Proofs of the messaging code | `./prove.sh` (Verus) | The code in `kcore/src/system.rs` and `queue.rs` does what that design says in every case, for up to 256 processes, endpoints and rights per process. It can't crash, read outside an array or loop forever. Messages arrive unchanged with the sender's badge, and a call, reply or receive changes no process that isn't part of it. The process that runs next is ready, isn't on another core, and nobody else who is ready and waiting is more urgent |
+| Guessing processors | `cargo test --release -p choscormobile-kcore --test guessing --target <your computer>`, `./prove.sh` (Kani), and `./sim.sh boot` | Proved for every possible identity of a processor: the kernel goes without protection only on a Cortex-A53 or A55, or when the processor hides the kernel's memory and forgets the history itself. In the emulator, the kernel replaces the history on a Cortex-A76, doesn't on an A53, and refuses an A57. With its own page tables the kernel passes the same checks: at boot it looks up each page of its image through the tables that a process gets, and it stops when a process that reads a kernel address finds a page there. QEMU doesn't guess like a real processor, so nothing here shows that an attack fails. Clearing the history with one instruction was never run |
+| Several cores | `cargo test --release -p choscormobile-kcore --test cores --test stopping_across_cores --target <your computer>`, and every test in the emulator, on 2 cores unless `CORES` says otherwise | Every state of 3 cores and 4 processes: no process is on two cores, and a waiting one gets the least urgent core. In a model of the lock with two cores, each order of steps in which they stop each other's processes ends, and no core still uses the memory that is given back. The model is written by hand, so it doesn't prove that `kernel/src/lock.rs` does the same. The measurements use one core |
 | Proofs of waiting and supervision | `./prove.sh` (Verus) | The code in `kcore/src/waits.rs`, for up to 256 processes: a notice wakes a process that waits for it, or is kept until it is taken, and wakes nobody else. A process past its deadline is found, the earliest deadline is the one reported, and ending a wait leaves nothing of it behind. In `system.rs`: only the holder of the right to supervise a process can name it to stop or restart it. That the kernel calls this code at the right moment is only tested |
-| Proofs of memory ownership | `./prove.sh` (Verus) | The code in `kcore/src/frames.rs`, for up to 65,535 pages and 256 processes: a page that is handed out was free, it has one owner at a time, no process gets more than its quota, a process below its guaranteed amount always gets a page whatever the others hold, no page is ever lost, and stopping a process frees all its pages and nobody else's. It can't crash or loop forever. Clearing a page before its next use is the kernel's job and only tested |
-| Proofs of the code | `./prove.sh` ([Kani](https://github.com/model-checking/kani)) | For every possible input: a new mapping makes exactly one page reachable, and adding a page to tables that already hold others changes no other page, as long as each table is used in only one place (for tables at 8 possible addresses), or exactly one block of 2 MiB for the kernel, nothing can be mapped over such a block, no page is both writable and executable, no process page runs as the kernel and no kernel page is open to processes. In a pool of 4 frames and 2 owners: an allocated frame was free, and releasing touches only its owner's frames. Any four raw touch events from a fresh start give only known fingers on the screen, and never crash the reader. Every request that the disk driver accepts stays on the disk. No sound ever crashes the speaker or gets louder than its limit, and a device that lies about its buffers is noticed. Any record that says where the store begins is refused or has safe settings, a file's size always fits its blocks, and on a disk of 8 blocks a new block was free. Reading the address of a text message, the header in its first 12 octets, its date, and a body of up to 12 octets never crashes, and a part never claims a place that its message doesn't have |
+| Proofs of memory ownership | `./prove.sh` (Verus) | The code in `kcore/src/frames.rs`, for up to 65,535 pages and 256 processes: a page that is handed out was free, it has one owner at a time, no process gets more than its quota, a process below its guaranteed amount always gets a page whatever the others hold, no page is ever lost, and stopping a process frees all its pages and nobody else's. It can't crash or loop forever. A page is cleared each time it is handed out, and the kernel has no other way to ask for a page. The proof assumes that the kernel's `clear_page` really writes zeros to the page it is given, which is only tested. It doesn't cover memory that processes share, such as the pictures of apps and the buffers of drivers |
+| Proofs of the code | `./prove.sh` ([Kani](https://github.com/model-checking/kani)) | For every possible input: a new mapping makes exactly one page reachable, and adding a page to tables that already hold others changes no other page, as long as each table is used in only one place (for tables at 8 possible addresses), or exactly one block of 2 MiB for the kernel, nothing can be mapped over such a block, no page is both writable and executable, no process page runs as the kernel and no kernel page is open to processes. In a pool of 4 frames and 2 owners: an allocated frame was free, and releasing touches only its owner's frames. Any four raw touch events from a fresh start give only known fingers on the screen, and never crash the reader. Every request that the disk driver accepts stays on the disk. A process that used up its time isn't urgent again before the next period, for 3 processes and any times. With 3 cores, one that is started always wakes up by the earliest deadline. No sound ever crashes the speaker or gets louder than its limit, and a device that lies about its buffers is noticed. Any record that says where the store begins is refused or has safe settings, a file's size always fits its blocks, and on a disk of 8 blocks a new block was free. Reading the address of a text message, the header in its first 12 octets, its date, and a body of up to 12 octets never crashes, and a part never claims a place that its message doesn't have |
 
 `rustc -vV` prints the name of your computer's target on its `host` line.
 
@@ -632,9 +762,12 @@ What this leaves open:
 - The proof of the messaging code assumes that the kernel runs its steps only for a running
   process, and restarts only a stopped one. The code that does this is in `kernel/src/kernel.rs`
   and is only tested.
+- Those proofs describe one step at a time. That only one core is in the kernel, and that it sees
+  what the last one wrote, depends on the lock in `kernel/src/lock.rs`, which is only tested. The
+  emulator on an Intel or AMD computer hides some mistakes in the order of memory writes.
 - That proof doesn't cover which status a caller reads, or the number of the slot where a
   received right was put. Every valid state and the boot test check those.
-- The assembly and unsafe code in `kernel` is only tested. QEMU clears stale address
+- The assembly and unsafe code in `kernel`, `loader` and `settings` is only tested. QEMU clears stale address
   translations by itself, so `./sim.sh test` checks that the kernel ran the instruction that
   clears them, not its effect.
 - The encryption comes from the [RustCrypto](https://github.com/RustCrypto) crates. Nothing here
@@ -660,6 +793,7 @@ What this leaves open:
 | `ui/` | Layout, text and drawing, without unsafe code or outside crates |
 | `luau/` | The safe Rust side of the Luau engine, with its memory and time limits |
 | `third_party/luau/` | The Luau engine itself, in C++. The only other C++ is two small files around it, in `luau/src/`, and the C++ headers that its compiler needs, in `clib/include/` |
+| `signature/` | Signs and checks app packages and the system. Uses nothing from outside |
 | `package/` | How an app is packed. Holds no engine, so any program can read what an app says about itself |
 | `catalog/` | The list of apps: their names, numbers and the rules for installing one |
 | `keeper/` | The process that opens the storage, installs and removes apps, and gives each app the right to its own files |
@@ -673,13 +807,19 @@ What this leaves open:
 | `.claude/skills/` | How Claude proves, tests and measures each part, and reports what is not proved |
 | `prove.sh`, `proofs/` | Runs every proof, and the proved description of the messaging rules |
 | `check.sh`, `deny.toml`, `tools/check` | The code checks and their rules |
+| `loader/` | Starts first, and starts the system only when its signature is right. `boot.s` is its handwritten assembly |
+| `startup/` | The form of a signed system and the check of its signature, without unsafe code |
+| `signer/` | Signs the system on the computer that built it |
+| `settings/` | Reads the files that the emulator hands over, for the loader and the kernel |
 | `kcore/` | The kernel's decisions, without unsafe code or hardware access: rights, messages, memory ownership, page tables |
 | `kernel/src/kernel.rs` | Carries out kernel calls and switches between processes |
 | `kernel/src/manifest.rs`, `manifest/` | The fixed lists of processes, and what each may do: `rules.rs` with the rules that every list must follow, `checks.rs` with the referee and the attackers, `storage.rs` with the store, and `app.rs` with the store, its keeper, the shell, the home screen and 6 places for apps |
 | `kernel/src/memory.rs`, `processor.rs` | Access to physical memory and processor registers |
 | `kernel/src/board.rs` | Everything specific to the simulated board |
-| `kernel/src/boot.s`, `exceptions.s`, `copy.s` | All the handwritten assembly files: startup, entering and leaving the kernel, and copying memory. Jumping out of an error in the app engine takes a few more lines, in `clib/src/jump.rs` |
+| `kernel/src/boot.s`, `exceptions.s`, `copy.s` | The handwritten assembly files of the kernel: startup, entering and leaving the kernel, and copying memory. Jumping out of an error in the app engine takes a few more lines, in `clib/src/jump.rs` |
 | `kernel/build.rs`, `link.ld` | Builds the processes into the image, and where it sits in memory |
+| `heap/` | Decides which free memory a program uses next, and joins freed pieces |
+| `netcard/` | Follows which buffers the network card has, checks lengths, and lays out the memory it shares with the driver |
 | `disk/` | Checks requests to the disk, and lays out the memory it shares with the driver |
 | `modem/` | The simulated mobile network. A driver for a real modem has to offer the same `Line` from `sms/src/line.rs` |
 | `sms/` | Text messages, without unsafe code: their format, where bytes from strangers are read, and the service that sends, keeps and joins them |

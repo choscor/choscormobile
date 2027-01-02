@@ -3,22 +3,26 @@
 #![expect(clippy::float_arithmetic)]
 
 use choscormobile_app::{
-    App, AppError, Clock, Contact, Files, Hand, LONGEST_FILE_NAME, Package, Program, Request,
-    Saved, pack, unpack_all,
+    App, AppError, Clock, Contact, Extent, Files, Hand, LONGEST_FILE_NAME, Package, Program,
+    Request, Saved, Widget, pack, unpack_all,
 };
+use choscormobile_catalog::Live;
 use choscormobile_ui::{Insets, PixelRect, Point, Screen, Size, Theme};
-use choscormobile_user::clock::{ticks, ticks_per_second, ticks_to_ns};
+use choscormobile_user::clock::{VIETNAM_ZONE_MINUTES, ticks, ticks_per_second, ticks_to_ns};
 use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{Slot, random_words, receive, receive_until, unix_time_ns};
 use choscormobile_user::layout::{
-    LIST_BYTES, MOST_PACKAGE_BYTES, PACKAGE, PAGE_SIZE, STORE_WINDOW,
+    BOARD_BYTES, FACES_BYTES, FOR_HOME_BYTES, LIST_BYTES, LIVE_BYTES, MOST_PACKAGE_BYTES, PACKAGE,
+    PAGE_SIZE, STORE_WINDOW,
 };
 use choscormobile_user::screen::{HEIGHT, Rectangle, SCALE_PERCENT, WIDTH};
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
-    BAR, CANCEL_ALARM, CLOSE, DECLINE, DISMISS, Event, FILE, GIVEN, GIVES_FILE, GO_HOME, INSTALL,
-    KEEPS_FILE, LAUNCH, LOCK, LONGEST_PICKED, MAKE_ROOM, NO_APP, PICK, PICKING, REMOVE, SET_ALARM,
-    SILENCE, STORE_CLOSED, STRIP, ShellService, TAKEN, claim_store,
+    ASK_TO_REMOVE, BAR, CANCEL_ALARM, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE, DARK_BARS, DECLINE,
+    DISMISS, Event, FILE, GIVEN, GIVES_FILE, GO_HOME, HIDE_LIVE, INSTALL, KEEP_PASSCODE,
+    KEEPS_FILE, LAUNCH, LIVE, LOCK, LONGEST_PICKED, MAKE_ROOM, NO_APP, OPEN_WIDGET, PICK, PICKING,
+    PLACE_WIDGET, REMOVE, SET_ALARM, SILENCE, STORE_CLOSED, STRIP, ShellService, TAKE_WIDGET,
+    TAKEN, Ticket, WIDGETS, claim_store, read_about_apps, tell_about_widgets,
 };
 use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
@@ -51,7 +55,6 @@ const MILLISECONDS_PER_FRAME: u32 = 16;
 const LONGEST_SLEEP: u32 = 60_000;
 const LONGEST_PAUSE: u32 = 3_600_000;
 const NANOSECONDS_PER_MILLISECOND: u64 = 1_000_000;
-const VIETNAM_ZONE_MINUTES: i32 = 7 * 60;
 
 #[global_allocator]
 static HEAP: Heap = Heap::making_room_with(close_another_app);
@@ -72,6 +75,9 @@ struct Running {
     about_files: Vec<Request>,
     about_texts: Vec<Request>,
     texts: Option<TextService>,
+    ticket: Option<Ticket>,
+    new_widgets: [Option<Vec<u8>>; 2],
+    opened_widget: Option<(u64, u64)>,
     store: Option<StoreService>,
     unsaved_since: Option<u64>,
     did_not_save: bool,
@@ -82,8 +88,8 @@ fn main(argument: u64) {
     let argument = argument & !PICKING;
     let mut console = Console(CONSOLE);
     let shell = ShellService(SHELL);
-    let (store, texts, saved, is_paused) = if argument == HOME {
-        (None, None, Saved::new(), false)
+    let (opened, saved, is_paused) = if argument == HOME {
+        (Opened::default(), Saved::new(), false)
     } else {
         open_store(&shell, &mut console)
     };
@@ -104,8 +110,11 @@ fn main(argument: u64) {
                 is_picking,
                 about_files: Vec::new(),
                 about_texts: Vec::new(),
-                texts: texts.filter(|_| !is_picking),
-                store,
+                texts: opened.texts.filter(|_| !is_picking),
+                ticket: opened.ticket,
+                new_widgets: [None, None],
+                opened_widget: opened.widget,
+                store: opened.store,
                 unsaved_since: None,
                 did_not_save: false,
             }
@@ -120,13 +129,20 @@ fn close_another_app() -> bool {
     ShellService(SHELL).ask(MAKE_ROOM, NO_APP)
 }
 
-fn open_store(
-    shell: &ShellService,
-    console: &mut Console,
-) -> (Option<StoreService>, Option<TextService>, Saved, bool) {
+#[derive(Default)]
+struct Opened {
+    store: Option<StoreService>,
+    texts: Option<TextService>,
+    ticket: Option<Ticket>,
+    widget: Option<(u64, u64)>,
+}
+
+fn open_store(shell: &ShellService, console: &mut Console) -> (Opened, Saved, bool) {
     let mut is_paused = false;
+    let mut widget = None;
     loop {
         match shell.next_event() {
+            Some(Event::Widget { index, extent }) => widget = Some((index, extent)),
             Some(Event::Pause) => is_paused = true,
             Some(Event::Resume) => is_paused = false,
             Some(Event::Storage(ticket)) => {
@@ -135,17 +151,25 @@ fn open_store(
                 };
                 let texts = TextService::claim(KEEPER, ticket.0);
                 let mut store = StoreService::new(right, STORE_WINDOW);
-                match read_saved(&mut store) {
-                    Ok(saved) => return (Some(store), texts, saved, is_paused),
+                let saved = match read_saved(&mut store) {
+                    Ok(saved) => saved,
                     Err(Answer::Damaged) => {
                         let _ = writeln!(console, "what the app saved is damaged");
-                        return (Some(store), texts, Saved::new(), is_paused);
+                        Saved::new()
                     }
                     Err(_) => {
                         drop(store);
                         shell.ask(STORE_CLOSED, NO_APP);
+                        continue;
                     }
-                }
+                };
+                let opened = Opened {
+                    store: Some(store),
+                    texts,
+                    ticket: Some(ticket),
+                    widget,
+                };
+                return (opened, saved, is_paused);
             }
             Some(_) => {}
             None => {
@@ -259,11 +283,15 @@ fn program(is_home: bool) -> Result<Program, AppError> {
 }
 
 fn handed_over(most: usize) -> Vec<u8> {
+    handed_over_at(0, most)
+}
+
+fn handed_over_at(offset: usize, most: usize) -> Vec<u8> {
     let mut length = [0; size_of::<u64>()];
-    Shared::new(PACKAGE, length.len()).load(&mut length);
+    Shared::new(PACKAGE + offset, length.len()).load(&mut length);
     let length = usize::try_from(u64::from_le_bytes(length)).unwrap_or(0);
     let mut bytes = vec![0; length.min(most)];
-    Shared::new(PACKAGE + PAGE_SIZE, most).load(&mut bytes);
+    Shared::new(PACKAGE + offset + PAGE_SIZE, most).load(&mut bytes);
     bytes
 }
 
@@ -283,6 +311,7 @@ fn open(argument: u64, is_picking: bool, saved: Saved) -> Result<(App, f32), App
     program.seed = random_words().map_or(0, |[word, ..]| (word >> 32) as u32);
     program.clock = clock();
     program.saved = saved;
+    program.preferences = ShellService(SHELL).settings();
     program.is_picking = is_picking;
     if is_picking {
         let mut name = Vec::new();
@@ -325,6 +354,7 @@ impl Running {
         self.show();
         let log = self.app.take_log();
         let _ = self.console.write_str(&log);
+        let mut has_answered = false;
         for request in self.app.take_requests() {
             if request.is_about_files() {
                 self.about_files.push(request);
@@ -332,6 +362,17 @@ impl Running {
             }
             if request.is_about_texts() && self.texts.is_some() {
                 self.about_texts.push(request);
+                continue;
+            }
+            if matches!(request.kind.as_str(), "widgets" | "live") {
+                let are_live = request.kind == "live";
+                self.new_widgets[usize::from(are_live)] =
+                    (!self.is_picking).then_some(request.data);
+                continue;
+            }
+            if request.is_about_settings() {
+                self.use_settings(&request)?;
+                has_answered = true;
                 continue;
             }
             if let Some(picker) = request.picker()
@@ -345,7 +386,10 @@ impl Running {
                 self.unanswered.push(request.number);
             }
         }
-        let is_answered = self.use_files()? | self.use_texts()?;
+        self.open_widget()?;
+        self.hand_over_widgets(false);
+        self.hand_over_widgets(true);
+        let is_answered = self.use_files()? | self.use_texts()? | has_answered;
         let saves_in = self.keep_saved();
         let waits = match self.app.next_change() {
             _ if has_more || is_answered => 0,
@@ -359,6 +403,85 @@ impl Running {
         let wakes = started + u64::from(waits) * ticks_per_second() / 1000;
         receive_until(WAKES, wakes);
         Ok(())
+    }
+
+    fn open_widget(&mut self) -> Result<(), AppError> {
+        let Some(store) = self.store.as_mut() else {
+            return Ok(());
+        };
+        let Some((index, extent)) = self.opened_widget.take() else {
+            return Ok(());
+        };
+        let minute = self.app.minute();
+        let link = read_whole(store, WIDGETS).ok().and_then(|bytes| {
+            let mut widgets = Widget::read_all(&bytes)?.into_iter();
+            let widget = widgets.nth(usize::try_from(index).ok()?)?;
+            let mut faces = widget.faces.iter();
+            let face = faces.find(|face| face.extent as u64 == extent)?;
+            Some(face.at(minute)?.link.clone())
+        });
+        match link {
+            Some(link) if !link.is_empty() => self.app.open_link(&link),
+            _ => Ok(()),
+        }
+    }
+
+    fn hand_over_widgets(&mut self, are_live: bool) {
+        let (Some(store), Some(ticket)) = (self.store.as_mut(), self.ticket) else {
+            return;
+        };
+        let waiting = &mut self.new_widgets[usize::from(are_live)];
+        let Some(widgets) = waiting.take() else {
+            return;
+        };
+        let name = if are_live { LIVE } else { WIDGETS };
+        let is_known = read_whole(store, name).is_ok_and(|known| known == widgets);
+        let saved = if is_known {
+            Ok(())
+        } else {
+            store.save(name, &widgets)
+        };
+        match saved {
+            Ok(()) => tell_about_widgets(KEEPER, ticket, are_live),
+            Err(Answer::Locked | Answer::DiskFailed | Answer::NoReply) => {
+                *waiting = Some(widgets);
+                self.store = None;
+                self.shell.ask(STORE_CLOSED, NO_APP);
+            }
+            Err(problem) => {
+                let _ = writeln!(self.console, "the widgets were not saved: {problem:?}");
+            }
+        }
+    }
+
+    fn use_settings(&mut self, request: &Request) -> Result<(), AppError> {
+        if request.kind == "settings apps" {
+            let mut found = Vec::new();
+            if let Some(ticket) = self.ticket {
+                read_about_apps(KEEPER, ticket, |part| found.extend_from_slice(part));
+            }
+            let found = [found.as_slice()];
+            let is_known = !found[0].is_empty();
+            return self
+                .app
+                .answer(request.number, if is_known { &found } else { &[] });
+        }
+        if request.kind == "settings remove" {
+            let app = request.text.parse().unwrap_or(NO_APP);
+            let is_asked = self.shell.ask(ASK_TO_REMOVE, app);
+            return self
+                .app
+                .answer(request.number, if is_asked { &[b"done"] } else { &[] });
+        }
+        let found = self.shell.settings();
+        let found = match request.kind.as_str() {
+            "settings read" => found,
+            "settings change" => found
+                .and_then(|found| request.changed(found))
+                .filter(|wanted| self.shell.ask(CHANGE_SETTINGS, wanted.to_word())),
+            _ => found.filter(|_| self.shell.ask(CHANGE_PASSCODE, NO_APP)),
+        };
+        self.app.answer_about_settings(request, found)
     }
 
     fn use_files(&mut self) -> Result<bool, AppError> {
@@ -474,6 +597,18 @@ impl Running {
             self.shell.unlock(request.text.as_bytes());
             return;
         }
+        let about_widgets = match request.kind.as_str() {
+            "place widget" => Some(PLACE_WIDGET),
+            "take widget" => Some(TAKE_WIDGET),
+            "open widget" => Some(OPEN_WIDGET),
+            "hide live" => Some(HIDE_LIVE),
+            _ => None,
+        };
+        if let Some(kind) = about_widgets {
+            self.shell
+                .ask_about_widget(kind, widget_words(&request.text));
+            return;
+        }
         if request.kind == "picked" {
             let picked = request.text.as_bytes();
             let fits = picked.len() <= LONGEST_PICKED;
@@ -498,12 +633,14 @@ impl Running {
             "home" => GO_HOME,
             "dismiss" => DISMISS,
             "lock" => LOCK,
+            "keep passcode" => KEEP_PASSCODE,
             "install" => INSTALL,
             "decline" => DECLINE,
             "remove" => REMOVE,
             "silence" => SILENCE,
             "alarm" if request.text.is_empty() => CANCEL_ALARM,
             "alarm" => SET_ALARM,
+            "dark bars" => DARK_BARS,
             _ => return,
         };
         let app = request.text.parse().unwrap_or(NO_APP);
@@ -527,6 +664,7 @@ impl Running {
                 self.app.set_active(true)
             }
             Event::Storage(ticket) => {
+                self.ticket = Some(ticket);
                 self.store =
                     claim_store(KEEPER, ticket).map(|right| StoreService::new(right, STORE_WINDOW));
                 if let Some(texts) = TextService::claim(KEEPER, ticket.0) {
@@ -540,9 +678,21 @@ impl Running {
                 }
                 Ok(())
             }
+            Event::Widget { index, extent } => {
+                self.opened_widget = Some((index, extent));
+                Ok(())
+            }
+            Event::Settings(settings) => self.app.set_preferences(settings),
             Event::List => {
                 let list = handed_over(LIST_BYTES - PAGE_SIZE);
-                self.app.tell("apps", &String::from_utf8_lossy(&list))
+                self.app.tell("apps", &String::from_utf8_lossy(&list))?;
+                let board = handed_over_at(LIST_BYTES, BOARD_BYTES - PAGE_SIZE);
+                let faces = handed_over_at(LIST_BYTES + BOARD_BYTES, FACES_BYTES - PAGE_SIZE);
+                self.app.show_widgets(&faces);
+                self.app.tell("widgets", &String::from_utf8_lossy(&board))?;
+                let live = handed_over_at(FOR_HOME_BYTES - LIVE_BYTES, LIVE_BYTES - PAGE_SIZE);
+                let live = Live::unpack(&live).unwrap_or_default();
+                self.app.show_cards(live.cards())
             }
             Event::Picked => {
                 let mut picked = Vec::new();
@@ -621,4 +771,14 @@ fn visible(damage: PixelRect) -> Option<Rectangle> {
         bottom: side(damage.bottom, bottom),
     };
     (area.left < area.right && area.top < area.bottom).then_some(area)
+}
+
+fn widget_words(text: &str) -> [u64; 3] {
+    let mut words = [NO_APP; 3];
+    for (word, part) in words.iter_mut().zip(text.split(' ')) {
+        let mut extents = Extent::HOME.iter();
+        let extent = extents.find(|extent| extent.name() == part);
+        *word = extent.map_or_else(|| part.parse().unwrap_or(NO_APP), |extent| *extent as u64);
+    }
+    words
 }

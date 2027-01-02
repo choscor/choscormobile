@@ -5,13 +5,20 @@ use choscormobile_apphost::app::{About, Bundle, Clock, package};
 use choscormobile_apphost::device::Device as _;
 use choscormobile_apphost::phone::{Look, Phone};
 use choscormobile_apphost::png;
-use choscormobile_shell::{Surface, View};
+use choscormobile_package::{Secret, sign};
+use choscormobile_shell::{Slot, Surface, View};
 use choscormobile_ui::{Language, Point, Size, Theme, Touch};
 
 const SIZE: Size = Size {
     width: 360.0,
     height: 800.0,
 };
+#[derive(Clone, Copy)]
+enum Edge {
+    Bar,
+    Strip,
+}
+
 const STRIP: Point = Point { x: 180.0, y: 790.0 };
 const MIDDLE: Point = Point { x: 180.0, y: 400.0 };
 const NEW_YEAR: u64 = 1_798_797_060_000;
@@ -470,9 +477,19 @@ return function()
 	end
 end"#;
 
+fn signed_app(name: &str, source: &str, version: &str, maker: u8) -> Vec<u8> {
+    let mut bundle = app(name, source);
+    bundle.about = bundle.about.and_then(|about| about.with_version(version));
+    let secret = Secret::from_bytes(&[maker; 48]);
+    sign(&package(&bundle).pack(), &secret).expect("signed")
+}
+
 fn deliver(phone: &mut Phone, name: &str, source: &str) {
-    let packed = package(&app(name, source)).pack();
-    phone.deliver(&packed).expect("a whole package");
+    deliver_file(phone, &signed_app(name, source, "1", 1));
+}
+
+fn deliver_file(phone: &mut Phone, file: &[u8]) {
+    phone.deliver(file).expect("a file");
     settle(phone);
 }
 
@@ -550,19 +567,50 @@ fn a_look_alike_is_not_installed() {
 #[test]
 fn a_damaged_file_is_refused_and_the_home_screen_lives() {
     let mut phone = phone(&[("Notes", HONEST)]);
-    let whole = package(&app("Music", HONEST)).pack();
-    for file in [
-        &b"no app at all"[..],
-        &whole[..whole.len() - 1],
-        &[0xFF; 99],
+    let plain = package(&app("Music", HONEST)).pack();
+    let whole = signed_app("Music", HONEST, "1", 1);
+    let broken = sign(&plain[..plain.len() - 1], &Secret::from_bytes(&[1; 48])).expect("signed");
+    for (file, problem) in [
+        (&b"no app at all"[..], "nobody signed it"),
+        (&plain, "nobody signed it"),
+        (&whole[..whole.len() - 1], "damaged"),
+        (&broken, "damaged"),
+        (&[0xFF; 99], "nobody signed it"),
     ] {
-        phone.deliver(file).expect("a file");
-        settle(&mut phone);
-        assert!(says(&phone, "damaged"), "{}", phone.take_log());
+        deliver_file(&mut phone, file);
+        assert!(says(&phone, problem), "{}", phone.take_log());
         assert!(!says(&phone, "Install"));
         press(&mut phone, "OK");
-        assert!(says(&phone, "Notes") && !says(&phone, "damaged"));
+        assert!(says(&phone, "Notes") && !says(&phone, problem));
     }
+}
+
+#[test]
+fn an_update_keeps_what_the_app_saved() {
+    let mut phone = phone(&[("Honest", HONEST)]);
+    deliver(&mut phone, "Music", KEEPER_OF_TAPS);
+    press(&mut phone, "Install");
+    press(&mut phone, "Music");
+    tap(&mut phone, MIDDLE);
+    tap(&mut phone, STRIP);
+    deliver(&mut phone, "Music", KEEPER_OF_TAPS);
+    assert!(says(&phone, "already have this version"));
+    press(&mut phone, "OK");
+    let newer = KEEPER_OF_TAPS.replace("tapped", "newer");
+    deliver_file(&mut phone, &signed_app("Music", &newer, "2", 2));
+    assert!(says(&phone, "looks like an app that you have"));
+    press(&mut phone, "OK");
+    deliver_file(&mut phone, &signed_app("Music", &newer, "2", 1));
+    assert!(says(&phone, "same maker as the one you have"));
+    save(&mut phone, "update.png");
+    assert_eq!(phone.shell().cards().count(), 1);
+    press(&mut phone, "Update");
+    assert_eq!(phone.shell().cards().count(), 0, "the old app is closed");
+    press(&mut phone, "Music");
+    phone.take_log();
+    tap(&mut phone, MIDDLE);
+    let log = phone.take_log();
+    assert!(log.contains("newer 2"), "{log}");
 }
 
 #[test]
@@ -834,6 +882,65 @@ return function()
 	end
 end"#;
 
+const CINEMA: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	local plays = ui.state(false)
+	return function()
+		return ui.Column { plays.value and ui.Text("The film"):systemBars("dark") or false }
+			:frame({ maxWidth = math.huge, maxHeight = math.huge })
+			:onTap(function() plays.value = not plays.value end)
+	end
+end"#;
+const DIMMER: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	return function()
+		return ui.Text("always dark"):systemBars("dark")
+	end
+end"#;
+
+fn corner(phone: &mut Phone, edge: Edge) -> [u8; 3] {
+    const WIDTH: usize = 720;
+    const HEIGHT: usize = 1600;
+    phone.take_damage();
+    let y = match edge {
+        Edge::Bar => 4,
+        Edge::Strip => HEIGHT - 4,
+    };
+    let [_, red, green, blue] = phone.canvas().pixels()[y * WIDTH + 4].to_be_bytes();
+    [red, green, blue]
+}
+
+#[test]
+fn an_app_darkens_the_bars_but_its_name_stays() {
+    let mut phone = phone(&[("Cinema", CINEMA), ("Dimmer", DIMMER), ("Honest", HONEST)]);
+    press(&mut phone, "Cinema");
+    assert_eq!(corner(&mut phone, Edge::Bar), [255; 3]);
+    tap(&mut phone, MIDDLE);
+    save(&mut phone, "dark-bars.png");
+    assert_eq!(corner(&mut phone, Edge::Bar), [0; 3]);
+    assert_eq!(corner(&mut phone, Edge::Strip), [0; 3]);
+    assert!(says(&phone, "Cinema"), "the bar still names the app");
+    tap(&mut phone, MIDDLE);
+    assert_eq!(corner(&mut phone, Edge::Bar), [255; 3]);
+    tap(&mut phone, STRIP);
+    press(&mut phone, "Dimmer");
+    assert_eq!(
+        corner(&mut phone, Edge::Bar),
+        [0; 3],
+        "from the first frame"
+    );
+    tap(&mut phone, STRIP);
+    assert_ne!(corner(&mut phone, Edge::Bar), [0; 3], "home keeps its own");
+    press(&mut phone, "Honest");
+    assert_eq!(
+        corner(&mut phone, Edge::Bar),
+        [255; 3],
+        "one app's bars only"
+    );
+}
+
 #[test]
 fn an_alarm_rings_while_the_app_is_closed_and_the_phone_is_locked() {
     let mut phone = phone(&[("Sleeper", SLEEPER), ("Honest", HONEST)]);
@@ -1058,4 +1165,459 @@ fn a_touch_on_the_new_texts_opens_messages() {
     assert!(says(&phone, "Texts") && is_open(&phone));
     tap(&mut phone, STRIP);
     assert!(!says(&phone, "new text"));
+}
+
+const SETTINGS_IN_STEPS: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	local taps = ui.state(0)
+	local settings = ui.settings
+	local function step()
+		taps.value += 1
+		if taps.value == 1 then
+			local before = settings.read()
+			print("before", before.language, before.textSize, before.boldText, before.screenOffAfter)
+			print("wrong", settings.change({ textSize = 101 }), settings.change({ passcode = true } :: any))
+			print("taken", settings.change({ language = "vi", colors = "dark", textSize = 150, boldText = true }))
+			print("after", settings.read().language, settings.read().textSize, settings.read().boldText)
+		else
+			print("passcode", settings.changePasscode())
+		end
+	end
+	return function()
+		return ui.Text(`{ui.env.locale} {ui.env.theme}`)
+			:frame({ maxWidth = math.huge, maxHeight = math.huge })
+			:onTap(step)
+	end
+end"#;
+
+fn phone_with_settings(other: &str) -> Phone {
+    let mut apps = [("Other", other); 9];
+    apps[8] = ("Settings", SETTINGS_IN_STEPS);
+    locked_phone(&apps)
+}
+
+#[test]
+fn settings_change_the_home_screen_and_every_open_app_at_once() {
+    let mut phone = phone_with_settings(HONEST);
+    let light = phone.canvas().pixels().to_vec();
+    press(&mut phone, "Settings");
+    phone.take_log();
+    tap(&mut phone, MIDDLE);
+    let log = phone.take_log();
+    for line in [
+        "before en 100 false 30",
+        "wrong false false",
+        "taken true",
+        "after vi 150 true",
+    ] {
+        assert!(log.contains(line), "{line} is not in {log}");
+    }
+    let settings = phone.app(Surface::App(Slot(0))).expect("Settings runs");
+    assert_eq!(settings.spoken()[0].label, "vi dark");
+    tap(&mut phone, STRIP);
+    save(&mut phone, "settings-home.png");
+    assert_ne!(phone.canvas().pixels(), light);
+    press(&mut phone, "Khóa điện thoại");
+    save(&mut phone, "settings-lock.png");
+    assert!(says(&phone, "Nhập mật mã"));
+}
+
+#[test]
+fn another_app_reads_the_settings_but_changes_nothing() {
+    let mut phone = phone_with_settings(SETTINGS_IN_STEPS);
+    press(&mut phone, "Other");
+    phone.take_log();
+    tap(&mut phone, MIDDLE);
+    tap(&mut phone, MIDDLE);
+    let log = phone.take_log();
+    for line in [
+        "before en 100",
+        "taken false",
+        "after en 100 false",
+        "passcode false",
+    ] {
+        assert!(log.contains(line), "{line} is not in {log}");
+    }
+    assert!(!phone.shell().is_locked());
+}
+
+fn start_to_change_the_passcode() -> Phone {
+    let mut phone = phone_with_settings(HONEST);
+    press(&mut phone, "Settings");
+    tap(&mut phone, MIDDLE);
+    tap(&mut phone, MIDDLE);
+    assert!(phone.shell().is_locked());
+    assert!(says(&phone, "Nhập mật mã hiện tại để chọn mật mã mới"));
+    save(&mut phone, "passcode-now.png");
+    phone
+}
+
+#[test]
+fn a_new_passcode_needs_the_old_one_and_replaces_it() {
+    let mut phone = start_to_change_the_passcode();
+    enter(&mut phone, "222222");
+    assert!(says(&phone, "Sai mật mã"));
+    enter(&mut phone, "135790");
+    assert!(
+        phone.shell().is_locked(),
+        "a passcode is still to be chosen"
+    );
+    assert!(says(&phone, "Chọn mật mã mới"));
+    save(&mut phone, "passcode-new.png");
+    enter(&mut phone, "246802");
+    assert!(says(&phone, "Nhập lại mật mã"));
+    enter(&mut phone, "246802");
+    assert!(is_open(&phone), "back in Settings");
+    tap(&mut phone, STRIP);
+    press(&mut phone, "Khóa điện thoại");
+    settle(&mut phone);
+    enter(&mut phone, "135790");
+    assert!(phone.shell().is_locked(), "the old passcode is gone");
+    settle(&mut phone);
+    enter(&mut phone, "246802");
+    assert!(!phone.shell().is_locked());
+}
+
+#[test]
+fn the_old_passcode_can_be_kept() {
+    let mut phone = start_to_change_the_passcode();
+    enter(&mut phone, "135790");
+    press(&mut phone, "Giữ mật mã cũ");
+    assert!(is_open(&phone), "back in Settings");
+    tap(&mut phone, STRIP);
+    press(&mut phone, "Khóa điện thoại");
+    settle(&mut phone);
+    enter(&mut phone, "135790");
+    assert!(!phone.shell().is_locked());
+}
+
+const SPACE_IN_STEPS: &str = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	local taps = ui.state(0)
+	local function step()
+		taps.value += 1
+		local storage = ui.settings.storage()
+		if not storage then
+			print("nothing", ui.settings.removeApp(1000), ui.settings.removeApp(0))
+			return
+		end
+		for _, app in storage.apps do
+			print(app.id, app.name, app.size > 0, app.canRemove)
+		end
+		print("free", storage.free < storage.total, storage.version)
+		print("asked", ui.settings.removeApp(if taps.value == 1 then 0 else 1000))
+	end
+	return function()
+		return ui.Text("Storage"):frame({ maxWidth = math.huge, maxHeight = math.huge }):onTap(step)
+	end
+end"#;
+
+fn phone_with_space(settings: &str, other: &str) -> Phone {
+    let mut apps = [("Other", other); 9];
+    apps[8] = ("Settings", settings);
+    let mut phone = locked_phone(&apps);
+    deliver(&mut phone, "Guest", HONEST);
+    press(&mut phone, "Install");
+    phone
+}
+
+#[test]
+fn settings_lists_apps_and_the_person_confirms_a_removal_on_the_home_screen() {
+    let mut phone = phone_with_space(SPACE_IN_STEPS, HONEST);
+    press(&mut phone, "Settings");
+    phone.take_log();
+    tap(&mut phone, MIDDLE);
+    let log = phone.take_log();
+    for line in [
+        "0 Other false false",
+        "8 Settings",
+        "1000 Guest true true",
+        "free true",
+        "asked true",
+    ] {
+        assert!(log.contains(line), "{line} is not in {log}");
+    }
+    assert_eq!(phone.shell().view(), View::Home);
+    assert!(!says(&phone, "Remove"), "a built-in app stays");
+    for answer in ["Cancel", "Remove"] {
+        press(&mut phone, "Settings");
+        tap(&mut phone, MIDDLE);
+        assert_eq!(phone.shell().view(), View::Home);
+        assert!(
+            says(&phone, "Guest"),
+            "nothing is removed before the answer"
+        );
+        save(&mut phone, "remove-from-settings.png");
+        press(&mut phone, answer);
+        assert_eq!(says(&phone, "Guest"), answer == "Cancel");
+        assert!(!says(&phone, "Cancel"));
+    }
+}
+
+#[test]
+fn another_app_learns_nothing_about_apps_and_cannot_ask_to_remove_one() {
+    let mut phone = phone_with_space(HONEST, SPACE_IN_STEPS);
+    press(&mut phone, "Other");
+    phone.take_log();
+    tap(&mut phone, MIDDLE);
+    assert_eq!(phone.take_log(), "nothing false false\n");
+    assert!(is_open(&phone));
+}
+
+const WALKS: &str = r#"
+local ui = require("@choscormobile/ui")
+local count = ui.state(0)
+ui.widget("next", {
+	title = "Next walk",
+	sizes = { "small", "medium" },
+	views = function(size)
+		return {
+			{ at = ui.now(), view = ui.Text(`{size} {count.value}`), link = `walks/{size}` },
+			{ at = ui.add(ui.now(), { minutes = 2 }), view = ui.Text(`{size} later`) },
+		}
+	end,
+})
+ui.onLink(function(link) print("link", link) end)
+return function()
+	return function()
+		return ui.Text("Walks"):frame({ maxWidth = math.huge, maxHeight = math.huge }):onTap(function() count.value += 1 end)
+	end
+end"#;
+
+fn open_widgets(phone: &mut Phone) {
+    drag(
+        phone,
+        Point { x: 330.0, y: 300.0 },
+        Point { x: 30.0, y: 300.0 },
+    );
+    for _ in 0..3 {
+        settle(phone);
+    }
+}
+
+fn phone_with_widget() -> Phone {
+    let mut phone = locked_phone(&[("Honest", HONEST), ("Walks", WALKS)]);
+    open_widgets(&mut phone);
+    press(&mut phone, "Add");
+    assert!(says(&phone, "No app offers a widget yet"));
+    press(&mut phone, "Done");
+    drag(
+        &mut phone,
+        Point { x: 30.0, y: 300.0 },
+        Point { x: 330.0, y: 300.0 },
+    );
+    settle(&mut phone);
+    press(&mut phone, "Walks");
+    settle(&mut phone);
+    tap(&mut phone, STRIP);
+    open_widgets(&mut phone);
+    press(&mut phone, "Add");
+    assert!(says(&phone, "Next walk"));
+    save(&mut phone, "widgets-add.png");
+    press(&mut phone, "Small");
+    press(&mut phone, "Add");
+    press(&mut phone, "Medium");
+    save(&mut phone, "widgets.png");
+    phone
+}
+
+#[test]
+fn the_person_places_a_widget_and_it_opens_its_app_at_its_link() {
+    let mut phone = phone_with_widget();
+    phone.take_log();
+    press(&mut phone, "small 0");
+    assert!(is_open(&phone));
+    assert_eq!(phone.take_log(), "link walks/small\n");
+}
+
+#[test]
+fn a_widget_follows_its_app_and_the_time() {
+    let mut phone = phone_with_widget();
+    assert!(says(&phone, "small 0") && says(&phone, "medium 0"));
+    press(&mut phone, "small 0");
+    tap(&mut phone, MIDDLE);
+    tap(&mut phone, STRIP);
+    settle(&mut phone);
+    assert!(says(&phone, "small 1") && says(&phone, "medium 1"));
+    phone.advance(120_000).expect("time passes");
+    settle(&mut phone);
+    assert!(says(&phone, "small later") && says(&phone, "medium later"));
+}
+
+#[test]
+fn a_locked_phone_shows_no_widget() {
+    let mut phone = phone_with_widget();
+    drag(
+        &mut phone,
+        Point { x: 30.0, y: 500.0 },
+        Point { x: 330.0, y: 500.0 },
+    );
+    settle(&mut phone);
+    press(&mut phone, "Lock the phone");
+    settle(&mut phone);
+    for words in ["small", "medium", "Walks", "Widgets"] {
+        assert!(!says(&phone, words));
+    }
+    enter(&mut phone, "135790");
+    open_widgets(&mut phone);
+    assert!(says(&phone, "small 0") && says(&phone, "medium 0"));
+}
+
+#[test]
+fn a_widget_goes_away_when_the_person_removes_it() {
+    let mut phone = phone_with_widget();
+    hold(&mut phone, "small 0");
+    press(&mut phone, "Remove");
+    assert!(!says(&phone, "small") && says(&phone, "medium 0"));
+}
+
+#[test]
+fn an_app_cannot_touch_the_widgets_page() {
+    let hostile = r#"
+local system = require("@choscormobile/system") :: any
+local ui = require("@choscormobile/ui")
+return function()
+	return function()
+		return ui.Rectangle():onTap(function()
+			system.ask("place widget", "1 0 small")
+			system.ask("take widget", "1")
+			system.ask("open widget", "1 0 small")
+			system.ask("widgets", "", "nonsense")
+		end)
+	end
+end"#;
+    let mut phone = locked_phone(&[("Hostile", hostile), ("Walks", WALKS)]);
+    press(&mut phone, "Walks");
+    settle(&mut phone);
+    tap(&mut phone, STRIP);
+    press(&mut phone, "Hostile");
+    tap(&mut phone, MIDDLE);
+    let front = phone.shell().in_front();
+    tap(&mut phone, MIDDLE);
+    assert_eq!(phone.shell().in_front(), front, "no other app opened");
+    tap(&mut phone, STRIP);
+    open_widgets(&mut phone);
+    assert!(!says(&phone, "small"));
+}
+
+#[test]
+fn the_heaviest_widgets_leave_the_home_screen_running() {
+    let heavy = r#"
+local ui = require("@choscormobile/ui")
+for name = 1, 4 do
+	ui.widget(`heavy{name}`, {
+		title = `Heavy {name}`,
+		sizes = { "large" },
+		views = function()
+			local rows = {}
+			for index = 1, if name % 2 == 0 then 190 else 1 do
+				rows[index] = ui.Text(string.rep("ế W", if name % 2 == 0 then 2 else 600)):width(9000)
+			end
+			return { { at = ui.now(), view = ui.Column(rows) } }
+		end,
+	})
+end
+return function() return function() return ui.Text("Heavy") end end"#;
+    let mut phone = locked_phone(&[("Honest", HONEST), ("Heavy", heavy)]);
+    press(&mut phone, "Heavy");
+    settle(&mut phone);
+    tap(&mut phone, STRIP);
+    open_widgets(&mut phone);
+    for _ in 0..12 {
+        press(&mut phone, "Add");
+        assert!(says(&phone, "Heavy 1"));
+        press(&mut phone, "Large");
+    }
+    save(&mut phone, "widgets-heavy.png");
+    assert_eq!(phone.take_log(), "");
+    assert!(says(&phone, "Widgets") && says(&phone, "ế W"));
+}
+
+const TIMER: &str = r#"
+local ui = require("@choscormobile/ui")
+local count = ui.state(0)
+ui.liveCard("timer", {
+	title = "Timer",
+	views = function(size)
+		if count.value % 3 == 0 then
+			return nil
+		end
+		return ui.Row { ui.Icon("clock"), ui.Text(`{size} {count.value}`) }:gap(8):padding(8)
+	end,
+})
+return function()
+	return function()
+		return ui.Text("Timer"):frame({ maxWidth = math.huge, maxHeight = math.huge }):onTap(function() count.value += 1 end)
+	end
+end"#;
+
+fn phone_with_card() -> Phone {
+    let mut phone = locked_phone(&[("Honest", HONEST), ("Timer", TIMER)]);
+    press(&mut phone, "Timer");
+    tap(&mut phone, MIDDLE);
+    settle(&mut phone);
+    settle(&mut phone);
+    assert!(!says(&phone, "compact"), "its own bar stays plain");
+    tap(&mut phone, STRIP);
+    settle(&mut phone);
+    phone
+}
+
+#[test]
+fn a_live_card_shows_at_home_over_other_apps_and_on_the_lock() {
+    let mut phone = phone_with_card();
+    assert!(says(&phone, "expanded 1"));
+    save(&mut phone, "live-home.png");
+    press(&mut phone, "Honest");
+    assert!(says(&phone, "compact 1"));
+    save(&mut phone, "live-bar.png");
+    tap(&mut phone, STRIP);
+    press(&mut phone, "Lock the phone");
+    settle(&mut phone);
+    assert!(says(&phone, "compact 1") && !says(&phone, "expanded"));
+    save(&mut phone, "live-lock.png");
+    let front = phone.shell().in_front();
+    press(&mut phone, "compact 1");
+    assert_eq!(phone.shell().in_front(), front, "the lock stays shut");
+    enter(&mut phone, "135790");
+    press(&mut phone, "Timer, expanded 1");
+    assert!(is_open(&phone));
+}
+
+#[test]
+fn a_live_card_leaves_when_the_app_or_the_person_wants() {
+    let mut phone = phone_with_card();
+    press(&mut phone, "Timer, expanded 1");
+    tap(&mut phone, MIDDLE);
+    tap(&mut phone, MIDDLE);
+    tap(&mut phone, STRIP);
+    settle(&mut phone);
+    assert!(!says(&phone, "expanded"));
+    let mut phone = phone_with_card();
+    hold(&mut phone, "Timer, expanded 1");
+    press(&mut phone, "Hide");
+    assert!(!says(&phone, "expanded"));
+}
+
+#[test]
+fn a_live_card_with_an_end_leaves_by_itself() {
+    let ending = TIMER.replace(
+        ":padding(8)",
+        ":padding(8) :: any, ends = ui.add(ui.now(), { minutes = 2 }) }",
+    );
+    let ending = ending.replace("return ui.Row", "return { view = ui.Row");
+    let mut phone = locked_phone(&[("Honest", HONEST), ("Timer", &ending)]);
+    press(&mut phone, "Timer");
+    tap(&mut phone, MIDDLE);
+    settle(&mut phone);
+    tap(&mut phone, STRIP);
+    assert!(says(&phone, "expanded 1"));
+    press(&mut phone, "Lock the phone");
+    phone.advance(60_000).expect("time passes");
+    assert!(says(&phone, "compact 1"));
+    phone.advance(120_000).expect("time passes");
+    settle(&mut phone);
+    assert!(!says(&phone, "compact"));
 }

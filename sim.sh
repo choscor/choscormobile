@@ -8,7 +8,14 @@ ONE_NS_PER_INSTRUCTION='shift=0,sleep=on'
 TARGET=aarch64-unknown-none-softfloat
 APP_TARGET=aarch64-unknown-none
 IMAGE=target/$TARGET/release/choscormobile-kernel
-IMAGE_WITHOUT_ZERO_FILL=target/kernel-without-zero-fill
+LOADER=target/$TARGET/release/choscormobile-loader
+SYSTEM=target/system
+MOST_BYTES_BEFORE_LOADER=$((6 << 20))
+SYSTEM_AGE=1
+SYSTEM_KEY=target/system-secret-key
+COUNTER=target/counter
+COUNTER_BYTES=256
+SYSTEM_MAKER=target/system-public-key
 DIRTY_RAM=target/dirty-ram
 DISK=target/disk
 DISK_MIB=16
@@ -38,10 +45,9 @@ GUESSES_PICTURE_AFTER_RESTART=target/app-guesses-after-restart.ppm
 BYTES_ABOVE_APP=$((15 + 360 * 32 * 3))
 BYTES_ABOVE_KEYS=$((15 + 360 * 200 * 3))
 BYTES_ABOVE_CARD=$((15 + 360 * 180 * 3))
-BYTES_ABOVE_ICONS=$((15 + 360 * 400 * 3))
-FIRST_APP=52,450
-FIRST_APP_OF_NINE=52,342
-CLOCK_APP=138,450
+BYTES_ABOVE_ICONS=$((15 + 360 * 300 * 3))
+FIRST_APP=52,340
+CLOCK_APP=138,340
 SET_TIMER=("300,595" "67,339" "180,523")
 STOP_ALARM=288,189
 RINGING_PICTURE=target/alarm-rings.ppm
@@ -49,19 +55,33 @@ ALARM_SECONDS=60
 SECONDS_BEFORE_ALARM=45
 SECONDS_LOUD=4
 SECONDS_MUTED=15
+LONGEST_MESSAGE_SOUNDS=4
 BYTES_ABOVE_RINGING=$((15 + 360 * 150 * 3))
-SECOND_APP=137,450
+BYTES_BELOW_CARD=$((15 + 360 * 240 * 3))
+SECOND_APP=137,340
 BUTTON=138,353
 HOME_STRIP=180,630
 LOCK_BUTTON=316,85
+CALENDAR_APP=53,442
+OTHER_PAGE=180,607
+SETTINGS_APP=53,544
+DARK_COLORS=180,236
+VIETNAMESE=255,160
+CHANGED_SETTINGS_PICTURE=target/settings.ppm
+CHANGED_HOME_PICTURE=target/settings-home.ppm
+ADD_WIDGET=330,60
+SMALL_WIDGET=110,168
+FIRST_WIDGET=100,170
+OFFERED_WIDGET_PICTURE=target/widget-offered.ppm
+WIDGET_PICTURE=target/widget.ppm
 PASSCODE=('97,346' '180,420' '263,494' '97,494' '180,346' '180,568' '263,568')
 WRONG_PASSCODE=('97,346' '97,346' '97,346' '97,346' '97,346' '97,346' '263,568')
 APP_PICTURE_AFTER_RESTART=target/app-after-restart.ppm
-INTRUDERS=('52,450' '137,450' '222,450' '308,450' '52,545' '137,545')
 APP_TAPS=3
-INSTALLED_APP=52,545
-CONTACTS_APP=308,450
-MESSAGES_APP=137,545
+INTRUDERS=("$FIRST_APP" "$SECOND_APP" '222,340' '308,340' '52,442' '137,442')
+INSTALLED_APP=137,544
+CONTACTS_APP=308,340
+MESSAGES_APP=137,442
 PLUS=325,70
 NAME_FIELD=150,126
 LETTER_KEY=180,488
@@ -77,7 +97,7 @@ SEND=327,379
 TEXT_PICTURE=target/text.ppm
 TEXT_ON_HOME_PICTURE=target/text-on-home.ppm
 TEXT_ON_LOCK_PICTURE=target/text-on-lock.ppm
-NEW_TEXT=180,357
+NEW_TEXT=180,255
 CHOOSE_CONTACT=150,179
 FIRST_CONTACT=150,168
 PICK_TAPS=("$CONTACTS_APP" "$PLUS" "$NAME_FIELD" "$LETTER_KEY" "$NUMBER_FIELD" "${NUMBER_KEYS[@]}" "$SAVE"
@@ -88,15 +108,25 @@ ASK_AGAIN=('29,58' "$PLUS" "$CHOOSE_CONTACT")
 LEFT_PICTURE=target/pick-left.ppm
 PICKER_PICTURE=target/pick.ppm
 PICKED_PICTURE=target/picked.ppm
-ANSWER_YES=290,359
-REMOVE_IN_MENU=70,460
+ANSWER_YES=290,336
+ANSWER_UPDATE=285,353
+REMOVE_IN_MENU=180,460
 YES_REMOVE=282,320
 OK_STOPPED=306,257
+OK_STOLEN=302,336
+OK_REFUSED=302,320
 TALLY_BUTTON=180,338
 TALLY=target/tally.pack
+DAMAGED_BYTE=8000
 DAMAGED_TALLY=target/tally-damaged.pack
+POSTCARD=target/postcard.pack
 DOLLY=target/dolly.pack
 CUT_OFF_DOLLY=target/dolly-cut-off.pack
+NEWER_TALLY=target/tally-newer.pack
+STOLEN_TALLY=target/tally-stolen.pack
+UPDATE_PICTURE=target/install-update.ppm
+UPDATED_TALLY_PICTURE=target/install-updated-tally.ppm
+STOLEN_PICTURE=target/install-stolen.ppm
 REFUSED_PICTURE=target/install-refused.ppm
 OFFERED_DOLLY_PICTURE=target/install-offered-dolly.ppm
 INSTALLED_DOLLY_PICTURE=target/install-done-dolly.ppm
@@ -111,12 +141,14 @@ RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
 BOOT_TIMEOUT_SECONDS=30
 STORM_TIMEOUT_SECONDS=300
+LATEST_WAKE_IN_STORM=9999999
 STORMS=${STORMS:-1}
 STORM_SEED=${STORM_SEED:-}
 LATEST_WAKE_WHILE_BUSY=100000
 LATEST_WAKE_AFTER_SLEEP=10100000
 SECONDS_BETWEEN_TOUCHES=0.02
 SECONDS_BETWEEN_TAPS=0.1
+PHOTO_TAPS=("$ANSWER_YES" "$INSTALLED_APP" '180,456' '180,510' '180,502' '60,150' "$HOME_STRIP" '222,443' '60,150')
 SECONDS_TO_SETTLE=1
 MILLISECONDS_TO_ANSWER=10000
 IDLE_SECONDS=15
@@ -131,13 +163,16 @@ SECONDS_STILL_LIT=20
 BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
-PHONE_TESTS=(install_test dark_test app_test idle_test pick_test text_test alarm_test intruder_test hoarder_test)
+PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test settings_test intruder_test hoarder_test speaker_test)
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
+CORES=${CORES:-2}
+PROCESSOR=${PROCESSOR:-cortex-a76}
 KEEPS_DISK=0
 STORE_KILLS=5
 MOST_SAVES_BEFORE_KILL=150
 LONG_MINUTES=${LONG_MINUTES:-180}
+LONG_CORES=${LONG_CORES:-1}
 FEWEST_LONG_ROUNDS=12
 ROUNDS_TO_WARM_UP=4
 MOST_SLOWDOWN_PERCENT=10
@@ -161,7 +196,7 @@ Usage: ./sim.sh [command] [--yes]
   storage Boot with encrypted storage, and kill the emulator while it saves
   measure Report the kernel's size and boot speed
   storm   Attack the kernel with random calls, for STORMS boots (default 1)
-  long    Use the phone for LONG_MINUTES (default 180) and look for leaks and slowdowns
+  long    Use the phone for LONG_MINUTES (default 180) on LONG_CORES (default 1), look for leaks and slowdowns
   setup   Only install what is missing
 
   --yes   Install without asking first
@@ -259,9 +294,9 @@ setup() {
 }
 
 build() {
-    say 'Building'
-    rustup run "$RUST_VERSION" cargo build --release --locked
-    remove_zero_fill_from_image
+    say "Building${1:+ (feature $1)}"
+    rustup run "$RUST_VERSION" cargo build --release --locked --features "${1:-}"
+    sign_system
     create_dirty_ram
 }
 
@@ -269,7 +304,7 @@ build_storm() {
     say 'Building random attacks, with every kernel rule checked while it runs'
     CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true \
         rustup run "$RUST_VERSION" cargo build --release --locked --features storm
-    remove_zero_fill_from_image
+    sign_system
     create_dirty_ram
 }
 
@@ -278,7 +313,7 @@ build_with_app() {
     say "Building the whole phone (feature $feature)"
     get_app_engine
     rustup run "$RUST_VERSION" cargo build --release --locked --features "$feature"
-    remove_zero_fill_from_image
+    sign_system
     create_dirty_ram
     rustup run "$RUST_VERSION" cargo build --quiet --locked --target host-tuple --target-dir "$HOST_BUILD" \
         --package choscormobile-apphost
@@ -287,20 +322,26 @@ build_with_app() {
 build_with_storage() {
     say 'Building with encrypted storage'
     rustup run "$RUST_VERSION" cargo build --release --locked --features storage
-    remove_zero_fill_from_image
+    sign_system
     create_dirty_ram
 }
 
-remove_zero_fill_from_image() {
-    local elf64_header=64 program_header=56 file_size=32 memory_size=40
-    local count i start
-    cp "$IMAGE" "$IMAGE_WITHOUT_ZERO_FILL"
-    count=$(od -An -tu2 -j56 -N2 "$IMAGE" | tr -d ' ')
-    for i in $(seq 0 $((count - 1))); do
-        start=$((elf64_header + i * program_header))
-        dd if="$IMAGE" of="$IMAGE_WITHOUT_ZERO_FILL" bs=1 count=8 conv=notrunc \
-            skip=$((start + file_size)) seek=$((start + memory_size)) 2>/dev/null
-    done
+sign_with() {
+    local age=$1
+    shift
+    rustup run "$RUST_VERSION" cargo run --quiet --release --locked --target host-tuple --target-dir "$HOST_BUILD" \
+        --package choscormobile-signer -- "$IMAGE" "$age" "$@"
+}
+
+sign_system() {
+    sign_with "$SYSTEM_AGE" "$SYSTEM_KEY" "$SYSTEM_MAKER" "$SYSTEM"
+    CHOSCORMOBILE_SYSTEM_MAKER=$PWD/$SYSTEM_MAKER rustup run "$RUST_VERSION" cargo build --release --locked \
+        --package choscormobile-loader
+}
+
+create_counter() {
+    head -c "$COUNTER_BYTES" /dev/zero | LC_ALL=C tr '\0' '\377' >"$1"
+    dd if=/dev/zero of="$1" bs=1048576 count=0 seek=64 2>/dev/null
 }
 
 create_dirty_ram() {
@@ -337,40 +378,64 @@ expected_delivery() {
 
 emulate() {
     [ "$KEEPS_DISK" = 1 ] || create_disk
+    [ -f "$COUNTER" ] || create_counter "$COUNTER"
     exec qemu-system-aarch64 -global virtio-mmio.force-legacy=false \
-        -machine virt,memory-backend=ram -cpu cortex-a76 -smp 1 -m "${RAM_MIB}M" \
+        -machine virt,memory-backend=ram -cpu "$PROCESSOR" -smp "$CORES" -m "${RAM_MIB}M" \
         -object "memory-backend-file,id=ram,size=${RAM_MIB}M,mem-path=$DIRTY_RAM,share=off" \
+        -drive "file=$COUNTER,if=pflash,unit=1,format=raw" \
         -drive "file=$DISK,if=none,id=disk,format=raw" -device virtio-blk-device,drive=disk \
         ${DELIVER:+-fw_cfg "name=opt/choscormobile/delivery,file=$DELIVER"} \
         -audiodev "${SOUND:-driver=none},id=sound" -device virtio-sound-device,audiodev=sound \
-        -nic none -device ramfb -display none -no-reboot \
-        -kernel "$IMAGE_WITHOUT_ZERO_FILL" "$@"
+        -netdev user,id=network,restrict=on,ipv6=off -device virtio-net-device,netdev=network \
+        -device ramfb -display none -no-reboot \
+        ${SYSTEM:+-fw_cfg "name=opt/choscormobile/system,file=$SYSTEM"} -kernel "$LOADER" "$@"
 }
 
-boot_logged() {
+run_until_off() {
     local log=$1 pid waited=0 status=0
     shift
     (emulate -monitor none -serial stdio "$@") >"$log" 2>&1 </dev/null &
     pid=$!
     trap 'kill -9 "$pid" 2>/dev/null || true' EXIT
-    while kill -0 "$pid" 2>/dev/null; do
-        if [ "$waited" -ge $((BOOT_TIMEOUT_SECONDS * 10)) ]; then
-            cat "$log"
-            die "boot FAILED: no power-off within $BOOT_TIMEOUT_SECONDS seconds"
-        fi
+    while kill -0 "$pid" 2>/dev/null && [ "$waited" -lt $((BOOT_TIMEOUT_SECONDS * 10)) ]; do
         sleep 0.1
         waited=$((waited + 1))
     done
+    kill -9 "$pid" 2>/dev/null || true
     wait "$pid" || status=$?
     trap - EXIT
+    return "$status"
+}
+
+boot_logged() {
+    local log=$1 status=0
+    run_until_off "$@" || status=$?
     if [ "$status" != 0 ] || ! tr -d '\r' <"$log" | grep -x 'BOOT OK' >/dev/null; then
         cat "$log"
-        die "boot FAILED: no \"BOOT OK\" line, or a bad emulator exit status ($status)"
+        die "boot FAILED: no \"BOOT OK\" line, no power-off within $BOOT_TIMEOUT_SECONDS seconds, or a bad emulator exit status ($status)"
     fi
 }
 
 stale_translations_are_cleared() {
     grep -Eq '^OBJD-T: ([0-9a-f]{8})*[45][0-9a-f]8308d5|d50883[45][0-9a-f]' "$1"
+}
+
+history_is_replaced() {
+    grep -Eq '^OBJD-T: ([0-9a-f]{8})*01000014|: +14000001 ' "$1"
+}
+
+processors_test() {
+    say 'Starting on processors that guess in other ways'
+    history_is_replaced "$INSTRUCTIONS_RUN" ||
+        die 'the kernel never replaced the history of guesses that a process left'
+    PROCESSOR=cortex-a53 boot_logged target/processor-test.log -smp 4 -d in_asm -D "$INSTRUCTIONS_RUN"
+    ! history_is_replaced "$INSTRUCTIONS_RUN" ||
+        die 'the kernel replaces a history that a simple processor does not have'
+    PROCESSOR=cortex-a57 run_until_off target/processor-test.log || true
+    grep -q "apps could learn what the kernel knows on this processor" target/processor-test.log ||
+        die 'the kernel started on a processor where it cannot protect itself'
+    ! grep -q 'BOOT OK' target/processor-test.log ||
+        die 'processes ran on a processor where the kernel cannot protect itself'
 }
 
 finger() {
@@ -440,17 +505,18 @@ screen_test() {
         die "the screen does not show what the referee drew, see $SCREENSHOT"
 }
 
-only_the_alarm_is_heard() {
-    samples_heard | awk -v longest="$SECONDS_MUTED" '
+only_tone_heard_is() {
+    samples_heard | awk -v tone="$1" -v longest="$2" '
         { sample += 1 }
         before <= 0 && $1 > 0 { waves[sample - rise] += 1; rise = sample }
         { before = $1 }
         END {
             seconds = sample / 48000
-            alarm = waves[54] + waves[55] > 200 && waves[43] + waves[44] > 150
-            message = waves[61] + waves[62] > 90
+            heard["alarm"] = waves[54] + waves[55] > 200 && waves[43] + waves[44] > 150
+            heard["message"] = waves[61] + waves[62] > 90 && waves[45] + waves[46] > 300
+            other = tone == "alarm" ? "message" : "alarm"
             printf "heard %.1f seconds of sound\n", seconds
-            exit !(alarm && !message && seconds < longest)
+            exit !(heard[tone] && !heard[other] && seconds < longest)
         }'
 }
 
@@ -464,6 +530,9 @@ both_sounds_are_heard() {
         END {
             alarm = waves[54] + waves[55] > 200 && waves[43] + waves[44] > 150
             message = waves[61] + waves[62] > 90 && waves[45] + waves[46] > 300
+            if (!alarm || !message)
+                printf "heard %.1f seconds of sound, waves of the alarm: %d and %d, of the message: %d and %d\n", \
+                    sample / 48000, waves[54] + waves[55], waves[43] + waves[44], waves[61] + waves[62], waves[45] + waves[46]
             exit !(alarm && message)
         }'
 }
@@ -561,7 +630,7 @@ choose_passcode() {
     enter "${PASSCODE[@]}"
     shows "$AGAIN_PICTURE" "$BYTES_ABOVE_KEYS"
     enter "${PASSCODE[@]}"
-    shows "$HOME_PICTURE" "$BYTES_ABOVE_ICONS"
+    shows "${1:-$HOME_PICTURE}" "$BYTES_ABOVE_ICONS"
 }
 
 use_phone_again() {
@@ -646,11 +715,26 @@ guess_after_restart() {
 }
 
 prepare_packages() {
+    local keys
+    keys=$(mktemp -d)
+    ./app.sh --new-key "$keys/maker" >/dev/null
+    ./app.sh --new-key "$keys/thief" >/dev/null
     ./app.sh apps/tally --pack "$TALLY"
-    head -c 40 "$TALLY" >"$DAMAGED_TALLY"
     sed 's/Tally/Dolly/; s/Đếm/Bềnh/; s/return function/return functiom/' "$TALLY" >"$DOLLY"
     head -c 300 "$DOLLY" >"$CUT_OFF_DOLLY"
-    local unlock=() taps key
+    rm -rf "$NEWER_TALLY.app"
+    cp -R apps/tally "$NEWER_TALLY.app"
+    echo 'version = 2' >>"$NEWER_TALLY.app/about.toml"
+    sed -i.old 's/One more/Count on/; s/:gap(16)/:gap(16):systemBars("dark")/' "$NEWER_TALLY.app/main.luau"
+    ./app.sh "$NEWER_TALLY.app" --pack "$STOLEN_TALLY" --key "$keys/thief"
+    ./app.sh "$NEWER_TALLY.app" --pack "$NEWER_TALLY" --key "$keys/maker"
+    for package in "$TALLY" "$DOLLY" "$CUT_OFF_DOLLY"; do
+        ./app.sh --sign "$package" --key "$keys/maker"
+    done
+    rm -r "$keys"
+    cp "$TALLY" "$DAMAGED_TALLY"
+    printf '\0' | dd of="$DAMAGED_TALLY" bs=1 seek="$DAMAGED_BYTE" conv=notrunc 2>/dev/null
+    local unlock=() taps key package
     for key in "${PASSCODE[@]}" "${PASSCODE[@]}"; do unlock+=(--tap "$key"); done
     draw_here "$REFUSED_PICTURE" --deliver "$DAMAGED_TALLY" "${unlock[@]}"
     draw_here "$OFFERED_DOLLY_PICTURE" --deliver "$DOLLY" "${unlock[@]}"
@@ -664,6 +748,11 @@ prepare_packages() {
     draw_here "$NEW_TALLY_PICTURE" "${taps[@]}"
     taps+=(--tap "$TALLY_BUTTON" --tap "$TALLY_BUTTON")
     draw_here "$USED_TALLY_PICTURE" "${taps[@]}"
+    taps+=(--tap "$HOME_STRIP")
+    draw_here "$STOLEN_PICTURE" "${taps[@]}" --deliver "$STOLEN_TALLY"
+    taps+=(--deliver "$NEWER_TALLY")
+    draw_here "$UPDATE_PICTURE" "${taps[@]}"
+    draw_here "$UPDATED_TALLY_PICTURE" "${taps[@]}" --tap "$ANSWER_UPDATE" --tap "$INSTALLED_APP"
 }
 
 shows() {
@@ -674,7 +763,7 @@ shows() {
 install_and_use() {
     local log=$1 touches=0
     wait_for_phone "$log"
-    choose_passcode
+    choose_passcode "$OFFERED_PICTURE"
     shows "$OFFERED_PICTURE" "$BYTES_ABOVE_CARD"
     tap "$ANSWER_YES"
     shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
@@ -739,6 +828,50 @@ pick_test() {
     say 'Pick test passed: Contacts opened in a place of its own, and Messages got the contact that was picked, and nothing when the person left'
 }
 
+draw_photo_steps() {
+    local keys taps=(--deliver "$POSTCARD") key step=0
+    keys=$(mktemp -d)
+    ./app.sh --new-key "$keys/maker" >/dev/null
+    ./app.sh apps/postcard --pack "$POSTCARD" --key "$keys/maker"
+    rm -r "$keys"
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}"; do taps+=(--tap "$key"); done
+    draw_here target/photo-step-0.ppm "${taps[@]}"
+    for key in "${PHOTO_TAPS[@]}"; do
+        step=$((step + 1))
+        taps+=(--tap "$key")
+        draw_here "target/photo-step-$step.ppm" "${taps[@]}"
+    done
+    draw_here target/photo-loading.ppm "${taps[@]}" --after 100
+}
+
+save_and_choose_photo() {
+    local log=$1 touches=0 key step=0 above
+    wait_for_phone "$log"
+    choose_passcode target/photo-step-0.ppm
+    for key in "${PHOTO_TAPS[@]}"; do
+        step=$((step + 1))
+        tap "$key"
+        above=$BYTES_ABOVE_APP
+        case $key in "$ANSWER_YES" | "$HOME_STRIP") above=$BYTES_ABOVE_CARD ;; esac
+        shows "target/photo-step-$step.ppm" "$above"
+    done
+    echo '{"execute":"quit"}'
+}
+
+photo_test() {
+    local log=target/photo-test.log
+    say 'Saving a photo of 12 megapixels in Photos and choosing it'
+    draw_photo_steps
+    ! cmp -s -i "$BYTES_ABOVE_APP" target/photo-step-4.ppm target/photo-step-6.ppm ||
+        die 'the chosen photo did not open on this computer'
+    ! cmp -s -i "$BYTES_ABOVE_APP" target/photo-loading.ppm target/photo-step-9.ppm ||
+        die 'Photos did not show the photo on this computer'
+    DELIVER=$POSTCARD run_phone "$log" save_and_choose_photo
+    ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped' "$log" ||
+        die "saving or choosing a photo went wrong, see $log and $INSTALL_PICTURE"
+    say 'Photo test passed: an app saved a photo of 12 megapixels in Photos, got it back when it was chosen, and Photos showed it'
+}
+
 draw_text_steps() {
     local taps=() key step=0
     for key in "${PASSCODE[@]}" "${PASSCODE[@]}"; do taps+=(--tap "$key"); done
@@ -797,14 +930,17 @@ text_test() {
     draw_text_steps
     create_disk
     KEEPS_DISK=1
-    run_phone "$log" write_texts
+    rm -f "$SOUND_HEARD"
+    SOUND=$SOUND_TO_FILE run_phone "$log" write_texts
+    only_tone_heard_is message "$LONGEST_MESSAGE_SOUNDS" ||
+        die "the sound for a new text was not heard, or something else was, listen to $SOUND_HEARD"
     run_phone "$second_log" find_sent_texts
     KEEPS_DISK=0
     ! grep 'never saw\|PANIC\|stopped' "$log" "$second_log" || die "texting went wrong, see $log and $TEXT_PICTURE"
     grep 'texts: 1 waiting' "$log" >/dev/null || die 'no answer arrived'
     grep 'texts: 0 waiting, 2 delivered' "$log" >/dev/null || die 'Messages did not take both answers'
     grep 'texts: 0 waiting, 2 delivered' "$second_log" >/dev/null || die 'the sent texts were lost when the phone restarted'
-    say 'Text test passed: two texts were sent, delivered and answered through the simulated network, and the phone still knew them after a restart'
+    say 'Text test passed: two texts were sent, delivered and answered through the simulated network, a sound told of the answers, and the phone still knew them after a restart'
 }
 
 remove_installed_app() {
@@ -815,13 +951,39 @@ remove_installed_app() {
     shows "$HOME_PICTURE" "$BYTES_ABOVE_CARD"
 }
 
+refuse_stolen() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    enter "${PASSCODE[@]}"
+    shows "$STOLEN_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$OK_STOLEN"
+    shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$INSTALLED_APP"
+    shows "$USED_TALLY_PICTURE"
+    echo '{"execute":"quit"}'
+}
+
+update() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    enter "${PASSCODE[@]}"
+    shows "$UPDATE_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$ANSWER_UPDATE"
+    shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$INSTALLED_APP"
+    shows "$UPDATED_TALLY_PICTURE"
+    tap "$HOME_STRIP"
+    shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
+    echo '{"execute":"quit"}'
+}
+
 use_after_restart_and_remove() {
     local log=$1 touches=0
     wait_for_phone "$log"
     enter "${PASSCODE[@]}"
     shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
     tap "$INSTALLED_APP"
-    shows "$USED_TALLY_PICTURE"
+    shows "$UPDATED_TALLY_PICTURE"
     tap "$HOME_STRIP"
     shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
     remove_installed_app
@@ -835,7 +997,7 @@ install_again() {
     shows "$OFFERED_PICTURE" "$BYTES_ABOVE_CARD"
     tap "$ANSWER_YES"
     shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
-    tap "$FIRST_APP_OF_NINE"
+    tap "$FIRST_APP"
     wait_for_line 'app 1 is open\|app 1 stopped\|PANIC' "$log"
     sleep "$SECONDS_TO_SETTLE"
     tap "$HOME_STRIP"
@@ -850,7 +1012,7 @@ refuse_damaged() {
     wait_for_phone "$log"
     enter "${PASSCODE[@]}"
     shows "$REFUSED_PICTURE" "$BYTES_ABOVE_CARD"
-    tap "$ANSWER_YES"
+    tap "$OK_REFUSED"
     shows "$HOME_PICTURE" "$BYTES_ABOVE_CARD"
     echo '{"execute":"quit"}'
 }
@@ -878,7 +1040,8 @@ install_test() {
     create_disk
     KEEPS_DISK=1
     : >"$log"
-    for step in "install_and_use $TALLY" use_after_restart_and_remove \
+    for step in "install_and_use $TALLY" "refuse_stolen $STOLEN_TALLY" \
+        "update $NEWER_TALLY" use_after_restart_and_remove \
         "refuse_damaged $DAMAGED_TALLY" "open_cut_off $CUT_OFF_DOLLY" "install_again $TALLY"; do
         read -r part package <<<"$step"
         echo "-- $part" >>"$log"
@@ -890,7 +1053,7 @@ install_test() {
     [ "$(grep -o 'app 100[0-9] [a-z]*' "$log" | uniq | tr '\n' ' ')" = \
         'app 1001 is app 1002 stopped app 1003 is ' ] ||
         die "an app got the wrong number, or a broken one opened, see $log"
-    say 'Install test passed: a delivered app was installed, kept its data after a restart, and was removed; installed again it got a new number and no old data; a damaged file was refused, and an app that was cut off stopped alone and could be removed'
+    say 'Install test passed: a delivered app was installed, kept its data after a restart and an update, took no update from another maker, and was removed; installed again it got a new number and no old data; a damaged file was refused, and an app that was cut off stopped alone and could be removed'
 }
 
 meet_intruders() {
@@ -911,6 +1074,111 @@ meet_intruders() {
     echo '{"execute":"quit"}'
 }
 
+change_settings() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    choose_passcode
+    tap "$SETTINGS_APP"
+    wait_for_line 'app 9 is open\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$DARK_COLORS"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$VIETNAMESE"
+    shows "$CHANGED_SETTINGS_PICTURE"
+    tap "$HOME_STRIP"
+    shows "$CHANGED_HOME_PICTURE" "$BYTES_ABOVE_ICONS"
+    echo '{"execute":"quit"}'
+}
+
+find_settings_again() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    enter "${PASSCODE[@]}"
+    shows "$CHANGED_HOME_PICTURE" "$BYTES_ABOVE_ICONS"
+    tap "$SETTINGS_APP"
+    shows "$CHANGED_SETTINGS_PICTURE"
+    echo '{"execute":"quit"}'
+}
+
+settings_test() {
+    local log=target/settings-test.log second_log=target/settings-after-restart.log taps=() key
+    draw_expected
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}" "$SETTINGS_APP" "$DARK_COLORS" "$VIETNAMESE"; do
+        taps+=(--tap "$key")
+    done
+    draw_here "$CHANGED_SETTINGS_PICTURE" "${taps[@]}"
+    draw_here "$CHANGED_HOME_PICTURE" "${taps[@]}" --tap "$HOME_STRIP"
+    ! cmp -s -i "$BYTES_ABOVE_ICONS" "$CHANGED_HOME_PICTURE" "$HOME_PICTURE" || die 'the settings changed nothing on this computer'
+    create_disk
+    KEEPS_DISK=1
+    run_phone "$log" change_settings
+    run_phone "$second_log" find_settings_again
+    KEEPS_DISK=0
+    ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped' "$log" "$second_log" ||
+        die "the settings went wrong, see $log, $second_log and $INSTALL_PICTURE"
+    say 'Settings test passed: dark colors and Vietnamese changed Settings and the home screen at once, and were there after a restart'
+}
+
+place_widget() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    choose_passcode
+    tap "$CALENDAR_APP"
+    wait_for_line 'app 5 is open\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$HOME_STRIP"
+    shows "$HOME_PICTURE" "$BYTES_ABOVE_ICONS"
+    tap "$OTHER_PAGE"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$ADD_WIDGET"
+    shows "$OFFERED_WIDGET_PICTURE"
+    tap "$SMALL_WIDGET"
+    shows "$WIDGET_PICTURE"
+    echo '{"execute":"quit"}'
+}
+
+open_widget_after_restart() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_KEYS"
+    tap "$OTHER_PAGE"
+    tap "$FIRST_WIDGET"
+    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_KEYS"
+    enter "${PASSCODE[@]}"
+    shows "$HOME_PICTURE" "$BYTES_ABOVE_ICONS"
+    tap "$OTHER_PAGE"
+    shows "$WIDGET_PICTURE"
+    press_button
+    shows "$BLACK_PICTURE" "$BYTES_OF_HEADER"
+    press_button
+    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_RINGING"
+    ! grep 'app 5 is open' "$log" >/dev/null || echo 'never saw the widget wait for a touch' >>"$log"
+    enter "${PASSCODE[@]}"
+    shows "$WIDGET_PICTURE"
+    tap "$FIRST_WIDGET"
+    wait_for_line 'app 5 is open\|PANIC' "$log"
+    echo '{"execute":"quit"}'
+}
+
+widget_test() {
+    local log=target/widget-test.log second_log=target/widget-after-restart.log taps=() key
+    draw_expected
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}" "$CALENDAR_APP" "$HOME_STRIP" "$OTHER_PAGE" "$ADD_WIDGET"; do
+        taps+=(--tap "$key")
+    done
+    draw_here "$OFFERED_WIDGET_PICTURE" "${taps[@]}"
+    draw_here "$WIDGET_PICTURE" "${taps[@]}" --tap "$SMALL_WIDGET"
+    create_disk
+    KEEPS_DISK=1
+    run_phone "$log" place_widget
+    run_phone "$second_log" open_widget_after_restart
+    KEEPS_DISK=0
+    ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped' "$log" "$second_log" ||
+        die "a widget went wrong, see $log, $second_log and $INSTALL_PICTURE"
+    grep 'app 5 is open' "$second_log" >/dev/null || die "the widget did not open its app, see $second_log"
+    say 'Widget test passed: a widget of Calendar was placed, was there after a restart and did not show while the phone was locked, and a tap on it opened Calendar'
+}
+
 entries_into_kernel() { grep -ac '^Taking exception ' "$1" || true; }
 
 set_timer_and_lock() {
@@ -923,7 +1191,8 @@ set_timer_and_lock() {
         sleep "$SECONDS_TO_SETTLE"
         tap "$key"
     done
-    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_RINGING"
+    shows "$LOCKED_PICTURE" "$BYTES_BELOW_CARD"
+    ! cmp -s -i "$BYTES_ABOVE_RINGING" "$INSTALL_PICTURE" "$LOCKED_PICTURE" || echo 'never saw the card of the timer' >>"$log"
     sleep "$SECONDS_BEFORE_ALARM"
     shows "$BLACK_PICTURE" "$BYTES_OF_HEADER"
     shows "$RINGING_PICTURE" "$BYTES_ABOVE_RINGING"
@@ -932,12 +1201,73 @@ set_timer_and_lock() {
     sleep "$SECONDS_MUTED"
     shows "$RINGING_PICTURE" "$BYTES_ABOVE_RINGING"
     tap "$STOP_ALARM"
+    shows "$LOCKED_PICTURE" "$BYTES_BELOW_CARD"
+    echo '{"execute":"quit"}'
+}
+
+set_timer_and_turn_off() {
+    local log=$1 touches=0 key
+    wait_for_phone "$log"
+    choose_passcode
+    tap "$CLOCK_APP"
+    wait_for_line 'app 2 is open\|PANIC' "$log"
+    for key in "${SET_TIMER[@]}"; do
+        sleep "$SECONDS_TO_SETTLE"
+        tap "$key"
+    done
+    sleep "$SECONDS_TO_SETTLE"
+    echo '{"execute":"quit"}'
+}
+
+ring_before_passcode() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_RINGING"
+    sleep "$SECONDS_BEFORE_ALARM"
+    shows "$RINGING_PICTURE" "$BYTES_ABOVE_RINGING"
+    tap "$STOP_ALARM"
     shows "$LOCKED_PICTURE" "$BYTES_ABOVE_RINGING"
     echo '{"execute":"quit"}'
 }
 
+stay_silent() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_RINGING"
+    echo '{"execute":"quit"}'
+}
+
+restart_before_alarm() {
+    local part log=target/alarm-after-restart.log
+    say 'A timer that ends after a restart'
+    create_disk
+    KEEPS_DISK=1
+    : >"$log"
+    for part in set_timer_and_turn_off ring_before_passcode stay_silent; do
+        run_phone "target/$part.log" "$part" >>"$log"
+    done
+    KEEPS_DISK=0
+    ! grep 'never saw\|PANIC\|stopped\|not saved' "$log" || die "the timer went wrong after a restart, see $log and $INSTALL_PICTURE"
+}
+
 alarm_test() {
-    local log=target/alarm-test.log taps=() key
+    ring_on_phone target/alarm-test.log speaker
+    restart_before_alarm
+    say 'Alarm test passed: a timer of one minute showed a card on the lock screen, left the locked phone dark for its first 45 seconds, then lit the lock screen and was heard until the button muted it, stayed on the screen, and was stopped there; another rang at its time after a restart, before the passcode, and once stopped it did not ring after the next restart'
+}
+
+speaker_test() {
+    local log=target/speaker-test.log
+    build_with_app crash
+    draw_expected
+    ring_on_phone "$log" store
+    [ "$(grep -c 'stopped speaker' "$log")" = 1 ] || die "the sound driver did not crash exactly once, see $log"
+    say 'Speaker test passed: the sound driver crashed at the start of an alarm, was started again, and the alarm was heard'
+}
+
+ring_on_phone() {
+    local log=$1 must_run=$2 taps=() key
     say 'A timer that ends while the phone is locked'
     for key in "${PASSCODE[@]}" "${PASSCODE[@]}" "$CLOCK_APP" "${SET_TIMER[@]}" "$HOME_STRIP" "$LOCK_BUTTON"; do
         taps+=(--tap "$key")
@@ -946,11 +1276,10 @@ alarm_test() {
     ! cmp -s -i "$BYTES_ABOVE_RINGING" "$RINGING_PICTURE" "$LOCKED_PICTURE" || die 'the timer did not ring on this computer'
     rm -f "$SOUND_HEARD"
     SOUND=$SOUND_TO_FILE run_phone "$log" set_timer_and_lock
-    ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped\|refused' "$log" ||
+    ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\|'"$must_run"'\)\|app [0-9]* stopped\|refused' "$log" ||
         die "the timer went wrong, see $log and $INSTALL_PICTURE"
-    only_the_alarm_is_heard ||
+    only_tone_heard_is alarm "$SECONDS_MUTED" ||
         die "the alarm was not heard until the button muted it, listen to $SOUND_HEARD"
-    say 'Alarm test passed: a timer of one minute left the locked phone dark for its first 45 seconds, then lit the lock screen and was heard until the button muted it, stayed on the screen, and was stopped there'
 }
 
 idle_test() {
@@ -998,7 +1327,7 @@ use_dark_phone() {
     done
     wait_for_lock "$DARK_PICTURE" "$LOCKED_PICTURE"
     enter "${PASSCODE[@]}"
-    wait_for_home "$DARK_PICTURE"
+    wait_for_picture "$DARK_PICTURE" "$NEW_APP_PICTURE"
     sleep "$SECONDS_STILL_LIT"
     take_picture "$STILL_LIT_PICTURE"
     wait_for_picture "$DARK_PICTURE" "$BLACK_PICTURE" "$BYTES_OF_HEADER"
@@ -1023,10 +1352,10 @@ dark_test() {
         has_only_lit_part_of "$picture" "$LOCKED_PICTURE" ||
             die "the screen showed something other than the lock while it lit up, see $picture"
     done
-    cmp -i "$BYTES_ABOVE_ICONS" "$STILL_LIT_PICTURE" "$HOME_PICTURE" ||
-        die "the phone did not open, or went dark too soon, see $STILL_LIT_PICTURE"
+    cmp -i "$BYTES_ABOVE_APP" "$STILL_LIT_PICTURE" "$NEW_APP_PICTURE" ||
+        die "the phone did not go back to its app, or went dark too soon, see $STILL_LIT_PICTURE"
     cmp "$DARK_PICTURE" "$BLACK_PICTURE" || die 'the screen stayed lit although nobody touched it'
-    say "Dark screen test passed: the button and waiting both turn the screen off and lock the phone, a touch in the dark does nothing, the button lights up only the lock, and programs entered the kernel $entries times in $IDLE_SECONDS dark seconds"
+    say "Dark screen test passed: the button and waiting both turn the screen off and lock the phone, a touch in the dark does nothing, the button lights up only the lock, the passcode leads back to the app that was open, and programs entered the kernel $entries times in $IDLE_SECONDS dark seconds"
 }
 
 intruder_test() {
@@ -1168,7 +1497,7 @@ sees_an_app() {
 use_phone_for_long() {
     local log=$1 touches=0 rounds=0 end app
     wait_for_phone "$log"
-    choose_passcode
+    choose_passcode "$OFFERED_DOLLY_PICTURE"
     sees "$OFFERED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
     tap "$ANSWER_YES"
     sees "$INSTALLED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
@@ -1185,7 +1514,7 @@ use_phone_for_long() {
         done
         tap "$INSTALLED_APP"
         sees "$STOPPED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
-        tap "$ANSWER_YES"
+        tap "$OK_STOPPED"
         sees "$INSTALLED_DOLLY_PICTURE" "$BYTES_ABOVE_CARD"
         press_button
         sees "$BLACK_PICTURE" "$BYTES_OF_HEADER"
@@ -1209,7 +1538,8 @@ census_of_rounds() {
 
 nothing_grew() {
     census_of_rounds "$1" | awk -v warm="$ROUNDS_TO_WARM_UP" -v most="$MOST_SLOWDOWN_PERCENT" \
-        -v percent="$MOST_GROWTH_PERCENT" -v pages="$MOST_PAGES_MORE" '
+        -v percent="$MOST_GROWTH_PERCENT" -v pages="$MOST_PAGES_MORE" \
+        -v timed="$([ "$LONG_CORES" != 1 ] || echo 1)" '
         function median(from, to,    i, j, swap, sorted) {
             for (i = from; i <= to; i++) sorted[i] = work[i]
             for (i = from; i <= to; i++) for (j = i + 1; j <= to; j++)
@@ -1239,21 +1569,23 @@ nothing_grew() {
             early = median(warm + 1, warm + quarter)
             late = median(NR - quarter + 1, NR)
             printf "work for each round: %d ms early, %d ms late\n", early / 1000, late / 1000
-            if (late * 100 > early * (100 + most)) { print "the phone got slower"; grew = 1 }
+            if (timed && late * 100 > early * (100 + most)) { print "the phone got slower"; grew = 1 }
             exit grew
         }'
 }
 
 long_test() {
-    local log=target/long-test.log taps=() key rounds
+    local log=target/long-test.log taps=() counting=() key rounds
     case $LONG_MINUTES in '' | *[!0-9]*) die 'LONG_MINUTES must be a whole number' ;; esac
-    say "Using the phone for $LONG_MINUTES minutes"
+    case $LONG_CORES in [1-8]) ;; *) die 'LONG_CORES must be a number from 1 to 8' ;; esac
+    [ "$LONG_CORES" != 1 ] || counting=(-icount "$ONE_NS_PER_INSTRUCTION")
+    say "Using the phone for $LONG_MINUTES minutes on $LONG_CORES cores"
     rm -f "$LONG_ROUNDS" "$LONG_LAST_PICTURE"
     printf 'P6\n360 640\n255\n' >"$BLACK_PICTURE"
     head -c $((360 * 640 * 3)) /dev/zero >>"$BLACK_PICTURE"
     draw_expected
     prepare_packages
-    DELIVER=$DOLLY run_phone "$log" use_phone_for_long -icount "$ONE_NS_PER_INSTRUCTION" >/dev/null
+    DELIVER=$DOLLY run_phone "$log" use_phone_for_long -smp "$LONG_CORES" ${counting[@]+"${counting[@]}"} >/dev/null
     ! grep -a 'never saw\|PANIC\|stopped [^a]' "$log" || die "the phone did not keep working, see $log and $LONG_PICTURE"
     rounds=$(cat "$LONG_ROUNDS")
     [ "$(census_of_rounds "$log" | grep -c .)" = "$rounds" ] || die "a press of the power button was lost, see $log"
@@ -1263,19 +1595,28 @@ long_test() {
     cmp -i "$BYTES_ABOVE_APP" "$LONG_LAST_PICTURE" "$LONG_EXPECTED_PICTURE" ||
         die "the first app did not count one tap in each of $rounds rounds, see $LONG_LAST_PICTURE"
     nothing_grew "$log" || die "something grew or got slower over $rounds rounds, see $log"
-    say "Long test passed: $rounds rounds of opening six apps, one that stops at once, and turning the screen off and on lost no tap, leaked nothing and got no slower"
+    say "Long test passed: $rounds rounds of opening six apps, one that stops at once, and turning the screen off and on lost no tap and leaked nothing"
+}
+
+no_service_stopped() {
+    ! grep -aE 'stopped (console|display|touch|button|speaker|disk|watcher) ' "$1" || die "a service stopped, see $1"
+    printf '%s' "$(grep -a 'cores :' "$1" | tr -d '\r')"
+    grep -a 'storm:' "$1"
 }
 
 storm() {
-    local number seed log=target/storm.log
+    local number seed log=target/storm.log cores_log=target/storm-on-cores.log
     case $STORMS in '' | 0* | *[!0-9]*) die 'STORMS must be a whole number above 0' ;; esac
     for number in $(seq "$STORMS"); do
         seed=${STORM_SEED:-$(od -An -tu4 -N4 /dev/urandom | tr -d ' ')}
         say "Storm $number of $STORMS. Repeat it with STORM_SEED=$seed ./sim.sh storm"
         BOOT_TIMEOUT_SECONDS=$STORM_TIMEOUT_SECONDS boot_logged "$log" \
-            -seed "$seed" -rtc base="$TEST_DATE",clock=vm -icount "$ONE_NS_PER_INSTRUCTION"
-        ! grep -aE 'stopped (console|display|touch|disk|watcher) ' "$log" || die "a service stopped, see $log"
-        grep -a 'storm:' "$log"
+            -seed "$seed" -rtc base="$TEST_DATE",clock=vm -smp 1 -icount "$ONE_NS_PER_INSTRUCTION"
+        no_service_stopped "$log"
+        [ "$(lateness "$log" late_in_storm max)" -le "$LATEST_WAKE_IN_STORM" ] ||
+            die "a more urgent process waited for a whole turn, see $log"
+        BOOT_TIMEOUT_SECONDS=$STORM_TIMEOUT_SECONDS boot_logged "$cores_log" -smp 4 -seed "$seed" -rtc base="$TEST_DATE"
+        no_service_stopped "$cores_log"
     done
 }
 
@@ -1294,14 +1635,49 @@ wakes_on_time() {
     [ "$(uname -s)" = Darwin ] || [ "$asleep" -le "$LATEST_WAKE_AFTER_SLEEP" ]
 }
 
+is_refused() {
+    local name=$1 system=$2 expected=$3 log=target/loader-test.log
+    SYSTEM=$system run_until_off "$log" || die "the phone did not turn off by itself after $name, see $log"
+    [ "$(tr -d '\r' <"$log" | grep -a '\[loader\]\|ChoscorMobile')" = "  [loader] $expected, so nothing was started" ] ||
+        die "the loader did not refuse $name, see $log"
+}
+
+loader_test() {
+    local COUNTER=target/test-counter wrong=target/wrong-system bytes changed='the system was changed, or someone else signed it'
+    say 'Starting systems that must be refused'
+    bytes=$(wc -c <"$SYSTEM")
+    is_refused 'no system' '' 'there is no system'
+    tail -c +2 "$SYSTEM" >"$wrong"
+    is_refused 'a system without a signature' "$wrong" 'the system is not signed'
+    head -c "$((bytes - 1))" "$SYSTEM" >"$wrong"
+    is_refused 'a system that lacks its last byte' "$wrong" "$changed"
+    { head -c "$((bytes / 2))" "$SYSTEM"; printf 'changed'; tail -c +"$((bytes / 2 + 8))" "$SYSTEM"; } >"$wrong"
+    is_refused 'a system with other bytes in the middle' "$wrong" "$changed"
+    sign_with "$SYSTEM_AGE" target/other-secret-key target/other-public-key "$wrong"
+    is_refused 'a system that someone else signed' "$wrong" "$changed"
+    head -c "$MOST_BYTES_BEFORE_LOADER" /dev/zero | cat "$SYSTEM" - >"$wrong"
+    is_refused 'a system that would reach into the loader' "$wrong" 'the system is too large'
+    create_counter "$COUNTER"
+    sign_with "$((SYSTEM_AGE + 40))" "$SYSTEM_KEY" "$SYSTEM_MAKER" "$wrong"
+    SYSTEM=$wrong run_until_off target/loader-test.log || die 'a newer system did not start, see target/loader-test.log'
+    is_refused 'a system that is older than the last one' "$SYSTEM" 'the system is older than one that ran here'
+    SYSTEM=$wrong run_until_off target/loader-test.log || die 'the same system did not start twice, see target/loader-test.log'
+    sign_with "$((COUNTER_BYTES * 8 + 1))" "$SYSTEM_KEY" "$SYSTEM_MAKER" "$wrong"
+    is_refused 'a system whose age does not fit the counter' "$wrong" "the counter can't hold the age of the system"
+    sign_with "$((SYSTEM_AGE + 40))" "$SYSTEM_KEY" "$SYSTEM_MAKER" "$wrong"
+    SYSTEM=$wrong run_until_off target/loader-test.log || die 'a refused system used the counter up, see target/loader-test.log'
+}
+
 boot_test() {
+    loader_test
     prepare_delivery "$MOST_DELIVERED_BYTES_IN_TEST"
-    DELIVER=$DELIVERY boot_logged target/boot-test.log -rtc base="$TEST_DATE" -d in_asm -D "$INSTRUCTIONS_RUN"
+    DELIVER=$DELIVERY boot_logged target/boot-test.log -smp 4 -rtc base="$TEST_DATE" -d in_asm -D "$INSTRUCTIONS_RUN"
     cat target/boot-test.log
     stale_translations_are_cleared "$INSTRUCTIONS_RUN" ||
         die 'the kernel never ran "tlbi aside1is", so a restarted process could reach old memory'
     [ "$(delivered target/boot-test.log)" = "$(expected_delivery)" ] ||
         die 'a file from this computer did not arrive whole'
+    processors_test
     say 'Touching the screen and taking a picture of it'
     screen_test
     [ "$(random_sample target/boot-test.log)" != "$(random_sample target/screen-test.log)" ] ||
@@ -1310,7 +1686,7 @@ boot_test() {
     disk_kept_what_was_written || die 'the disk does not hold what the referee wrote'
     say 'Checking that deadlines are met, by counting instructions'
     prepare_delivery $((MOST_DELIVERED_BYTES_IN_TEST + 1))
-    DELIVER=$DELIVERY boot_logged target/deadline-test.log -icount "$ONE_NS_PER_INSTRUCTION"
+    DELIVER=$DELIVERY boot_logged target/deadline-test.log -smp 1 -icount "$ONE_NS_PER_INSTRUCTION"
     [ "$(delivered target/deadline-test.log)" = '0 bytes, digest 0' ] ||
         die 'the kernel accepted a file that is too large'
     wakes_on_time target/deadline-test.log || {
@@ -1318,6 +1694,11 @@ boot_test() {
         die 'a process woke long after its deadline'
     }
     say 'Boot test passed'
+}
+
+hidden_test() {
+    boot_logged target/hidden-test.log -smp 4
+    say 'The kernel also starts with its own page tables, and processes see none of its memory'
 }
 
 metric() {
@@ -1421,10 +1802,10 @@ measure() {
     case $TIMED_BOOTS in '' | 0* | *[!0-9]*) die 'TIMED_BOOTS must be a whole number above 0' ;; esac
 
     say 'Booting once, counting instructions'
-    boot_logged "$counted" -icount "$ONE_NS_PER_INSTRUCTION"
+    boot_logged "$counted" -smp 1 -icount "$ONE_NS_PER_INSTRUCTION"
     say "Booting $TIMED_BOOTS times, timing each"
     for _ in $(seq "$TIMED_BOOTS"); do
-        boot_logged "$timed"
+        boot_logged "$timed" -smp 1
         value=$(metric "$timed" boot_ns)
         times="$times$((value / 1000))
 "
@@ -1480,8 +1861,8 @@ done
 setup
 case ${COMMAND:-run} in
     setup) say 'Everything is installed. Start with ./sim.sh' ;;
-    test) build; boot_test; build_with_storage; storage_test; phone_tests ;;
-    boot) build; boot_test ;;
+    test) build; boot_test; build hide; hidden_test; build_with_storage; storage_test; phone_tests ;;
+    boot) build; boot_test; build hide; hidden_test ;;
     app) phone_tests ;;
     storage) build_with_storage; storage_test ;;
     storm) build_storm; storm ;;

@@ -394,11 +394,12 @@ end
 local Spinner = component(function()
 	local turn = reactive.state(0)
 	return function()
-		return icon("refresh"):rotation(turn.value):onAppear(function()
-			motion.animate({ curve = "linear", duration = 1, repeats = math.huge }, function()
+		return icon("refresh")
+			:rotation(turn.value)
+			:animate({ curve = "linear", duration = 1, repeats = math.huge }, turn.value)
+			:onAppear(function()
 				turn.value = 360
 			end)
-		end)
 	end
 end)
 
