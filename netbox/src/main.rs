@@ -15,7 +15,7 @@ use choscormobile_user::clock::ticks;
 use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{Slot, exit, notify, random_words, receive_until, reply};
 use choscormobile_user::layout::{FROM_NETWORK, TO_NETWORK};
-use choscormobile_user::network::{BUFFER_BYTES, BUFFERS, NetworkCard};
+use choscormobile_user::network::{BUFFER_BYTES, NetworkCard};
 use choscormobile_user::shared::Shared;
 
 const REQUESTS: Slot = Slot(0);
@@ -48,7 +48,6 @@ impl Random for Dice {
 
 struct Desk {
     card: NetworkCard,
-    next_buffer: u16,
     lines: Option<Lines<Dice>>,
     to_network: Shared,
     from_network: Shared,
@@ -56,8 +55,7 @@ struct Desk {
 
 fn main(_: u64) {
     let mut desk = Desk {
-        card: NetworkCard(CARD),
-        next_buffer: 0,
+        card: NetworkCard::new(CARD),
         lines: None,
         to_network: Shared::new(TO_NETWORK, MOST_BYTES_AT_ONCE),
         from_network: Shared::new(FROM_NETWORK, MOST_BYTES_AT_ONCE),
@@ -96,9 +94,9 @@ impl Desk {
                 break;
             };
             lines.receive(frame, now());
-            send_all(lines, &mut self.card, &mut self.next_buffer);
+            send_all(lines, &mut self.card);
         }
-        send_all(lines, &mut self.card, &mut self.next_buffer);
+        send_all(lines, &mut self.card);
         if lines.has_news(now()) {
             notify(CLIENT);
         }
@@ -173,15 +171,9 @@ impl Desk {
     }
 }
 
-fn send_all(lines: &mut Lines<Dice>, card: &mut NetworkCard, next_buffer: &mut u16) {
+fn send_all(lines: &mut Lines<Dice>, card: &mut NetworkCard) {
     let mut room = [0; BUFFER_BYTES];
     while let Some(used) = lines.next_frame(now(), &mut room) {
-        for _ in 0..BUFFERS {
-            let buffer = *next_buffer;
-            *next_buffer = (buffer + 1) % BUFFERS;
-            if card.send(buffer, &room[..used]) {
-                break;
-            }
-        }
+        card.send(&room[..used]);
     }
 }

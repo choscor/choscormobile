@@ -12,12 +12,13 @@ use choscormobile_user::kernel::{
     Received, Slot, exit, notify, receive, reply_and_receive, start_device,
 };
 use choscormobile_user::layout::{NET_REQUESTS, NET_RESULTS};
-use choscormobile_user::network::{DESCRIBE, SEND, TAKE_RECEIVED};
+use choscormobile_user::network::{DESCRIBE, FIND_FREE, SEND, TAKE_RECEIVED};
 use core::sync::atomic::{Ordering, fence};
 
 const REQUESTS: Slot = Slot(0);
 const OWNER: Slot = Slot(1);
 const NO_INTERRUPTS: u16 = 1;
+const NO_BUFFER: u64 = u64::MAX;
 
 choscormobile_user::program!(main);
 
@@ -68,7 +69,13 @@ impl Card {
                 0,
                 0,
             ],
-            SEND => [u64::from(self.send(buffer, length)), 0, 0, 0],
+            FIND_FREE => [1, self.free_to_send(), 0, 0],
+            SEND => [
+                u64::from(self.send(buffer, length)),
+                self.free_to_send(),
+                0,
+                0,
+            ],
             TAKE_RECEIVED => self.take_received().map_or([0; 4], |(buffer, length)| {
                 [1, buffer.into(), length.into(), 0]
             }),
@@ -77,8 +84,12 @@ impl Card {
         reply_and_receive(REQUESTS, Message(answer))
     }
 
-    fn send(&mut self, buffer: u64, length: u64) -> bool {
+    fn free_to_send(&mut self) -> u64 {
         while self.sent.take_back().is_some() {}
+        self.sent.ring.free().map_or(NO_BUFFER, u64::from)
+    }
+
+    fn send(&mut self, buffer: u64, length: u64) -> bool {
         let (Ok(buffer), Some(length)) = (u16::try_from(buffer), length_to_send(length)) else {
             return false;
         };

@@ -40,6 +40,11 @@ impl Ring {
     }
 
     #[must_use]
+    pub fn free(&self) -> Option<u16> {
+        (0..BUFFERS).find(|buffer| !self.is_with_card(*buffer))
+    }
+
+    #[must_use]
     pub const fn count_with_card(&self) -> u32 {
         self.with_card.count_ones()
     }

@@ -37,6 +37,18 @@ fn buffers_go_round_until_the_counters_start_again() {
 }
 
 #[test]
+fn a_buffer_is_free_until_it_is_with_the_card() {
+    let mut ring = Ring::default();
+    for buffer in 0..BUFFERS {
+        assert_eq!(ring.free(), Some(buffer));
+        ring.offer(buffer).unwrap();
+    }
+    assert_eq!(ring.free(), None);
+    ring.take_back(1, |_| returns(5)).unwrap();
+    assert_eq!(ring.free(), Some(5));
+}
+
+#[test]
 fn a_card_that_lies_is_caught() {
     let mut ring = Ring::default();
     ring.offer(3).unwrap();
