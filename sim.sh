@@ -1717,8 +1717,9 @@ meet_raiders() {
     number=$(grep -c '^texts: ' "$log")
     press_button
     wait_for_count $((number + 1)) '^texts: ' "$log"
+    wait_for_picture "$APP_PICTURE" "$BLACK_PICTURE" "$BYTES_OF_HEADER"
     press_button
-    sleep "$SECONDS_TO_SETTLE"
+    wait_for_lock "$APP_PICTURE" "$LOCKED_PICTURE"
     enter "${PASSCODE[@]}"
     wait_for_count $((number + 2)) '^texts: ' "$log"
     echo 'the phone opened with its passcode again' >>"$log"
