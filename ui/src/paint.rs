@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use crate::canvas::mix;
 use crate::color::{Color, Rgba};
-use crate::geometry::Point;
+use crate::geometry::{Point, Size};
 use crate::num::{angle, round, square_root, to_f32};
 use crate::picture::Sampler;
 
@@ -10,6 +10,7 @@ use crate::picture::Sampler;
 pub enum Spread {
     Linear { from: Point, to: Point },
     Radial { center: Point, from: f32, to: f32 },
+    Oval { center: Point, radii: Size },
     Angular { center: Point, start: f32 },
 }
 
@@ -91,6 +92,12 @@ impl Spread {
                 (square_root(away.x * away.x + away.y * away.y) - from)
                     / (to - from).max(f32::MIN_POSITIVE)
             }
+            Self::Oval { center, radii } => {
+                let away = distance(center);
+                let across = away.x / radii.width.max(f32::MIN_POSITIVE);
+                let down = away.y / radii.height.max(f32::MIN_POSITIVE);
+                square_root(across * across + down * down)
+            }
             Self::Angular { center, start } => {
                 let away = distance(center);
                 let share = (angle(away.x, away.y) - start) / 360.0;
@@ -110,6 +117,13 @@ impl Spread {
                 center: place(center),
                 from: from * zoom,
                 to: to * zoom,
+            },
+            Self::Oval { center, radii } => Self::Oval {
+                center: place(center),
+                radii: Size {
+                    width: radii.width * zoom,
+                    height: radii.height * zoom,
+                },
             },
             Self::Angular { center, start } => Self::Angular {
                 center: place(center),

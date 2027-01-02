@@ -37,10 +37,11 @@ pub struct Mark {
     pub clip: Option<Clip>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Clip {
     pub area: PixelRect,
     pub corner: i32,
+    pub is_sharp: [bool; 4],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

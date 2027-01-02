@@ -1091,6 +1091,7 @@ impl Layout<'_> {
         let clip = Clip {
             area: area.to_pixels(self.scale),
             corner,
+            ..Clip::default()
         };
         Place {
             visible: place.visible.intersect(area),

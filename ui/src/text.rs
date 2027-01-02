@@ -16,8 +16,14 @@ const MOST_MASKS: usize = 4096;
 const MOST_MASK_BYTES: usize = 16 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Lettering {
+    Ours(Hand),
+    Added { face: u16, is_slanted: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Outline {
-    Letter(Hand, GlyphId),
+    Letter(Lettering, GlyphId),
     Icon(Icon),
 }
 
@@ -84,6 +90,7 @@ pub struct Span {
 pub struct Typesetter {
     regular: Option<Face<'static>>,
     semibold: Option<Face<'static>>,
+    added: Vec<Vec<u8>>,
     scale: f32,
     masks: BTreeMap<GlyphKey, Mask>,
     mask_bytes: usize,
@@ -173,9 +180,16 @@ impl Typesetter {
 
     fn outline(&self, key: GlyphKey) -> Option<Path> {
         Some(match key.outline {
-            Outline::Letter(hand, glyph) => {
-                let outline = self.face(hand.weight)?.outline(glyph);
-                if hand.is_slanted {
+            Outline::Letter(lettering, glyph) => {
+                let (outline, is_slanted) = match lettering {
+                    Lettering::Ours(hand) => {
+                        (self.face(hand.weight)?.outline(glyph), hand.is_slanted)
+                    }
+                    Lettering::Added { face, is_slanted } => {
+                        (self.added_face(face)?.outline(glyph), is_slanted)
+                    }
+                };
+                if is_slanted {
                     outline.map(|point| Point {
                         x: point.x - point.y * SLANT,
                         ..point
@@ -192,10 +206,47 @@ impl Typesetter {
         Self {
             regular: Face::parse(REGULAR),
             semibold: Face::parse(SEMIBOLD),
+            added: Vec::new(),
             scale,
             masks: BTreeMap::new(),
             mask_bytes: 0,
         }
+    }
+
+    pub fn add_face(&mut self, data: Vec<u8>) -> Option<u16> {
+        Face::parse(&data)?;
+        let place = u16::try_from(self.added.len()).ok()?;
+        self.added.push(data);
+        Some(place)
+    }
+
+    fn added_face(&self, face: u16) -> Option<Face<'_>> {
+        Face::parse(self.added.get(usize::from(face))?)
+    }
+
+    pub fn rise(&self, lettering: Lettering) -> Option<(f32, f32)> {
+        let of = |face: &Face<'_>| (face.ascent, face.descent);
+        match lettering {
+            Lettering::Ours(hand) => self.face(hand.weight).map(of),
+            Lettering::Added { face, .. } => self.added_face(face).map(|face| of(&face)),
+        }
+    }
+
+    pub fn letter(&self, lettering: Lettering, letter: char, points: f32) -> Option<(Glyph, f32)> {
+        let of = |face: &Face<'_>| {
+            let glyph = face.glyph(letter);
+            (!glyph.is_missing()).then(|| (glyph, face.advance(glyph)))
+        };
+        let (glyph, advance) = match lettering {
+            Lettering::Ours(hand) => of(self.face(hand.weight)?),
+            Lettering::Added { face, .. } => of(&self.added_face(face)?),
+        }?;
+        let key = GlyphKey {
+            outline: Outline::Letter(lettering, glyph),
+            pixels_per_em: round(points * self.scale),
+        };
+        let origin = Point::default();
+        Some((Glyph { key, origin }, advance * points))
     }
 
     pub fn measure(&self, words: Words<'_>, style: Typography, width: f32) -> Size {
@@ -222,7 +273,7 @@ impl Typesetter {
                 let from = start + letter.x;
                 glyphs.push(Glyph {
                     key: GlyphKey {
-                        outline: Outline::Letter(letter.hand, letter.glyph),
+                        outline: Outline::Letter(Lettering::Ours(letter.hand), letter.glyph),
                         pixels_per_em,
                     },
                     origin: Point {

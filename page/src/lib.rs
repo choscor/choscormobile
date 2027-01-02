@@ -3,7 +3,12 @@
 
 extern crate alloc;
 
+pub mod address;
 pub mod css;
 pub mod dom;
+pub mod fonts;
 pub mod html;
+pub mod layout;
+pub mod page;
+pub mod paint;
 pub mod style;

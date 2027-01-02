@@ -92,6 +92,7 @@ impl Path {
         self.curve_to(at(handle, -radius), at(radius, -handle), at(radius, 0.0));
     }
 
+    #[must_use]
     pub fn stroke(&self, stroke: &Stroke) -> Self {
         let half = stroke.width * 0.5;
         let mut outline = Self::default();
@@ -188,6 +189,7 @@ impl Path {
         }
     }
 
+    #[must_use]
     pub fn dashed(&self, dashes: &[f32], phase: f32) -> Self {
         let whole: f32 = dashes.iter().sum();
         let mut cut = Self::default();
@@ -267,7 +269,7 @@ impl Path {
         Self::with_corners(area, [size; 4])
     }
 
-    fn with_corners(area: Rect, corners: [Size; 4]) -> Self {
+    pub fn with_corners(area: Rect, corners: [Size; 4]) -> Self {
         let (width, height) = (area.size.width, area.size.height);
         let place = |x: f32, y: f32| Point {
             x: area.origin.x + x,
@@ -310,12 +312,22 @@ impl Path {
         }
     }
 
+    #[must_use]
+    pub fn reversed(mut self) -> Self {
+        for contour in &mut self.contours {
+            contour.reverse();
+        }
+        self
+    }
+
+    #[must_use]
     pub fn map(&self, place: impl Fn(Point) -> Point) -> Self {
         let mut mapped = Self::default();
         mapped.append(self, place);
         mapped
     }
 
+    #[must_use]
     pub fn trim(&self, from: f32, to: f32) -> Self {
         let length = |from: &Point, to: &Point| distance(*from, *to);
         let pairs = |contour: &[Point]| {
