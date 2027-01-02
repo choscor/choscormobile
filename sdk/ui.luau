@@ -464,7 +464,7 @@ export type ChartOptions = {
 	over: ((place: (x: any, y: number) -> Point, Size) -> View)?,
 }
 export type ChartParts = { plot: View, legend: { { name: string, color: Color, opacity: number } } }
-export type Cookie = { read site: string, read onlyHere: boolean, read path: string, read name: string, read value: string, read ends: number? }
+export type Cookie = { read site: string, read onlyHere: boolean, read path: string, read name: string, read value: string, read ends: number?, read sharing: string? }
 export type WebPage = {
 	read address: State<string>,
 	read title: State<string>,

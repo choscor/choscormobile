@@ -8,7 +8,11 @@ use crate::wire::{FRESH, MOST_PIXELS, Request, WINDOW_BYTES, Words, unpair};
 
 const MOST_REPLY_BYTES: usize = 4 << 20;
 
+const OPEN: &str = "page open";
+const OPEN_ELSEWHERE: &str = "page open elsewhere";
+
 pub trait Line {
+    fn start_afresh(&mut self) -> bool;
     fn call(&mut self, words: Words) -> Option<Words>;
     fn load(&self, into: &mut [u8]);
     fn store(&mut self, from: &[u8]);
@@ -16,8 +20,16 @@ pub trait Line {
     fn finished(&self) -> u64;
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Needs {
+    Nothing,
+    SameService,
+    FreshService,
+}
+
 struct Waiting {
     asked: u32,
+    needs: Needs,
     kind_bytes: usize,
     text_bytes: usize,
     words: Vec<u8>,
@@ -36,17 +48,19 @@ pub struct Client {
     number: u64,
     waiting: VecDeque<Waiting>,
     running: Option<u32>,
+    knows_service: bool,
     canvas: Canvas,
 }
 
 impl Client {
     #[must_use]
-    pub fn new(session: u64) -> Self {
+    pub fn new([session, number]: [u64; 2]) -> Self {
         Self {
             session,
-            number: 0,
+            number,
             waiting: VecDeque::new(),
             running: None,
+            knows_service: false,
             canvas: Canvas::new(0, 0),
         }
     }
@@ -57,8 +71,14 @@ impl Client {
     }
 
     pub fn add(&mut self, asked: u32, kind: &str, text: &str, data: Vec<u8>) {
+        let (kind, needs) = match kind {
+            OPEN => (OPEN, Needs::Nothing),
+            OPEN_ELSEWHERE => (OPEN, Needs::FreshService),
+            other => (other, Needs::SameService),
+        };
         self.waiting.push_back(Waiting {
             asked,
+            needs,
             kind_bytes: kind.len(),
             text_bytes: text.len(),
             words: [kind, text].concat().into_bytes(),
@@ -73,6 +93,7 @@ impl Client {
                 return None;
             }
             self.running = None;
+            self.knows_service = finished != FRESH;
             let taken = if finished == FRESH {
                 None
             } else {
@@ -81,7 +102,13 @@ impl Client {
             return Some(ended(asked, taken));
         }
         let next = self.waiting.pop_front()?;
-        if self.send(&next, line).is_none() {
+        self.knows_service &= line.finished() == self.number;
+        if next.needs == Needs::SameService && !self.knows_service {
+            return Some(ended(next.asked, Some((vec![b"gone".to_vec()], false))));
+        }
+        let keeps_service = self.knows_service && next.needs != Needs::FreshService;
+        if !keeps_service && !line.start_afresh() || self.send(&next, line).is_none() {
+            self.knows_service = false;
             return Some(ended(next.asked, None));
         }
         self.running = Some(next.asked);

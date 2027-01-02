@@ -15,5 +15,6 @@ choscormobile-modem = { path = "../modem" }
 choscormobile-package = { path = "../package" }
 choscormobile-shell = { path = "../shell" }
 choscormobile-sms = { path = "../sms" }
+choscormobile-tls = { path = "../tls" }
 choscormobile-ui = { path = "../ui" }
 choscormobile-webdesk = { path = "../webdesk" }

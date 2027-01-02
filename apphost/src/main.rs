@@ -6,7 +6,8 @@ use std::hash::{BuildHasher as _, RandomState};
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use choscormobile_apphost::app::{
     App, AppError, Bundle, Clock, HOME_KIT, KIT, Package, Program, Request, Saved, build, open,
@@ -16,6 +17,7 @@ use choscormobile_apphost::device::{Alone, Device};
 use choscormobile_apphost::folder;
 use choscormobile_apphost::gallery;
 use choscormobile_apphost::maker::{new_key, read_key, sign_file, signed};
+use choscormobile_apphost::network::Network;
 use choscormobile_apphost::phone::{Look, Phone};
 use choscormobile_apphost::png;
 use choscormobile_apphost::ppm;
@@ -66,6 +68,9 @@ running, and pull it sideways for the app before this one.
                        the taps before it; can be repeated
   --serve PLACE=FILE   like --phone, and let apps read this whole answer from https://PLACE;
                        can be repeated
+  --online             like --phone, and let apps that you allow use the real internet
+                       of this computer, through HTTPS_PROXY if it is set
+  --authority FILE     with --online, also trust this certificate authority, in DER form
   --widgets            show the app's widgets and live cards instead of the app
   --pack FILE          save the app in the form that the phone runs, and stop
   --key KEY            sign what --pack saves with this secret key, so that the phone installs it
@@ -80,6 +85,12 @@ running, and pull it sideways for the app before this one.
 enum Start {
     AtHome,
     AtLock,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    Simulated,
+    Real,
 }
 
 struct Options {
@@ -100,6 +111,8 @@ struct Options {
     sign: Option<String>,
     deliver: Vec<(usize, String)>,
     serve: Vec<String>,
+    reach: Reach,
+    authority: Option<String>,
     preview: Option<String>,
     is_simulated: bool,
     has_widgets: bool,
@@ -237,6 +250,9 @@ fn phone(options: &mut Options) -> Result<Phone, Box<dyn Error>> {
         let (place, file) = served.split_once('=').ok_or("--serve needs PLACE=FILE")?;
         phone.internet.serve(place, &fs::read(file)?);
     }
+    if options.reach == Reach::Real {
+        phone.internet.network = Some(network(options.authority.as_deref())?);
+    }
     let mut done = 0;
     for (taps, file) in &options.deliver {
         tap(&mut phone, &options.taps[done..*taps])?;
@@ -245,6 +261,19 @@ fn phone(options: &mut Options) -> Result<Phone, Box<dyn Error>> {
     }
     options.taps.drain(..done);
     Ok(phone)
+}
+
+fn network(authority: Option<&str>) -> Result<Network, Box<dyn Error>> {
+    let authority = authority.map_or_else(|| Ok(Vec::new()), fs::read)?;
+    let proxy = env::var("HTTPS_PROXY")
+        .ok()
+        .filter(|proxy| !proxy.is_empty());
+    let proxy = proxy.map(|proxy| {
+        let place = proxy.strip_prefix("http://").unwrap_or(&proxy);
+        place.trim_end_matches('/').to_owned()
+    });
+    println!("Apps that you allow can use the real internet.");
+    Network::new(&authority, proxy).ok_or_else(|| "the --authority is not a certificate".into())
 }
 
 fn pack_app(bundle: &Bundle, file: &Path, key: Option<&str>) -> Result<(), Box<dyn Error>> {
@@ -289,6 +318,9 @@ fn prepare(device: &mut impl Device, options: &Options) -> Result<(), Box<dyn Er
             .next_change()
             .map_or(left, |change| change.max(MILLISECONDS_PER_FRAME));
         let step = step.min(left);
+        if options.reach == Reach::Real {
+            thread::sleep(Duration::from_millis(step.into()));
+        }
         device.advance(step)?;
         left -= step;
     }
@@ -401,6 +433,8 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
         sign: None,
         deliver: Vec::new(),
         serve: Vec::new(),
+        reach: Reach::Simulated,
+        authority: None,
         preview: None,
         is_simulated: false,
         has_widgets: false,
@@ -426,6 +460,11 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
                 options.phone.get_or_insert(Start::AtHome);
                 options.serve.push(value()?);
             }
+            "--online" => {
+                options.phone.get_or_insert(Start::AtHome);
+                options.reach = Reach::Real;
+            }
+            "--authority" => options.authority = Some(value()?),
             "--preview" => options.preview = Some(value()?),
             "--pack" => options.pack = Some(value()?),
             "--key" => options.key = Some(value()?),

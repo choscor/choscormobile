@@ -3,7 +3,6 @@ use alloc::format;
 use alloc::string::{String, ToString as _};
 use alloc::vec::Vec;
 
-use choscormobile_page::address::join;
 use choscormobile_page::page::Kind;
 use choscormobile_page::tab::{Tab, Wish};
 use choscormobile_ui::{Canvas, Rect, Size};
@@ -175,13 +174,6 @@ impl Desk {
             kind, text, data, ..
         } = *order;
         match kind {
-            "page join" => {
-                let (base, target) = text.split_once('\n')?;
-                return Some(Reply {
-                    parts: [join(base, target)?.into_bytes()].into(),
-                    has_drawn: false,
-                });
-            }
             "page open" => self.open(text, data)?,
             "page close" => {
                 self.tab = None;

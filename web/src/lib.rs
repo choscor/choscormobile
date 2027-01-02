@@ -8,6 +8,7 @@ mod answer;
 mod chunks;
 mod fetch;
 mod question;
+mod trackers;
 
 pub use address::{Address, Refused};
 pub use answer::{
@@ -15,3 +16,4 @@ pub use answer::{
 };
 pub use fetch::{Fetch, MOST_MOVES, Next, Problem};
 pub use question::{MOST_QUESTION_BYTES, Method, Question, Unfit};
+pub use trackers::{is_tracker, without_codes};

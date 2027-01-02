@@ -246,6 +246,81 @@ fn pages_scroll_and_glide_and_keep_their_place() {
 }
 
 #[test]
+fn sites_are_kept_apart() {
+    let mut phone = phone();
+    let bank = "<!DOCTYPE html><meta name=viewport content='width=device-width'><body style=margin:0><a href=/more style='display:block;height:100px'>More</a>";
+    let head = "200 OK\r\nSet-Cookie: all=1; SameSite=None\r\nSet-Cookie: usual=2\r\nSet-Cookie: own=3; SameSite=Strict";
+    serve(&mut phone, "www.bank.example", head, bank);
+    let other = "<!DOCTYPE html><meta name=viewport content='width=device-width'><body style=margin:0>\
+        <a href='https://www.bank.example/?utm_source=x&id=7' style='display:block;height:100px'>Bank</a>\
+        <form action=https://www.bank.example/pay method=post><input name=q style='display:block;height:60px;width:200px'></form>";
+    serve(&mut phone, "shop.test", "200 OK", other);
+    press(&mut phone, "Browser");
+    opens(&mut phone, "www.bank.example");
+    press(&mut phone, "Allow");
+    settle(&mut phone);
+    let link = Point { x: 100.0, y: 80.0 };
+    assert_eq!(phone.fresh_desks, 1);
+    tap(&mut phone, link);
+    assert_eq!(address(&phone), "https://www.bank.example/more");
+    assert_eq!(phone.fresh_desks, 1, "the same site goes on");
+    let asked_for = asked(&phone, "www.bank.example");
+    assert!(asked_for.contains("Cookie: all=1; usual=2; own=3\r\n"));
+
+    opens(&mut phone, "shop.test");
+    assert_eq!(phone.fresh_desks, 2);
+    tap(&mut phone, link);
+    assert_eq!(phone.fresh_desks, 3);
+    let asked_for = asked(&phone, "www.bank.example");
+    assert!(
+        asked_for.starts_with("GET /?id=7 HTTP/1.1\r\n"),
+        "{asked_for}"
+    );
+    assert!(
+        asked_for.contains("Cookie: all=1; usual=2\r\n"),
+        "{asked_for}"
+    );
+
+    press(&mut phone, "Back");
+    tap(&mut phone, Point { x: 100.0, y: 150.0 });
+    phone.type_key(&KeyPress::Return).expect("return");
+    settle(&mut phone);
+    let asked_for = asked(&phone, "www.bank.example");
+    assert!(
+        asked_for.starts_with("POST /pay HTTP/1.1\r\n"),
+        "{asked_for}"
+    );
+    assert!(asked_for.contains("Cookie: all=1\r\n"), "{asked_for}");
+}
+
+#[test]
+fn trackers_hear_nothing() {
+    let mut phone = phone();
+    let page = "<!DOCTYPE html><body><img src=https://ad.doubleclick.net/x.png><img src=https://pictures.test/x.png>";
+    serve(&mut phone, "news.test", "200 OK", page);
+    serve(&mut phone, "ad.doubleclick.net", "200 OK", "");
+    serve(&mut phone, "pictures.test", "200 OK", "");
+    press(&mut phone, "Browser");
+    opens(&mut phone, "news.test");
+    press(&mut phone, "Allow");
+    settle(&mut phone);
+    let hosts: Vec<&str> = phone
+        .internet
+        .asked
+        .iter()
+        .map(|(host, _)| host.as_str())
+        .collect();
+    assert_eq!(hosts, ["news.test", "pictures.test"]);
+    let (_, first) = &phone.internet.asked[0];
+    assert!(first.contains("Sec-GPC: 1\r\n"));
+    opens(&mut phone, "ad.doubleclick.net");
+    assert!(
+        !asked(&phone, "ad.doubleclick.net").is_empty(),
+        "the person may go there"
+    );
+}
+
+#[test]
 fn a_page_comes_back_after_what_draws_it_stops() {
     let mut phone = phone();
     let blue = "<!DOCTYPE html><body style='margin:0;background:#00f'><div style='height:90px;background:#0f0'>";

@@ -1,9 +1,10 @@
 use core::cell::RefCell;
 
 use choscormobile_webdesk::{
-    Client, Counter, FRESH, Finished, Line, Request, WINDOW_BYTES, Window, Words,
+    Client, Counter, FRESH, Finished, Line, Request, WINDOW_BYTES, Window, Words, answer_at_home,
 };
 
+const SCALE: f32 = 2.0;
 const PAGE: &str = "<title>A</title><body style='margin:0;background:#00f'><a href=b>b</a>";
 
 struct Memory {
@@ -43,10 +44,18 @@ struct Wire<'a> {
     badge: u64,
     counter: &'a mut Counter,
     memory: &'a mut Memory,
+    starts: &'a mut u32,
     is_cut: bool,
 }
 
 impl Line for Wire<'_> {
+    fn start_afresh(&mut self) -> bool {
+        *self.counter = Counter::new(SCALE);
+        *self.memory = Memory::new();
+        *self.starts += 1;
+        true
+    }
+
     fn call(&mut self, words: Words) -> Option<Words> {
         (!self.is_cut).then(|| self.counter.answer(self.badge, words, self.memory))
     }
@@ -76,14 +85,16 @@ struct Place {
     badge: u64,
     client: Client,
     memory: Memory,
+    starts: u32,
 }
 
 impl Place {
     fn new(badge: u64) -> Self {
         Self {
             badge,
-            client: Client::new(badge * 1000),
+            client: Client::new([badge * 1000, badge]),
             memory: Memory::new(),
+            starts: 0,
         }
     }
 
@@ -92,6 +103,7 @@ impl Place {
             badge: self.badge,
             counter,
             memory: &mut self.memory,
+            starts: &mut self.starts,
             is_cut,
         })
     }
@@ -103,6 +115,12 @@ impl Place {
         assert_eq!(self.step(counter, false), None, "nobody waits in a call");
         counter.work(5, &mut self.memory);
         self.step(counter, false).expect("it is finished")
+    }
+
+    fn hears_at_once(&mut self, counter: &mut Counter) -> Finished {
+        self.client
+            .add(7, "page write", "a secret", b"more".to_vec());
+        self.step(counter, false).expect("nothing is sent")
     }
 
     fn opens(&mut self, counter: &mut Counter, page: &str) -> Finished {
@@ -118,7 +136,7 @@ fn words(finished: &Finished) -> Vec<&str> {
 
 #[test]
 fn a_page_and_its_picture_come_over_in_parts() {
-    let mut counter = Counter::new(2.0);
+    let mut counter = Counter::new(SCALE);
     let mut place = Place::new(1);
     let long = format!("{PAGE}{}", "<p>word".repeat(60_000));
     let finished = place.opens(&mut counter, &long);
@@ -132,18 +150,11 @@ fn a_page_and_its_picture_come_over_in_parts() {
     assert_eq!(canvas.pixel(599, 799), 0xFF00_00FF);
     let finished = place.orders(&mut counter, "page tap", "5 8", b"");
     assert_eq!(words(&finished)[4..], ["open", "https://a.example/b"]);
-    let moved = place.orders(
-        &mut counter,
-        "page join",
-        "https://a.example/b/c\n../d",
-        b"",
-    );
-    assert_eq!(words(&moved), ["https://a.example/d"]);
 }
 
 #[test]
 fn another_app_starts_afresh_and_sees_nothing_of_the_first() {
-    let mut counter = Counter::new(1.0);
+    let mut counter = Counter::new(SCALE);
     let (mut one, mut other) = (Place::new(1), Place::new(2));
     one.opens(&mut counter, PAGE);
     for request in [Request::Take { offset: 0 }, Request::Pixels { first: 0 }] {
@@ -153,20 +164,42 @@ fn another_app_starts_afresh_and_sees_nothing_of_the_first() {
         }
     }
     assert!(other.memory.bytes.borrow().iter().all(|byte| *byte == 0));
-    let finished = other.orders(&mut counter, "page draw", "", b"");
-    assert_eq!(words(&finished), ["gone"]);
-    let finished = one.orders(&mut counter, "page draw", "", b"");
-    assert_eq!(
-        words(&finished),
-        ["gone"],
-        "the page has to be opened again"
-    );
+    assert_eq!(words(&other.hears_at_once(&mut counter)), ["gone"]);
+    assert!(other.opens(&mut counter, PAGE).has_drawn);
+    one.memory = Memory::new();
+    assert_eq!(words(&one.hears_at_once(&mut counter)), ["gone"]);
+    let bytes = one.memory.bytes.borrow();
+    assert!(bytes.iter().all(|byte| *byte == 0), "it told nothing");
+    drop(bytes);
     assert!(one.opens(&mut counter, PAGE).has_drawn);
 }
 
 #[test]
+fn another_site_gets_a_fresh_service_and_the_same_one_keeps_it() {
+    let mut counter = Counter::new(SCALE);
+    let mut place = Place::new(1);
+    place.opens(&mut counter, PAGE);
+    let before = place.starts;
+    place.opens(&mut counter, PAGE);
+    assert_eq!(place.starts, before);
+    let text = "300 400\nlight\n0\ntext/html\n\nhttps://b.example/";
+    let finished = place.orders(&mut counter, "page open elsewhere", text, PAGE.as_bytes());
+    assert!(finished.has_drawn);
+    assert_eq!(place.starts, before + 1);
+}
+
+#[test]
+fn addresses_are_read_without_the_service() {
+    let join = answer_at_home("page join", "https://a.example/b/c\n../d");
+    assert_eq!(join, Some(vec![b"https://a.example/d".to_vec()]));
+    let clean = answer_at_home("page clean", "https://a.example/?utm_source=x&b=1");
+    assert_eq!(clean, Some(vec![b"https://a.example/?b=1".to_vec()]));
+    assert_eq!(answer_at_home("page open", ""), None);
+}
+
+#[test]
 fn a_service_that_stops_loses_what_was_asked() {
-    let mut counter = Counter::new(1.0);
+    let mut counter = Counter::new(SCALE);
     let mut place = Place::new(1);
     place.opens(&mut counter, PAGE);
     place.client.add(9, "page draw", "", Vec::new());
@@ -174,7 +207,7 @@ fn a_service_that_stops_loses_what_was_asked() {
     place.memory.finished = FRESH;
     let lost = place.step(&mut counter, false).unwrap();
     assert_eq!((lost.asked, words(&lost)), (9, vec!["lost"]));
-    place.client.add(10, "page draw", "", Vec::new());
+    place.client.add(10, "page open", "", Vec::new());
     let lost = place.step(&mut counter, true).unwrap();
     assert_eq!((lost.asked, words(&lost)), (10, vec!["lost"]));
 }
@@ -188,7 +221,7 @@ fn strange_words_never_stop_the_counter() {
         state ^= state << 17;
         state % most
     };
-    let mut counter = Counter::new(1.0);
+    let mut counter = Counter::new(SCALE);
     let mut memory = Memory::new();
     let numbers = [0, 1, 2, 9, 200, 1 << 17, (1 << 17) + 1, 1 << 32, u64::MAX];
     for _ in 0..3000 {
@@ -236,6 +269,10 @@ impl Liar {
 }
 
 impl Line for Liar {
+    fn start_afresh(&mut self) -> bool {
+        true
+    }
+
     fn call(&mut self, words: Words) -> Option<Words> {
         if let Some((Request::Run { number, .. }, _)) = Request::from_words(words) {
             self.number = number;
@@ -264,7 +301,7 @@ fn a_service_that_lies_never_stops_the_app() {
         number: 0,
         state: RefCell::new(0x9E37_79B9_7F4A_7C15),
     };
-    let mut client = Client::new(1);
+    let mut client = Client::new([1, 1]);
     let mut finished = 0;
     for asked in 0..3000 {
         client.add(asked, "page draw", "", Vec::new());

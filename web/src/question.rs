@@ -141,7 +141,7 @@ impl Question {
     #[must_use]
     pub fn to_bytes(&self, address: &Address) -> Vec<u8> {
         let (agent, packing) = if self.is_browsing {
-            (BROWSER, "gzip, br")
+            (BROWSER, "gzip, br\r\nSec-GPC: 1")
         } else {
             (AGENT, "identity")
         };

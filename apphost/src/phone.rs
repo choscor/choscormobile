@@ -16,7 +16,7 @@ use choscormobile_shell::{
 use choscormobile_ui::{
     Canvas, Insets, KeyPress, Language, PixelRect, Point, Screen, Size, Theme, Touch,
 };
-use choscormobile_webdesk::{Desk, Order};
+use choscormobile_webdesk::{Desk, Order, answer_at_home};
 
 use crate::app::{
     App, AppError, Bundle, Clock, Extent, Fetches, HOME_KIT, KIT, Package, Program,
@@ -78,6 +78,7 @@ pub struct Phone {
     texts: SimulatedTexts,
     connections: Connections,
     pub internet: SimulatedInternet,
+    pub fresh_desks: usize,
     passcode: Option<String>,
     canvas: Canvas,
     damage: Area,
@@ -181,6 +182,7 @@ impl Phone {
             texts: SimulatedTexts::new(clock.milliseconds),
             connections: Connections::default(),
             internet: SimulatedInternet::at(ADDRESS),
+            fresh_desks: 0,
             passcode: None,
             canvas,
             damage: edges.screen,
@@ -676,8 +678,14 @@ impl Phone {
     }
 
     fn use_pages(&mut self, surface: Surface, request: &Asked) -> Vec<Effect> {
+        let is_elsewhere = request.kind == "page open elsewhere";
+        self.fresh_desks += usize::from(is_elsewhere);
         let order = Order {
-            kind: &request.kind,
+            kind: if is_elsewhere {
+                "page open"
+            } else {
+                &request.kind
+            },
             text: &request.text,
             data: &request.data,
             now: self.clock.milliseconds,
@@ -688,6 +696,12 @@ impl Phone {
                 return host.app.answer_with(request.number, &[b"lost".to_vec()]);
             }
             let scale = host.app.scale();
+            if let Some(parts) = answer_at_home(&request.kind, &request.text) {
+                return host.app.answer_with(request.number, &parts);
+            }
+            if is_elsewhere {
+                host.desk = None;
+            }
             let desk = host.desk.get_or_insert_with(|| Desk::new(scale));
             let reply = desk.answer(&order).unwrap_or_default();
             if reply.has_drawn {

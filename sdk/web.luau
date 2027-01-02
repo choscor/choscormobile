@@ -27,7 +27,7 @@ local WANTED = {
 }
 local MONTHS = { jan = 1, feb = 2, mar = 3, apr = 4, may = 5, jun = 6, jul = 7, aug = 8, sep = 9, oct = 10, nov = 11, dec = 12 }
 
-type Cookie = { site: string, onlyHere: boolean, path: string, name: string, value: string, ends: number? }
+type Cookie = { site: string, onlyHere: boolean, path: string, name: string, value: string, ends: number?, sharing: string? }
 
 local held: any = nil
 
@@ -96,6 +96,8 @@ local function readCookie(text: string, address: string): Cookie?
 				return nil
 			end
 			made.site, made.onlyHere = site, false
+		elseif key == "samesite" then
+			made.sharing = string.lower(given)
 		elseif key == "path" and string.sub(given, 1, 1) == "/" then
 			made.path = given
 		elseif key == "max-age" and tonumber(given) then
@@ -146,7 +148,11 @@ local function keepCookies(jar: any, address: string, given: { string })
 	jar.value = kept
 end
 
-local function cookiesFor(jar: any, address: string): string?
+local function isShared(cookie: Cookie, isForm: boolean): boolean
+	return cookie.sharing == "none" or (not isForm and cookie.sharing ~= "strict")
+end
+
+local function cookiesFor(jar: any, address: string, isFromElsewhere: boolean, isForm: boolean): string?
 	local host, path = split(address)
 	local now = seconds()
 	local found: { Cookie } = {}
@@ -154,7 +160,8 @@ local function cookiesFor(jar: any, address: string): string?
 		local isHere = if cookie.onlyHere then host == cookie.site else isWithin(host, cookie.site)
 		local folder = if string.sub(cookie.path, -1) == "/" then cookie.path else `{cookie.path}/`
 		local isInside = path == cookie.path or string.sub(path, 1, #folder) == folder
-		if isHere and isInside and (not cookie.ends or cookie.ends > now) then
+		local isGiven = not isFromElsewhere or isShared(cookie, isForm)
+		if isHere and isInside and isGiven and (not cookie.ends or cookie.ends > now) then
 			table.insert(found, cookie)
 		end
 	end
@@ -176,7 +183,12 @@ local function join(base: string, target: string): string?
 	return found and found[1]
 end
 
-local function browse(page: any, address: string, kind: string, sending: any): (any, string)
+local function clean(address: string): string
+	local found = system.orderPage("clean", address)
+	return if found then found[1] else address
+end
+
+local function browse(page: any, address: string, kind: string, sending: any, from: string?): (any, string)
 	local site = siteOf((split(page.address.value)))
 	local method, body = if sending then "POST" else "GET", sending and sending.body
 	local language = env.values.locale
@@ -193,12 +205,15 @@ local function browse(page: any, address: string, kind: string, sending: any): (
 		if kind ~= "page" then
 			headers.Referer = `https://{split(page.address.value)}/`
 		end
-		headers.Cookie = (if isOurs then cookiesFor(page.cookies, address) else nil) :: any
+		local isFromElsewhere = from ~= nil and siteOf((split(from))) ~= siteOf((split(address)))
+		if isOurs then
+			headers.Cookie = cookiesFor(page.cookies, address, isFromElsewhere, method == "POST") :: any
+		end
 		local answer, reason = system.fetch(address, {
 			method = method,
 			headers = headers,
 			body = if method == "POST" then body else nil,
-			browse = true,
+			purpose = if kind == "page" then "browse" else "browse part",
 		})
 		if not answer then
 			return nil, reason or "noNetwork"
@@ -217,7 +232,8 @@ local function browse(page: any, address: string, kind: string, sending: any): (
 		if not moved then
 			return nil, "damaged"
 		end
-		address = moved
+		local isLeaving = siteOf((split(moved))) ~= siteOf((split(address)))
+		address = if kind == "page" and isLeaving then clean(moved) else moved
 	end
 	return nil, "damaged"
 end
@@ -310,10 +326,11 @@ end
 local function fail(page: any, reason: string)
 	forget(page)
 	page.isShown.value, page.isLoading.value = false, false
+	page.site = nil
 	page.failure.value = reason
 end
 
-local function open(page: any, address: string, sending: any, place: number?)
+local function open(page: any, address: string, sending: any, place: number?, from: string?)
 	forget(page)
 	local turn = page.turn
 	page.isLoading.value, page.failure.value = true, false
@@ -321,7 +338,7 @@ local function open(page: any, address: string, sending: any, place: number?)
 	while page.size == nil do
 		task.wait(FRAME)
 	end
-	local answer, reached = browse(page, address, "page", sending)
+	local answer, reached = browse(page, address, "page", sending, from)
 	if page.turn ~= turn then
 		return
 	end
@@ -333,8 +350,11 @@ local function open(page: any, address: string, sending: any, place: number?)
 		end
 		page.address.value = reached
 		held = page
+		local site = siteOf((split(reached)))
+		local isSame = site == page.site
+		page.site = site
 		found = system.orderPage(
-			"open",
+			if isSame then "open" else "open elsewhere",
 			table.concat({
 				`{page.size.width} {page.size.height}`,
 				env.values.theme,
@@ -360,7 +380,7 @@ local function open(page: any, address: string, sending: any, place: number?)
 	end
 end
 
-local function visit(page: any, address: string, sending: any)
+local function visit(page: any, address: string, sending: any, from: string?)
 	if page.at > 0 and page.failure.value then
 		page.at -= 1
 	end
@@ -374,7 +394,7 @@ local function visit(page: any, address: string, sending: any)
 	page.history[page.at] = { address = address, place = 0 }
 	page.canGoBack.value, page.canGoForward.value = page.at > 1, false
 	task.start(function()
-		open(page, address, sending)
+		open(page, clean(address), sending, nil, from)
 	end)
 end
 
@@ -430,12 +450,13 @@ function hear(page: any, found: { string }?)
 		elseif wish == "open" then
 			local address = take()
 			if string.find(address, "^https?:") then
-				visit(page, address)
+				visit(page, address, nil, page.address.value)
 				return
 			end
 			system.openLink(address)
 		elseif wish == "send" then
-			visit(page, take(), { kind = take(), body = take() })
+			local address = take()
+			visit(page, address, { kind = take(), body = take() }, page.address.value)
 			return
 		elseif wish == "type" then
 			page.words.value = take()

@@ -74,6 +74,7 @@ const ABOUT_APPS: u64 = 2;
 const NEW_WIDGETS: u64 = 3;
 const NEW_LIVE: u64 = 4;
 const CONNECT: u64 = 5;
+const FRESH_PAGES: u64 = 6;
 const MAY_CONNECT: u64 = 1;
 const MAY_NOT_CONNECT: u64 = 2;
 const IS_UNDECIDED: u64 = 3;
@@ -494,6 +495,20 @@ pub fn read_about_apps(keeper: Slot, ticket: Ticket, take: impl FnMut(&[u8])) {
 pub fn tell_about_widgets(keeper: Slot, ticket: Ticket, are_live: bool) {
     let kind = if are_live { NEW_LIVE } else { NEW_WIDGETS };
     call(keeper, Message([ticket.0, kind, 0, 0]));
+}
+
+pub fn start_pages_afresh(keeper: Slot, ticket: Ticket) -> bool {
+    let answer = call(keeper, Message([ticket.0, FRESH_PAGES, 0, 0]));
+    answer.status == Status::Completed && answer.message.0[0] == 1
+}
+
+pub const fn wants_fresh_pages(message: [u64; 4]) -> Option<Ticket> {
+    let [ticket, kind, ..] = message;
+    if kind == FRESH_PAGES {
+        Some(Ticket(ticket))
+    } else {
+        None
+    }
 }
 
 pub const fn has_new_widgets(message: [u64; 4]) -> Option<(Ticket, bool)> {

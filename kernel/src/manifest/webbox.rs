@@ -17,7 +17,7 @@ static VIEWS_OF_WEBBOX: [View; 1] = [View {
     address: WINDOWS_OF_PAGES,
     region: PLACES_OF_PAGES,
     access: ViewAccess::ReadWrite,
-    is_cleared_on_start: false,
+    is_cleared_on_start: true,
 }];
 
 pub const fn place_of_pages(place: u64) -> View {

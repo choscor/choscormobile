@@ -20,7 +20,7 @@ use choscormobile_shell::{AppId, MESSAGES, Outcome, SETTINGS};
 use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{
     Received, Slot, drop_right, is_stopped, notify, random_words, receive, reply, reply_with_right,
-    restart,
+    restart, stop,
 };
 use choscormobile_user::layout::{
     BOARD_BYTES, DELIVERED, DELIVERED_LENGTH, FACES_BYTES, FOR_HOME_BYTES, LIST_BYTES, LIVE_BYTES,
@@ -30,7 +30,7 @@ use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
     APPS, FILE, GIVEN, Grant, INTERNET, KeeperService, LIVE, Order, Permission,
     STORE_WINDOWS_IN_USE, TAKEN, TEXTS as TEXTS_BADGE, Ticket, WIDGETS, asked_about_apps,
-    asked_to_connect, has_new_widgets, part_of, passes_from,
+    asked_to_connect, has_new_widgets, part_of, passes_from, wants_fresh_pages,
 };
 use choscormobile_user::store::{Answer, OPEN_WORDS, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
@@ -230,6 +230,15 @@ impl Keeper {
         }
         if let Some((ticket, asks_person)) = asked_to_connect(request.message.0) {
             self.answer_about_connection(request.badge, ticket, asks_person);
+            return;
+        }
+        if let Some(ticket) = wants_fresh_pages(request.message.0) {
+            let may_ask = self.owner(request.badge, ticket).is_some();
+            let is_fresh = may_ask && {
+                stop(PAGES_SUPERVISION);
+                restart(PAGES_SUPERVISION, 0) == Status::Completed
+            };
+            reply(Message([is_fresh.into(), 0, 0, 0]));
             return;
         }
         if let Some((ticket, are_live)) = has_new_widgets(request.message.0) {

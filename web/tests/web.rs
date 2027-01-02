@@ -1,6 +1,7 @@
 use choscormobile_web::{
     Address, Answer, Damage, Fetch, MOST_BODY_BYTES, MOST_BROWSED_BYTES, MOST_FIELDS,
     MOST_HEAD_BYTES, MOST_MOVES, Method, Next, Problem, Question, Reader, Refused, Unfit,
+    is_tracker, without_codes,
 };
 
 fn read(method: Method, bytes: &[u8]) -> Result<Answer, Damage> {
@@ -342,6 +343,58 @@ fn a_browser_takes_smaller_answers_than_an_app() {
                 assert_eq!(heard, Err(Problem::Damaged(Damage::TooLarge)));
             }
         }
+    }
+}
+
+#[test]
+fn trackers_are_known_with_all_their_hosts() {
+    for host in [
+        "doubleclick.net",
+        "ad.DoubleClick.net",
+        "www.google-analytics.com.",
+        "mc.yandex.ru",
+    ] {
+        assert!(is_tracker(host), "{host}");
+    }
+    for host in ["example.vn", "notdoubleclick.net", "yandex.ru", "net", ""] {
+        assert!(!is_tracker(host), "{host}");
+    }
+}
+
+#[test]
+fn every_tracker_and_code_is_found() {
+    let source = include_str!("../src/trackers.rs");
+    let words: Vec<&str> = source
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix('"')?.strip_suffix("\","))
+        .collect();
+    assert!(words.len() > 180);
+    for word in words {
+        if word.contains('.') {
+            assert!(is_tracker(word), "{word}");
+        } else {
+            let address = format!("https://a.vn/?{word}=1");
+            assert_eq!(without_codes(&address), "https://a.vn/", "{word}");
+        }
+    }
+}
+
+#[test]
+fn links_lose_only_their_tracking_codes() {
+    for (before, after) in [
+        ("https://a.vn/b?utm_source=x&UTM_medium=y", "https://a.vn/b"),
+        (
+            "https://a.vn/b?id=7&fbclid=z&c#d?gclid=1",
+            "https://a.vn/b?id=7&c#d?gclid=1",
+        ),
+        ("https://a.vn/?q=utm_source", "https://a.vn/?q=utm_source"),
+        (
+            "https://a.vn/#a?utm_source=1",
+            "https://a.vn/#a?utm_source=1",
+        ),
+        ("https://a.vn/", "https://a.vn/"),
+    ] {
+        assert_eq!(without_codes(before), after);
     }
 }
 
