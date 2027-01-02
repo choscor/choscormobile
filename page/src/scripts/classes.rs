@@ -6,8 +6,8 @@ use choscormobile_script::{Call, Done, Engine, Known, Native, class};
 
 use super::{
     boards, bytes, collections, copies, documents, elements, events, fields, forms, links, loads,
-    nodes, observers, pairs, places, reflected, secrets, streams, styles, text, watchers, window,
-    world,
+    nodes, observers, pairs, places, reflected, searches, secrets, streams, styles, text, watchers,
+    window, world,
 };
 use crate::dom::{Content, Document, NodeId, Space};
 
@@ -46,7 +46,7 @@ classes! {
     EventTarget "" "" &[], [events::TARGET];
     Window < EventTarget "" "" &[], [window::WINDOW, loads::FETCH, copies::CLONE, boards::MAKERS];
     Node < EventTarget "" "ELEMENT_NODE:1 ATTRIBUTE_NODE:2 TEXT_NODE:3 CDATA_SECTION_NODE:4 ENTITY_REFERENCE_NODE:5 ENTITY_NODE:6 PROCESSING_INSTRUCTION_NODE:7 COMMENT_NODE:8 DOCUMENT_NODE:9 DOCUMENT_TYPE_NODE:10 DOCUMENT_FRAGMENT_NODE:11 NOTATION_NODE:12 DOCUMENT_POSITION_DISCONNECTED:1 DOCUMENT_POSITION_PRECEDING:2 DOCUMENT_POSITION_FOLLOWING:4 DOCUMENT_POSITION_CONTAINS:8 DOCUMENT_POSITION_CONTAINED_BY:16 DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC:32" &[], [nodes::NODE];
-    Document < Node "" "" &[], [documents::DOCUMENT, nodes::PARENT];
+    Document < Node "" "" &[], [documents::DOCUMENT, nodes::PARENT, searches::MAKERS];
     HTMLDocument < Document "" "" &[], [];
     XMLDocument < Document "" "" &[], [];
     DocumentType < Node "" "" &[], [nodes::DOCTYPE, nodes::CHILD];
@@ -167,6 +167,9 @@ classes! {
     DOMException "" "INDEX_SIZE_ERR:1 HIERARCHY_REQUEST_ERR:3 WRONG_DOCUMENT_ERR:4 INVALID_CHARACTER_ERR:5 NOT_FOUND_ERR:8 NOT_SUPPORTED_ERR:9 INVALID_STATE_ERR:11 SYNTAX_ERR:12 NAMESPACE_ERR:14 SECURITY_ERR:18 NETWORK_ERR:19 ABORT_ERR:20 QUOTA_EXCEEDED_ERR:22 TIMEOUT_ERR:23 DATA_CLONE_ERR:25" &[], [];
     Range "" "START_TO_START:0 START_TO_END:1 END_TO_END:2 END_TO_START:3" &[], [documents::RANGE];
     Selection "" "" &[], [documents::SELECTION];
+    XPathEvaluator "" "" &[], [searches::MAKERS];
+    XPathExpression "" "" &[], [searches::EXPRESSION];
+    XPathResult "" "ANY_TYPE:0 NUMBER_TYPE:1 STRING_TYPE:2 BOOLEAN_TYPE:3 UNORDERED_NODE_ITERATOR_TYPE:4 ORDERED_NODE_ITERATOR_TYPE:5 UNORDERED_NODE_SNAPSHOT_TYPE:6 ORDERED_NODE_SNAPSHOT_TYPE:7 ANY_UNORDERED_NODE_TYPE:8 FIRST_ORDERED_NODE_TYPE:9" &[], [searches::RESULT];
     NodeIterator "" "" &[], [nodes::ITERATOR];
     TreeWalker "" "" &[], [nodes::WALKER];
     NodeFilter "" "FILTER_ACCEPT:1 FILTER_REJECT:2 FILTER_SKIP:3 SHOW_ALL:4294967295 SHOW_ELEMENT:1 SHOW_ATTRIBUTE:2 SHOW_TEXT:4 SHOW_CDATA_SECTION:8 SHOW_PROCESSING_INSTRUCTION:64 SHOW_COMMENT:128 SHOW_DOCUMENT:256 SHOW_DOCUMENT_TYPE:512 SHOW_DOCUMENT_FRAGMENT:1024" &[], [];
@@ -393,7 +396,7 @@ fn make(engine: &mut Engine, call: &Call) -> Done<Value> {
             }
             Sort::DOMException => documents::new_exception(engine, call)?,
             Sort::DOMRect | Sort::DOMRectReadOnly => places::new_rect(engine, call, sort)?,
-            Sort::DOMParser | Sort::XMLSerializer => {
+            Sort::DOMParser | Sort::XMLSerializer | Sort::TextEncoder | Sort::XPathEvaluator => {
                 Value::Object(super::held(engine, sort, Vec::new()))
             }
             Sort::Range => documents::new_range(engine),
@@ -418,7 +421,6 @@ fn make(engine: &mut Engine, call: &Call) -> Done<Value> {
             Sort::XMLHttpRequest => loads::new_loader(engine),
             Sort::Blob | Sort::File => bytes::construct(engine, call, sort)?,
             Sort::FileReader => bytes::new_reader(engine),
-            Sort::TextEncoder => Value::Object(super::held(engine, sort, Vec::new())),
             Sort::Path2D => boards::new_track(engine, call)?,
             Sort::ImageData => boards::construct_data(engine, call)?,
             Sort::OffscreenCanvas => boards::construct_loose(engine, call)?,

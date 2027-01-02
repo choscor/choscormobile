@@ -35,7 +35,9 @@ static STATICS: &[Native] = &[
 static METHODS: &[Native] = &[
     method("toLocaleString", 0, |engine, call| {
         let big = engine.this_big(call.this)?;
-        Ok(engine.heap.str(&big.in_radix(10)))
+        let own = engine.heap.str(&big.in_radix(10));
+        let (tags, options) = (engine.argument(call, 0), engine.argument(call, 1));
+        engine.say_number(own, tags, options)
     }),
     method("toString", 0, |engine, call| {
         let big = engine.this_big(call.this)?;

@@ -806,6 +806,7 @@ impl Stage {
         let Start { address, now, .. } = start;
         let mut engine = Engine::new(start.most_bytes);
         engine.zone = start.zone;
+        engine.language = start.language.into();
         engine.seed = start.seed | 1;
         engine.heap.atoms.is_pinning = true;
         let keys = (0..KEYS).map(|_| engine.heap.atoms.symbol(Letters::of(""), true));

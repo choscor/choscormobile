@@ -95,8 +95,9 @@ opt-level = 2
 panic = "abort"
 
 [profile.release.package.choscormobile-page]
-opt-level = 2
+opt-level = "s"
 codegen-units = 1
 
 [profile.release.package.choscormobile-script]
+opt-level = 2
 codegen-units = 1

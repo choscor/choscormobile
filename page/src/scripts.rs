@@ -17,6 +17,7 @@ mod observers;
 mod pairs;
 mod places;
 mod reflected;
+mod searches;
 mod secrets;
 mod stage;
 mod streams;

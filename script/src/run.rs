@@ -149,6 +149,15 @@ realm! {
     PromiseThen,
     PromiseResolve,
     ThrowTypeError,
+    SpokenNumbers,
+    SpokenDays,
+    SpokenPlurals,
+    SpokenOrder,
+    SpokenDistance,
+    SpokenList,
+    SpokenCutter,
+    SpokenNames,
+    SpokenTag,
 }
 
 pub enum Job {
@@ -184,6 +193,8 @@ pub struct Engine {
     pub programs: BTreeMap<(Atom, Atom), Rc<crate::pattern::Program>>,
     pub offset: fn(&Self, f64) -> f64,
     pub zone: f64,
+    pub language: String,
+    pub(crate) bound: Atom,
     evaluations: Vec<modules::Evaluation>,
     pub clock: fn(&Self) -> f64,
     pub seed: u64,
@@ -254,6 +265,8 @@ impl Engine {
             programs: BTreeMap::new(),
             offset: |engine, _| engine.zone,
             zone: 0.0,
+            language: "en-US".into(),
+            bound: crate::names::CONSTRUCTOR,
             evaluations: Vec::new(),
             clock: |_| 0.0,
             seed: 0x9E37_79B9_7F4A_7C15,

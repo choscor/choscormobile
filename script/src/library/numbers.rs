@@ -126,9 +126,8 @@ static METHODS: &[Native] = &[
     }),
     method("toLocaleString", 0, |engine, call| {
         let number = engine.this_number(call.this)?;
-        let options = engine.argument(call, 1);
-        let text = engine.number_in_words(number, options)?;
-        Ok(engine.heap.str(&text))
+        let (tags, options) = (engine.argument(call, 0), engine.argument(call, 1));
+        engine.say_number(Value::Number(number), tags, options)
     }),
     method("toPrecision", 1, |engine, call| {
         let number = engine.this_number(call.this)?;
@@ -381,26 +380,6 @@ fn in_radix(number: f64, radix: u32) -> String {
     text
 }
 
-fn grouped(text: &str) -> String {
-    let (sign, text) = match text.strip_prefix('-') {
-        Some(rest) => ("-", rest),
-        None => ("", text),
-    };
-    let (whole, part) = text.split_once('.').unwrap_or((text, ""));
-    let mut all = String::from(sign);
-    for (place, digit) in whole.chars().enumerate() {
-        if place > 0 && (whole.len() - place).is_multiple_of(3) {
-            all.push(',');
-        }
-        all.push(digit);
-    }
-    if !part.is_empty() {
-        all.push('.');
-        all += part;
-    }
-    all
-}
-
 impl Engine {
     fn this_bool(&mut self, value: Value) -> Done<bool> {
         match value {
@@ -428,19 +407,6 @@ impl Engine {
         Err(self.wrong("This is not a number"))
     }
 
-    fn whole_option(&mut self, options: Value, name: &str) -> Done<Option<usize>> {
-        let name = self.heap.atoms.intern(name);
-        let value = self.get(options, name)?;
-        if value == Value::Undefined {
-            return Ok(None);
-        }
-        let number = self.to_number(value)?;
-        if !(0.0..=100.0).contains(&number) {
-            return Err(self.out_of_range("Digits value is out of range"));
-        }
-        Ok(Some(numbers::to_usize(number)))
-    }
-
     pub fn text_option(&mut self, options: Value, name: &str) -> Done<Option<String>> {
         if options == Value::Undefined {
             return Ok(None);
@@ -451,67 +417,5 @@ impl Engine {
             return Ok(None);
         }
         self.letters(value).map(|letters| Some(letters.text()))
-    }
-
-    pub fn number_in_words(&mut self, number: f64, options: Value) -> Done<String> {
-        let style = self.text_option(options, "style")?.unwrap_or_default();
-        let (mut least, mut most) = (0, 3);
-        let currency = self.text_option(options, "currency")?;
-        let mut before = String::new();
-        let mut after = String::new();
-        let mut value = number;
-        if style == "currency" {
-            let Some(currency) = currency else {
-                return Err(self.wrong("Currency code is required with currency style"));
-            };
-            let currency = currency.to_ascii_uppercase();
-            if !matches!(&*currency, "VND" | "JPY" | "KRW") {
-                least = 2;
-            }
-            most = least;
-            before = match &*currency {
-                "USD" => "$".into(),
-                "EUR" => "€".into(),
-                "GBP" => "£".into(),
-                "JPY" => "¥".into(),
-                "VND" => "₫".into(),
-                other => format!("{other}\u{A0}"),
-            };
-        } else if style == "percent" {
-            value *= 100.0;
-            most = 0;
-            after = "%".into();
-        }
-        let mut has_groups = true;
-        if options != Value::Undefined {
-            let low = self.whole_option(options, "minimumFractionDigits")?;
-            let high = self.whole_option(options, "maximumFractionDigits")?;
-            least = low.or(high.map(|high| high.min(least))).unwrap_or(least);
-            most = high.unwrap_or(most).max(least);
-            let name = self.heap.atoms.intern("useGrouping");
-            let groups = self.get(options, name)?;
-            has_groups = groups == Value::Undefined || self.is_true(groups);
-        }
-        let sign = if value < 0.0 { "-" } else { "" };
-        if value.is_nan() {
-            return Ok("NaN".into());
-        }
-        let mut text = if value.is_infinite() {
-            "∞".into()
-        } else {
-            fixed(value.abs(), most)
-        };
-        if let Some(dot) = text.find('.') {
-            while text.len() - dot - 1 > least && text.ends_with('0') {
-                text.pop();
-            }
-            if text.ends_with('.') {
-                text.pop();
-            }
-        }
-        if has_groups {
-            text = grouped(&text);
-        }
-        Ok(format!("{sign}{before}{text}{after}"))
     }
 }

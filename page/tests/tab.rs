@@ -505,6 +505,49 @@ fn scripts_make_addresses_files_and_copies() {
 }
 
 #[test]
+fn scripts_find_parts_by_their_path() {
+    let mut trial = page(
+        "<ul id=list title=Chợ><li>1<li class=on>2<li>3</ul><p hx-on:click=go>Giá <b>25</b> đ</p>
+        <script>const find = (path, kind = 0, from = document) => document.evaluate(path, from, null, kind, null);
+        const all = (path, from) => { const found = find(path, 7, from);
+            return Array.from({ length: found.snapshotLength }, (_, at) => found.snapshotItem(at).textContent).join() };
+        const fails = (run) => { try { run() } catch (error) { return error.name } };</script>",
+    );
+    let steps = [
+        ("all('//li')", "1,2,3"),
+        ("all('//LI[@class=\"on\"]/preceding-sibling::*')", "1"),
+        ("all('li[last()] | li[1]', list)", "1,3"),
+        ("all('.//@*[starts-with(name(), \"hx-on:\")]')", "go"),
+        ("find('//li[2]', 9).singleNodeValue.className", "on"),
+        ("find('count(//li) * 2 - 1').numberValue", "5"),
+        ("find('normalize-space(//p)').stringValue", "Giá 25 đ"),
+        ("find('sum(//li) = 6 and not(//i)').booleanValue", "true"),
+        ("find('string(-0 div 1)').stringValue", "0"),
+        ("find('substring(\"12345\", 1.5, 2.6)').stringValue", "234"),
+        ("fails(() => find('//li['))", "SyntaxError"),
+        ("fails(() => find('//x:li'))", "NamespaceError"),
+        ("fails(() => find('1', 7))", "TypeError"),
+        (
+            "const walk = find('//li', 4); walk.iterateNext(); list.append('x'); fails(() => walk.iterateNext())",
+            "InvalidStateError",
+        ),
+        ("fails(() => find('('.repeat(1e5)))", "SyntaxError"),
+        ("fails(() => find('1' + '+1'.repeat(1e5)))", "SyntaxError"),
+        ("fails(() => find('-'.repeat(1e5) + '1'))", "SyntaxError"),
+    ];
+    for (source, wanted) in steps {
+        assert_eq!(says(&mut trial, source), wanted, "{source}");
+    }
+    let slow = "//li[count(//li[count(//li) > 1]) > 1]";
+    says(
+        &mut trial,
+        "for (let i = 0; i < 3000; i++) list.append(document.createElement('li'))",
+    );
+    let stopped = trial.tab.run(&format!("find('{slow}')"));
+    assert_eq!(stopped, None, "a search counts as work of the script");
+}
+
+#[test]
 fn scripts_are_told_when_parts_come_into_view_or_change_size() {
     let mut trial = page(
         "<div class=tall></div><div id=low style='height:50px'></div><script>const log = [];

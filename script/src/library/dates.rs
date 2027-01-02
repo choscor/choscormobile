@@ -1,3 +1,4 @@
+use super::speech::Needs;
 use super::{class, method};
 use crate::heap::{ObjectRef, Value};
 use crate::names;
@@ -81,7 +82,7 @@ fn time_of(fields: Fields) -> f64 {
     day * DAY + (hour * 3_600_000.0 + minute * 60_000.0 + second * 1000.0 + part)
 }
 
-fn clip(time: f64) -> f64 {
+pub fn clip(time: f64) -> f64 {
     if time.abs() <= LATEST {
         numbers::to_whole(time) + 0.0
     } else {
@@ -267,13 +268,13 @@ static METHODS: &[Native] = &[
         engine.invoke(own, "toISOString", &[])
     }),
     method("toLocaleDateString", 0, |engine, call| {
-        engine.local_text(call, true, false)
+        engine.local_text(call, Needs::Day, Needs::Day)
     }),
     method("toLocaleTimeString", 0, |engine, call| {
-        engine.local_text(call, false, true)
+        engine.local_text(call, Needs::Time, Needs::Time)
     }),
     method("toLocaleString", 0, |engine, call| {
-        engine.local_text(call, true, true)
+        engine.local_text(call, Needs::Any, Needs::Any)
     }),
     method("[Symbol.toPrimitive]", 1, |engine, call| {
         let own = engine.object_argument(call.this)?;
@@ -299,7 +300,7 @@ pub fn prepare(engine: &mut Engine) {
     engine.add_value(prototype, "toGMTString", value, crate::shape::Flags::HIDDEN);
 }
 
-fn week_day(time: f64) -> f64 {
+pub fn week_day(time: f64) -> f64 {
     modulo(math::floor(time / DAY) + 4.0, 7.0)
 }
 
@@ -703,17 +704,14 @@ impl Engine {
         text
     }
 
-    fn local_text(&mut self, call: &Call, has_day: bool, has_time: bool) -> Done<Value> {
+    fn local_text(&mut self, call: &Call, needs: Needs, defaults: Needs) -> Done<Value> {
         let (_, time) = self.this_date(call.this)?;
+        let (tags, options) = (self.argument(call, 0), self.argument(call, 1));
+        let days = self.days_for(tags, options, needs, defaults)?;
         if time.is_nan() {
             return Ok(self.heap.str("Invalid Date"));
         }
-        let language = match self.argument(call, 0) {
-            Value::Undefined => String::new(),
-            language => self.letters(language)?.text(),
-        };
-        let text = date_in_words(self.to_local(time), &language, has_day, has_time);
-        Ok(self.heap.str(&text))
+        Ok(self.say_day(time, &days))
     }
 
     fn plain_from(&mut self, own: ObjectRef, order: [crate::atoms::Atom; 2]) -> Done<Value> {
@@ -727,35 +725,5 @@ impl Engine {
             }
         }
         Err(self.wrong("Cannot convert object to primitive value"))
-    }
-}
-
-pub fn date_in_words(local: f64, language: &str, has_day: bool, has_time: bool) -> String {
-    let [year, month, date, hour, minute, second, _] = fields(local);
-    let month = month + 1.0;
-    let is_day_first = ["vi", "en-GB", "fr", "es", "it", "pt"]
-        .iter()
-        .any(|known| language.starts_with(known));
-    let day = if is_day_first {
-        if language.starts_with("vi") {
-            format!("{date}/{month}/{year}")
-        } else {
-            format!("{date:02}/{month:02}/{year}")
-        }
-    } else {
-        format!("{month}/{date}/{year}")
-    };
-    let clock = if is_day_first {
-        format!("{hour:02}:{minute:02}:{second:02}")
-    } else {
-        let half = if hour < 12.0 { "AM" } else { "PM" };
-        let hour = modulo(hour + 11.0, 12.0) + 1.0;
-        format!("{hour}:{minute:02}:{second:02} {half}")
-    };
-    match (has_day, has_time) {
-        (true, true) if language.starts_with("vi") => format!("{clock} {day}"),
-        (true, true) => format!("{day}, {clock}"),
-        (true, false) => day,
-        _ => clock,
     }
 }

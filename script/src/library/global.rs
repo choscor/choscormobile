@@ -5,6 +5,7 @@ use crate::letters::{Builder, Letters};
 use crate::names;
 use crate::run::{Call, Done, Engine, Mistake, Native};
 use crate::shape::Flags;
+use crate::speech::Order;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
@@ -353,28 +354,54 @@ pub fn normalized(text: &Letters, stays_open: bool) -> Letters {
     whole.finish()
 }
 
-pub fn compare_words(one: &Letters, two: &Letters) -> Ordering {
+pub const PLAIN_ORDER: Order = Order {
+    tag: String::new(),
+    usage: "sort",
+    sensitivity: "variant",
+    is_numeric: false,
+    upper_first: "false",
+    skips_marks: false,
+};
+
+fn bases(all: &[u32], order: &Order) -> Vec<(u8, u64, u32)> {
+    let mut found: Vec<(u8, u64, u32)> = Vec::new();
+    let mut was_digit = false;
+    for letter in all.iter().filter(|letter| mark_order(**letter) == 0) {
+        let Some(letter) = char::from_u32(*letter) else {
+            continue;
+        };
+        if let (true, Some(digit)) = (order.is_numeric, letter.to_digit(10)) {
+            match found.last_mut() {
+                Some((_, number, _)) if was_digit => {
+                    *number = number.saturating_mul(10).saturating_add(digit.into());
+                }
+                _ => found.push((2, digit.into(), 0)),
+            }
+            was_digit = true;
+            continue;
+        }
+        was_digit = false;
+        let small = letter.to_lowercase().next().unwrap_or(letter);
+        let group = if letter.is_whitespace() {
+            0
+        } else if letter.is_alphabetic() {
+            3
+        } else if letter.is_numeric() {
+            2
+        } else {
+            1
+        };
+        if order.skips_marks && group < 2 {
+            continue;
+        }
+        let (small, extra) = if small == 'đ' { ('d', 1) } else { (small, 0) };
+        found.push((group, u64::from(u32::from(small)), extra));
+    }
+    found
+}
+
+pub fn compare_by(one: &Letters, two: &Letters, order: &Order) -> Ordering {
     let (one, two) = (opened(one), opened(two));
-    let base = |all: &[u32]| -> Vec<(u8, u32)> {
-        let letters = all.iter().filter(|letter| mark_order(**letter) == 0);
-        letters
-            .filter_map(|letter| {
-                let letter = char::from_u32(*letter)?;
-                let small = letter.to_lowercase().next()?;
-                let group = if letter.is_whitespace() {
-                    0
-                } else if letter.is_alphabetic() {
-                    3
-                } else if letter.is_numeric() {
-                    2
-                } else {
-                    1
-                };
-                let (small, extra) = if small == 'đ' { ('d', 1) } else { (small, 0) };
-                Some((group, u32::from(small) * 2 + extra))
-            })
-            .collect()
-    };
     let marks = |all: &[u32]| -> Vec<u32> {
         let letters = all.iter();
         letters
@@ -382,15 +409,22 @@ pub fn compare_words(one: &Letters, two: &Letters) -> Ordering {
             .collect()
     };
     let case = |all: &[u32]| -> Vec<bool> {
-        let letters = all.iter();
+        let letters = all.iter().filter(|letter| mark_order(**letter) == 0);
         letters
-            .map(|letter| char::from_u32(*letter).is_some_and(char::is_uppercase))
+            .map(|letter| {
+                let is_upper = char::from_u32(*letter).is_some_and(char::is_uppercase);
+                is_upper != (order.upper_first == "upper")
+            })
             .collect()
     };
-    base(&one)
-        .cmp(&base(&two))
-        .then_with(|| marks(&one).cmp(&marks(&two)))
-        .then_with(|| case(&one).cmp(&case(&two)))
+    let mut found = bases(&one, order).cmp(&bases(&two, order));
+    if matches!(order.sensitivity, "accent" | "variant") {
+        found = found.then_with(|| marks(&one).cmp(&marks(&two)));
+    }
+    if matches!(order.sensitivity, "case" | "variant") {
+        found = found.then_with(|| case(&one).cmp(&case(&two)));
+    }
+    found
 }
 
 impl Engine {

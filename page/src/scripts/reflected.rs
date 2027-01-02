@@ -58,7 +58,7 @@ fn letter(value: Value) -> char {
     }
 }
 
-fn whole(text: &str) -> Option<i32> {
+pub fn whole(text: &str) -> Option<i32> {
     let text = text.trim_ascii_start();
     let sign = usize::from(text.starts_with(['-', '+']));
     let digits = text.bytes().skip(sign).take_while(u8::is_ascii_digit);

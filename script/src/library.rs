@@ -1,7 +1,8 @@
 mod array;
 mod bigs;
 mod collections;
-mod dates;
+mod cuts;
+pub mod dates;
 mod errors;
 mod functions;
 mod global;
@@ -15,6 +16,7 @@ mod patterns;
 mod promises;
 mod proxies;
 mod sorting;
+mod speech;
 mod symbols;
 mod texts;
 mod views;
@@ -70,6 +72,7 @@ pub fn prepare(engine: &mut Engine) {
     json::prepare(engine);
     promises::prepare(engine);
     proxies::prepare(engine);
+    speech::prepare(engine);
     global::prepare(engine);
 }
 

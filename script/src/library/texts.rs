@@ -157,10 +157,10 @@ static METHODS: &[Native] = &[
     }),
     method("localeCompare", 1, |engine, call| {
         let text = engine.this_text(call)?;
+        let text = engine.heap.text(text);
         let other = engine.argument(call, 0);
-        let other = engine.letters(other)?;
-        let order = super::global::compare_words(&text, &other);
-        Ok(Value::Number(f64::from(order as i8)))
+        let other = Value::Text(engine.to_text(other)?);
+        engine.compare_in(call, text, other)
     }),
     method("match", 1, |engine, call| {
         engine.by_pattern(call, names::MATCH, None)
