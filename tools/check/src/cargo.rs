@@ -82,6 +82,20 @@ pub fn formatting(repository: &Repository) -> Result<(), String> {
     })
 }
 
+pub fn built(repository: &Repository, manifest: &str) -> Result<String, String> {
+    finish(cargo(repository).args([
+        "tree",
+        "--locked",
+        "--workspace",
+        "--target=all",
+        "--edges=normal,build,dev",
+        "--prefix=none",
+        "--format={p}",
+        "--manifest-path",
+        manifest,
+    ]))
+}
+
 pub fn lints(repository: &Repository) -> Result<(), String> {
     in_each_workspace(repository, |workspace, manifest| {
         let members = members(repository, workspace)?;
