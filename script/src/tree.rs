@@ -188,6 +188,7 @@ pub enum Node {
     Empty,
     Expression(Id),
     Block(ScopeId, Box<[Id]>),
+    With(Id, ScopeId, Id),
     Declare(Declared, Box<[(Id, Option<Id>)]>),
     DeclareFunction {
         name: Atom,
@@ -250,6 +251,7 @@ pub struct Scope {
     pub is_function: bool,
     pub is_arrow: bool,
     pub is_switch: bool,
+    pub with: Option<Atom>,
     pub bindings: Vec<Binding>,
     pub drafts: Vec<DraftId>,
     pub functions: Vec<Id>,
@@ -298,6 +300,7 @@ pub struct Tree {
     nodes: Vec<Node>,
     places: Vec<u32>,
     pub scopes: Vec<Scope>,
+    pub has_with: bool,
 }
 
 impl Tree {

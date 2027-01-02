@@ -362,6 +362,39 @@ fn scripts_read_what_other_sites_allow() {
 }
 
 #[test]
+fn a_canvas_keeps_pictures_of_other_sites_to_itself() {
+    let mut phone = phone();
+    let page = script(
+        "const look = (place) => new Promise((done) => {\
+        const shown = new Image(); shown.onerror = () => done('lost'); shown.onload = () => {\
+        const x = document.createElement('canvas').getContext('2d'); x.drawImage(shown, 0, 0);\
+        try { done(x.getImageData(1, 1, 1, 1).data[1]) } catch (error) { done(error.name) } };\
+        shown.src = place });\
+        (async () => { const found = [];\
+        for (const place of ['/p.svg', 'https://other.test/p.svg', '/moves.svg']) found.push(await look(place));\
+        tell(found.join()) })();",
+    );
+    let picture = "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'>\
+        <rect width='9' height='9' fill='#0f0'/></svg>";
+    let head = "200 OK\r\nContent-Type: image/svg+xml";
+    serve(&mut phone, "app.example", "200 OK", &page);
+    serve(&mut phone, "app.example/p.svg", head, picture);
+    serve(&mut phone, "other.test/p.svg", head, picture);
+    let moves = "302 Found\r\nLocation: https://other.test/p.svg";
+    serve(&mut phone, "app.example/moves.svg", moves, "");
+    press(&mut phone, "Browser");
+    opens(&mut phone, "app.example");
+    press(&mut phone, "Allow");
+    for _ in 0..4 {
+        settle(&mut phone);
+    }
+    assert_eq!(
+        address(&phone),
+        "https://app.example/told/255,SecurityError,SecurityError"
+    );
+}
+
+#[test]
 fn cookies_and_storage_stay_with_their_site() {
     let mut phone = phone();
     let page = script(

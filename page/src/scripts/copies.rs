@@ -31,6 +31,7 @@ enum Shape {
     Buffer(Vec<u8>),
     View(View, bool),
     Same,
+    Parts(Sort),
 }
 
 fn shape(engine: &Engine, object: ObjectRef) -> Option<Shape> {
@@ -51,7 +52,15 @@ fn shape(engine: &Engine, object: ObjectRef) -> Option<Shape> {
         Kind::Data(view) => Shape::View(**view, true),
         Kind::Held(..) => {
             let sort = sort_of(engine, object)?;
-            return sort.is_a(Sort::Blob).then_some(Shape::Same);
+            return match sort {
+                sort if sort.is_a(Sort::Blob) => Some(Shape::Same),
+                Sort::ImageData
+                | Sort::DOMMatrix
+                | Sort::DOMMatrixReadOnly
+                | Sort::DOMPoint
+                | Sort::DOMPointReadOnly => Some(Shape::Parts(sort)),
+                _ => None,
+            };
         }
         _ => return None,
     })
@@ -89,6 +98,17 @@ impl Copier {
         let value = Value::Object(object);
         match shape {
             Shape::Same => Ok(object),
+            Shape::Parts(sort) => {
+                let is_matrix = sort.is_a(Sort::DOMMatrixReadOnly);
+                let count = if is_matrix { 7 } else { 4 };
+                let mut parts = Vec::new();
+                for place in 0..count {
+                    let part = inside(engine, object, place);
+                    parts.push(self.copy(engine, part)?);
+                }
+                let new = held(engine, sort, parts);
+                Ok(self.remember(engine, object, new))
+            }
             Shape::Plain => {
                 let new = engine.new_object();
                 self.remember(engine, object, new);

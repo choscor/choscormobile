@@ -797,6 +797,38 @@ pub const fn overrides_order(bidi: Bidi) -> bool {
 }
 
 #[must_use]
+pub fn lettered(text: &str, size: f32, view: (f32, f32)) -> Option<Style> {
+    let stated = shorthands::read("font", Cursor::new(text))?;
+    let mut initial = Style::initial();
+    Rc::make_mut(&mut initial.text).font_size = size;
+    let mut style = initial.clone();
+    let context = Context {
+        scale: Scale {
+            font: size,
+            root_font: size,
+            x_height: X_HEIGHT,
+            digit: DIGIT,
+            capital: CAPITAL,
+            line: size * NORMAL_LINE,
+            root_line: size * NORMAL_LINE,
+            view,
+            container: view,
+        },
+        palette: Palette::new(initial.text.color, false),
+        parent: &initial,
+        initial: &initial,
+    };
+    for stated in stated {
+        match stated {
+            Stated::Value(declared) => declared.apply(&mut style, &context),
+            Stated::Wide(_, Wide::Initial) => {}
+            _ => return None,
+        }
+    }
+    Some(style)
+}
+
+#[must_use]
 pub fn side_color(color: Option<Rgba>, style: &Style) -> Rgba {
     color.unwrap_or(style.text.color)
 }

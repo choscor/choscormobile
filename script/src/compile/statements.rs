@@ -25,6 +25,7 @@ impl Compiler<'_> {
                     | Node::ForEach(_)
                     | Node::Try(_)
                     | Node::Switch(_)
+                    | Node::With(..)
             )
         {
             self.emit(Op::Undefined);
@@ -111,6 +112,18 @@ impl Compiler<'_> {
     fn big_statement(&mut self, id: Id, names: Vec<Atom>) -> Result<()> {
         match self.tree.take(id) {
             Node::Block(scope, body) => self.block(scope, &body),
+            Node::With(value, scope, body) => {
+                self.value(value)?;
+                self.mark(value);
+                self.emit(Op::WithObject);
+                self.open_scope(scope)?;
+                if let Some(name) = self.tree.scope(scope).with {
+                    self.init(name);
+                }
+                self.statement(body)?;
+                self.close_scope(scope);
+                Ok(())
+            }
             Node::For(here) => self.for_loop(&here, names),
             Node::ForEach(walk) => self.for_each(&walk, names),
             Node::Try(attempt) => self.attempt(&attempt),
@@ -155,7 +168,7 @@ impl Compiler<'_> {
     fn set_var(&mut self, target: Id) -> Result<()> {
         match *self.tree.node(target) {
             Node::Name(name) => {
-                self.store(name);
+                self.store_name(name);
                 Ok(())
             }
             _ => self.give_to(target),

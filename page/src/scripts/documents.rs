@@ -317,7 +317,7 @@ pub static DOCUMENT: &[Native] = &[
         e.set(Value::Object(e.global), name, value)?;
         Ok(Value::Undefined)
     }),
-    method("get fonts", 0, |e, _| super::window::fonts(e)),
+    method("get fonts", 0, |e, _| Ok(super::window::fonts(e))),
     method("get timeline", 0, |_, _| Ok(Value::Null)),
 ];
 

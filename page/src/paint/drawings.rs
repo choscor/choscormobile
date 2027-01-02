@@ -3,8 +3,8 @@ use alloc::vec::Vec;
 
 use choscormobile_math as math;
 use choscormobile_ui::{
-    Blend, Finish, Matrix, Path, Pattern, PixelRect, Point as Dot, Rgba, Shape, Size, Spread, Step,
-    Stroke,
+    Blend, Finish, Mark, Matrix, Path, Pattern, PixelRect, Point as Dot, Rgba, Shape, Size, Spread,
+    Step, Stroke,
 };
 
 use super::pen::{Area, Limit, to_f32, whole};
@@ -33,17 +33,17 @@ pub fn traced(steps: &[Step], place: impl Fn(Dot) -> Dot) -> Path {
     path
 }
 
-fn put(matrix: &Matrix, point: Dot) -> Dot {
+pub fn put(matrix: &Matrix, point: Dot) -> Dot {
     matrix.point(point).unwrap_or_default()
 }
 
 #[expect(clippy::cast_possible_truncation)]
-fn growth(matrix: &Matrix) -> f32 {
+pub fn growth(matrix: &Matrix) -> f32 {
     let Matrix([across, down, _]) = *matrix;
     math::square_root(f64::from((across[0] * down[1] - down[0] * across[1]).abs())) as f32
 }
 
-fn spread_of(spread: &svg::Spread, matrix: &Matrix) -> Option<Spread> {
+pub fn spread_of(spread: &svg::Spread, matrix: &Matrix) -> Option<Spread> {
     let Matrix([across, down, _]) = *matrix;
     Some(match *spread {
         svg::Spread::Line(from, to) => {
@@ -79,6 +79,19 @@ fn spread_of(spread: &svg::Spread, matrix: &Matrix) -> Option<Spread> {
 }
 
 impl Painter<'_> {
+    pub fn sketch(mut self, drawing: &Drawing, size: (f32, f32)) -> Vec<Mark> {
+        let area = Area {
+            at: (0.0, 0.0),
+            size,
+        };
+        let limit = Limit {
+            area: self.pen.snap(&area),
+            round: None,
+        };
+        self.drawing(drawing, &area, limit);
+        self.pen.marks
+    }
+
     pub(super) fn shown(&mut self, shown: &Shown, area: &Area, limit: Limit) {
         match shown {
             Shown::Picture(picture) => self.pen.picture(picture.clone(), area, limit),

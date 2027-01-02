@@ -5,8 +5,9 @@ use choscormobile_script::object::Kind;
 use choscormobile_script::{Call, Done, Engine, Known, Native, class};
 
 use super::{
-    bytes, collections, copies, documents, elements, events, fields, forms, links, loads, nodes,
-    observers, pairs, places, reflected, secrets, streams, styles, text, watchers, window, world,
+    boards, bytes, collections, copies, documents, elements, events, fields, forms, links, loads,
+    nodes, observers, pairs, places, reflected, secrets, streams, styles, text, watchers, window,
+    world,
 };
 use crate::dom::{Content, Document, NodeId, Space};
 
@@ -43,7 +44,7 @@ macro_rules! classes {
 
 classes! {
     EventTarget "" "" &[], [events::TARGET];
-    Window < EventTarget "" "" &[], [window::WINDOW, loads::FETCH, copies::CLONE];
+    Window < EventTarget "" "" &[], [window::WINDOW, loads::FETCH, copies::CLONE, boards::MAKERS];
     Node < EventTarget "" "ELEMENT_NODE:1 ATTRIBUTE_NODE:2 TEXT_NODE:3 CDATA_SECTION_NODE:4 ENTITY_REFERENCE_NODE:5 ENTITY_NODE:6 PROCESSING_INSTRUCTION_NODE:7 COMMENT_NODE:8 DOCUMENT_NODE:9 DOCUMENT_TYPE_NODE:10 DOCUMENT_FRAGMENT_NODE:11 NOTATION_NODE:12 DOCUMENT_POSITION_DISCONNECTED:1 DOCUMENT_POSITION_PRECEDING:2 DOCUMENT_POSITION_FOLLOWING:4 DOCUMENT_POSITION_CONTAINS:8 DOCUMENT_POSITION_CONTAINED_BY:16 DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC:32" &[], [nodes::NODE];
     Document < Node "" "" &[], [documents::DOCUMENT, nodes::PARENT];
     HTMLDocument < Document "" "" &[], [];
@@ -123,7 +124,19 @@ classes! {
     HTMLScriptElement < HTMLElement "script" "@src type ?noModule ?defer ~crossOrigin integrity referrerPolicy fetchPriority charset event htmlFor=for" elements::SCRIPT_KINDS, [elements::TEXT, elements::SCRIPT];
     HTMLTemplateElement < HTMLElement "template" "" &[], [elements::TEMPLATE];
     HTMLSlotElement < HTMLElement "slot" "name" &[], [elements::SLOT];
-    HTMLCanvasElement < HTMLElement "canvas" "#width=width:300 #height=height:150" &[], [elements::CANVAS];
+    HTMLCanvasElement < HTMLElement "canvas" "" &[], [boards::SIDES, boards::CANVAS];
+    OffscreenCanvas < EventTarget "" "" &[], [boards::SIDES, boards::CANVAS, boards::LOOSE_CANVAS];
+    CanvasRenderingContext2D "" "" &[], [boards::PARTS, boards::CONTEXT, boards::TRACK];
+    Path2D "" "" &[], [boards::TRACK, boards::MORE_TRACK];
+    CanvasGradient "" "" &[], [boards::GRADIENT];
+    CanvasPattern "" "" &[], [boards::PATTERN];
+    TextMetrics "" "width:0 actualBoundingBoxLeft:0 actualBoundingBoxRight:0 fontBoundingBoxAscent:0 fontBoundingBoxDescent:0 actualBoundingBoxAscent:0 actualBoundingBoxDescent:0 emHeightAscent:0 emHeightDescent:0 hangingBaseline:0 alphabeticBaseline:0 ideographicBaseline:0" &[], [];
+    ImageData "" "width:0 height:0 data:null colorSpace:text" &[], [];
+    ImageBitmap "" "width:0 height:0" &[], [boards::BITMAP];
+    DOMMatrixReadOnly "" "a:1 b:0 c:0 d:1 e:0 f:0 is2D" &[], [boards::MATRIX];
+    DOMMatrix < DOMMatrixReadOnly "" "" &[], [];
+    DOMPointReadOnly "" "x:0 y:0 z:0 w:1" &[], [];
+    DOMPoint < DOMPointReadOnly "" "" &[], [];
     HTMLDirectoryElement < HTMLElement "dir" "?compact" &[], [];
     HTMLFontElement < HTMLElement "font" "color face size" &[], [];
     HTMLFrameSetElement < HTMLElement "frameset" "cols rows" &[], [];
@@ -406,6 +419,13 @@ fn make(engine: &mut Engine, call: &Call) -> Done<Value> {
             Sort::Blob | Sort::File => bytes::construct(engine, call, sort)?,
             Sort::FileReader => bytes::new_reader(engine),
             Sort::TextEncoder => Value::Object(super::held(engine, sort, Vec::new())),
+            Sort::Path2D => boards::new_track(engine, call)?,
+            Sort::ImageData => boards::construct_data(engine, call)?,
+            Sort::OffscreenCanvas => boards::construct_loose(engine, call)?,
+            Sort::DOMMatrix | Sort::DOMMatrixReadOnly => {
+                boards::construct_matrix(engine, call, sort)?
+            }
+            Sort::DOMPoint | Sort::DOMPointReadOnly => boards::new_point(engine, call, sort)?,
             Sort::TextDecoder => bytes::new_decoder(engine, call)?,
             Sort::ReadableStream => streams::construct(engine, call)?,
             Sort::MessageChannel => copies::new_channel(engine),

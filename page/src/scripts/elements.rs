@@ -571,11 +571,6 @@ pub static SLOT: &[Native] = &[
     method("assignedElements", 0, |e, _| Ok(e.array(Vec::new()))),
 ];
 
-pub static CANVAS: &[Native] = &[
-    method("getContext", 1, |_, _| Ok(Value::Null)),
-    method("toDataURL", 0, |e, _| Ok(string(e, "data:,"))),
-];
-
 pub static ATTRIBUTE: &[Native] = &[
     method("get name", 0, |e, c| attribute_part(e, c, 1)),
     method("get nodeName", 0, |e, c| attribute_part(e, c, 1)),
@@ -943,6 +938,7 @@ fn change(
     if &*name == "href" && this_element(engine, id).is("base") {
         page(engine).rebase();
     }
+    super::boards::resized(engine, id, &name);
     observers::attribute(engine, id, &name, old.as_deref());
     events::attribute_changed(engine, id, &name);
     stage::attribute_changed(engine, id, &name, is_same)

@@ -8,10 +8,28 @@ use crate::picture::Sampler;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Spread {
-    Linear { from: Point, to: Point },
-    Radial { center: Point, from: f32, to: f32 },
-    Oval { center: Point, radii: Size },
-    Angular { center: Point, start: f32 },
+    Linear {
+        from: Point,
+        to: Point,
+    },
+    Radial {
+        center: Point,
+        from: f32,
+        to: f32,
+    },
+    Cone {
+        from: Point,
+        to: Point,
+        radii: (f32, f32),
+    },
+    Oval {
+        center: Point,
+        radii: Size,
+    },
+    Angular {
+        center: Point,
+        start: f32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +87,30 @@ fn blend_colors(from: Rgba, to: Rgba, amount: f32) -> Rgba {
     }
 }
 
+fn cone(away: Point, along: Point, (from, to): (f32, f32)) -> f32 {
+    let grows = to - from;
+    let slope = along.x * along.x + along.y * along.y - grows * grows;
+    let half = away.x * along.x + away.y * along.y + from * grows;
+    let rest = away.x * away.x + away.y * away.y - from * from;
+    let fits = |place: f32| from + place * grows >= 0.0;
+    let (first, second) = if slope.abs() < 1e-3 {
+        let only = rest / (2.0 * half);
+        (only, only)
+    } else {
+        let inner = half * half - slope * rest;
+        if inner < 0.0 {
+            return f32::NAN;
+        }
+        let root = square_root(inner);
+        let (one, two) = ((half + root) / slope, (half - root) / slope);
+        (one.max(two), one.min(two))
+    };
+    [first, second]
+        .into_iter()
+        .find(|place| fits(*place))
+        .unwrap_or(f32::NAN)
+}
+
 impl Spread {
     fn place(&self, point: Point) -> f32 {
         let distance = |center: Point| Point {
@@ -92,6 +134,7 @@ impl Spread {
                 (square_root(away.x * away.x + away.y * away.y) - from)
                     / (to - from).max(f32::MIN_POSITIVE)
             }
+            Self::Cone { from, to, radii } => cone(distance(from), to.minus(from), radii),
             Self::Oval { center, radii } => {
                 let away = distance(center);
                 let across = away.x / radii.width.max(f32::MIN_POSITIVE);
@@ -118,6 +161,11 @@ impl Spread {
                 from: from * zoom,
                 to: to * zoom,
             },
+            Self::Cone { from, to, radii } => Self::Cone {
+                from: place(from),
+                to: place(to),
+                radii: (radii.0 * zoom, radii.1 * zoom),
+            },
             Self::Oval { center, radii } => Self::Oval {
                 center: place(center),
                 radii: Size {
@@ -139,6 +187,9 @@ impl Blend {
             x: to_f32(x) + 0.5,
             y: to_f32(y) + 0.5,
         });
+        if place.is_nan() {
+            return Rgba::CLEAR;
+        }
         let mut before = self.stops.first().copied().unwrap_or((0.0, Rgba::CLEAR));
         for &(stop, color) in &self.stops {
             if place <= stop {

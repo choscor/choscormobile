@@ -1,4 +1,4 @@
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::rc::Rc;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use choscormobile_ui::{Picture, PictureLimits, Point as Dot, Scene};
 
 use crate::address;
+use crate::board;
 use crate::css::conditions::{self, Surroundings};
 use crate::css::kinds::{ContainerKind, ContentPart, Contents, Image};
 use crate::css::properties::Style;
@@ -20,9 +21,10 @@ use crate::layout::tree::{Builder, Natural, Tree};
 use crate::layout::{Fragment, Layouter, Piece, Point};
 use crate::paint::{Painted, Painter, Scrolls, Shown};
 use crate::style::{Container, Origin, Rules, Styler, Styles, Worn, plain_sheet};
-use crate::svg::{Sprite, linked};
+use crate::svg::{Drawing, Sprite, linked};
 use crate::woff;
 
+const MOST_SKETCHED: f32 = 2048.0;
 const DEEPEST_IMPORT: u8 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,7 +37,7 @@ pub enum Kind {
 }
 
 enum Resource {
-    Asked,
+    Asked(Kind),
     Missing,
     Sheet(Rc<Sheet>),
     Picture(Shown),
@@ -58,6 +60,8 @@ pub struct Page {
     pub adopted: Vec<NodeId>,
     pub files: BTreeMap<String, (String, Rc<[u8]>)>,
     touches: u64,
+    own_files: BTreeSet<Rc<str>>,
+    has_new_picture: bool,
     drawn: Option<((u64, u64), Rc<Drawn>)>,
 }
 
@@ -91,6 +95,8 @@ impl Page {
             adopted: Vec::new(),
             files: BTreeMap::new(),
             touches: 0,
+            own_files: BTreeSet::new(),
+            has_new_picture: false,
             drawn: None,
         };
         page.rebase();
@@ -123,7 +129,8 @@ impl Page {
             return;
         }
         let address: Rc<str> = Rc::from(address);
-        self.resources.insert(Rc::clone(&address), Resource::Asked);
+        self.resources
+            .insert(Rc::clone(&address), Resource::Asked(kind));
         if let Some(data) = address.strip_prefix("data:") {
             let found = data_of(data);
             self.give(kind, &address, found.as_deref());
@@ -330,14 +337,14 @@ impl Page {
             .collect();
         addresses.iter().any(|address| {
             self.ask(Kind::Sheet, address);
-            matches!(self.resources.get(&**address), Some(Resource::Asked))
+            matches!(self.resources.get(&**address), Some(Resource::Asked(_)))
         })
     }
 
     #[must_use]
     pub fn state_of(&self, address: &str) -> Option<bool> {
         match self.resources.get(address)? {
-            Resource::Asked => None,
+            Resource::Asked(_) => None,
             Resource::Missing => Some(false),
             _ => Some(true),
         }
@@ -352,7 +359,13 @@ impl Page {
     #[must_use]
     pub fn is_waiting(&self) -> bool {
         let mut all = self.resources.values();
-        all.any(|resource| matches!(resource, Resource::Asked))
+        all.any(|resource| matches!(resource, Resource::Asked(_)))
+    }
+
+    #[must_use]
+    pub fn is_waiting_for_faces(&self) -> bool {
+        let mut all = self.resources.values();
+        all.any(|resource| matches!(resource, Resource::Asked(Kind::Sheet | Kind::Face)))
     }
 
     #[must_use]
@@ -367,6 +380,75 @@ impl Page {
                 (natural.width?, natural.height?)
             }
         })
+    }
+
+    pub fn trust(&mut self, address: &str) {
+        self.own_files.insert(Rc::from(address));
+    }
+
+    pub fn picture_of(&mut self, id: NodeId) -> Option<(Picture, bool)> {
+        let source = self.source_of(id)?;
+        let is_open = ["data:", "blob:"]
+            .iter()
+            .any(|start| source.starts_with(start))
+            || self.own_files.contains(&*source);
+        let picture = match self.picture(&source)?.clone() {
+            Shown::Picture(picture) => picture,
+            Shown::Drawing(drawing) => self.sketched(&drawing),
+        };
+        Some((picture, is_open))
+    }
+
+    #[must_use]
+    pub fn is_lost(&self, id: NodeId) -> bool {
+        let source = self.source_of(id);
+        source.is_some_and(|source| self.state_of(&source) == Some(false))
+    }
+
+    pub fn picture_in(&mut self, file: &[u8]) -> Option<Picture> {
+        Some(match shown(file, self.around)? {
+            Shown::Picture(picture) => picture,
+            Shown::Drawing(drawing) => self.sketched(&drawing),
+        })
+    }
+
+    fn sketched(&mut self, drawing: &Drawing) -> Picture {
+        let natural = drawing.natural;
+        let size = (
+            natural.width.unwrap_or(300.0).clamp(1.0, MOST_SKETCHED),
+            natural.height.unwrap_or(150.0).clamp(1.0, MOST_SKETCHED),
+        );
+        let drawn = self.drawn();
+        let pictures = |_: &str| None;
+        let scrolls = Scrolls::new();
+        let painter = Painter::new(&drawn.tree, &self.fonts, &pictures, 1.0, &scrolls);
+        let marks = painter.sketch(drawing, size);
+        let setter = self.fonts.setter();
+        board::drawn(setter, marks, size)
+    }
+
+    pub fn show_board(&mut self, id: NodeId, picture: Picture) {
+        let address: Rc<str> = Rc::from(alloc::format!("canvas:{}", id.number()));
+        let size = picture.size();
+        let known = self.picture(&address);
+        let is_known = matches!(known, Some(Shown::Picture(known)) if known.size() == size);
+        let shown = Resource::Picture(Shown::Picture(picture));
+        self.resources.insert(Rc::clone(&address), shown);
+        self.situation.sources.insert(id, address);
+        if is_known {
+            self.has_new_picture = true;
+        } else {
+            self.touch();
+        }
+    }
+
+    pub fn forget_board(&mut self, id: NodeId) {
+        let address = alloc::format!("canvas:{}", id.number());
+        self.resources.remove(&*address);
+    }
+
+    pub const fn has_new_picture(&mut self) -> bool {
+        core::mem::replace(&mut self.has_new_picture, false)
     }
 
     pub const fn touch(&mut self) {
@@ -410,6 +492,12 @@ impl Page {
         let drawn = Rc::new(self.arrange());
         self.drawn = Some((now, Rc::clone(&drawn)));
         drawn
+    }
+
+    #[must_use]
+    pub fn last_style(&self, id: NodeId) -> Option<Rc<Style>> {
+        let (_, drawn) = self.drawn.as_ref()?;
+        drawn.styles.of(id).cloned()
     }
 
     fn sources(&mut self) {

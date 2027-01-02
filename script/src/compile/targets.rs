@@ -19,13 +19,14 @@ impl Compiler<'_> {
         match *self.tree.node(plain) {
             Node::Name(name) => {
                 let given = (plain == target).then_some(name);
+                let holder = self.holder_of(name);
                 self.named_value(value, given)?;
                 if is_used {
                     self.emit(Op::Double);
                 }
                 self.place = place;
                 self.note();
-                self.store(name);
+                self.store_in(holder, name);
                 return Ok(());
             }
             Node::Array(_) | Node::Object(_) => {
@@ -75,10 +76,6 @@ impl Compiler<'_> {
     }
 
     fn read_kept(&mut self, target: Id) -> Result<()> {
-        if let Node::Name(name) = *self.tree.node(target) {
-            self.load(name);
-            return Ok(());
-        }
         self.reference(target)?;
         let op = match *self.tree.node(target) {
             Node::Member(_, name) => Op::GetKeep(self.site(name)),
@@ -97,7 +94,12 @@ impl Compiler<'_> {
             Node::Name(name) => Some(name),
             _ => None,
         };
-        self.read_kept(plain)?;
+        let holder = name.and_then(|name| self.holder_of(name));
+        if let Some(name) = name {
+            self.load_from(holder, name, false);
+        } else {
+            self.read_kept(plain)?;
+        }
         let skip: Option<fn(u32) -> Op> = match sign {
             Sign::And => Some(Op::JumpUnlessKeep),
             Sign::Or => Some(Op::JumpIfKeep),
@@ -111,7 +113,7 @@ impl Compiler<'_> {
             self.apply(sign);
             if let Some(name) = name {
                 self.emit(Op::Double);
-                self.store(name);
+                self.store_in(holder, name);
             } else {
                 self.put(plain);
             }
@@ -125,7 +127,7 @@ impl Compiler<'_> {
         self.note();
         if let Some(name) = name {
             self.emit(Op::Double);
-            self.store(name);
+            self.store_in(holder, name);
             self.here(short);
             return Ok(());
         }
@@ -162,13 +164,14 @@ impl Compiler<'_> {
                         | crate::tree::Declared::OwnName
                 )
             );
-            if let (Place::Local(slot), false, false, true) =
-                (found.place, found.needs_check, is_used, is_open)
+            let holder = self.holder_of(name);
+            if let (Place::Local(slot), false, false, true, None) =
+                (found.place, found.needs_check, is_used, is_open, holder)
             {
                 self.emit(Op::StepLocal(slot, is_up));
                 return Ok(());
             }
-            self.load(name);
+            self.load_from(holder, name, false);
             if is_used && !is_first {
                 self.emit(Op::ToNumeric);
                 self.emit(Op::Double);
@@ -177,7 +180,7 @@ impl Compiler<'_> {
             if is_used && is_first {
                 self.emit(Op::Double);
             }
-            self.store(name);
+            self.store_in(holder, name);
             return Ok(());
         }
         self.read_kept(plain)?;
@@ -218,7 +221,7 @@ impl Compiler<'_> {
             Node::Name(_) if is_new => self.bind(plain),
             Node::Name(name) => {
                 self.mark(plain);
-                self.store(name);
+                self.store_name(name);
                 Ok(())
             }
             Node::Array(_) | Node::Object(_) => self.spread_out(plain, is_new),

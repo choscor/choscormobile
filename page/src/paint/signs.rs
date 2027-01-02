@@ -35,6 +35,7 @@ fn lines(pen: &Pen, origin: Point, size: f32, points: &[&[Point]], width: f32) -
         width: width * size * pen.scale,
         cap: Cap::Round,
         join: Join::Round,
+        miter: 1.0,
         dashes: Vec::new(),
         phase: 0.0,
     })

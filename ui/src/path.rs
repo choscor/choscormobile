@@ -27,14 +27,17 @@ fn between(from: Point, to: Point, amount: f32) -> Point {
     }
 }
 
-const NEARLY_STRAIGHT: f32 = 0.94;
-const MITER_LIMIT: f32 = 10.0;
+const LONGEST_CURVE: f32 = 10_000.0;
 const SHORTEST_DASH: f32 = 0.1;
 const MOST_PIECES: u32 = 10_000;
 
 fn distance(from: Point, to: Point) -> f32 {
     let (x, y) = (to.x - from.x, to.y - from.y);
     square_root(x * x + y * y)
+}
+
+fn finer(long: f32) -> usize {
+    index(floor(square_root(long.min(LONGEST_CURVE)) * 0.5))
 }
 
 fn side(from: Point, to: Point, half: f32) -> Point {
@@ -58,8 +61,9 @@ impl Path {
 
     pub fn quad_to(&mut self, control: Point, end: Point) {
         let start = self.current();
-        for step in 1..=CURVE_STEPS {
-            let amount = count_to_f32(step) / count_to_f32(CURVE_STEPS);
+        let steps = CURVE_STEPS.max(finer(distance(start, control) + distance(control, end)));
+        for step in 1..=steps {
+            let amount = count_to_f32(step) / count_to_f32(steps);
             self.line_to(between(
                 between(start, control, amount),
                 between(control, end, amount),
@@ -70,7 +74,8 @@ impl Path {
 
     pub fn curve_to(&mut self, first: Point, second: Point, end: Point) {
         let start = self.current();
-        let steps = CURVE_STEPS * 3;
+        let long = distance(start, first) + distance(first, second) + distance(second, end);
+        let steps = (CURVE_STEPS * 3).max(finer(long));
         for step in 1..=steps {
             let amount = count_to_f32(step) / count_to_f32(steps);
             let middle = between(first, second, amount);
@@ -110,6 +115,9 @@ impl Path {
                 }
             }
             match *points.as_slice() {
+                [first, second, _] if is_closed => {
+                    outline.join(second, first, second, stroke);
+                }
                 [first, second, .., before, _] if is_closed => {
                     outline.join(before, first, second, stroke);
                 }
@@ -124,6 +132,13 @@ impl Path {
             }
         }
         outline
+    }
+
+    #[must_use]
+    pub fn lines(mut self) -> Self {
+        self.contours
+            .retain(|contour| contour.iter().any(|point| Some(point) != contour.first()));
+        self
     }
 
     fn bar(&mut self, from: Point, to: Point, half: f32) {
@@ -157,7 +172,7 @@ impl Path {
         let (first, second) = (side(before, at, half), side(at, after, half));
         let square = half * half;
         let along = (first.x * second.x + first.y * second.y) / square.max(f32::MIN_POSITIVE);
-        if stroke.join == Join::Round || along > NEARLY_STRAIGHT {
+        if stroke.join == Join::Round {
             self.circle(at, half);
             return;
         }
@@ -168,7 +183,7 @@ impl Path {
             (at.plus(second), at.plus(first))
         };
         let reach = 2.0 / (1.0 + along).max(f32::MIN_POSITIVE);
-        if stroke.join == Join::Miter && reach <= MITER_LIMIT * MITER_LIMIT {
+        if stroke.join == Join::Miter && reach <= stroke.miter * stroke.miter {
             let middle = between(first, second, 0.5).minus(at);
             let tip = Point {
                 x: at.x + middle.x * reach,
