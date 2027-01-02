@@ -3,11 +3,15 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::mem::take;
 
-use choscormobile_web::{Address, Answer, Fetch, Method, Next, Problem, Question, Refused};
+use choscormobile_web::{
+    Address, Answer, Fetch, Method, Next, Problem, Question, Refused, is_tracker,
+};
 
 use crate::{App, AppError, Request};
 
 pub const LONGEST_SILENCE: u64 = 60_000;
+const PAGE: &str = "browse";
+const PART: &str = "browse part";
 const PART_BYTES: usize = 16 << 10;
 const MOST_PARTS_AT_ONCE: usize = 8;
 const MOST_HELD_BYTES: usize = 8 << 20;
@@ -134,21 +138,30 @@ impl Request {
             Refused::NotEncrypted => Failure::NotEncrypted,
             Refused::Malformed => Failure::BadRequest,
         })?;
+        if self.is_part_of_page() && is_tracker(address.host()) {
+            return Err(Failure::NoSuchName);
+        }
         let question = self.question().ok_or(Failure::BadRequest)?;
         Ok(Fetch::new(address, question))
+    }
+
+    fn is_part_of_page(&self) -> bool {
+        let mut rest = self.data.as_slice();
+        let purpose = (0..3).filter_map(|_| take_part(&mut rest)).nth(2);
+        purpose == Some(PART.as_bytes())
     }
 
     fn question(&self) -> Option<Question> {
         let mut rest = self.data.as_slice();
         let method = Method::from_name(&take_text(&mut rest)?)?;
         let body = take_part(&mut rest)?.to_vec();
-        let is_browsing = take_text(&mut rest)? == "browse";
+        let purpose = take_text(&mut rest)?;
         let mut fields = Vec::new();
         while !rest.is_empty() {
             fields.push((take_text(&mut rest)?, take_text(&mut rest)?));
         }
         let question = Question::new(method, fields, body).ok()?;
-        Some(if is_browsing {
+        Some(if matches!(purpose.as_str(), PAGE | PART) {
             question.browsing()
         } else {
             question

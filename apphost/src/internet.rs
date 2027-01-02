@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
+use crate::network::Network;
 use choscormobile_app::{Access, Failure, Internet, Line, Received};
 
 const PART_BYTES: usize = 1000;
@@ -10,6 +11,7 @@ pub struct SimulatedInternet {
     servers: BTreeMap<String, Vec<u8>>,
     lines: BTreeMap<u32, Open>,
     last_line: u32,
+    pub network: Option<Network>,
     pub asked: Vec<(String, String)>,
     pub v4: Option<Ipv4Addr>,
     pub v6: Option<Ipv6Addr>,
@@ -60,9 +62,15 @@ impl Internet for ForApp<'_> {
         }
     }
 
-    fn open(&mut self, host: &str, _: u16) -> Result<Line, Failure> {
+    fn open(&mut self, host: &str, port: u16) -> Result<Line, Failure> {
         if self.decision != Some(true) {
             return Err(Failure::NotAllowed);
+        }
+        if let Some(network) = &mut self.internet.network {
+            let line = self.internet.last_line + 1;
+            network.open(line, host, port)?;
+            self.internet.last_line = line;
+            return Ok(Line(line));
         }
         if self.internet.servers.is_empty() {
             return Err(Failure::NoNetwork);
@@ -86,6 +94,9 @@ impl Internet for ForApp<'_> {
     }
 
     fn write(&mut self, Line(line): Line, bytes: &[u8]) -> usize {
+        if let Some(network) = &mut self.internet.network {
+            return network.write(line, bytes);
+        }
         let Some(open) = self.internet.lines.get_mut(&line) else {
             return 0;
         };
@@ -101,6 +112,9 @@ impl Internet for ForApp<'_> {
     }
 
     fn read(&mut self, Line(line): Line, into: &mut [u8]) -> Received {
+        if let Some(network) = &mut self.internet.network {
+            return network.read(line, into);
+        }
         let Some(open) = self.internet.lines.get_mut(&line) else {
             return Received::Failed(Failure::NoNetwork);
         };
@@ -114,6 +128,9 @@ impl Internet for ForApp<'_> {
     }
 
     fn close(&mut self, Line(line): Line) {
+        if let Some(network) = &mut self.internet.network {
+            network.close(line);
+        }
         if let Some(open) = self.internet.lines.remove(&line) {
             let asked = String::from_utf8_lossy(&open.asked).into_owned();
             self.internet.asked.push((open.host, asked));

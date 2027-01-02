@@ -422,7 +422,7 @@ impl Running {
         self.open_widget()?;
         self.hand_over_widgets(false);
         self.hand_over_widgets(true);
-        let is_answered = self.pages.step(&mut self.app)?
+        let is_answered = self.pages.step(&mut self.app, self.ticket)?
             | self.use_files()?
             | self.use_texts()?
             | self.use_internet()?

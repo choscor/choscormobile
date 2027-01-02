@@ -12,6 +12,7 @@ use choscormobile_user::shell::{
     LAUNCH, LISTED, LOCK, NEXT_ORDER, NO_PASS, OPEN_WIDGET, PLACE_WIDGET, Permission, READ_PICKED,
     READ_PLACE, REMOVE, SILENCE, SURFACE_SPACING, ShellService, TAKE_WIDGET, Ticket,
     WANTS_TO_CONNECT, ask_to_connect, claim_store, read_about_apps, read_passes,
+    start_pages_afresh,
 };
 use choscormobile_user::text::Console;
 use choscormobile_user::texts::claim_texts;
@@ -80,6 +81,9 @@ fn freeze(console: &mut Console) {
     }
     if (0..GUESSES).any(|guess| claim_store(KEEPER, Ticket(guess)).is_some()) {
         let _ = writeln!(console, "FAILED an app opened the store without a ticket");
+    }
+    if (0..GUESSES).any(|guess| start_pages_afresh(KEEPER, Ticket(guess))) {
+        let _ = writeln!(console, "FAILED an app stopped the web pages of others");
     }
     let ticket = wait_for_ticket(&shell);
     if claim_texts(KEEPER, ticket.0).is_some() {

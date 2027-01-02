@@ -13,6 +13,7 @@ bench = false
 choscormobile-page = { path = "../page" }
 choscormobile-ui = { path = "../ui" }
 choscormobile-unpack = { path = "../unpack" }
+choscormobile-web = { path = "../web" }
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -1755,7 +1755,7 @@ raider_test() {
     build_with_app raider
     draw_expected
     run_phone "$log" meet_raiders
-    ! grep 'FAILED\|PANIC\|stopped [^a]' "$log" ||
+    ! grep 'FAILED\|PANIC\|stopped [^aw]\|stopped webbox .*finished' "$log" ||
         die "an app that sends random messages harmed another part of the phone, see $log"
     [ "$(grep -c 'raider .* attacks' "$log")" -ge 5 ] || die 'the running apps could not be opened one after the other'
     ! grep 'never saw' "$log" || die 'an app that the person left went on using the processor'
@@ -2318,7 +2318,7 @@ read_pages() {
     sleep "$SECONDS_TO_SETTLE"
     enter "$DELETE" "$NUMBERS" "$KEY_OF_4" "$GO"
     take_picture "$LOADING_PAGE_PICTURE"
-    wait_for_line 'stopped webbox\|PANIC' "$log"
+    wait_for_line 'stopped webbox .*finished\|PANIC' "$log"
     wait_for_change "$INSTALL_PICTURE" "$LOADING_PAGE_PICTURE"
     tap "$BACK_IN_BROWSER"
     shows "$PAGE_PICTURE"
@@ -2338,7 +2338,8 @@ browser_test() {
     sleep 0.2
     rm -rf "$folder"
     ! grep 'never saw\|PANIC\|stopped [^w]' "$log" || die "the browser went wrong, see $log and $INSTALL_PICTURE"
-    [ "$(grep -c 'stopped webbox' "$log")" = 1 ] || die "the page that needs too much memory was not stopped once, see $log"
+    [ "$(grep -c 'stopped webbox .*finished' "$log")" = 1 ] || die "the page that needs too much memory was not stopped once, see $log"
+    [ "$(grep -c 'stopped webbox .*supervisor' "$log")" = 2 ] || die "the browser did not ask for a fresh start once for each site, see $log"
     say 'Browser test passed: the browser opened a page from OpenSSL with its styles, followed a link and went back, and after a page that needs too much memory only the part that draws pages was stopped and started again'
 }
 

@@ -4,6 +4,7 @@ pub mod folder;
 pub mod gallery;
 pub mod internet;
 pub mod maker;
+pub mod network;
 pub mod phone;
 pub mod png;
 pub mod ppm;

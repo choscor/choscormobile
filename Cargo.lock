@@ -165,6 +165,7 @@ dependencies = [
  "choscormobile-package",
  "choscormobile-shell",
  "choscormobile-sms",
+ "choscormobile-tls",
  "choscormobile-ui",
  "choscormobile-webdesk",
 ]
@@ -438,6 +439,7 @@ dependencies = [
  "choscormobile-page",
  "choscormobile-ui",
  "choscormobile-unpack",
+ "choscormobile-web",
 ]
 
 [[package]]
