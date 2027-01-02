@@ -97,6 +97,12 @@ pub fn matrix(style: &Style, area: &Area, scale: f32) -> Option<Matrix> {
     pixels.inverse()
 }
 
+pub fn slide(back: &Matrix, scale: f32) -> Option<(f32, f32)> {
+    let [[across, skew, x], [lean, down, y], rest] = back.0;
+    let is_slide = across == 1.0 && down == 1.0 && skew == 0.0 && lean == 0.0;
+    (is_slide && rest == [0.0, 0.0, 1.0]).then(|| (-x / scale, -y / scale))
+}
+
 pub fn is_mirrored(back: &Matrix) -> bool {
     back.0[0][0] * back.0[1][1] - back.0[0][1] * back.0[1][0] < 0.0
 }

@@ -838,7 +838,8 @@ impl Matcher<'_> {
             .is_some_and(|direction| direction.eq_ignore_ascii_case("rtl"))
     }
 
-    fn is_disabled(&self, id: NodeId, element: &Element) -> bool {
+    #[must_use]
+    pub fn is_disabled(&self, id: NodeId, element: &Element) -> bool {
         can_be_disabled(element)
             && (element.attribute("disabled").is_some()
                 || core::iter::successors(self.up(id), |at| self.up(*at)).any(|above| {
@@ -851,7 +852,8 @@ impl Matcher<'_> {
     #[must_use]
     pub fn is_checked(&self, id: NodeId, element: &Element) -> bool {
         if element.is("option") {
-            return element.attribute("selected").is_some();
+            let chosen = self.situation.checked.get(&id).copied();
+            return chosen.unwrap_or_else(|| element.attribute("selected").is_some());
         }
         let kind = input_kind(element);
         matches!(kind.as_str(), "checkbox" | "radio")
@@ -886,7 +888,8 @@ impl Matcher<'_> {
             .is_some_and(|value| !value.eq_ignore_ascii_case("false"))
     }
 
-    fn value(&self, id: NodeId, element: &Element) -> String {
+    #[must_use]
+    pub fn value(&self, id: NodeId, element: &Element) -> String {
         if let Some(value) = self.situation.values.get(&id) {
             return value.clone();
         }
@@ -896,7 +899,8 @@ impl Matcher<'_> {
         String::from(element.attribute("value").unwrap_or_default())
     }
 
-    fn is_valid(&self, id: NodeId, element: &Element) -> Option<bool> {
+    #[must_use]
+    pub fn is_valid(&self, id: NodeId, element: &Element) -> Option<bool> {
         if element.is("form") || element.is("fieldset") {
             return Some(self.document.descendants(id).all(|at| {
                 self.document

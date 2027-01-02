@@ -16,8 +16,8 @@ use crate::dom::{Document, Element, NodeId, Space};
 use crate::fonts::Fonts;
 use crate::html;
 use crate::layout::tree::{Builder, Natural, Tree};
-use crate::layout::{Fragment, Layouter, Piece};
-use crate::paint::{Painter, Shown};
+use crate::layout::{Fragment, Layouter, Piece, Point};
+use crate::paint::{Painted, Painter, Scrolls, Shown};
 use crate::style::{Container, Origin, Rules, Styler, Worn, plain_sheet};
 use crate::svg::{Sprite, linked};
 use crate::woff;
@@ -478,10 +478,25 @@ impl Page {
 
     #[must_use]
     pub fn paint_tall(&self, drawn: &Drawn, scroll: Dot, height: f32) -> Scene {
+        let Painted {
+            below: mut marks,
+            above,
+            ..
+        } = self.show(drawn, (scroll.x, scroll.y), height, &Scrolls::new());
+        marks.extend(above);
+        Scene {
+            marks,
+            ..Scene::default()
+        }
+    }
+
+    #[must_use]
+    pub fn show(&self, drawn: &Drawn, scroll: Point, height: f32, scrolls: &Scrolls) -> Painted {
         let pictures = |address: &str| self.picture(address).cloned();
-        Painter::new(&drawn.tree, &self.fonts, &pictures, self.around.density).paint(
+        let scale = self.around.density;
+        Painter::new(&drawn.tree, &self.fonts, &pictures, scale, scrolls).paint(
             &drawn.root,
-            (scroll.x, scroll.y),
+            scroll,
             (self.around.view.0, height),
         )
     }

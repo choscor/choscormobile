@@ -5,19 +5,22 @@ mod pen;
 pub(crate) mod shades;
 mod signs;
 
+use alloc::collections::BTreeMap;
 use alloc::rc::Rc;
 use alloc::vec::Vec;
 
-use choscormobile_ui::{Blending, Finish, Mark, Picture, PixelRect, Rgba, Scene};
+use choscormobile_ui::{Blending, Finish, Mark, Matrix, Picture, PixelRect, Point as Dot, Rgba};
 
 use crate::css::kinds::{
-    Backface, Blend, ClipPath, Decoration, DecorationStyle, Display, Isolation, Overflow, Position,
-    Visibility,
+    Backface, Blend, ClipPath, Decoration, DecorationStyle, Display, Isolation, Overflow,
+    PointerEvents, Position, Visibility,
 };
 use crate::css::properties::Style;
+use crate::css::values::Length;
+use crate::dom::NodeId;
 use crate::fonts::Fonts;
-use crate::layout::tree::{Kind, LayoutBox, Replaced, Tree};
-use crate::layout::{Fragment, Piece, Point, Words, hides};
+use crate::layout::tree::{BoxId, Kind, LayoutBox, Replaced, Tree};
+use crate::layout::{Fragment, Piece, Placed, Point, Words, hides};
 use crate::svg::Drawing;
 use pen::{Area, Limit, Pen};
 
@@ -45,6 +48,7 @@ struct Rule {
 #[derive(Clone, Default)]
 struct View {
     limit: Limit,
+    window: Area,
     rules: Rc<[Rule]>,
 }
 
@@ -59,6 +63,21 @@ enum Phase {
 pub enum Shown {
     Picture(Picture),
     Drawing(Rc<Drawing>),
+}
+
+pub type Scrolls = BTreeMap<NodeId, Point>;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Hit {
+    pub id: BoxId,
+    corners: [Point; 4],
+    limit: PixelRect,
+}
+
+pub struct Painted {
+    pub below: Vec<Mark>,
+    pub above: Vec<Mark>,
+    pub hits: Vec<Hit>,
 }
 
 struct Later<'f> {
@@ -77,20 +96,58 @@ pub struct Painter<'p> {
     ground: Option<usize>,
     window: Area,
     tiles: i32,
+    scroll: Point,
+    scrolls: &'p Scrolls,
+    hits: Vec<Hit>,
 }
 
 fn is_layer(style: &Style) -> bool {
+    shades::transforms(style) || !is_bare(style)
+}
+
+impl Hit {
+    fn bend(&mut self, forward: &Matrix, scale: f32, limit: PixelRect) {
+        self.corners = self.corners.map(|(x, y)| {
+            let dot = Dot {
+                x: x * scale,
+                y: y * scale,
+            };
+            let seen = forward.point(dot);
+            seen.map_or((x, y), |seen| (seen.x / scale, seen.y / scale))
+        });
+        self.limit = limit;
+    }
+
+    #[must_use]
+    pub fn holds(&self, (x, y): Point, scale: f32) -> bool {
+        let pixel = (pen::whole(x * scale), pen::whole(y * scale));
+        let limit = self.limit;
+        if pixel.0 < limit.left
+            || pixel.0 >= limit.right
+            || pixel.1 < limit.top
+            || pixel.1 >= limit.bottom
+        {
+            return false;
+        }
+        let sides = [0, 1, 2, 3].map(|corner| {
+            let (from, to) = (self.corners[corner], self.corners[(corner + 1) % 4]);
+            (to.0 - from.0) * (y - from.1) - (to.1 - from.1) * (x - from.0)
+        });
+        sides.iter().all(|side| *side >= 0.0) || sides.iter().all(|side| *side <= 0.0)
+    }
+}
+
+fn is_bare(style: &Style) -> bool {
     let effects = &style.effects;
-    style.paint.opacity < 1.0
-        || shades::transforms(style)
-        || !effects.filter.is_empty()
-        || !effects.backdrop.is_empty()
-        || effects.mix_blend != Blend::Normal
-        || effects.clip_path != ClipPath::None
-        || effects
+    style.paint.opacity >= 1.0
+        && effects.filter.is_empty()
+        && effects.backdrop.is_empty()
+        && effects.mix_blend == Blend::Normal
+        && effects.clip_path == ClipPath::None
+        && effects
             .mask_image
             .iter()
-            .any(|image| *image != crate::css::kinds::Image::None)
+            .all(|image| *image == crate::css::kinds::Image::None)
 }
 
 fn is_context(style: &Style) -> bool {
@@ -126,6 +183,7 @@ impl<'p> Painter<'p> {
         fonts: &'p Fonts,
         pictures: &'p dyn Fn(&str) -> Option<Shown>,
         scale: f32,
+        scrolls: &'p Scrolls,
     ) -> Self {
         Self {
             tree,
@@ -139,11 +197,15 @@ impl<'p> Painter<'p> {
                 size: (0.0, 0.0),
             },
             tiles: MOST_TILES,
+            scroll: (0.0, 0.0),
+            scrolls,
+            hits: Vec::new(),
         }
     }
 
     #[must_use]
-    pub fn paint(mut self, root: &Fragment, scroll: Point, size: (f32, f32)) -> Scene {
+    pub fn paint(mut self, root: &Fragment, scroll: Point, size: (f32, f32)) -> Painted {
+        self.scroll = scroll;
         let window = Area {
             at: (0.0, 0.0),
             size,
@@ -154,16 +216,19 @@ impl<'p> Painter<'p> {
                 area: self.pen.snap(&window),
                 ..Limit::default()
             },
+            window,
             ..View::default()
         };
         self.pen
             .fill(&window, Rgba::from_hex(0xFFFF_FFFF), view.limit);
         let at = (-scroll.0, -scroll.1);
         self.canvas(root, at, &view);
-        self.context(root, at, &view);
-        Scene {
-            marks: self.pen.marks,
-            ..Scene::default()
+        let split = self.base(root, at, &view);
+        let above = self.pen.marks.split_off(split);
+        Painted {
+            below: self.pen.marks,
+            above,
+            hits: self.hits,
         }
     }
 
@@ -258,6 +323,9 @@ impl<'p> Painter<'p> {
             let inner = area.inset(fragment.border);
             let corners = borders::inner(&borders::corners(style, &area), fragment.border);
             view.limit = self.pen.limited(view.limit, &inner, &corners);
+            if hides(style) {
+                view.window = inner;
+            }
         }
         self.ruled(fragment, view)
     }
@@ -293,7 +361,7 @@ impl<'p> Painter<'p> {
         let view = self.inside(fragment, at, view);
         for child in &fragment.children {
             let inner = &*child.fragment;
-            let at = (at.0 + child.at.0, at.1 + child.at.1);
+            let at = self.placed(fragment, at, child, &view);
             if let Some(level) = self.is_later(inner, fragment) {
                 let mut view = view.clone();
                 if self.of(inner).is_out() {
@@ -327,6 +395,77 @@ impl<'p> Painter<'p> {
             self.contents(fragment, at, view);
         }
         self.depth = depth + 1;
+    }
+
+    fn placed(&self, parent: &Fragment, at: Point, child: &Placed, view: &View) -> Point {
+        let mut at = (at.0 + child.at.0, at.1 + child.at.1);
+        if matches!(child.fragment.piece, Piece::Words(_)) && self.scrolls.is_empty() {
+            return at;
+        }
+        let style = &self.of(&child.fragment).style;
+        let position = if child.fragment.id == parent.id {
+            Position::Static
+        } else {
+            style.shape.position
+        };
+        if position == Position::Fixed && parent.id == self.tree.root {
+            return (at.0 + self.scroll.0, at.1 + self.scroll.1);
+        }
+        let holder = self.of(parent);
+        if matches!(parent.piece, Piece::Box)
+            && holder.pseudo.is_none()
+            && let Some(scroll) = holder.source.and_then(|id| self.scrolls.get(&id))
+        {
+            at = (at.0 - scroll.0, at.1 - scroll.1);
+        }
+        if position == Position::Sticky {
+            let window = view.window;
+            let (shape, size) = (&style.shape, child.fragment.size);
+            let down = |edge: &Option<Length>| edge.as_ref().map(|edge| edge.at(window.size.1));
+            let origin = (at.0 - child.at.0, at.1 - child.at.1);
+            let end = origin.1 + parent.size.1 - parent.border[2] - parent.padding[2] - size.1;
+            if let Some(bottom) = down(&shape.bottom) {
+                let most = window.at.1 + window.size.1 - bottom - size.1;
+                at.1 =
+                    at.1.min(most.max(origin.1 + parent.border[0] + parent.padding[0]));
+            }
+            if let Some(top) = down(&shape.top) {
+                at.1 = at.1.max((window.at.1 + top).min(end));
+            }
+        }
+        at
+    }
+
+    fn stays(&self, fragment: &Fragment, parent: &Fragment) -> bool {
+        if matches!(fragment.piece, Piece::Words(_)) {
+            return false;
+        }
+        let position = self.of(fragment).style.shape.position;
+        position == Position::Fixed && parent.id == self.tree.root
+            || position == Position::Sticky
+            || fragment
+                .children
+                .iter()
+                .any(|child| self.stays(&child.fragment, fragment))
+    }
+
+    fn base(&mut self, root: &Fragment, at: Point, view: &View) -> usize {
+        let mut later = Vec::new();
+        self.collect(root, at, view, &mut later);
+        later.sort_by_key(|later| (later.level, self.tree.order[later.fragment.id]));
+        let (below, above) = later.split_at(later.partition_point(|later| later.level < 0));
+        let mut split = None;
+        for later in below {
+            self.stacked(later);
+        }
+        self.phases(root, at, view);
+        for later in above {
+            if split.is_none() && self.stays(later.fragment, root) {
+                split = Some(self.pen.marks.len());
+            }
+            self.stacked(later);
+        }
+        split.unwrap_or(self.pen.marks.len())
     }
 
     fn contents(&mut self, fragment: &Fragment, at: Point, view: &View) {
@@ -394,7 +533,7 @@ impl<'p> Painter<'p> {
             arranges(self.of(fragment).style.shape.display) && matches!(fragment.piece, Piece::Box);
         for child in &fragment.children {
             let inner = &*child.fragment;
-            let at = (at.0 + child.at.0, at.1 + child.at.1);
+            let at = self.placed(fragment, at, child, &view);
             if self.is_later(inner, fragment).is_some() {
                 continue;
             }
@@ -452,6 +591,7 @@ impl<'p> Painter<'p> {
         if area.size.0 <= 0.0 && area.size.1 <= 0.0 {
             return;
         }
+        self.hit(fragment.id, style, &area, view);
         let corners = borders::corners(style, &area);
         let is_cell = style.shape.display == Display::Cell;
         let collapses =
@@ -475,6 +615,19 @@ impl<'p> Painter<'p> {
             let content = area.inset(fragment.border).inset(fragment.padding);
             self.replaced(replaced, style, &content, found, view);
         }
+    }
+
+    fn hit(&mut self, id: BoxId, style: &Style, area: &Area, view: &View) {
+        if style.text.pointer_events == PointerEvents::None {
+            return;
+        }
+        let (left, top) = area.at;
+        let (right, bottom) = (left + area.size.0, top + area.size.1);
+        self.hits.push(Hit {
+            id,
+            corners: [(left, top), (right, top), (right, bottom), (left, bottom)],
+            limit: view.limit.area,
+        });
     }
 
     fn rim(&mut self, fragment: &Fragment, at: Point, view: &View) {
@@ -543,6 +696,13 @@ impl<'p> Painter<'p> {
             if effects.backface == Backface::Hidden && shades::is_mirrored(&bend) {
                 return;
             }
+            if let Some(slide) = shades::slide(&bend, self.pen.scale)
+                && is_bare(style)
+            {
+                let at = (at.0 + slide.0, at.1 + slide.1);
+                self.contents(fragment, at, view);
+                return;
+            }
             Some(bend)
         } else {
             None
@@ -564,9 +724,16 @@ impl<'p> Painter<'p> {
             };
         }
         self.backdrop(style, &area, view);
+        let first = self.hits.len();
         let count = passes.len().max(1);
         let opened: Vec<usize> = (0..count).map(|_| self.pen.open()).collect();
         self.contents(fragment, at, &inner);
+        if let Some(forward) = bend.as_ref().and_then(Matrix::inverse) {
+            let scale = self.pen.scale;
+            for hit in self.hits.iter_mut().skip(first) {
+                hit.bend(&forward, scale, view.limit.area);
+            }
+        }
         self.cut(style, &area);
         for (index, start) in opened.iter().rev().enumerate() {
             let is_last = index + 1 == count;
@@ -605,6 +772,7 @@ impl<'p> Painter<'p> {
             at,
             size: fragment.size,
         };
+        self.hit(fragment.id, &style, &area, view);
         let baseline = at.1 + words.choice.ascent;
         let color = style.text.text_fill.unwrap_or(style.text.color);
         for shadow in style.text.text_shadow.iter().rev() {
