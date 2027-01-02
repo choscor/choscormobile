@@ -6,6 +6,7 @@ const MAGIC: u32 = 0xD00D_FEED;
 const TOTAL_SIZE: usize = 4;
 const STRUCTURE_OFFSET: usize = 8;
 const NAMES_OFFSET: usize = 12;
+const RESERVED_OFFSET: usize = 16;
 const BEGIN_NODE: u32 = 1;
 const END_NODE: u32 = 2;
 const PROPERTY: u32 = 3;
@@ -52,6 +53,50 @@ pub fn core_addresses(tree: &[u8]) -> impl Iterator<Item = u64> + '_ {
         })
 }
 
+pub fn memory(tree: &[u8]) -> impl Iterator<Item = Range<u64>> + Clone + '_ {
+    let is_memory = |found: &Property| {
+        found.depth == NODE_BELOW_ROOT
+            && (found.node == b"memory" || found.node.starts_with(b"memory@"))
+    };
+    ranges(tree, is_memory)
+}
+
+pub fn taken_memory(tree: &[u8]) -> impl Iterator<Item = Range<u64>> + Clone + '_ {
+    let is_taken =
+        |found: &Property| found.depth == NODE_BELOW_ROOT + 1 && found.parent == b"reserved-memory";
+    ranges(tree, is_taken).chain(listed_first(tree))
+}
+
+fn ranges<'tree>(
+    tree: &'tree [u8],
+    is_wanted: impl Fn(&Property) -> bool + Clone + 'tree,
+) -> impl Iterator<Item = Range<u64>> + Clone + 'tree {
+    properties(tree)
+        .filter(move |found| found.name == b"reg" && is_wanted(found))
+        .filter_map(|found| tree.get(found.place))
+        .flat_map(|pairs| pairs.as_chunks().0)
+        .map(range_of)
+}
+
+fn range_of(pair: &[u8; 2 * TWO_WORDS]) -> Range<u64> {
+    let [start, size] = [0, TWO_WORDS].map(|place| {
+        let words = [0, WORD].map(|word| word_at(pair, place + word).unwrap_or_default());
+        u64::from(words[0]) << u32::BITS | u64::from(words[1])
+    });
+    start..start.saturating_add(size)
+}
+
+fn listed_first(tree: &[u8]) -> impl Iterator<Item = Range<u64>> + Clone + '_ {
+    let list = index_at(tree, RESERVED_OFFSET).and_then(|start| tree.get(start..));
+    let pairs = list.unwrap_or_default().as_chunks().0;
+    let is_last = |pair: &&[u8; 2 * TWO_WORDS]| pair.iter().all(|byte| *byte == 0);
+    pairs
+        .iter()
+        .take_while(move |pair| !is_last(pair))
+        .map(range_of)
+}
+
+#[derive(Clone)]
 pub struct Property<'tree> {
     depth: usize,
     parent: &'tree [u8],
@@ -60,6 +105,7 @@ pub struct Property<'tree> {
     place: Range<usize>,
 }
 
+#[derive(Clone)]
 pub struct Properties<'tree> {
     tree: &'tree [u8],
     names: usize,

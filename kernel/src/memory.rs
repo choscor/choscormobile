@@ -12,6 +12,7 @@ use choscormobile_kcore::paging::{
 };
 use core::ops::Range;
 use core::ptr::addr_of;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 const KERNEL_TABLES: usize = 16;
 const BYTES_OF_OTHER_STACK: usize = 4 * PAGE_BYTES;
@@ -36,8 +37,41 @@ unsafe extern "C" {
     static seen_by_processes_end: u8;
 }
 
-pub const fn kernel_address(physical: u64) -> *mut u8 {
-    (physical + KERNEL_START) as *mut u8
+static MOVED_BY: AtomicU64 = AtomicU64::new(0);
+
+pub fn remember_move(moved_by: u64) {
+    assert!(moved_by.is_multiple_of(BLOCK_SIZE));
+    MOVED_BY.store(moved_by, Ordering::Relaxed);
+}
+
+fn moved_by() -> u64 {
+    MOVED_BY.load(Ordering::Relaxed)
+}
+
+pub fn start() -> u64 {
+    moved(page_at(DEVICE_TREE)).address()
+}
+
+pub fn moved(planned: PhysicalPage) -> PhysicalPage {
+    page_at(planned.address().wrapping_add(moved_by()))
+}
+
+fn planned(physical: u64) -> u64 {
+    physical.wrapping_sub(moved_by())
+}
+
+pub fn kernel_address(physical: u64) -> *mut u8 {
+    (planned(physical) + KERNEL_START) as *mut u8
+}
+
+pub const fn planned_memory(planned: u64) -> *mut u8 {
+    (planned + KERNEL_START) as *mut u8
+}
+
+pub fn kernel_memory<T>(physical: u64) -> *mut T {
+    let place = kernel_address(physical).cast::<T>();
+    assert!(place.is_aligned());
+    place
 }
 
 pub fn kernel_register<T>(physical: u64) -> *mut T {
@@ -47,6 +81,10 @@ pub fn kernel_register<T>(physical: u64) -> *mut T {
 }
 
 pub fn physical_address(pointer: *const u8) -> u64 {
+    planned_address(pointer).wrapping_add(moved_by())
+}
+
+fn planned_address(pointer: *const u8) -> u64 {
     pointer as u64 - KERNEL_START
 }
 
@@ -64,21 +102,21 @@ pub fn image_bytes_in_memory() -> u64 {
 
 pub fn frame_page(frame: FrameIndex) -> PhysicalPage {
     assert!(frame.index() < FRAME_POOL_FRAMES);
-    page_at(FRAME_POOL_START + frame.index() as u64 * PAGE_SIZE)
+    moved(page_at(FRAME_POOL_START + frame.index() as u64 * PAGE_SIZE))
 }
 
 pub fn frame_at(page: PhysicalPage) -> Option<FrameIndex> {
-    let offset = page.address().checked_sub(FRAME_POOL_START)?;
+    let offset = planned(page.address()).checked_sub(FRAME_POOL_START)?;
     let index = usize::try_from(offset / PAGE_SIZE).ok()?;
     (index < FRAME_POOL_FRAMES).then(|| FrameIndex::from_index(index))
 }
 
 fn is_frame(page: PhysicalPage) -> bool {
-    (FRAME_POOL_START..FRAME_POOL_END).contains(&page.address())
+    (FRAME_POOL_START..FRAME_POOL_END).contains(&planned(page.address()))
 }
 
 fn is_shared(page: PhysicalPage) -> bool {
-    (SHARED_MEMORY_START..SHARED_MEMORY_END).contains(&page.address())
+    (SHARED_MEMORY_START..SHARED_MEMORY_END).contains(&planned(page.address()))
 }
 
 fn is_kernel_table(page: PhysicalPage) -> bool {
@@ -121,7 +159,7 @@ impl PhysicalMemory {
     fn entry(table: PhysicalPage, index: usize) -> *mut u64 {
         assert!(index < ENTRIES_PER_TABLE);
         assert!(is_frame(table) || is_kernel_table(table));
-        kernel_register(table.address() + (index * size_of::<u64>()) as u64)
+        kernel_memory(table.address() + (index * size_of::<u64>()) as u64)
     }
 }
 
@@ -174,7 +212,7 @@ pub fn stack_top(core: usize) -> u64 {
 }
 
 pub fn build_kernel_tables() {
-    assert!(physical_address(addr_of!(__image_end)) <= FRAME_POOL_START);
+    assert!(planned_address(addr_of!(__image_end)) <= FRAME_POOL_START);
     let mut builder = KernelTableBuilder {
         root: kernel_root(),
         used: 3,
@@ -191,31 +229,31 @@ pub fn build_kernel_tables() {
     .into_iter()
     .chain((0..MOST_CORES).map(|core| (stack_of(core), KernelAccess::ReadWrite)))
     {
-        builder.map_range(
-            physical_address(range.start),
-            physical_address(range.end),
+        builder.map_memory(
+            planned_address(range.start),
+            planned_address(range.end),
             access,
         );
     }
-    builder.map_range(FRAME_POOL_START, FRAME_POOL_END, KernelAccess::ReadWrite);
-    builder.map_range(
+    builder.map_memory(FRAME_POOL_START, FRAME_POOL_END, KernelAccess::ReadWrite);
+    builder.map_memory(
         SHARED_MEMORY_START,
         SHARED_MEMORY_END,
         KernelAccess::ReadWrite,
     );
-    builder.map_range(
+    builder.map_memory(
         DEVICE_TREE,
         DEVICE_TREE + MOST_DEVICE_TREE_BYTES as u64,
         KernelAccess::ReadWrite,
     );
     for (start, bytes) in DEVICE_MEMORY {
-        builder.map_range(start, start + bytes, KernelAccess::Device);
+        builder.map_range(start, start + bytes, 0, KernelAccess::Device);
     }
     if KERNEL_HAS_OWN_TABLES {
         builder.root = table_outside();
-        builder.map_range(
-            physical_address(addr_of!(seen_by_processes_start)),
-            physical_address(addr_of!(seen_by_processes_end)),
+        builder.map_memory(
+            planned_address(addr_of!(seen_by_processes_start)),
+            planned_address(addr_of!(seen_by_processes_end)),
             KernelAccess::Execute,
         );
     }
@@ -236,7 +274,7 @@ pub fn assert_processes_cannot_see_the_kernel() {
     let others = [FRAME_POOL_START, SHARED_MEMORY_START, DEVICE_TREE]
         .into_iter()
         .chain(DEVICE_MEMORY.map(|(start, _)| start))
-        .map(|physical| kernel_address(physical).cast_const());
+        .map(|planned| (planned + KERNEL_START) as *const u8);
     assert!(!image.chain(others).any(is_visible));
     assert!(is_visible_with(kernel_root(), addr_of!(__image_start)));
 }
@@ -258,10 +296,15 @@ struct KernelTableBuilder {
 }
 
 impl KernelTableBuilder {
-    fn map_range(&mut self, start: u64, end: u64, access: KernelAccess) {
+    fn map_memory(&mut self, start: u64, end: u64, access: KernelAccess) {
+        self.map_range(start, end, moved_by(), access);
+    }
+
+    fn map_range(&mut self, start: u64, end: u64, moved_by: u64, access: KernelAccess) {
         let mut address = start;
         while address < end {
-            let block = KernelBlock::new(address + KERNEL_START, page_at(address))
+            let target = page_at(address.wrapping_add(moved_by));
+            let block = KernelBlock::new(address + KERNEL_START, target)
                 .filter(|_| end - address >= BLOCK_SIZE);
             let new_table = |_: &mut PhysicalMemory| {
                 let table = kernel_table(self.used);
@@ -274,7 +317,6 @@ impl KernelTableBuilder {
                 map_kernel_block(&mut PhysicalMemory, root, block, access, new_table)
             } else {
                 let page = KernelPage::new(address + KERNEL_START).expect("a kernel address");
-                let target = page_at(address);
                 map_kernel(&mut PhysicalMemory, root, page, target, access, new_table)
             };
             mapped.expect("kernel ranges do not overlap");

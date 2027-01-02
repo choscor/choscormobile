@@ -174,6 +174,7 @@ SHARES=${SHARES:-1}
 CORES=${CORES:-2}
 PROCESSOR=${PROCESSOR:-cortex-a76}
 MACHINE=${MACHINE:-}
+FIRST_MEMORY_MIB=
 KEEPS_DISK=0
 STORE_KILLS=5
 MOST_SAVES_BEFORE_KILL=150
@@ -457,11 +458,14 @@ expected_delivery() {
 }
 
 emulate() {
+    local memory=(-machine "virt,memory-backend=ram$MACHINE" -object "memory-backend-file,id=ram,size=${RAM_MIB}M,mem-path=$DIRTY_RAM,share=off")
+    [ -z "$FIRST_MEMORY_MIB" ] || memory=(-machine "virt$MACHINE"
+        -object "memory-backend-ram,id=first,size=${FIRST_MEMORY_MIB}M" -numa 'node,memdev=first'
+        -object "memory-backend-ram,id=second,size=$((RAM_MIB - FIRST_MEMORY_MIB))M" -numa 'node,memdev=second')
     [ "$KEEPS_DISK" = 1 ] || create_disk
     [ -f "$COUNTER" ] || create_counter "$COUNTER"
     exec qemu-system-aarch64 -global virtio-mmio.force-legacy=false \
-        -machine "virt,memory-backend=ram$MACHINE" -cpu "$PROCESSOR" -smp "$CORES" -m "${RAM_MIB}M" \
-        -object "memory-backend-file,id=ram,size=${RAM_MIB}M,mem-path=$DIRTY_RAM,share=off" \
+        "${memory[@]}" -cpu "$PROCESSOR" -smp "$CORES" -m "${RAM_MIB}M" \
         -drive "file=$COUNTER,if=pflash,unit=1,format=raw" \
         -drive "file=$DISK,if=none,id=disk,format=raw" -device virtio-blk-device,drive=disk \
         ${DELIVER:+-fw_cfg "name=opt/choscormobile/delivery,file=$DELIVER"} \
@@ -501,8 +505,8 @@ stale_translations_are_cleared() {
 }
 
 history_is_replaced() {
-    awk '/^OBJD-T: .*01000014$|: +14000001 / { jumped = NR }
-        /^OBJD-T: 000400f1c1ffff54|: +f1000400 / && jumped && NR - jumped < 7 { found = 1 }
+    awk '/^OBJD-T: 000400f1c1ffff54/ || (/: +54ffffc1 / && counted == NR - 1) { found = 1 }
+        /: +f1000400 / { counted = NR }
         END { exit !found }' "$1"
 }
 
@@ -518,6 +522,9 @@ processors_test() {
         MACHINE=,$machine boot_logged target/machine-test.log -smp 4
         grep -q 'cores : 4' target/machine-test.log || die "not every core started with $machine"
     done
+    say 'Starting where the first piece of memory is too small'
+    FIRST_MEMORY_MIB=64 boot_logged target/machine-test.log -smp 4
+    grep -q 'memory : from 0x44000000' target/machine-test.log || die 'the system did not move to the memory that has room'
     PROCESSOR=cortex-a57 run_until_off target/processor-test.log || true
     grep -q "apps could learn what the kernel knows on this processor" target/processor-test.log ||
         die 'the kernel started on a processor where it cannot protect itself'

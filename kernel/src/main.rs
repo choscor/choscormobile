@@ -105,7 +105,8 @@ fn start_other_cores(addresses: &[Option<u64>]) -> usize {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn kernel_main(start_ticks: u64, starting_level: u64) -> ! {
+extern "C" fn kernel_main(start_ticks: u64, starting_level: u64, moved_by: u64) -> ! {
+    memory::remember_move(moved_by);
     board::remember_firmware_call(starting_level == 2);
     memory::build_kernel_tables();
     let protection = protection_for(processor::identity(), KERNEL_HAS_OWN_TABLES);
@@ -132,6 +133,7 @@ extern "C" fn kernel_main(start_ticks: u64, starting_level: u64) -> ! {
         out,
         "  privilege level : EL{level}, started at EL{starting_level}"
     );
+    let _ = writeln!(out, "  memory : from {:#x}", memory::start());
     let _ = writeln!(out, "METRIC boot_ns {boot_ns}");
     let _ = writeln!(out, "METRIC loaded_bytes {}", memory::image_bytes_loaded());
     let _ = writeln!(

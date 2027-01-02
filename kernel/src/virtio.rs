@@ -1,6 +1,6 @@
 use crate::board::{DEVICE_SLOT_BYTES, DEVICE_SLOTS, FIRST_DEVICE_SLOT};
 use crate::interrupts;
-use crate::memory::kernel_register;
+use crate::memory::{kernel_memory, kernel_register};
 use core::arch::asm;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
@@ -199,11 +199,11 @@ fn reset(slot: usize) {
 }
 
 pub fn store<Value>(physical: u64, value: Value) {
-    unsafe { kernel_register::<Value>(physical).write_volatile(value) };
+    unsafe { kernel_memory::<Value>(physical).write_volatile(value) };
 }
 
 pub fn load<Value: Copy>(physical: u64) -> Value {
-    unsafe { kernel_register::<Value>(physical).read_volatile() }
+    unsafe { kernel_memory::<Value>(physical).read_volatile() }
 }
 
 pub fn wait_for_memory() {

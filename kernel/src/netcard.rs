@@ -19,7 +19,7 @@ const fn at(region: u64, offset: usize) -> u64 {
     region + offset as u64
 }
 
-const fn receive_queue() -> Queue {
+fn receive_queue() -> Queue {
     Queue {
         entries: QUEUE_ENTRIES,
         descriptors: NET_DESCRIPTORS.first_page().address(),
@@ -28,7 +28,7 @@ const fn receive_queue() -> Queue {
     }
 }
 
-const fn send_queue() -> Queue {
+fn send_queue() -> Queue {
     Queue {
         entries: QUEUE_ENTRIES,
         descriptors: at(NET_DESCRIPTORS.first_page().address(), SEND_DESCRIPTORS),

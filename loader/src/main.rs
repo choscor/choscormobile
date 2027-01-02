@@ -1,20 +1,26 @@
 #![no_std]
 #![no_main]
 
+use choscormobile_kcore::device_tree::{HEADER_BYTES, memory, taken_memory, total_size};
 use choscormobile_settings::Settings;
 use choscormobile_startup::counter::{OneWayBits, least_age, raise};
-use choscormobile_startup::{BYTES_BEFORE_SYSTEM, MAKER_BYTES, Maker, Refusal, System, trusted};
+use choscormobile_startup::place::place_for;
+use choscormobile_startup::{BYTES_BEFORE_SYSTEM, MAKER_BYTES, Maker, Refusal, trusted};
 use core::alloc::{GlobalAlloc, Layout};
 use core::arch::{asm, global_asm};
+use core::ops::Range;
 use core::panic::PanicInfo;
+use core::ptr::addr_of;
 use core::{ptr, slice};
 
 global_asm!(include_str!("boot.s"));
 
-const SYSTEM_START: usize = 0x4020_0000;
-const LOADER_START: usize = 0x4080_0000;
-const IMAGE_START: usize = SYSTEM_START - BYTES_BEFORE_SYSTEM;
-const MOST_IMAGE_BYTES: usize = LOADER_START - IMAGE_START;
+const USUAL_DESCRIPTION: usize = 0x4000_0000;
+const MOST_DESCRIPTION_BYTES: usize = BYTES_BEFORE_KERNEL - BYTES_BEFORE_SYSTEM;
+const BYTES_BEFORE_KERNEL: usize = 2 << 20;
+const MOST_SYSTEM_BYTES: usize = 6 << 20;
+const MEMORY_OF_SYSTEM: u64 = 232 << 20;
+const ALIGNMENT: u64 = 2 << 20;
 const SETTINGS: usize = 0x0902_0000;
 const SERIAL_DATA: usize = 0x0900_0000;
 const SERIAL_FLAGS: usize = 0x0900_0018;
@@ -28,6 +34,11 @@ const COUNTER: usize = 0x0400_0000;
 const PROGRAM_WORD: u32 = 0x0040_0040;
 const READ_WORDS: u32 = 0x00FF_00FF;
 const IS_DONE: u32 = 0x0080_0080;
+
+unsafe extern "C" {
+    static __loader_start: u8;
+    static __loader_end: u8;
+}
 
 struct Flash;
 
@@ -67,9 +78,19 @@ unsafe impl GlobalAlloc for NoHeap {
 static HEAP: NoHeap = NoHeap;
 
 #[unsafe(no_mangle)]
-extern "C" fn choose_system() {
-    match load() {
-        Ok(_) => say("the system is signed by its maker\n"),
+extern "C" fn choose_system(description: usize) -> usize {
+    let description = if description == 0 {
+        USUAL_DESCRIPTION
+    } else {
+        description
+    };
+    match load(description) {
+        Ok(start) => {
+            say("the system is signed by its maker\n");
+            start
+        }
+        Err(Problem::NoDescription) => refuse("the phone does not say what memory it has"),
+        Err(Problem::NoRoom) => refuse("there is no room for the system"),
         Err(Problem::Missing) => refuse("there is no system"),
         Err(Problem::TooLarge) => refuse("the system is too large"),
         Err(Problem::Refused(Refusal::Unsigned)) => refuse("the system is not signed"),
@@ -84,30 +105,74 @@ extern "C" fn choose_system() {
 }
 
 enum Problem {
+    NoDescription,
+    NoRoom,
     Missing,
     TooLarge,
     Refused(Refusal),
     CounterFull,
 }
 
-fn load() -> Result<System<'static>, Problem> {
+fn description_at(start: usize) -> Option<&'static [u8]> {
+    let start = ptr::with_exposed_provenance(start);
+    let header = unsafe { slice::from_raw_parts(start, HEADER_BYTES) };
+    let length = total_size(header).filter(|length| *length <= MOST_DESCRIPTION_BYTES)?;
+    Some(unsafe { slice::from_raw_parts(start, length) })
+}
+
+fn choose_place(description: &'static [u8]) -> Option<usize> {
+    let loader = addr_of!(__loader_start) as u64..addr_of!(__loader_end) as u64;
+    let given = description.as_ptr_range();
+    let given = given.start as u64..given.end as u64;
+    let room = |taken: [Range<u64>; 2]| {
+        let taken = taken_memory(description).chain(taken);
+        place_for(MEMORY_OF_SYSTEM, ALIGNMENT, memory(description), &taken)
+    };
+    let can_be_filled = |place: &u64| {
+        let filled = *place..*place + (BYTES_BEFORE_KERNEL + MOST_SYSTEM_BYTES) as u64;
+        let is_apart = |other: &Range<u64>| other.end <= filled.start || filled.end <= other.start;
+        is_apart(&loader) && (given.start == *place || is_apart(&given))
+    };
+    let place = room([0..0, 0..0])
+        .filter(can_be_filled)
+        .or_else(|| room([loader.clone(), given.clone()]))?;
+    usize::try_from(place).ok()
+}
+
+fn load(description: usize) -> Result<usize, Problem> {
+    let description = description_at(description).ok_or(Problem::NoDescription)?;
+    let place = choose_place(description).ok_or(Problem::NoRoom)?;
     let registers = ptr::with_exposed_provenance_mut(SETTINGS);
     let settings = unsafe { Settings::new(registers, |pointer| pointer as u64) };
     let file = settings.find(SYSTEM_FILE).ok_or(Problem::Missing)?;
     let size = usize::try_from(file.size()).map_err(|_| Problem::TooLarge)?;
-    if size > MOST_IMAGE_BYTES {
+    if size > MOST_SYSTEM_BYTES + BYTES_BEFORE_SYSTEM {
         return Err(Problem::TooLarge);
     }
+    let start = place + BYTES_BEFORE_KERNEL;
+    let image_start = start - BYTES_BEFORE_SYSTEM;
     let image = unsafe {
-        file.read_into(IMAGE_START as u64);
-        slice::from_raw_parts(ptr::with_exposed_provenance(IMAGE_START), size)
+        file.read_into(image_start as u64);
+        slice::from_raw_parts(ptr::with_exposed_provenance(image_start), size)
     };
     let maker = Maker::from_bytes(TRUSTED_MAKER);
     let system = trusted(image, &maker, least_age(&Flash)).map_err(Problem::Refused)?;
-    if raise(&mut Flash, system.age) {
-        Ok(system)
-    } else {
-        Err(Problem::CounterFull)
+    if !raise(&mut Flash, system.age) {
+        return Err(Problem::CounterFull);
+    }
+    move_description(description, place);
+    Ok(start)
+}
+
+fn move_description(description: &'static [u8], place: usize) {
+    let (start, length) = (description.as_ptr().expose_provenance(), description.len());
+    if start == place {
+        return;
+    }
+    unsafe {
+        let given = ptr::with_exposed_provenance_mut::<u8>(start);
+        given.copy_to(ptr::with_exposed_provenance_mut(place), length);
+        given.write_bytes(0, length);
     }
 }
 

@@ -1,4 +1,5 @@
 use crate::board;
+use crate::memory::moved;
 use crate::programs::{
     BUTTON_DRIVER, CONSOLE, DISK_DRIVER, DISPLAY, NETWORK_DRIVER, Program, SPEAKER, TOUCH_DRIVER,
 };
@@ -157,17 +158,17 @@ impl Region {
         self.page_count
     }
 
-    pub const fn split_first_page(self) -> (PhysicalPage, Self) {
+    pub fn split_first_page(self) -> (PhysicalPage, Self) {
         let rest = Self::at(self.start + PAGE_SIZE, self.page_count - 1);
         (self.first_page(), rest)
     }
 
-    pub const fn first_page(&self) -> PhysicalPage {
-        PhysicalPage::new(self.start).expect("a region is page-aligned")
+    pub fn first_page(&self) -> PhysicalPage {
+        moved(PhysicalPage::new(self.start).expect("a region is page-aligned"))
     }
 
     pub fn pages(&self) -> impl Iterator<Item = PhysicalPage> + use<> {
-        let start = self.start;
+        let start = self.first_page().address();
         (0..self.page_count).map(move |page| {
             PhysicalPage::new(start + page * PAGE_SIZE).expect("a region is page-aligned")
         })

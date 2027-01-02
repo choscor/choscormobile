@@ -1,6 +1,6 @@
 use crate::board::{DEVICE_TREE, MOST_DEVICE_TREE_BYTES};
 use crate::lock::MOST_CORES;
-use crate::memory::kernel_address;
+use crate::memory::planned_memory;
 use crate::processor;
 use choscormobile_kcore::device_tree::{
     HEADER_BYTES, core_addresses, find_property, has_part, total_size,
@@ -14,7 +14,7 @@ pub struct Description {
 }
 
 pub fn description() -> Option<&'static mut [u8]> {
-    let start = kernel_address(DEVICE_TREE);
+    let start = planned_memory(DEVICE_TREE);
     let header = unsafe { slice::from_raw_parts(start, HEADER_BYTES) };
     let length = total_size(header).filter(|length| *length <= MOST_DEVICE_TREE_BYTES)?;
     Some(unsafe { slice::from_raw_parts_mut(start, length) })

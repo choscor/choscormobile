@@ -3,6 +3,7 @@
 extern crate alloc;
 
 pub mod counter;
+pub mod place;
 
 use alloc::vec::Vec;
 pub use choscormobile_signature::{MAKER_BYTES, Maker, SECRET_BYTES, SIGNATURE_BYTES, Secret};
