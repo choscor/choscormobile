@@ -123,8 +123,9 @@ video { object-fit: contain }
 img:is([sizes="auto" i], [sizes^="auto," i]) { contain: size }
 ruby, rt { display: inline }
 rt { font-size: 50% }
-svg:not(:root) { overflow: hidden }
+svg:not(:root), symbol { overflow: hidden }
 svg { display: inline-block }
+svg:root { width: 100%; height: 100% }
 marquee { display: inline-block; text-align: initial; overflow: hidden }
 "#;
 

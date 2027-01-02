@@ -8,6 +8,7 @@ use choscormobile_page::address;
 use choscormobile_page::css::conditions::Surroundings;
 use choscormobile_page::dom::Document;
 use choscormobile_page::page::Page;
+use choscormobile_page::xml;
 use choscormobile_ui::{Canvas, PixelRect, Point};
 
 const SIZE: (i32, i32) = (800, 600);
@@ -18,38 +19,6 @@ fn local(root: &Path, address: &str) -> Option<Vec<u8>> {
     fs::read(root.join(path.replace("%20", " "))).ok()
 }
 
-fn html_of(path: &str, text: String) -> String {
-    if !path.ends_with(".xht") && !path.ends_with(".xhtml") {
-        return text;
-    }
-    let text = text.replace("<![CDATA[", "").replace("]]>", "");
-    let mut out = String::new();
-    let mut rest = text.as_str();
-    while let Some(place) = rest.find("/>") {
-        let (before, after) = rest.split_at(place);
-        let name: String = before
-            .rsplit_once('<')
-            .map(|(_, tag)| {
-                tag.chars()
-                    .take_while(|letter| letter.is_alphanumeric())
-                    .collect()
-            })
-            .unwrap_or_default();
-        out.push_str(before);
-        let is_void = matches!(
-            name.as_str(),
-            "br" | "img" | "link" | "meta" | "hr" | "input" | "col" | "base" | "area" | ""
-        );
-        if is_void {
-            out.push_str("/>");
-        } else {
-            out.push_str(&format!("></{name}>"));
-        }
-        rest = after.strip_prefix("/>").unwrap();
-    }
-    out + rest
-}
-
 fn draw(root: &Path, path: &str) -> Option<(Page, Canvas)> {
     let text = String::from_utf8_lossy(&fs::read(root.join(path)).ok()?).into_owned();
     let around = Surroundings {
@@ -58,11 +27,15 @@ fn draw(root: &Path, path: &str) -> Option<(Page, Canvas)> {
         runs_scripts: false,
         ..Surroundings::default()
     };
-    let mut page = Page::new(
-        &format!("https://test/{path}"),
-        &html_of(path, text),
-        around,
-    );
+    let address = format!("https://test/{path}");
+    let is_xml = [".svg", ".xht", ".xhtml"]
+        .iter()
+        .any(|end| path.ends_with(end));
+    let mut page = if is_xml {
+        Page::of(&address, xml::parse(&text), around)
+    } else {
+        Page::new(&address, &text, around)
+    };
     let mut drawn = page.arrange();
     for _ in 0..6 {
         let wants = page.wants();
@@ -174,10 +147,9 @@ fn find(path: &Path, out: &mut Vec<PathBuf>) {
         let path = entry.path();
         if path.is_dir() {
             find(&path, out);
-        } else if path
-            .extension()
-            .is_some_and(|end| matches!(end.to_str(), Some("html" | "xht" | "htm" | "xhtml")))
-        {
+        } else if path.extension().is_some_and(|end| {
+            matches!(end.to_str(), Some("html" | "xht" | "htm" | "xhtml" | "svg"))
+        }) {
             out.push(path);
         }
     }
