@@ -6,6 +6,7 @@ use super::{
 };
 use crate::programs::{WATCHER, WILD};
 use choscormobile_kcore::capability::{Capability, ProcessId};
+use choscormobile_kcore::cores::Pace;
 use choscormobile_kcore::system::Urgency;
 
 pub const PROCESSES: usize = FIRST_WILD_PROCESS + WILD_PROCESSES + 1;
@@ -33,6 +34,9 @@ const fn every_entry() -> [Entry; PROCESSES] {
         let process = FIRST_WILD_PROCESS + number;
         entries[process].argument = number as u64;
         entries[process].urgency = URGENCY_OF_APPS;
+        if number % 2 == 1 {
+            entries[process].pace = Pace::Swift;
+        }
         entries[process].granted = &RIGHTS_OF_WILD[number];
         entries[process].reports_to = Some(endpoint_of(WATCHER_PROCESS));
         number += 1;

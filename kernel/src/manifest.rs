@@ -6,6 +6,7 @@ use crate::programs::{
 use crate::screen;
 use choscormobile_disk::layout as disk_layout;
 use choscormobile_kcore::capability::{Badge, Capability, EndpointId};
+use choscormobile_kcore::cores::Pace;
 use choscormobile_kcore::paging::{PAGE_SIZE, PhysicalPage, UserAccess};
 use choscormobile_kcore::system::Urgency;
 use choscormobile_netcard::layout as net_layout;
@@ -411,6 +412,7 @@ pub struct Entry {
     pub program: &'static Program,
     pub argument: u64,
     pub urgency: Urgency,
+    pub pace: Pace,
     pub guaranteed: u16,
     pub quota: u16,
     pub stack_pages: usize,
@@ -490,6 +492,7 @@ const fn service(
         program,
         argument: 0,
         urgency: URGENCY_OF_SERVICES,
+        pace: Pace::Quiet,
         guaranteed: SMALL_QUOTA,
         quota: SMALL_QUOTA,
         stack_pages: SMALL_STACK_PAGES,

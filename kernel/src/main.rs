@@ -125,6 +125,7 @@ extern "C" fn kernel_main(start_ticks: u64, starting_level: u64, moved_by: u64) 
     memory::assert_processes_cannot_see_the_kernel();
 
     let mut kernel = enter_kernel(0);
+    kernel.set_slow_cores(phone.slow_cores);
     kernel.set_randomness(seed::take());
     kernel.read_real_time();
     kernel.start_every_process();
@@ -147,11 +148,9 @@ extern "C" fn kernel_main(start_ticks: u64, starting_level: u64, moved_by: u64) 
     );
     interrupts::enable_button();
     touch::start();
-    let _ = writeln!(
-        out,
-        "  cores : {}",
-        1 + start_other_cores(&phone.other_cores)
-    );
+    let cores = 1 + start_other_cores(&phone.other_cores);
+    let slow = phone.slow_cores.iter().filter(|slow| **slow).count();
+    let _ = writeln!(out, "  cores : {cores}, slow : {slow}");
     start_running(0, kernel)
 }
 

@@ -46,6 +46,19 @@ pub fn core_addresses(tree: &[u8]) -> impl Iterator<Item = u64> + '_ {
         .filter_map(|found| number(tree.get(found.place)?))
 }
 
+pub fn core_capacity(tree: &[u8], address: u64) -> Option<u32> {
+    let value = |found: &Property| tree.get(found.place.clone()).and_then(number);
+    let of_cores = || {
+        properties(tree)
+            .filter(|found| found.depth == NODE_BELOW_ROOT + 1 && found.parent == b"cpus")
+    };
+    let core = of_cores().find(|found| found.name == b"reg" && value(found) == Some(address))?;
+    of_cores()
+        .find(|found| found.node == core.node && found.name == b"capacity-dmips-mhz")
+        .and_then(|found| value(&found))
+        .and_then(|capacity| u32::try_from(capacity).ok())
+}
+
 fn number(bytes: &[u8]) -> Option<u64> {
     match bytes.len() {
         WORD => word_at(bytes, 0).map(u64::from),
