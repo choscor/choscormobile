@@ -8,7 +8,7 @@ KANI_VERSION=0.69.0
 TOOLS=target/proof-tools
 VERUS=$TOOLS/verus-$VERUS_VERSION/verus-x86-linux/verus
 LOG=$TOOLS/kani.log
-PROVED_BY_KANI=(kcore disk netcard sms sound store touch)
+PROVED_BY_KANI=(kcore disk internet netcard sms sound store touch)
 SHARE=${1:-0}
 SHARES=${2:-1}
 
