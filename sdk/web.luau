@@ -737,6 +737,7 @@ end
 local function open(page: any, address: string, sending: any, place: number?, from: string?)
 	forget(page)
 	local turn = page.turn
+	page.document = false
 	page.isLoading.value, page.failure.value = true, false
 	page.address.value = address
 	while page.size == nil do

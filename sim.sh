@@ -46,6 +46,7 @@ WAITING_PICTURE=target/locked-waiting.ppm
 GUESSES_PICTURE=target/app-guesses.ppm
 GUESSES_PICTURE_AFTER_RESTART=target/app-guesses-after-restart.ppm
 BYTES_ABOVE_APP=$((15 + 360 * 32 * 3))
+BYTES_ABOVE_TYPING=$((360 * 200 * 3))
 BYTES_ABOVE_KEYS=$((15 + 360 * 225 * 3))
 BYTES_ABOVE_CARD=$((15 + 360 * 180 * 3))
 BYTES_ABOVE_ICONS=$((15 + 360 * 300 * 3))
@@ -141,7 +142,6 @@ BACK_IN_BROWSER=30,585
 PAGE_ASKS_PICTURE=target/browser-asks.ppm
 PAGE_PICTURE=target/browser-page.ppm
 NEXT_PAGE_PICTURE=target/browser-next-page.ppm
-LOADING_PAGE_PICTURE=target/browser-loading.ppm
 BYTES_OF_HUNGRY_PAGE=4000000
 DAMAGED_BYTE=8000
 DAMAGED_TALLY=target/tally-damaged.pack
@@ -2432,7 +2432,7 @@ wait_for_change() {
     for _ in $(seq $((BOOT_TIMEOUT_SECONDS * 5))); do
         take_picture "$1"
         sleep 0.2
-        cmp -s -i "$BYTES_ABOVE_APP" "$1" "$2" || break
+        cmp -s -i "$BYTES_ABOVE_APP" -n "$BYTES_ABOVE_TYPING" "$1" "$2" || break
     done
     sleep "$SECONDS_TO_SETTLE"
 }
@@ -2458,9 +2458,8 @@ read_pages() {
     tap "$ADDRESS"
     sleep "$SECONDS_TO_SETTLE"
     enter "$DELETE" "$NUMBERS" "$KEY_OF_4" "$GO"
-    take_picture "$LOADING_PAGE_PICTURE"
     wait_for_line 'stopped webbox .*finished\|PANIC' "$log"
-    wait_for_change "$INSTALL_PICTURE" "$LOADING_PAGE_PICTURE"
+    wait_for_change "$INSTALL_PICTURE" "$PAGE_PICTURE"
     tap "$BACK_IN_BROWSER"
     shows "$PAGE_PICTURE"
     echo '{"execute":"quit"}'

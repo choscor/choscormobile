@@ -530,6 +530,25 @@ fn a_page_comes_back_after_what_draws_it_stops() {
 }
 
 #[test]
+fn going_back_leaves_a_page_that_is_still_loading() {
+    let mut phone = phone();
+    let blue = "<!DOCTYPE html><body style='margin:0;background:#00f'><div style='height:90px;background:#0f0'>";
+    serve(&mut phone, "blue.example", "200 OK", blue);
+    phone.internet.serve("slow.example", b"");
+    press(&mut phone, "Browser");
+    opens(&mut phone, "blue.example");
+    press(&mut phone, "Allow");
+    settle(&mut phone);
+    let count = phone.internet.asked.len();
+    opens(&mut phone, "slow.example");
+    assert_eq!(address(&phone), "https://slow.example/");
+    press(&mut phone, "Back");
+    assert_eq!(address(&phone), "https://blue.example/");
+    assert!(!says(&phone, "Stop"), "nothing loads any more");
+    assert_eq!(phone.internet.asked.len(), count + 1, "it was read again");
+}
+
+#[test]
 fn what_cannot_be_opened_says_why() {
     let mut phone = phone();
     serve(
