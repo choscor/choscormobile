@@ -145,6 +145,7 @@ LATEST_WAKE_IN_STORM=9999999
 STORMS=${STORMS:-1}
 STORM_SEED=${STORM_SEED:-}
 LATEST_WAKE_WHILE_BUSY=100000
+MOST_INSTRUCTIONS_FOR_MESSAGE_AND_ANSWER=3000
 LATEST_WAKE_AFTER_SLEEP=10100000
 SECONDS_BETWEEN_TOUCHES=0.02
 SECONDS_BETWEEN_TAPS=0.1
@@ -1613,7 +1614,7 @@ storm() {
         BOOT_TIMEOUT_SECONDS=$STORM_TIMEOUT_SECONDS boot_logged "$log" \
             -seed "$seed" -rtc base="$TEST_DATE",clock=vm -smp 1 -icount "$ONE_NS_PER_INSTRUCTION"
         no_service_stopped "$log"
-        [ "$(lateness "$log" late_in_storm max)" -le "$LATEST_WAKE_IN_STORM" ] ||
+        [ "$(nanoseconds "$log" late_in_storm max)" -le "$LATEST_WAKE_IN_STORM" ] ||
             die "a more urgent process waited for a whole turn, see $log"
         BOOT_TIMEOUT_SECONDS=$STORM_TIMEOUT_SECONDS boot_logged "$cores_log" -smp 4 -seed "$seed" -rtc base="$TEST_DATE"
         no_service_stopped "$cores_log"
@@ -1622,14 +1623,14 @@ storm() {
 
 random_sample() { grep -a 'random sample' "$1" || die "no random sample in $1"; }
 
-lateness() {
+nanoseconds() {
     tr -d '\r' <"$1" | sed -n "s/^METRIC $2_ns .*$3=\([0-9]*\) .*/\1/p"
 }
 
 wakes_on_time() {
     local log=$1 busy asleep
-    busy=$(lateness "$log" late_while_busy max)
-    asleep=$(lateness "$log" late_after_sleep min)
+    busy=$(nanoseconds "$log" late_while_busy max)
+    asleep=$(nanoseconds "$log" late_after_sleep min)
     [ -n "$busy" ] && [ -n "$asleep" ] || return 1
     [ "$busy" -le "$LATEST_WAKE_WHILE_BUSY" ] || return 1
     [ "$(uname -s)" = Darwin ] || [ "$asleep" -le "$LATEST_WAKE_AFTER_SLEEP" ]
@@ -1693,6 +1694,8 @@ boot_test() {
         grep -a 'METRIC late' target/deadline-test.log
         die 'a process woke long after its deadline'
     }
+    [ "$(nanoseconds target/deadline-test.log message_round_trip median)" -le "$MOST_INSTRUCTIONS_FOR_MESSAGE_AND_ANSWER" ] ||
+        die 'a message and its answer take too many instructions, see target/deadline-test.log'
     say 'Boot test passed'
 }
 
