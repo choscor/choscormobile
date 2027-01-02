@@ -182,6 +182,7 @@ SECONDS_BETWEEN_TOUCHES=0.02
 SECONDS_BETWEEN_TAPS=0.1
 PHOTO_TAPS=("$ANSWER_YES" "$INSTALLED_APP" '180,456' '180,510' '180,502' '60,150' "$HOME_STRIP" '222,443' '60,150')
 SECONDS_TO_SETTLE=1
+LONGEST_PAUSE_OF_A_DRIVER=17
 SECONDS_TO_JOIN_NETWORK=10
 MILLISECONDS_TO_ANSWER=10000
 IDLE_SECONDS=15
@@ -197,7 +198,7 @@ MINUTES_FOR_A_PHONE=${MINUTES_FOR_A_PHONE:-10}
 BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
-PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test settings_test intruder_test raider_test turncoat_test rogue_test hoarder_test speaker_test online_test browser_test)
+PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test settings_test intruder_test raider_test turncoat_test rogue_test mutiny_test hoarder_test speaker_test online_test browser_test)
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
 CORES=${CORES:-2}
@@ -1813,6 +1814,48 @@ meet_hoarders() {
         sleep "$SECONDS_TO_SETTLE"
     done
     echo '{"execute":"quit"}'
+}
+
+use_phone_after_mutiny() {
+    local log=$1 touches=0 name
+    wait_for_phone "$log"
+    for name in display touch button disk; do
+        wait_for_line "stopped $name .*finished\|PANIC" "$log"
+    done
+    sleep "$LONGEST_PAUSE_OF_A_DRIVER"
+    take_picture "$APP_PICTURE"
+    sleep "$SECONDS_TO_SETTLE"
+    ! cmp -s -i "$BYTES_OF_HEADER" "$APP_PICTURE" "$BLACK_PICTURE" || press_button
+    choose_passcode
+    tap "$FIRST_APP"
+    wait_for_picture "$APP_PICTURE" "$NEW_APP_PICTURE"
+    for _ in $(seq "$APP_TAPS"); do tap "$BUTTON"; done
+    wait_for_picture "$APP_PICTURE" "$EXPECTED_APP_PICTURE"
+    press_button
+    wait_for_picture "$APP_PICTURE" "$BLACK_PICTURE" "$BYTES_OF_HEADER"
+    press_button
+    wait_for_lock "$APP_PICTURE" "$LOCKED_PICTURE"
+    enter "${PASSCODE[@]}"
+    wait_for_picture "$APP_PICTURE" "$EXPECTED_APP_PICTURE"
+    echo '{"execute":"quit"}'
+}
+
+mutiny_test() {
+    local log=target/mutiny-test.log name
+    build_with_app mutiny
+    draw_expected
+    say 'Using the phone after its display, touch, button and disk drivers were silent and hostile'
+    run_phone "$log" use_phone_after_mutiny
+    ! grep 'PANIC' "$log" || die "the kernel stopped while a driver was hostile, see $log"
+    ! grep 'stopped' "$log" | grep -v 'stopped \(display\|touch\|button\|disk\) ' ||
+        die "a hostile driver stopped another part of the phone, see $log"
+    for name in display touch button disk; do
+        grep "stopped $name .*by its supervisor" "$log" >/dev/null || die "nobody noticed that the $name driver was silent, see $log"
+        grep "stopped $name .*finished" "$log" >/dev/null || die "the $name driver was not hostile, see $log"
+    done
+    cmp -i "$BYTES_ABOVE_APP" "$APP_PICTURE" "$EXPECTED_APP_PICTURE" ||
+        die "the phone did not recover from its drivers, see $APP_PICTURE"
+    say 'Mutiny test passed: the display, touch, button and disk drivers were silent and then answered at random, nothing else stopped, and with its own drivers back the phone took a passcode, opened an app, went dark and opened again'
 }
 
 hoarder_test() {

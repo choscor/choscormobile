@@ -704,8 +704,11 @@ Drivers and services are ordinary processes, and so is the serial console.
 - A service can sleep until a notice or a deadline and still answer its caller afterwards.
 - A caller can stop waiting at a deadline. The service then has nobody to answer, and its late answer
   is refused. The shell gives the speaker 2 seconds, and apps, the text service and the services for
-  the network wait 5 to 15 seconds for each other. Calls to the store, the disk, the display, the touch
-  screen and the power button still wait without end.
+  the network wait 5 to 15 seconds for each other. The shell gives the display, the touch screen and
+  the power button 3 seconds, and the store gives the disk 12. Calls to the store still wait without
+  end.
+- Notices and callers take turns. After a service heard a notice, a caller that waits goes first, so
+  a process that notifies without end can't keep callers from being answered.
 - The most urgent process that can run always runs, and equals take turns of 10 ms. Each process
   gets its urgency when the kernel is built, and apps get the lowest. A service doesn't take on
   the urgency of its callers, so call only processes that are at least as urgent as the caller.
@@ -724,6 +727,24 @@ Drivers and services are ordinary processes, and so is the serial console.
 - Processes can use floating point. Their registers are saved and cleared like all others.
 
 Not built yet: taking back a right that was passed on, and protection against speculative execution attacks such as Spectre.
+
+### What a hostile driver can do
+
+Each driver is a process with rights to its own device and nothing else. When one stops or doesn't
+answer, it is started again. After the first time, the display, touch and button drivers wait
+longer each time, up to 16 seconds. A driver that lies can't be noticed, so this is what each one
+could do:
+
+| Driver | The phone survives it? | What a hostile one can do |
+|---|---|---|
+| Speaker | Yes | Stay silent or make noise |
+| Network card | Yes | Cut the connection, and see and change what is sent. Apps' connections are encrypted |
+| Power button | Partly | Turn the screen on and off and lock the phone, which makes it hard to use. It can't unlock |
+| Disk | Partly | Lose or destroy everything that is saved, and put back an older copy. It can't read it, and the store notices changed data |
+| Display | No, it has to be trusted | See everything on the screen, and show something else |
+| Touch screen | No, it has to be trusted | See the passcode as it is typed, and touch anything in the person's place |
+
+On a real phone, this holds only if the hardware limits what memory each device can reach.
 
 ## Encrypted storage
 
@@ -803,7 +824,9 @@ tools:
 | Apps that attack | `./sim.sh app`, and as part of `./sim.sh test` | Six hostile programs in place of the apps: one asks the shell and the keeper for everything that only the home screen, the keeper or Messages may ask, for the internet and for the passes of others, and five reach for pictures, the screen and packages that aren't theirs. All are stopped and the home screen goes on |
 | Apps that send random messages | `./sim.sh app`, and as part of `./sim.sh test` | Six hostile programs in place of the apps. Each starts when it is touched and goes on in the background: it sends random messages to the shell, the keeper, the encryption and every service it gets a right to, such as the store, with the right words that it learned mixed in, and fills the memory it shares with them with random bytes. At least one may use the internet. No other part of the phone stops, the running apps can still be opened one after the other, all of them are frozen 12 seconds after the person left the last one, and the phone locks and opens with its passcode at the end. The choices differ each time. It doesn't look for leaked data, and no server answers, so what a hostile server sends isn't tried here |
 | Services that were taken over | `./sim.sh app`, and as part of `./sim.sh test` | The five services that read what strangers send, for the modem, texts, the network, its encryption and web pages, are replaced by a hostile program. It sends random messages with every right that the service has, fills the shared memory with random bytes, answers wrongly or not at all, and stops and starts again. Nothing else stops, an open app keeps counting, and the phone locks and opens with its passcode. What such a service can do within its rights isn't prevented: here it claims billions of new texts. |
-| Drivers that were taken over | `./sim.sh app`, and as part of `./sim.sh test` | The drivers of the network card and the speaker are replaced by a program that first never answers, and later answers at random, starts its device at random, and sends random lengths of packets and random samples. Nothing but the services for the network stops, and the phone sends, receives and shows texts. Random commands to the speaker and random places in the queues of both devices aren't tested, because they crash the emulator. A modem that never answers isn't tested either, nor are hostile drivers of the disk, display, touch screen and power button, without which the phone can't be used |
+| Drivers that were taken over | `./sim.sh app`, and as part of `./sim.sh test` | The drivers of the network card and the speaker are replaced by a program that first never answers, and later answers at random, starts its device at random, and sends random lengths of packets and random samples. Nothing but the services for the network stops, and the phone sends, receives and shows texts. Random commands to the speaker and random places in the queues of both devices aren't tested, because they crash the emulator. A modem that never answers isn't tested either |
+| Drivers the phone needs | `cargo test --release -p choscormobile-shell --test care --target <your computer>`, `./sim.sh app`, and as part of `./sim.sh test` | The drivers of the display, touch screen, power button and disk never answer for the first 10 seconds and then answer and notify at random until 30 seconds after the start, and the first two also write at random into the memory they may write. Nothing else stops, and once the real drivers are back, the phone takes a new passcode, opens an app, goes dark and opens again. A hostile disk driver in this test doesn't give the device wrong commands, and what the phone shows during the attack isn't checked |
+| Turns of notices and callers | `cargo test --release -p choscormobile-kcore --test taking_turns --target <your computer>` and `./prove.sh` | Proved for the code that chooses: after a notice was heard, a waiting caller comes before the next notice, a notice that gave way isn't lost, and it gives way only once. That the kernel asks this code at each receive is only tested |
 | Apps in the background | `cargo test --release -p choscormobile-shell --test background --target <your computer>`, `./sim.sh boot`, and the phone test of the row above | In every state of a shell with three places for apps: exactly the apps behind others are frozen once 10 seconds pass without news for them, the one in front never is, and a frozen app wakes nobody. On the real kernel, a busy process stops counting while it is frozen and goes on from the same number. How much battery this saves isn't measured |
 | Idle phone | `./sim.sh app`, and as part of `./sim.sh test` | The whole phone in the emulator with the home screen open and nobody touching it, 10 seconds after it opened, when it has joined the network: programs enter the kernel at most 3 times in 15 seconds that don't include a change of the clock. It doesn't measure battery use, and it doesn't see a wake-up that the kernel handles alone |
 | Dark screen | `./sim.sh app`, and as part of `./sim.sh test` | The whole phone in the emulator: the button and 30 seconds without a touch both turn the screen black and lock the phone with an app open or the home screen open, a touch in the dark does nothing, 20 pictures taken while it lights up show only the lock or black, the passcode leads back to the app that was open, and programs enter the kernel at most 3 times in 15 dark seconds. A test of every state checks that no finger stays down. The top of the screen with the clock is compared only on this computer |

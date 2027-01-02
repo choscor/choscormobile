@@ -3,6 +3,7 @@
 mod alarms;
 mod area;
 mod background;
+mod care;
 mod chime;
 mod compose;
 mod guard;
@@ -18,6 +19,7 @@ mod shell;
 pub use alarms::Alarms;
 pub use area::{Area, Edges};
 pub use background::{Background, TIME_TO_FINISH, Turn};
+pub use care::{Care, FIRST_PAUSE, LONGEST_PAUSE, TIME_TO_TRUST};
 pub use chime::{Chime, REST_BETWEEN_SOUNDS};
 pub use guard::{Attempt, FREE_TRIES, Guard, Key, LONGEST_PASSCODE, Outcome, is_passcode};
 pub use latest::{Latest, REST_BETWEEN_NEWS};

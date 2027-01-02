@@ -31,7 +31,7 @@ use choscormobile_kcore::paging::{
 };
 use choscormobile_kcore::random::Generator;
 use choscormobile_kcore::system::{Activity, Delivery, Message, Status};
-use choscormobile_kcore::waits::{NEVER, Waits};
+use choscormobile_kcore::waits::{NEVER, Turn, Waits};
 use core::fmt::{self, Write as _};
 use core::mem::size_of;
 
@@ -310,6 +310,7 @@ impl Kernel {
             Some(Driven::Disk) => disk::restart(),
             Some(Driven::Network) => netcard::restart(),
             Some(Driven::Speaker) => sound::restart(),
+            Some(Driven::Touch) => touch::restart(),
             None => {}
         }
         self.vectors[process.index()] = VectorRegisters::EMPTY;
@@ -606,6 +607,18 @@ impl Kernel {
         }
     }
 
+    fn hears_notice(&mut self, server: ProcessId, slot: u64) -> bool {
+        let Capability::Receive { endpoint } = self.system.capability(server, slot) else {
+            return false;
+        };
+        let has_caller = !self.system.endpoints[endpoint.index()].senders.is_empty();
+        let turn = self.waits.whose_turn(endpoint, has_caller);
+        if turn == Turn::Nobody {
+            listen_again(endpoint);
+        }
+        turn == Turn::Notice
+    }
+
     fn take_notice(&mut self, server: ProcessId, slot: u64) -> bool {
         match self.system.capability(server, slot) {
             Capability::Receive { endpoint } => {
@@ -681,7 +694,7 @@ impl Kernel {
                 }
             }
             Some(KernelCall::Receive) => {
-                if self.take_notice(caller, slot) {
+                if self.hears_notice(caller, slot) {
                     context.deliver(Delivery::status_only(Status::Notified));
                     return None;
                 }
@@ -696,7 +709,7 @@ impl Kernel {
             }
             Some(KernelCall::ReplyAndReceive) => {
                 let client = self.system.processes[caller.index()].owes_reply_to;
-                if self.take_notice(caller, slot) {
+                if self.hears_notice(caller, slot) {
                     self.system.reply(caller, parcel).expect(RIGHT_MOMENT);
                     context.deliver(Delivery::status_only(Status::Notified));
                     return None;
@@ -783,7 +796,7 @@ impl Kernel {
                     Some(Driven::Disk) => disk::look_at_requests(),
                     Some(Driven::Network) => netcard::look_at_requests(),
                     Some(Driven::Speaker) => sound::look_at_requests(),
-                    None => false,
+                    Some(Driven::Touch) | None => false,
                 };
                 if has_started {
                     Status::Completed
@@ -867,6 +880,7 @@ impl Kernel {
             Some(Driven::Disk) => disk::stop(),
             Some(Driven::Network) => netcard::stop(),
             Some(Driven::Speaker) => sound::stop(),
+            Some(Driven::Touch) => touch::stop(),
             None => {}
         }
         processor::forget_user_tables(stopped, empty_user_root());

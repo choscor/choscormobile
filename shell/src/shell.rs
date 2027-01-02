@@ -740,6 +740,10 @@ impl<const SLOTS: usize> Shell<SLOTS> {
         effect(Effect::Draw(self.edges.screen));
     }
 
+    pub fn forget_fingers(&mut self, mut effect: impl FnMut(Effect)) {
+        self.release_fingers(&mut effect);
+    }
+
     fn release_fingers(&mut self, effect: &mut impl FnMut(Effect)) {
         for finger in 0..FINGERS {
             let grip = core::mem::replace(&mut self.fingers[finger], Grip::Nobody);

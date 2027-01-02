@@ -408,6 +408,7 @@ pub enum Driven {
     Disk,
     Network,
     Speaker,
+    Touch,
 }
 
 pub struct Entry {
@@ -481,6 +482,7 @@ const fn speaker() -> Entry {
 const fn touch() -> Entry {
     Entry {
         views: &VIEWS_OF_TOUCH,
+        drives: Some(Driven::Touch),
         ..service("touch", &TOUCH_DRIVER, &RIGHTS_OF_TOUCH)
     }
 }

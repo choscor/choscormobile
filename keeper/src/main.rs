@@ -92,6 +92,7 @@ struct Keeper {
     board: Board,
     live: Live,
     about_apps: String,
+    knows_open_words: bool,
     restarts_left: [u8; RESTARTED_TOGETHER.len()],
     restarts_of_pages_left: u8,
 }
@@ -113,21 +114,13 @@ fn main(_: u64) {
         board: Board::default(),
         live: Live::default(),
         about_apps: String::new(),
+        knows_open_words: false,
         restarts_left: [MOST_RESTARTS; RESTARTED_TOGETHER.len()],
         restarts_of_pages_left: MOST_RESTARTS_OF_PAGES,
     };
     let _ = keeper.store.lock();
     keeper.list();
-    let state = keeper.state();
-    if let Ok(word) = keeper.store.open_word(SETTINGS_WORD) {
-        keeper.shell.knows_settings(word);
-    }
-    for place in 0..OPEN_WORDS as u64 - FIRST_ALARM_WORD {
-        if let Ok(word @ 1..) = keeper.store.open_word(FIRST_ALARM_WORD + place) {
-            keeper.shell.knows_alarm(place, word);
-        }
-    }
-    keeper.report(state);
+    keeper.check();
     loop {
         keeper.carry_out_orders();
         keeper.restart_stopped();
@@ -428,7 +421,7 @@ impl Keeper {
                 }
             }
             Order::Lock => self.lock(),
-            Order::Check => self.report(self.state()),
+            Order::Check => self.check(),
             Order::Grant(grant) => self.grant(&grant),
             Order::List => self.list(),
             Order::Install => {
@@ -509,6 +502,26 @@ impl Keeper {
             Err(problem) => outcome(problem),
         };
         self.report(outcome);
+    }
+
+    fn check(&mut self) {
+        let state = self.state();
+        if !self.knows_open_words && matches!(state, Outcome::Closed | Outcome::Opened) {
+            self.knows_open_words = self.tell_open_words().is_ok();
+        }
+        self.report(state);
+    }
+
+    fn tell_open_words(&self) -> Result<(), Answer> {
+        let settings = self.store.open_word(SETTINGS_WORD)?;
+        self.shell.knows_settings(settings);
+        for place in 0..OPEN_WORDS as u64 - FIRST_ALARM_WORD {
+            let alarm = self.store.open_word(FIRST_ALARM_WORD + place)?;
+            if alarm != 0 {
+                self.shell.knows_alarm(place, alarm);
+            }
+        }
+        Ok(())
     }
 
     fn report(&self, outcome: Outcome) {

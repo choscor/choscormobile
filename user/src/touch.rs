@@ -1,9 +1,10 @@
-use crate::kernel::{Slot, call};
+use crate::kernel::{NoAnswer, Slot, ask_within, call};
 use choscormobile_kcore::system::{Message, Status};
 pub use choscormobile_touch::fingers::{Phase, Touch};
 
 pub const IS_PRESENT: u64 = 0;
 pub const NEXT: u64 = 1;
+const PATIENCE_IN_SECONDS: u64 = 3;
 
 #[derive(Clone, Copy)]
 pub struct TimedTouch {
@@ -52,10 +53,8 @@ impl TouchService {
         answer.status == Status::Completed && answer.message.0[0] == 1
     }
 
-    pub fn next_touch(&self) -> Option<TimedTouch> {
-        let answer = call(self.0, Message([NEXT, 0, 0, 0]));
-        (answer.status == Status::Completed)
-            .then(|| TimedTouch::from_message(answer.message))
-            .flatten()
+    pub fn next_touch(&self) -> Result<Option<TimedTouch>, NoAnswer> {
+        ask_within(PATIENCE_IN_SECONDS, self.0, Message([NEXT, 0, 0, 0]))
+            .map(TimedTouch::from_message)
     }
 }

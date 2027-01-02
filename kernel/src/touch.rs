@@ -1,4 +1,5 @@
 use crate::manifest::{TOUCH_DESCRIPTORS, TOUCH_EVENTS, TOUCH_RECYCLED};
+use crate::memory::clear_page;
 use crate::virtio::{Device, Direction, Kind, Queue, store, wait_for_memory};
 use choscormobile_touch::layout::{
     AVAILABLE_INDEX_OFFSET, AVAILABLE_RING_OFFSET, EVENT_BYTES, EVENTS, EVENTS_OFFSET,
@@ -11,7 +12,11 @@ static SCREEN: Device = Device::absent();
 
 const _: () = assert!(EVENTS.is_power_of_two());
 
-pub fn start() {
+pub fn restart() {
+    SCREEN.stop();
+    for region in [TOUCH_EVENTS, TOUCH_RECYCLED, TOUCH_DESCRIPTORS] {
+        region.pages().for_each(clear_page);
+    }
     let queue = Queue {
         entries: EVENTS,
         descriptors: TOUCH_DESCRIPTORS.first_page().address(),
@@ -37,6 +42,10 @@ fn offer_every_buffer(queue: &Queue) {
     }
     wait_for_memory();
     store(queue.available + AVAILABLE_INDEX_OFFSET as u64, EVENTS);
+}
+
+pub fn stop() {
+    SCREEN.stop();
 }
 
 pub fn take_interrupt(slot: usize) -> bool {

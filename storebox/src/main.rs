@@ -10,8 +10,8 @@ use choscormobile_store_api::{Answer, Client, WINDOW_BYTES};
 use choscormobile_user::disk::Disk as Driver;
 use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{
-    Received, Slot, create_send_right, drop_right, is_stopped, random_words, receive,
-    reply_and_receive, reply_with_right_and_receive, restart,
+    NoAnswer, Received, Slot, create_send_right, drop_right, random_words, receive,
+    reply_and_receive, reply_with_right_and_receive, restart, stop,
 };
 use choscormobile_user::layout::STORE_WINDOWS;
 use choscormobile_user::shared::Shared;
@@ -33,12 +33,14 @@ choscormobile_user::program!(main);
 struct DiskProcess;
 
 impl DiskProcess {
-    fn check(done: bool) -> Result<(), DiskError> {
-        if done {
-            return Ok(());
-        }
-        if is_stopped(DISK_SUPERVISION) {
-            restart(DISK_SUPERVISION, 0);
+    fn check(answer: Result<bool, NoAnswer>) -> Result<(), DiskError> {
+        match answer {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(NoAnswer) => {
+                stop(DISK_SUPERVISION);
+                restart(DISK_SUPERVISION, 0);
+            }
         }
         Err(DiskError)
     }

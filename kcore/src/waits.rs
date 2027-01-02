@@ -11,6 +11,15 @@ pub struct Waits<const PROCESSES: usize, const ENDPOINTS: usize> {
     deadlines: [u64; PROCESSES],
     awaited: [Option<EndpointId>; PROCESSES],
     notices: [bool; ENDPOINTS],
+    owes_a_turn: [bool; ENDPOINTS],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum Turn {
+    Notice,
+    Caller,
+    Nobody,
 }
 
 #[cfg(verus_keep_ghost)]
@@ -27,6 +36,10 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize> Waits<PROCESSES, ENDPOINTS>
 
     pub closed spec fn has_notice(&self, endpoint: int) -> bool {
         self.notices@[endpoint]
+    }
+
+    pub closed spec fn owes_callers_a_turn(&self, endpoint: int) -> bool {
+        self.owes_a_turn@[endpoint]
     }
 
     pub open spec fn is_waiting(&self, process: int) -> bool {
@@ -62,6 +75,7 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize> Waits<PROCESSES, ENDPOINTS>
             deadlines: [NEVER; PROCESSES],
             awaited: [None; PROCESSES],
             notices: [false; ENDPOINTS],
+            owes_a_turn: [false; ENDPOINTS],
         }
     }
 
@@ -187,6 +201,34 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize> Waits<PROCESSES, ENDPOINTS>
         let was_there = self.notices[endpoint.0 as usize];
         self.notices[endpoint.0 as usize] = false;
         was_there
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(turn =>
+        requires
+            endpoint.0 < ENDPOINTS,
+        ensures
+            turn is Nobody <==> !old(self).has_notice(endpoint.0 as int),
+            turn is Caller ==> has_caller && final(self).has_notice(endpoint.0 as int),
+            turn is Notice ==> !final(self).has_notice(endpoint.0 as int),
+            turn is Notice <==> final(self).owes_callers_a_turn(endpoint.0 as int),
+            has_caller && old(self).owes_callers_a_turn(endpoint.0 as int)
+                ==> !(turn is Notice),
+            !old(self).owes_callers_a_turn(endpoint.0 as int) ==> !(turn is Caller),
+            final(self).keeps_waits_except(old(self), -1),
+            final(self).keeps_notices_except(old(self), endpoint.0 as int),
+    ))]
+    pub const fn whose_turn(&mut self, endpoint: EndpointId, has_caller: bool) -> Turn {
+        let place = endpoint.0 as usize;
+        let turn = if !self.notices[place] {
+            Turn::Nobody
+        } else if has_caller && self.owes_a_turn[place] {
+            Turn::Caller
+        } else {
+            self.notices[place] = false;
+            Turn::Notice
+        };
+        self.owes_a_turn[place] = matches!(turn, Turn::Notice);
+        turn
     }
 
     #[must_use]

@@ -1,6 +1,6 @@
-use crate::kernel::{Slot, call};
+use crate::kernel::{NoAnswer, Slot, ask_within, call};
 use crate::layout::DRAWING;
-use choscormobile_kcore::system::{Message, Status};
+use choscormobile_kcore::system::Message;
 
 pub const WIDTH: usize = 360;
 pub const HEIGHT: usize = 640;
@@ -10,6 +10,7 @@ pub const TURN: u64 = 2;
 pub const OFF: u64 = 0;
 pub const ON: u64 = 1;
 pub const SCALE_PERCENT: u64 = 100;
+const PATIENCE_IN_SECONDS: u64 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rectangle {
@@ -68,18 +69,20 @@ impl Screen {
         unsafe { pixel.write_volatile(color) };
     }
 
-    pub fn turn(&self, is_on: bool) -> bool {
-        let wanted = if is_on { ON } else { OFF };
-        call(self.0, Message([TURN, wanted, 0, 0])).message.0[0] == 1
+    pub fn turn(&self, is_on: bool) -> Result<bool, NoAnswer> {
+        self.ask(Message([TURN, if is_on { ON } else { OFF }, 0, 0]))
     }
 
-    pub fn show(&self, area: Rectangle) -> bool {
+    pub fn show(&self, area: Rectangle) -> Result<bool, NoAnswer> {
         let [start, end] = area.to_words();
-        self.show_words(start, end) == Some(true)
+        self.show_words(start, end)
     }
 
-    pub fn show_words(&self, start: u64, end: u64) -> Option<bool> {
-        let answer = call(self.0, Message([SHOW, start, end, 0]));
-        (answer.status == Status::Completed).then_some(answer.message.0[0] == 1)
+    pub fn show_words(&self, start: u64, end: u64) -> Result<bool, NoAnswer> {
+        self.ask(Message([SHOW, start, end, 0]))
+    }
+
+    fn ask(&self, request: Message) -> Result<bool, NoAnswer> {
+        ask_within(PATIENCE_IN_SECONDS, self.0, request).map(|answer| answer.0[0] == 1)
     }
 }

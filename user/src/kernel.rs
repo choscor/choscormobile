@@ -37,6 +37,18 @@ pub fn call_until(deadline: u64, endpoint: Slot, message: Message) -> Received {
     enter(KernelCall::Call as u64, endpoint.0, message, 0, deadline)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoAnswer;
+
+pub fn ask_within(seconds: u64, endpoint: Slot, message: Message) -> Result<Message, NoAnswer> {
+    let answer = call_within(seconds, endpoint, message);
+    if answer.status == Status::Completed {
+        Ok(answer.message)
+    } else {
+        Err(NoAnswer)
+    }
+}
+
 pub fn call_or_exit(seconds: u64, endpoint: Slot, message: Message) -> Received {
     let answer = call_within(seconds, endpoint, message);
     if answer.status == Status::DeadlinePassed {

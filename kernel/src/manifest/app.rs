@@ -12,8 +12,8 @@ use super::{
     speaker, touch, with_regions_of_services,
 };
 use crate::programs::{
-    APPBOX, HOARDER, INTRUDER, KEEPER, MODEMBOX, Program, RAIDER, ROGUE, SHELL_SERVICE, STOREBOX,
-    TEXTBOX, TURNCOAT,
+    APPBOX, HOARDER, INTRUDER, KEEPER, MODEMBOX, MUTINOUS_BUTTON, MUTINOUS_DISK, MUTINOUS_DISPLAY,
+    MUTINOUS_TOUCH, Program, RAIDER, ROGUE, SHELL_SERVICE, STOREBOX, TEXTBOX, TURNCOAT,
 };
 use choscormobile_kcore::capability::{Badge, Capability};
 use choscormobile_kcore::cores::Pace;
@@ -34,7 +34,7 @@ const APP_STACK_PAGES: usize = 128;
 const URGENCY_OF_SHELL: Urgency = Urgency(1);
 const SHELL_QUOTA: u16 = 128;
 const SHELL_STACK_PAGES: usize = 32;
-const SHELL_RIGHTS: usize = 8 + 2 * SURFACES;
+const SHELL_RIGHTS: usize = 11 + 2 * SURFACES;
 const STORE_PROCESS: usize = SERVICES;
 const KEEPER_PROCESS: usize = SERVICES + 1;
 const TEXTS_PROCESS: usize = SERVICES + 2;
@@ -83,23 +83,25 @@ const ENCRYPTION_PROGRAM: &Program = &crate::programs::TLSBOX;
 #[cfg(feature = "online")]
 const ENCRYPTION_PROGRAM: &Program = &crate::programs::TLSBOX_ON_TRIAL;
 const WITH_KEEPER: u64 = 1;
-const TAKEN_OVER: &[usize] = if cfg!(feature = "turncoat") {
+const TAKEN_OVER: &[(usize, &Program)] = if cfg!(feature = "turncoat") {
     &[
-        MODEM_PROCESS,
-        TEXTS_PROCESS,
-        NETBOX_PROCESS,
-        TLSBOX_PROCESS,
-        WEBBOX_PROCESS,
+        (MODEM_PROCESS, &TURNCOAT),
+        (TEXTS_PROCESS, &TURNCOAT),
+        (NETBOX_PROCESS, &TURNCOAT),
+        (TLSBOX_PROCESS, &TURNCOAT),
+        (WEBBOX_PROCESS, &TURNCOAT),
     ]
 } else if cfg!(feature = "rogue") {
-    &[NETWORK_PROCESS, SPEAKER_PROCESS]
+    &[(NETWORK_PROCESS, &ROGUE), (SPEAKER_PROCESS, &ROGUE)]
+} else if cfg!(feature = "mutiny") {
+    &[
+        (DISPLAY_PROCESS, &MUTINOUS_DISPLAY),
+        (TOUCH_PROCESS, &MUTINOUS_TOUCH),
+        (BUTTON_PROCESS, &MUTINOUS_BUTTON),
+        (DISK_PROCESS, &MUTINOUS_DISK),
+    ]
 } else {
     &[]
-};
-const WHO_TAKES_OVER: &Program = if cfg!(feature = "rogue") {
-    &ROGUE
-} else {
-    &TURNCOAT
 };
 const SURFACE_ADDRESS: u64 = 0x6700_0000;
 const SURFACES_TO_READ_ADDRESS: u64 = 0x6800_0000;
@@ -389,6 +391,9 @@ const fn every_right_of_the_shell() -> [Capability; SHELL_RIGHTS] {
     rights[5 + 2 * SURFACES] = send_to(BUTTON_PROCESS);
     rights[6 + 2 * SURFACES] = send_to(SPEAKER_PROCESS);
     rights[7 + 2 * SURFACES] = supervise(SPEAKER_PROCESS);
+    rights[8 + 2 * SURFACES] = supervise(DISPLAY_PROCESS);
+    rights[9 + 2 * SURFACES] = supervise(TOUCH_PROCESS);
+    rights[10 + 2 * SURFACES] = supervise(BUTTON_PROCESS);
     rights
 }
 
@@ -429,9 +434,18 @@ const fn app(surface: usize) -> Entry {
 
 const fn every_entry() -> [Entry; PROCESSES] {
     let mut entries = [const { console() }; PROCESSES];
-    entries[DISPLAY_PROCESS] = display();
-    entries[TOUCH_PROCESS] = touch();
-    entries[BUTTON_PROCESS] = button();
+    entries[DISPLAY_PROCESS] = Entry {
+        reports_to: Some(endpoint_of(SHELL_PROCESS)),
+        ..display()
+    };
+    entries[TOUCH_PROCESS] = Entry {
+        reports_to: Some(endpoint_of(SHELL_PROCESS)),
+        ..touch()
+    };
+    entries[BUTTON_PROCESS] = Entry {
+        reports_to: Some(endpoint_of(SHELL_PROCESS)),
+        ..button()
+    };
     entries[DISK_PROCESS] = disk();
     entries[NETWORK_PROCESS] = Entry {
         granted: &RIGHTS_OF_DRIVER,
@@ -505,7 +519,8 @@ const fn every_entry() -> [Entry; PROCESSES] {
     };
     let mut place = 0;
     while place < TAKEN_OVER.len() {
-        entries[TAKEN_OVER[place]].program = WHO_TAKES_OVER;
+        let (process, program) = TAKEN_OVER[place];
+        entries[process].program = program;
         place += 1;
     }
     entries
