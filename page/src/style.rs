@@ -74,10 +74,10 @@ pub struct Container {
     pub custom: Rc<Customs>,
 }
 
-#[derive(Default)]
 pub struct Styles {
     nodes: Vec<Option<Rc<Style>>>,
     pseudo: BTreeMap<(NodeId, Pseudo), Rc<Style>>,
+    root_font: f32,
 }
 
 #[derive(Clone)]
@@ -256,6 +256,16 @@ fn open_gates(gates: Option<&Rc<Gated>>, around: &Surroundings) -> Option<Option
     Some(gates.filter(|_| !is_plain).cloned())
 }
 
+impl Default for Styles {
+    fn default() -> Self {
+        Self {
+            nodes: Vec::new(),
+            pseudo: BTreeMap::new(),
+            root_font: 16.0,
+        }
+    }
+}
+
 impl Styles {
     #[must_use]
     pub fn of(&self, id: NodeId) -> Option<&Rc<Style>> {
@@ -268,7 +278,7 @@ impl Styles {
     }
 }
 
-type Shared = BTreeMap<(usize, Vec<usize>), Rc<Style>>;
+type Shared = BTreeMap<(usize, Vec<usize>), (Rc<Style>, Rc<Style>)>;
 
 pub struct Styler<'s> {
     pub document: &'s Document,
@@ -304,9 +314,8 @@ impl<'s> Styler<'s> {
     pub fn all(&self) -> Styles {
         let mut styles = Styles {
             nodes: alloc::vec![None; self.document.len()],
-            pseudo: BTreeMap::new(),
+            ..Styles::default()
         };
-        let mut root_font = 16.0;
         for id in self.document.descendants(Document::ROOT) {
             let Some(element) = self.document.element(id) else {
                 continue;
@@ -320,13 +329,34 @@ impl<'s> Styler<'s> {
                 None if is_root => Rc::clone(&self.initial),
                 None => continue,
             };
-            let style = self.one(id, element, &parent, root_font, &mut styles.pseudo);
+            let style = self.one(id, element, &parent, styles.root_font, &mut styles.pseudo);
             if is_root {
-                root_font = style.text.font_size;
+                styles.root_font = style.text.font_size;
             }
             styles.nodes[id.index()] = Some(style);
         }
         styles
+    }
+
+    #[must_use]
+    pub fn under(
+        &self,
+        id: NodeId,
+        parent: Option<&Rc<Style>>,
+        styles: &Styles,
+    ) -> Option<Rc<Style>> {
+        let element = self.document.element(id)?;
+        let above = self.document.parent(id);
+        let known = above.and_then(|above| styles.of(above));
+        let is_home =
+            parent.is_none_or(|parent| known.is_some_and(|known| Rc::ptr_eq(known, parent)));
+        if is_home && let Some(known) = styles.of(id) {
+            return Some(Rc::clone(known));
+        }
+        let parent = parent.cloned().or_else(|| self.under(above?, None, styles));
+        let parent = parent.unwrap_or_else(|| Rc::clone(&self.initial));
+        let mut pseudo = BTreeMap::new();
+        Some(self.one(id, element, &parent, styles.root_font, &mut pseudo))
     }
 
     fn matched(&self, id: NodeId, element: &Element) -> Vec<(usize, Option<Pseudo>)> {
@@ -422,7 +452,10 @@ impl<'s> Styler<'s> {
         let inline = element.attribute("style").map(sheet::declarations);
         let is_plain = hints.is_empty() && inline.is_none();
         let key = (Rc::as_ptr(parent).addr(), own);
-        let known = is_plain.then(|| self.shared.borrow().get(&key).cloned());
+        let known = is_plain.then(|| {
+            let shared = self.shared.borrow();
+            shared.get(&key).map(|(_, style)| Rc::clone(style))
+        });
         let style = if let Some(Some(known)) = known {
             known
         } else {
@@ -432,7 +465,8 @@ impl<'s> Styler<'s> {
             let is_root = self.document.parent(id) == Some(Document::ROOT);
             let style = Rc::new(self.dress(&key.1, &extra, parent, root_font, is_root));
             if is_plain {
-                self.shared.borrow_mut().insert(key, Rc::clone(&style));
+                let held = (Rc::clone(parent), Rc::clone(&style));
+                self.shared.borrow_mut().insert(key, held);
             }
             style
         };

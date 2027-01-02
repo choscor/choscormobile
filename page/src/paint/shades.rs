@@ -1,14 +1,15 @@
 use alloc::vec::Vec;
 
 use choscormobile_math as math;
-use choscormobile_ui::{Blending, Effects, Finish, Matrix, Path, Rgba, Shape};
+use choscormobile_ui::{Blending, Effects, Finish, Matrix, Path, Point as Dot, Rgba, Shape};
 
 use super::pen::{Area, Corners, Limit};
-use super::{Painter, View, borders};
-use crate::css::kinds::{Blend, ClipPath, Filter, Reach, Shadow, Transform};
+use super::{Painter, View, borders, drawings};
+use crate::css::kinds::{Blend, ClipPath, FillRule, Filter, Reach, Shadow, Transform};
 use crate::css::properties::Style;
 use crate::css::values::Length;
 use crate::layout::{Point, Words};
+use crate::svg::steps;
 
 #[expect(clippy::cast_possible_truncation)]
 fn turned(degrees: f32) -> (f32, f32) {
@@ -66,6 +67,26 @@ pub fn forward(style: &Style, area: &Area) -> Matrix {
         whole = whole.after(&step(transform, area.size));
     }
     whole.after(&flat((1.0, 0.0), (0.0, 1.0), (-origin.0, -origin.1)))
+}
+
+pub fn transforms(style: &Style) -> bool {
+    let effects = &style.effects;
+    !effects.transform.is_empty()
+        || effects.translate.is_some()
+        || effects.scale.is_some()
+        || effects.rotate != 0.0
+}
+
+pub fn within(style: &Style, room: (f32, f32)) -> Matrix {
+    let origin = &style.effects.transform_origin;
+    let middle = (room.0 / 2.0, room.1 / 2.0);
+    let is_plain = (origin.0.at(room.0), origin.1.at(room.1)) == middle;
+    let at = if is_plain {
+        (-middle.0, -middle.1)
+    } else {
+        (0.0, 0.0)
+    };
+    forward(style, &Area { at, size: room })
 }
 
 pub fn matrix(style: &Style, area: &Area, scale: f32) -> Option<Matrix> {
@@ -218,7 +239,16 @@ impl Painter<'_> {
             self.pen.rounded(&area, &[(across, down); 4])
         };
         Some(match clip {
-            ClipPath::None | ClipPath::Address(_) | ClipPath::Path(..) => return None,
+            ClipPath::None | ClipPath::Address(_) => return None,
+            ClipPath::Path(rule, data) => {
+                let origin = self.pen.dot(area.at);
+                let scale = self.pen.scale;
+                drawings::traced(&steps::path(data), |point| Dot {
+                    x: origin.x + point.x * scale,
+                    y: origin.y + point.y * scale,
+                })
+                .even(*rule == FillRule::EvenOdd)
+            }
             ClipPath::Inset([top, right, bottom, left], corners) => {
                 let inner = area.inset([
                     top.at(height),
@@ -256,7 +286,7 @@ impl Painter<'_> {
                 });
                 oval(center, radii.0, radii.1)
             }
-            ClipPath::Polygon(_, points) => {
+            ClipPath::Polygon(rule, points) => {
                 let mut path = Path::default();
                 for (index, (x, y)) in points.iter().enumerate() {
                     let dot = self.pen.dot(place(x, y));
@@ -267,7 +297,7 @@ impl Painter<'_> {
                     }
                 }
                 path.close();
-                path
+                path.even(*rule == FillRule::EvenOdd)
             }
         })
     }

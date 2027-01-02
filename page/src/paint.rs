@@ -1,7 +1,8 @@
 mod borders;
+mod drawings;
 mod grounds;
 mod pen;
-mod shades;
+pub(crate) mod shades;
 mod signs;
 
 use alloc::rc::Rc;
@@ -17,9 +18,13 @@ use crate::css::properties::Style;
 use crate::fonts::Fonts;
 use crate::layout::tree::{Kind, LayoutBox, Replaced, Tree};
 use crate::layout::{Fragment, Piece, Point, Words, hides};
+use crate::svg::Drawing;
 use pen::{Area, Limit, Pen};
 
+pub(crate) use pen::faded;
+
 const DEEPEST: u16 = 300;
+const MOST_TILES: i32 = 4_000;
 const EVERYWHERE: PixelRect = PixelRect {
     left: -(1 << 20),
     top: -(1 << 20),
@@ -50,6 +55,12 @@ enum Phase {
     Lines,
 }
 
+#[derive(Clone)]
+pub enum Shown {
+    Picture(Picture),
+    Drawing(Rc<Drawing>),
+}
+
 struct Later<'f> {
     level: i32,
     fragment: &'f Fragment,
@@ -60,25 +71,18 @@ struct Later<'f> {
 pub struct Painter<'p> {
     pub tree: &'p Tree,
     pub fonts: &'p Fonts,
-    pub pictures: &'p dyn Fn(&str) -> Option<Picture>,
+    pub pictures: &'p dyn Fn(&str) -> Option<Shown>,
     pen: Pen,
     depth: u16,
     ground: Option<usize>,
     window: Area,
-}
-
-fn transforms(style: &Style) -> bool {
-    let effects = &style.effects;
-    !effects.transform.is_empty()
-        || effects.translate.is_some()
-        || effects.scale.is_some()
-        || effects.rotate != 0.0
+    tiles: i32,
 }
 
 fn is_layer(style: &Style) -> bool {
     let effects = &style.effects;
     style.paint.opacity < 1.0
-        || transforms(style)
+        || shades::transforms(style)
         || !effects.filter.is_empty()
         || !effects.backdrop.is_empty()
         || effects.mix_blend != Blend::Normal
@@ -120,7 +124,7 @@ impl<'p> Painter<'p> {
     pub fn new(
         tree: &'p Tree,
         fonts: &'p Fonts,
-        pictures: &'p dyn Fn(&str) -> Option<Picture>,
+        pictures: &'p dyn Fn(&str) -> Option<Shown>,
         scale: f32,
     ) -> Self {
         Self {
@@ -134,6 +138,7 @@ impl<'p> Painter<'p> {
                 at: (0.0, 0.0),
                 size: (0.0, 0.0),
             },
+            tiles: MOST_TILES,
         }
     }
 
@@ -503,18 +508,23 @@ impl<'p> Painter<'p> {
                 };
                 let corners = borders::corners(style, content);
                 let limit = self.pen.limited(view.limit, content, &corners);
-                let natural = (found.natural.width, found.natural.height);
-                let natural = (
-                    natural.0.unwrap_or(content.size.0),
-                    natural.1.unwrap_or(content.size.1),
-                );
+                let natural = grounds::whole_size(&found.natural, content.size);
                 let size = grounds::fitted(style.paint.object_fit, natural, content.size);
                 let place = &style.paint.object_position;
                 let at = (
                     content.at.0 + place.0.at(content.size.0 - size.0),
                     content.at.1 + place.1.at(content.size.1 - size.1),
                 );
-                self.pen.picture(picture, &Area { at, size }, limit);
+                self.shown(&picture, &Area { at, size }, limit);
+            }
+            Replaced::Drawing(drawing) => {
+                let limit = if style.shape.overflow_x == Overflow::Visible {
+                    view.limit
+                } else {
+                    let corners = borders::corners(style, content);
+                    self.pen.limited(view.limit, content, &corners)
+                };
+                self.drawing(drawing, content, limit);
             }
             _ => self.control(replaced, style, content, found, view),
         }
@@ -526,7 +536,7 @@ impl<'p> Painter<'p> {
             at,
             size: fragment.size,
         };
-        let bend = if transforms(style) {
+        let bend = if shades::transforms(style) {
             let Some(bend) = shades::matrix(style, &area, self.pen.scale) else {
                 return;
             };

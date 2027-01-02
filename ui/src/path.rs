@@ -11,6 +11,7 @@ const CIRCLE_HANDLE: f32 = 0.552_284_8;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Path {
     contours: Vec<Vec<Point>>,
+    is_even: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -313,6 +314,12 @@ impl Path {
     }
 
     #[must_use]
+    pub const fn even(mut self, is_even: bool) -> Self {
+        self.is_even = is_even;
+        self
+    }
+
+    #[must_use]
     pub fn reversed(mut self) -> Self {
         for contour in &mut self.contours {
             contour.reverse();
@@ -322,7 +329,7 @@ impl Path {
 
     #[must_use]
     pub fn map(&self, place: impl Fn(Point) -> Point) -> Self {
-        let mut mapped = Self::default();
+        let mut mapped = Self::default().even(self.is_even);
         mapped.append(self, place);
         mapped
     }
@@ -401,7 +408,7 @@ impl Path {
                 raster.edge(from, to);
             }
         }
-        raster.finish()
+        raster.finish(self.is_even)
     }
 
     fn current(&self) -> Point {
@@ -435,6 +442,12 @@ fn bounds_of(contours: &[Vec<Point>]) -> PixelRect {
         right: ceil(high.x).saturating_add(1),
         bottom: ceil(high.y),
     }
+}
+
+fn folded(total: f32) -> f32 {
+    let half = total.abs() * 0.5;
+    let rest = (half - to_f32(floor(half))) * 2.0;
+    if rest > 1.0 { 2.0 - rest } else { rest }
 }
 
 struct Raster {
@@ -521,14 +534,14 @@ impl Raster {
         self.add(row, last, amount * (1.0 - covered));
     }
 
-    fn finish(self) -> Mask {
+    fn finish(self, is_even: bool) -> Mask {
         let width = self.width - 1;
         let mut output = Vec::with_capacity(width * index(self.bounds.height()));
         for row in self.change.chunks(self.width) {
             let mut total = 0.0;
             for change in row.iter().take(width) {
                 total += change;
-                output.push(coverage(total));
+                output.push(coverage(if is_even { folded(total) } else { total }));
             }
         }
         Mask {

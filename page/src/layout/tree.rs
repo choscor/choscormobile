@@ -13,6 +13,7 @@ use crate::css::selectors::{Matcher, Pseudo, Situation, input_kind};
 use crate::css::values::{Extent, Length};
 use crate::dom::{Content, Document, Element, NodeId, Space};
 use crate::style::Styles;
+use crate::svg::{Drawer, Drawing, Dresser, Sprites};
 
 pub type BoxId = usize;
 
@@ -22,7 +23,7 @@ const DEEPEST: u16 = 400;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Replaced {
     Picture(Rc<str>),
-    Drawing,
+    Drawing(Rc<Drawing>),
     Blank,
     Check,
     Radio,
@@ -66,11 +67,23 @@ pub struct Builder<'b> {
     pub document: &'b Document,
     pub styles: &'b Styles,
     pub situation: &'b Situation,
-    pub pictures: &'b dyn Fn(&str) -> Option<(f32, f32)>,
+    pub pictures: &'b dyn Fn(&str) -> Option<Natural>,
+    drawer: Drawer<'b>,
     initial: Style,
     boxes: Vec<LayoutBox>,
     counters: Counters,
     quotes: usize,
+}
+
+impl Natural {
+    #[must_use]
+    pub fn of(width: f32, height: f32) -> Self {
+        Self {
+            width: Some(width),
+            height: Some(height),
+            ratio: (width > 0.0 && height > 0.0).then_some(width / height),
+        }
+    }
 }
 
 impl LayoutBox {
@@ -128,7 +141,9 @@ impl<'b> Builder<'b> {
         document: &'b Document,
         styles: &'b Styles,
         situation: &'b Situation,
-        pictures: &'b dyn Fn(&str) -> Option<(f32, f32)>,
+        pictures: &'b dyn Fn(&str) -> Option<Natural>,
+        dresser: &'b Dresser<'b>,
+        sprites: &'b Sprites<'b>,
     ) -> Self {
         let mut initial = Style::initial();
         let shape = Rc::make_mut(&mut initial.shape);
@@ -141,6 +156,7 @@ impl<'b> Builder<'b> {
             styles,
             situation,
             pictures,
+            drawer: Drawer::new(document, situation, dresser, sprites),
             initial,
             boxes: Vec::new(),
             counters: Counters::default(),
@@ -393,7 +409,7 @@ impl<'b> Builder<'b> {
         let mut inline = style.child(&self.initial);
         Rc::make_mut(&mut inline.shape).display = Display::InlineBlock;
         let picture = self.add(Rc::new(inline), None, kind, Vec::new());
-        self.boxes[picture].natural = natural_of(size);
+        self.boxes[picture].natural = size.unwrap_or_default();
         picture
     }
 
@@ -496,43 +512,24 @@ impl<'b> Builder<'b> {
     }
 
     fn replaced(
-        &self,
+        &mut self,
         id: NodeId,
         element: &Element,
-        style: &Style,
+        style: &Rc<Style>,
     ) -> Option<(Replaced, Natural)> {
         if element.space == Space::Svg {
-            let size = |name| {
-                element
-                    .attribute(name)?
-                    .trim()
-                    .trim_end_matches("px")
-                    .parse()
-                    .ok()
-            };
-            let view = element.attribute("viewBox").and_then(|view| {
-                let mut parts = view
-                    .split([' ', ','])
-                    .filter(|part| !part.is_empty())
-                    .skip(2)
-                    .map(str::parse::<f32>);
-                Some(parts.next()?.ok()? / parts.next()?.ok()?)
-            });
-            let (width, height): (Option<f32>, Option<f32>) = (size("width"), size("height"));
-            let ratio = view.or_else(|| Some(width? / height?));
-            let ratio = ratio.filter(|ratio| ratio.is_finite() && *ratio > 0.0);
-            let natural = Natural {
-                width,
-                height,
-                ratio,
-            };
-            return Some((Replaced::Drawing, natural));
+            let drawing = self.drawer.draw(id, style)?;
+            let natural = drawing.natural;
+            return Some((Replaced::Drawing(Rc::new(drawing)), natural));
         }
         if let Contents::Parts(parts) = &style.shape.contents
             && let [ContentPart::Image(address)] = &**parts
         {
             let size = (self.pictures)(address);
-            return Some((Replaced::Picture(Rc::clone(address)), natural_of(size)));
+            return Some((
+                Replaced::Picture(Rc::clone(address)),
+                size.unwrap_or_default(),
+            ));
         }
         let fixed = |kind, width, height| {
             let natural = Natural {
@@ -553,13 +550,18 @@ impl<'b> Builder<'b> {
             },
             "progress" | "meter" => fixed(Replaced::Progress, 160.0, 16.0),
             "video" | "iframe" | "canvas" | "embed" | "object" => {
+                if let Some(source) = self.situation.sources.get(&id)
+                    && let Some(natural) = (self.pictures)(source)
+                {
+                    return Some((Replaced::Picture(Rc::clone(source)), natural));
+                }
                 if element.is("object") && self.document.node(id).first.is_some() {
                     return None;
                 }
                 let size = |name| element.attribute(name)?.trim().parse::<f32>().ok();
                 let (width, height) = (size("width"), size("height"));
                 let (width, height) = (width.unwrap_or(300.0), height.unwrap_or(150.0));
-                let mut natural = natural_of(Some((width, height)));
+                let mut natural = Natural::of(width, height);
                 if element.is("iframe") {
                     natural.ratio = None;
                 }
@@ -578,8 +580,8 @@ impl<'b> Builder<'b> {
             .or_else(|| element.attribute("src"))
             .unwrap_or_default();
         let size = (self.pictures)(address);
-        if size.is_some() {
-            return Some((Replaced::Picture(Rc::from(address)), natural_of(size)));
+        if let Some(size) = size {
+            return Some((Replaced::Picture(Rc::from(address)), size));
         }
         let is_sized = !matches!(style.shape.width, Extent::Auto)
             || !matches!(style.shape.height, Extent::Auto);
@@ -936,14 +938,6 @@ fn split_letter(text: &str) -> Option<(&str, &str, &str)> {
     }
     let (letter, after) = rest.split_at_checked(end)?;
     (!letter.is_empty()).then_some((before, letter, after))
-}
-
-fn natural_of(size: Option<(f32, f32)>) -> Natural {
-    size.map_or_else(Natural::default, |(width, height)| Natural {
-        width: Some(width),
-        height: Some(height),
-        ratio: (width > 0.0 && height > 0.0).then_some(width / height),
-    })
 }
 
 const fn is_table_part(display: Display) -> bool {

@@ -118,7 +118,16 @@ impl Layouter<'_> {
         {
             return height * ratio + frame.across();
         }
-        if matches!(shape.width, Extent::Length(_)) && fixed(&shape.width).is_none() {
+        let has_share = |extent: &Extent<Length>| {
+            matches!(extent, Extent::Length(_)) && fixed(extent).is_none()
+        };
+        if let Some(width) = found.natural.width
+            && matches!(shape.width, Extent::Auto)
+            && has_share(&shape.max_width)
+        {
+            return width + frame.across();
+        }
+        if has_share(&shape.width) {
             return found.natural.width.unwrap_or(0.0) + frame.across();
         }
         self.replaced(id, room, frame).size.0

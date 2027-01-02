@@ -8,16 +8,18 @@ use choscormobile_ui::{Picture, PictureLimits, Point as Dot, Scene};
 use crate::address;
 use crate::css::conditions::{self, Surroundings};
 use crate::css::kinds::{ContainerKind, ContentPart, Contents, Image};
+use crate::css::properties::Style;
 use crate::css::selectors::{Situation, input_kind};
 use crate::css::sheet::Sheet;
 use crate::css::tokens::Cursor;
-use crate::dom::{Document, Element, NodeId};
+use crate::dom::{Document, Element, NodeId, Space};
 use crate::fonts::Fonts;
 use crate::html;
-use crate::layout::tree::{Builder, Tree};
+use crate::layout::tree::{Builder, Natural, Tree};
 use crate::layout::{Fragment, Layouter, Piece};
-use crate::paint::Painter;
+use crate::paint::{Painter, Shown};
 use crate::style::{Container, Origin, Rules, Styler, Worn, plain_sheet};
+use crate::svg::{Sprite, linked};
 
 const DEEPEST_IMPORT: u8 = 6;
 
@@ -26,14 +28,16 @@ pub enum Kind {
     Sheet,
     Picture,
     Face,
+    Sprite,
 }
 
 enum Resource {
     Asked,
     Missing,
     Sheet(Rc<Sheet>),
-    Picture(Picture),
+    Picture(Shown),
     Face,
+    Sprite(Rc<Sprite>),
 }
 
 pub struct Page {
@@ -96,7 +100,7 @@ impl Page {
     }
 
     fn ask(&mut self, kind: Kind, address: &str) {
-        if address.is_empty() || self.resources.contains_key(address) {
+        if address.is_empty() || address.starts_with('#') || self.resources.contains_key(address) {
             return;
         }
         let address: Rc<str> = Rc::from(address);
@@ -116,8 +120,13 @@ impl Page {
                 let text = address::rooted(&String::from_utf8_lossy(data), address);
                 Resource::Sheet(Rc::new(Sheet::read(&text)))
             }
-            (Kind::Picture, Some(data)) => Picture::decode_within(data, &PictureLimits::NONE)
-                .map_or(Resource::Missing, Resource::Picture),
+            (Kind::Picture, Some(data)) => {
+                shown(data, self.around).map_or(Resource::Missing, Resource::Picture)
+            }
+            (Kind::Sprite, Some(data)) => {
+                let text = String::from_utf8_lossy(data);
+                Resource::Sprite(Rc::new(Sprite::read(&text, self.around)))
+            }
             (Kind::Face, Some(data)) => {
                 let faces: Vec<_> = self
                     .worn()
@@ -186,7 +195,7 @@ impl Page {
                 continue;
             };
             let media = String::from(element.attribute("media").unwrap_or_default());
-            if element.is("style") {
+            if &*element.name == "style" {
                 let text = self.document.text(id);
                 let known = self
                     .inline
@@ -216,7 +225,10 @@ impl Page {
             };
             let is_picture = element.is("img")
                 || element.is("input") && input_kind(element) == "image"
-                || element.is("video");
+                || element.is("video")
+                || element.is("embed")
+                || element.is("object")
+                || element.space == Space::Svg && matches!(&*element.name, "image" | "use");
             if is_picture
                 && let Some(source) = self.source(id, element)
                 && let Some(source) = address::join(&self.address, &source)
@@ -225,14 +237,30 @@ impl Page {
             }
         }
         for (id, source) in found {
-            self.ask(Kind::Picture, &source);
+            let is_sprite = self
+                .document
+                .element(id)
+                .is_some_and(|element| &*element.name == "use");
+            if is_sprite {
+                let file = source.split('#').next().unwrap_or_default();
+                self.ask(Kind::Sprite, file);
+            } else {
+                self.ask(Kind::Picture, &source);
+            }
             self.situation.sources.insert(id, Rc::from(source));
         }
     }
 
     fn source(&self, id: NodeId, element: &Element) -> Option<String> {
-        if element.is("video") {
-            return element.attribute("poster").map(String::from);
+        if element.space == Space::Svg {
+            return linked(element)
+                .filter(|address| !address.trim_start().starts_with('#'))
+                .map(String::from);
+        }
+        for (name, attribute) in [("video", "poster"), ("embed", "src"), ("object", "data")] {
+            if element.is(name) {
+                return element.attribute(attribute).map(String::from);
+            }
         }
         if let Some(parent) = self.document.parent(id)
             && self
@@ -378,7 +406,7 @@ impl Page {
         }
     }
 
-    fn picture(&self, address: &str) -> Option<&Picture> {
+    fn picture(&self, address: &str) -> Option<&Shown> {
         match self.resources.get(address) {
             Some(Resource::Picture(picture)) => Some(picture),
             _ => None,
@@ -415,10 +443,28 @@ impl Page {
         );
         let styles = found.all();
         let pictures = |address: &str| {
-            let size = self.picture(address)?.size();
-            Some((size.width, size.height))
+            Some(match self.picture(address)? {
+                Shown::Picture(picture) => {
+                    let size = picture.size();
+                    Natural::of(size.width, size.height)
+                }
+                Shown::Drawing(drawing) => drawing.natural,
+            })
         };
-        let tree = Builder::new(&self.document, &styles, &self.situation, &pictures).build();
+        let sprites = |address: &str| match self.resources.get(address) {
+            Some(Resource::Sprite(sprite)) => Some(Rc::clone(sprite)),
+            _ => None,
+        };
+        let dresser = |id, parent: Option<&Rc<Style>>| found.under(id, parent, &styles);
+        let tree = Builder::new(
+            &self.document,
+            &styles,
+            &self.situation,
+            &pictures,
+            &dresser,
+            &sprites,
+        )
+        .build();
         let root = Layouter::new(&tree, &self.fonts, self.around.view).run();
         Drawn { tree, root }
     }
@@ -437,6 +483,16 @@ impl Page {
             (self.around.view.0, height),
         )
     }
+}
+
+fn shown(data: &[u8], around: Surroundings) -> Option<Shown> {
+    if let Ok(picture) = Picture::decode_within(data, &PictureLimits::NONE) {
+        return Some(Shown::Picture(picture));
+    }
+    let text = String::from_utf8_lossy(data);
+    text.contains("<svg").then_some(())?;
+    let drawing = Sprite::read(&text, around).whole()?;
+    Some(Shown::Drawing(Rc::new(drawing)))
 }
 
 fn is_sheet(element: &Element) -> bool {
