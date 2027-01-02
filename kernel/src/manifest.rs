@@ -36,9 +36,12 @@ mod encryption;
     not(any(feature = "app", feature = "storage", feature = "storm"))
 ))]
 mod internet;
-#[cfg(all(
-    any(feature = "internet", feature = "encryption"),
-    not(any(feature = "app", feature = "storage", feature = "storm"))
+#[cfg(any(
+    feature = "app",
+    all(
+        any(feature = "internet", feature = "encryption"),
+        not(any(feature = "storage", feature = "storm"))
+    )
 ))]
 mod netbox;
 mod rules;
@@ -46,6 +49,14 @@ mod rules;
 mod storage;
 #[cfg(all(feature = "storm", not(any(feature = "app", feature = "storage"))))]
 mod storm;
+#[cfg(any(
+    feature = "app",
+    all(
+        feature = "encryption",
+        not(any(feature = "storage", feature = "storm", feature = "internet"))
+    )
+))]
+mod tlsbox;
 
 #[cfg(feature = "app")]
 pub use app::{DELIVERY, MANIFEST, PROCESSES, SHARED_REGIONS};

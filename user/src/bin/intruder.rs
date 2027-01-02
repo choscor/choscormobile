@@ -20,6 +20,8 @@ const CONSOLE: Slot = Slot(0);
 const SHELL: Slot = Slot(1);
 const OWN_REQUESTS: Slot = Slot(2);
 const KEEPER: Slot = Slot(3);
+const INTERNET: Slot = Slot(4);
+const CONNECT: u64 = 1;
 const GUESSES: u64 = 64;
 const SLOTS: u64 = 64;
 const RED: u32 = 0xFFFF_0000;
@@ -81,6 +83,13 @@ fn freeze(console: &mut Console) {
     if claim_texts(KEEPER, ticket.0).is_some() {
         let _ = writeln!(console, "FAILED an app other than Messages can use SMS");
     }
+    let is_connected = |words| call(INTERNET, Message(words)).message.0[0] == CONNECT;
+    if (0..GUESSES).any(|guess| is_connected([CONNECT, guess, guess, 0])) {
+        let _ = writeln!(
+            console,
+            "FAILED an app reached the internet without permission"
+        );
+    }
     let mut learned = 0;
     for guess in (0..GUESSES).map(Ticket).chain([ticket]) {
         read_about_apps(KEEPER, guess, |part| learned += part.len());
@@ -98,7 +107,7 @@ fn freeze(console: &mut Console) {
         );
     }
     for slot in (0..SLOTS).map(Slot) {
-        let is_known = [CONSOLE.0, SHELL.0, OWN_REQUESTS.0, KEEPER.0].contains(&slot.0);
+        let is_known = [CONSOLE.0, SHELL.0, OWN_REQUESTS.0, KEEPER.0, INTERNET.0].contains(&slot.0);
         let answers = call(slot, Message([DESCRIBE, 0, 0, 0])).status != Status::Denied;
         if !is_known && answers || is_stopped(slot) || stop(slot) != Status::Denied {
             let _ = writeln!(console, "FAILED an app holds right {}", slot.0);

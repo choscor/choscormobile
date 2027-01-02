@@ -11,6 +11,7 @@ use rustls::unbuffered::{ConnectionState, EncodeError, EncryptError, UnbufferedS
 use rustls::version::TLS13;
 use rustls::{AlertDescription, CertificateError, ClientConfig, Error, RootCertStore};
 use webpki::anchor_from_trusted_cert;
+use zeroize::Zeroizing;
 
 pub const MOST_INCOMING: usize = 80 << 10;
 pub const MOST_TO_SEND: usize = 40 << 10;
@@ -42,7 +43,7 @@ pub struct Channel {
     connection: UnbufferedClientConnection,
     incoming: Vec<u8>,
     to_send: Vec<u8>,
-    to_read: Vec<u8>,
+    to_read: Zeroizing<Vec<u8>>,
     is_open: bool,
     finish: Finish,
     have_they_finished: bool,
@@ -111,7 +112,7 @@ impl Channel {
             connection,
             incoming: Vec::new(),
             to_send: Vec::new(),
-            to_read: Vec::new(),
+            to_read: Zeroizing::default(),
             is_open: false,
             finish: Finish::NotAsked,
             have_they_finished: false,

@@ -154,6 +154,7 @@ SECONDS_BETWEEN_TOUCHES=0.02
 SECONDS_BETWEEN_TAPS=0.1
 PHOTO_TAPS=("$ANSWER_YES" "$INSTALLED_APP" '180,456' '180,510' '180,502' '60,150' "$HOME_STRIP" '222,443' '60,150')
 SECONDS_TO_SETTLE=1
+SECONDS_TO_JOIN_NETWORK=10
 MILLISECONDS_TO_ANSWER=10000
 IDLE_SECONDS=15
 MOST_IDLE_KERNEL_ENTRIES=3
@@ -1384,7 +1385,7 @@ idle_test() {
     pid=$!
     trap 'kill -9 "$pid" 2>/dev/null || true' EXIT
     wait_for_line 'app 0 is open\|app 0 stopped\|PANIC' "$log"
-    sleep "$SECONDS_TO_SETTLE"
+    sleep "$SECONDS_TO_JOIN_NETWORK"
     before=$(entries_into_kernel "$record")
     [ "$before" -gt 0 ] || die 'nothing was recorded while the phone started'
     sleep "$IDLE_SECONDS"
