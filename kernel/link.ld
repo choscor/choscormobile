@@ -59,6 +59,5 @@ SECTIONS
     /DISCARD/ : { *(.comment) *(.eh_frame*) }
 }
 
-kernel_tables_physical = kernel_tables - KERNEL_OFFSET;
 _start_physical = _start - KERNEL_OFFSET;
 _start_other_core_physical = _start_other_core - KERNEL_OFFSET;

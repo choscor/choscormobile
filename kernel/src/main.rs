@@ -41,8 +41,10 @@ global_asm!(include_str!("boot.s"));
 global_asm!(include_str!("copy.s"));
 global_asm!(
     ".equ KERNEL_HAS_OWN_TABLES, {own_tables}",
+    ".equ TABLE_OUTSIDE, {table_outside}",
     include_str!("exceptions.s"),
     own_tables = const KERNEL_HAS_OWN_TABLES as u32,
+    table_outside = const memory::TABLE_OUTSIDE,
 );
 
 const SYNCHRONOUS: u64 = 0;

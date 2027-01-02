@@ -2169,6 +2169,7 @@ boot_test() {
 
 hidden_test() {
     boot_logged target/hidden-test.log -smp 4
+    ! grep 'memory : from 0x40000000' target/hidden-test.log >/dev/null || die 'the system did not run from another address than it was built for'
     say 'The kernel also starts with its own page tables, and processes see none of its memory'
 }
 
