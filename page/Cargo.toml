@@ -12,6 +12,7 @@ bench = false
 [dependencies]
 choscormobile-math = { path = "../math" }
 choscormobile-ui = { path = "../ui" }
+choscormobile-unpack = { path = "../unpack" }
 
 [lints.rust]
 unsafe_code = "forbid"

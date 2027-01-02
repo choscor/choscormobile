@@ -1,6 +1,7 @@
 use crate::geometry::Point;
 use crate::num::to_f32;
 use crate::path::Path;
+use crate::postscript;
 use alloc::vec::Vec;
 
 const ON_CURVE: u8 = 0x01;
@@ -20,22 +21,22 @@ const FULL_MATRIX: u16 = 0x0080;
 const DEEPEST_PART: u8 = 4;
 
 #[derive(Clone, Copy)]
-struct Table<'a>(&'a [u8]);
+pub struct Table<'a>(&'a [u8]);
 
 impl<'a> Table<'a> {
-    fn from(self, start: usize) -> Option<Self> {
+    pub fn from(self, start: usize) -> Option<Self> {
         self.0.get(start..).map(Table)
     }
 
-    fn slice(self, start: usize, length: usize) -> Option<Self> {
+    pub fn slice(self, start: usize, length: usize) -> Option<Self> {
         self.0.get(start..start.checked_add(length)?).map(Table)
     }
 
-    fn u8(self, at: usize) -> Option<u8> {
+    pub fn u8(self, at: usize) -> Option<u8> {
         self.0.get(at).copied()
     }
 
-    fn u16(self, at: usize) -> Option<u16> {
+    pub fn u16(self, at: usize) -> Option<u16> {
         self.0
             .get(at..)?
             .first_chunk()
@@ -43,7 +44,7 @@ impl<'a> Table<'a> {
             .map(u16::from_be_bytes)
     }
 
-    fn i16(self, at: usize) -> Option<i16> {
+    pub fn i16(self, at: usize) -> Option<i16> {
         self.0
             .get(at..)?
             .first_chunk()
@@ -51,7 +52,7 @@ impl<'a> Table<'a> {
             .map(i16::from_be_bytes)
     }
 
-    fn u32(self, at: usize) -> Option<usize> {
+    pub fn u32(self, at: usize) -> Option<usize> {
         let value = self
             .0
             .get(at..)?
@@ -59,6 +60,13 @@ impl<'a> Table<'a> {
             .copied()
             .map(u32::from_be_bytes)?;
         usize::try_from(value).ok()
+    }
+
+    pub fn number(self) -> Option<usize> {
+        (1..=4).contains(&self.0.len()).then(|| {
+            let add = |total: usize, byte: &u8| total << 8 | usize::from(*byte);
+            self.0.iter().fold(0, add)
+        })
     }
 
     fn table(self, name: [u8; 4]) -> Option<Table<'a>> {
@@ -81,12 +89,20 @@ impl GlyphId {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Outlines<'a> {
+    Listed {
+        glyphs: Table<'a>,
+        offsets: Table<'a>,
+        is_wide: bool,
+    },
+    Written(postscript::Outlines<'a>),
+}
+
 pub struct Face<'a> {
     characters: Table<'a>,
     advances: Table<'a>,
-    outlines: Table<'a>,
-    offsets: Table<'a>,
-    wide_offsets: bool,
+    outlines: Outlines<'a>,
     advance_count: usize,
     units: f32,
     pub ascent: f32,
@@ -99,12 +115,18 @@ impl<'a> Face<'a> {
         let head = file.table(*b"head")?;
         let header = file.table(*b"hhea")?;
         let units = f32::from(head.u16(18)?).max(1.0);
+        let outlines = match file.table(*b"CFF ") {
+            Some(table) => Outlines::Written(postscript::Outlines::read(table)?),
+            None => Outlines::Listed {
+                glyphs: file.table(*b"glyf")?,
+                offsets: file.table(*b"loca")?,
+                is_wide: head.i16(50)? != 0,
+            },
+        };
         Some(Self {
             characters: character_map(file.table(*b"cmap")?)?,
             advances: file.table(*b"hmtx")?,
-            outlines: file.table(*b"glyf")?,
-            offsets: file.table(*b"loca")?,
-            wide_offsets: head.i16(50)? != 0,
+            outlines,
             advance_count: usize::from(header.u16(34)?),
             units,
             ascent: f32::from(header.i16(4)?) / units,
@@ -125,7 +147,10 @@ impl<'a> Face<'a> {
 
     pub fn outline(&self, glyph: GlyphId) -> Path {
         let mut path = Path::default();
-        let complete = self.draw(glyph.0, DEEPEST_PART, &mut path);
+        let complete = match &self.outlines {
+            Outlines::Written(outlines) => outlines.draw(glyph.0, &mut path),
+            Outlines::Listed { .. } => self.draw(glyph.0, DEEPEST_PART, &mut path),
+        };
         if complete.is_none() {
             return Path::default();
         }
@@ -138,8 +163,11 @@ impl<'a> Face<'a> {
     }
 
     fn find(&self, character: char) -> Option<u16> {
-        let code = u16::try_from(u32::from(character)).ok()?;
         let map = self.characters;
+        if map.u16(0)? == 12 {
+            return find_wide(map, usize::try_from(u32::from(character)).ok()?);
+        }
+        let code = u16::try_from(u32::from(character)).ok()?;
         let doubled = usize::from(map.u16(6)?);
         let segment = (0..doubled)
             .step_by(2)
@@ -161,19 +189,24 @@ impl<'a> Face<'a> {
     }
 
     fn location(&self, glyph: u16) -> Option<Table<'a>> {
+        let Outlines::Listed {
+            glyphs,
+            offsets,
+            is_wide,
+        } = self.outlines
+        else {
+            return None;
+        };
         let glyph = usize::from(glyph);
         let at = |entry: usize| {
-            if self.wide_offsets {
-                self.offsets.u32(entry * 4)
+            if is_wide {
+                offsets.u32(entry * 4)
             } else {
-                self.offsets
-                    .u16(entry * 2)
-                    .map(|half| usize::from(half) * 2)
+                offsets.u16(entry * 2).map(|half| usize::from(half) * 2)
             }
         };
         let start = at(glyph)?;
-        self.outlines
-            .slice(start, at(glyph + 1)?.checked_sub(start)?)
+        glyphs.slice(start, at(glyph + 1)?.checked_sub(start)?)
     }
 
     fn draw(&self, glyph: u16, depth: u8, path: &mut Path) -> Option<()> {
@@ -233,10 +266,31 @@ impl<'a> Face<'a> {
 
 fn character_map(tables: Table<'_>) -> Option<Table<'_>> {
     let count = usize::from(tables.u16(2)?);
-    (0..count).map(|entry| 4 + entry * 8).find_map(|entry| {
-        let map = tables.from(tables.u32(entry + 4)?)?;
-        (map.u16(0)? == 4).then_some(map)
-    })
+    let of_format = |format: u16| {
+        (0..count).map(|entry| 4 + entry * 8).find_map(|entry| {
+            let map = tables.from(tables.u32(entry + 4)?)?;
+            (map.u16(0)? == format).then_some(map)
+        })
+    };
+    of_format(12).or_else(|| of_format(4))
+}
+
+fn find_wide(map: Table<'_>, code: usize) -> Option<u16> {
+    let (mut low, mut high) = (0, map.u32(12)?);
+    while low < high {
+        let middle = low.midpoint(high);
+        let group = map.slice(middle.checked_mul(12)?.checked_add(16)?, 12)?;
+        let (start, end) = (group.u32(0)?, group.u32(4)?);
+        if code < start {
+            high = middle;
+        } else if code > end {
+            low = middle + 1;
+        } else {
+            let glyph = u16::try_from(group.u32(8)?.checked_add(code - start)?).ok()?;
+            return (glyph != 0).then_some(glyph);
+        }
+    }
+    None
 }
 
 #[derive(Clone, Copy, Default)]

@@ -20,6 +20,7 @@ use crate::layout::{Fragment, Layouter, Piece};
 use crate::paint::{Painter, Shown};
 use crate::style::{Container, Origin, Rules, Styler, Worn, plain_sheet};
 use crate::svg::{Sprite, linked};
+use crate::woff;
 
 const DEEPEST_IMPORT: u8 = 6;
 
@@ -134,9 +135,10 @@ impl Page {
                     .flat_map(|worn| worn.sheet.faces.clone())
                     .filter(|face| face.sources.iter().any(|source| *source.0 == *address))
                     .collect();
+                let data = woff::open(data).unwrap_or_default();
                 let mut is_used = false;
                 for face in faces {
-                    is_used |= self.fonts.add(face, data.to_vec());
+                    is_used |= self.fonts.add(face, data.clone());
                 }
                 if is_used {
                     Resource::Face

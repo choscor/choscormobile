@@ -13,4 +13,5 @@ pub mod page;
 pub mod paint;
 pub mod style;
 pub mod svg;
+pub mod woff;
 pub mod xml;

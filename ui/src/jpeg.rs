@@ -26,6 +26,27 @@ pub struct Decoded {
     pub pixels: Vec<[u8; 4]>,
 }
 
+impl Decoded {
+    pub fn within(self, width: usize, height: usize, [left, top]: [usize; 2]) -> Option<Self> {
+        if (left, top, width, height) == (0, 0, self.width, self.height) {
+            return Some(self);
+        }
+        let mut pixels = vec![[0; 4]; width * height];
+        let wide = self.width.min(width.saturating_sub(left));
+        let rows = self.pixels.chunks_exact(self.width);
+        for (row, out) in rows.zip(pixels.chunks_exact_mut(width).skip(top)) {
+            out.get_mut(left..left + wide)
+                .unwrap_or_default()
+                .copy_from_slice(row.get(..wide)?);
+        }
+        Some(Self {
+            width,
+            height,
+            pixels,
+        })
+    }
+}
+
 struct Part {
     id: u8,
     across: usize,
