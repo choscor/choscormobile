@@ -2,11 +2,14 @@ use choscormobile_tls::channel::{Channel, Failure, Read, Trust};
 use choscormobile_tls::provider::provider;
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, SignatureVerificationAlgorithm, TrustAnchor};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{ErrorKind, Read as _, Write as _};
+use std::iter;
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -309,6 +312,22 @@ fn clock(now: u64) -> fn() -> u64 {
     }
 }
 
+fn reached_itself(stream: &TcpStream) -> bool {
+    stream.local_addr().unwrap() == stream.peer_addr().unwrap()
+}
+
+fn port_of_its_own() -> u16 {
+    static GIVEN_OUT: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
+    let free = || {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let mut given_out = GIVEN_OUT.lock().unwrap();
+    iter::repeat_with(free)
+        .find(|port| given_out.insert(*port))
+        .unwrap()
+}
+
 impl Server {
     pub fn echoing(identity: &Identity, options: &[&str]) -> Self {
         Self::start(identity, None, &[&["-rev"], options].concat())
@@ -321,10 +340,7 @@ impl Server {
     }
 
     fn start(identity: &Identity, folder: Option<Folder>, options: &[&str]) -> Self {
-        let port = TcpListener::bind("127.0.0.1:0")
-            .and_then(|listener| listener.local_addr())
-            .unwrap()
-            .port();
+        let port = port_of_its_own();
         let file = |name: &str| identity.folder.0.join(name);
         let process = Command::new("openssl")
             .current_dir(
@@ -367,7 +383,8 @@ impl Server {
         let give_up = Instant::now() + MOST_WAITING;
         loop {
             match TcpStream::connect(("127.0.0.1", self.port)) {
-                Ok(stream) => return stream,
+                Ok(stream) if !reached_itself(&stream) => return stream,
+                Ok(_) => {}
                 Err(error) => assert!(Instant::now() < give_up, "{error}"),
             }
             std::thread::sleep(Duration::from_millis(5));
