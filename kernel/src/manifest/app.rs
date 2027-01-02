@@ -1,18 +1,23 @@
+use super::netbox::{LINES, call_netbox, netbox, supervise};
+use super::tlsbox::{
+    MANAGER_OF_INTERNET, PAGES_OF_PLACE, PLACES_OF_INTERNET, WINDOW_OF_INTERNET, call_tlsbox,
+    tlsbox,
+};
 use super::{
     BUTTON_PROCESS, DISK_DATA, DISK_PROCESS, DISPLAY_PROCESS, DRAWING_TO_WRITE, Entry,
     NETWORK_PROCESS, OWNER_PROCESS, Region, SCREEN_PAGES, SERVICES, SHARED_BY_SERVICES,
-    SOUND_SAMPLES, SPEAKER_PROCESS, TOUCH_PROCESS, URGENCY_OF_APPS, View, ViewAccess, button,
-    console, delivery_in, disk, display, endpoint_of, network, print_as, receive_at, send_to,
-    service, speaker, touch, with_regions_of_services,
+    SPEAKER_PROCESS, TOUCH_PROCESS, URGENCY_OF_APPS, View, ViewAccess, button, console,
+    delivery_in, disk, display, endpoint_of, network, print_as, receive_at, send_to, service,
+    speaker, touch, with_regions_of_services,
 };
 use crate::programs::{
-    APPBOX, HOARDER, INTRUDER, KEEPER, MODEMBOX, Program, SHELL_SERVICE, STOREBOX, TEXTBOX,
+    APPBOX, HOARDER, INTRUDER, KEEPER, MODEMBOX, Program, SHELL_SERVICE, STOREBOX, TEXTBOX, TLSBOX,
 };
-use choscormobile_kcore::capability::{Badge, Capability, ProcessId};
+use choscormobile_kcore::capability::{Badge, Capability};
 use choscormobile_kcore::paging::PAGE_SIZE;
 use choscormobile_kcore::system::Urgency;
 
-pub const PROCESSES: usize = SERVICES + 4 + SURFACES + 1;
+pub const PROCESSES: usize = SERVICES + 6 + SURFACES + 1;
 
 const SURFACES: usize = 7;
 const APPS: u64 = SURFACES as u64 - 1;
@@ -31,6 +36,8 @@ const STORE_PROCESS: usize = SERVICES;
 const KEEPER_PROCESS: usize = SERVICES + 1;
 const TEXTS_PROCESS: usize = SERVICES + 2;
 const MODEM_PROCESS: usize = SERVICES + 3;
+const NETBOX_PROCESS: usize = SERVICES + 4;
+const TLSBOX_PROCESS: usize = SERVICES + 5;
 const TEXTS_QUOTA: u16 = 160;
 const TEXTS_STACK_PAGES: usize = 16;
 const MODEM_ADDRESS: u64 = 0x6B00_0000;
@@ -47,13 +54,13 @@ const WINDOW_OF_KEEPER: usize = SURFACES - 1;
 const WINDOW_OF_TEXTS: usize = SURFACES;
 const WINDOW_COUNT: usize = SURFACES + 1;
 const MANAGER_OF_STORE: Badge = Badge(1 << 63 | (WINDOW_OF_KEEPER as u64) << 32);
-const WINDOWS: Region = Region::after(SOUND_SAMPLES, WINDOW_COUNT as u64 * PAGES_PER_WINDOW);
+const WINDOWS: Region = Region::after(PLACES_OF_INTERNET, WINDOW_COUNT as u64 * PAGES_PER_WINDOW);
 const LIST_PAGES: u64 = 5 + 17 + 65 + 50;
 const PACKAGE_PAGES: u64 = 1 + (1 << 20) / PAGE_SIZE;
 const PACKAGES: Region = Region::after(DELIVERY_REGION, LIST_PAGES + APPS * PACKAGE_PAGES);
 const PACKAGE_ADDRESS: u64 = 0x6900_0000;
 const PACKAGES_ADDRESS: u64 = 0x6A00_0000;
-const OWN_REGIONS: usize = 4 + SURFACES;
+const OWN_REGIONS: usize = 6 + SURFACES;
 const DELIVERY_REGION: Region = Region::after(WINDOWS, 1 + MOST_DELIVERED_PAGES);
 const MOST_DELIVERED_PAGES: u64 = 256;
 const APP_PROGRAM: &Program = if cfg!(feature = "intruder") {
@@ -100,7 +107,7 @@ static VIEWS_OF_KEEPER: [View; 3] = [
         is_cleared_on_start: false,
     },
 ];
-static RIGHTS_OF_KEEPER: [Capability; 8] = [
+static RIGHTS_OF_KEEPER: [Capability; 11] = [
     receive_at(KEEPER_PROCESS),
     Capability::Send {
         endpoint: endpoint_of(SHELL_PROCESS),
@@ -118,6 +125,9 @@ static RIGHTS_OF_KEEPER: [Capability; 8] = [
     },
     supervise(TEXTS_PROCESS),
     supervise(MODEM_PROCESS),
+    supervise(NETBOX_PROCESS),
+    supervise(TLSBOX_PROCESS),
+    call_tlsbox(TLSBOX_PROCESS, MANAGER_OF_INTERNET),
 ];
 static VIEWS_OF_TEXTS: [View; 2] = [window_of(WINDOW_OF_TEXTS), MODEM_VIEW];
 static VIEWS_OF_MODEM: [View; 1] = [MODEM_VIEW];
@@ -141,10 +151,17 @@ static RIGHTS_OF_TEXTS: [Capability; 5] = [
     print_as(TEXTS_PROCESS),
 ];
 static RIGHTS_OF_MODEM: [Capability; 2] = [receive_at(MODEM_PROCESS), send_to(TEXTS_PROCESS)];
+static RIGHTS_OF_DRIVER: [Capability; 2] = [receive_at(NETWORK_PROCESS), send_to(NETBOX_PROCESS)];
+static RIGHTS_OF_NETBOX: [Capability; 3] = [
+    receive_at(NETBOX_PROCESS),
+    send_to(NETWORK_PROCESS),
+    send_to(TLSBOX_PROCESS),
+];
+static RIGHTS_OF_TLSBOX: [Capability; SURFACES + 1] = every_right_of_tlsbox();
 static VIEWS_OF_HOME: [View; 2] = [surface_to_draw(0), package_of(0)];
-static VIEWS_OF_APPS: [[View; 3]; SURFACES] = every_view_of_an_app();
+static VIEWS_OF_APPS: [[View; 4]; SURFACES] = every_view_of_an_app();
 static RIGHTS_OF_HOME: [Capability; 3] = rights_of_surface(0);
-static RIGHTS_OF_APPS: [[Capability; 4]; SURFACES] = every_right_of_an_app();
+static RIGHTS_OF_APPS: [[Capability; 5]; SURFACES] = every_right_of_an_app();
 static VIEWS_OF_SHELL: [View; SURFACES + 1] = every_view_of_the_shell();
 static RIGHTS_OF_SHELL: [Capability; SHELL_RIGHTS] = every_right_of_the_shell();
 
@@ -161,11 +178,14 @@ const fn region_of(surface: usize) -> Region {
 }
 
 const fn process_of(surface: usize) -> usize {
-    MODEM_PROCESS + 1 + surface
+    TLSBOX_PROCESS + 1 + surface
 }
 
 pub const fn reads_messages_from_strangers(process: usize) -> bool {
-    process == TEXTS_PROCESS || process == MODEM_PROCESS
+    matches!(
+        process,
+        TEXTS_PROCESS | MODEM_PROCESS | NETBOX_PROCESS | TLSBOX_PROCESS
+    )
 }
 
 pub const fn is_app(process: usize) -> bool {
@@ -177,18 +197,14 @@ const fn own_regions() -> [Region; OWN_REGIONS] {
     regions[1] = DELIVERY_REGION;
     regions[2] = PACKAGES;
     regions[3] = MODEM_PAGE;
+    regions[4] = LINES;
+    regions[5] = PLACES_OF_INTERNET;
     let mut surface = 0;
     while surface < SURFACES {
-        regions[4 + surface] = region_of(surface);
+        regions[6 + surface] = region_of(surface);
         surface += 1;
     }
     regions
-}
-
-const fn supervise(process: usize) -> Capability {
-    Capability::Supervise {
-        process: ProcessId::from_index(process),
-    }
 }
 
 const fn window_of(number: usize) -> View {
@@ -222,8 +238,30 @@ const fn surface_to_draw(surface: usize) -> View {
     }
 }
 
-const fn every_view_of_an_app() -> [[View; 3]; SURFACES] {
-    let mut views = [const { [DRAWING_TO_WRITE, DRAWING_TO_WRITE, DRAWING_TO_WRITE] }; SURFACES];
+const fn place_of_internet(surface: usize) -> View {
+    let place = if surface == 0 { 0 } else { surface as u64 - 1 };
+    View {
+        address: WINDOW_OF_INTERNET,
+        region: PLACES_OF_INTERNET.part(place * PAGES_OF_PLACE, PAGES_OF_PLACE),
+        access: ViewAccess::ReadWrite,
+        is_cleared_on_start: true,
+    }
+}
+
+const fn every_right_of_tlsbox() -> [Capability; SURFACES + 1] {
+    let mut rights = [Capability::Empty; SURFACES + 1];
+    rights[0] = receive_at(TLSBOX_PROCESS);
+    rights[1] = call_netbox(NETBOX_PROCESS);
+    let mut surface = 1;
+    while surface < SURFACES {
+        rights[1 + surface] = send_to(process_of(surface));
+        surface += 1;
+    }
+    rights
+}
+
+const fn every_view_of_an_app() -> [[View; 4]; SURFACES] {
+    let mut views = [const { [DRAWING_TO_WRITE; 4] }; SURFACES];
     let mut surface = 0;
     while surface < SURFACES {
         let window = if surface == 0 { 0 } else { surface - 1 };
@@ -231,6 +269,7 @@ const fn every_view_of_an_app() -> [[View; 3]; SURFACES] {
             surface_to_draw(surface),
             window_of(window),
             package_of(surface),
+            place_of_internet(surface),
         ];
         surface += 1;
     }
@@ -248,8 +287,8 @@ const fn rights_of_surface(surface: usize) -> [Capability; 3] {
     ]
 }
 
-const fn every_right_of_an_app() -> [[Capability; 4]; SURFACES] {
-    let mut rights = [[Capability::Empty; 4]; SURFACES];
+const fn every_right_of_an_app() -> [[Capability; 5]; SURFACES] {
+    let mut rights = [[Capability::Empty; 5]; SURFACES];
     let mut surface = 0;
     while surface < SURFACES {
         let [console, shell, own] = rights_of_surface(surface);
@@ -257,7 +296,8 @@ const fn every_right_of_an_app() -> [[Capability; 4]; SURFACES] {
             endpoint: endpoint_of(KEEPER_PROCESS),
             badge: Badge(surface as u64),
         };
-        rights[surface] = [console, shell, own, keeper];
+        let internet = call_tlsbox(TLSBOX_PROCESS, Badge(surface as u64));
+        rights[surface] = [console, shell, own, keeper, internet];
         surface += 1;
     }
     rights
@@ -303,7 +343,10 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[TOUCH_PROCESS] = touch();
     entries[BUTTON_PROCESS] = button();
     entries[DISK_PROCESS] = disk();
-    entries[NETWORK_PROCESS] = network();
+    entries[NETWORK_PROCESS] = Entry {
+        granted: &RIGHTS_OF_DRIVER,
+        ..network()
+    };
     entries[SPEAKER_PROCESS] = Entry {
         reports_to: Some(endpoint_of(SHELL_PROCESS)),
         ..speaker()
@@ -375,6 +418,16 @@ const fn every_entry() -> [Entry; PROCESSES] {
         views: &VIEWS_OF_MODEM,
         reports_to: Some(endpoint_of(KEEPER_PROCESS)),
         ..service("modem", &MODEMBOX, &RIGHTS_OF_MODEM)
+    };
+    entries[NETBOX_PROCESS] = Entry {
+        urgency: URGENCY_OF_SHELL,
+        reports_to: Some(endpoint_of(KEEPER_PROCESS)),
+        ..netbox(&RIGHTS_OF_NETBOX)
+    };
+    entries[TLSBOX_PROCESS] = Entry {
+        urgency: URGENCY_OF_SHELL,
+        reports_to: Some(endpoint_of(KEEPER_PROCESS)),
+        ..tlsbox(&TLSBOX, &RIGHTS_OF_TLSBOX)
     };
     entries[SHELL_PROCESS] = Entry {
         urgency: URGENCY_OF_SHELL,

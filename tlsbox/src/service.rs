@@ -94,18 +94,25 @@ pub fn serve(test_authority: &[u8]) {
 impl Desk {
     fn answer(&mut self, badge: u64, words: Words) -> Option<Words> {
         if badge == MANAGER {
-            match Permission::from_words(words)? {
-                Permission::Allow { place, reach } => self.lines.allow(place, reach),
-                Permission::Forbid { place } => self.lines.forbid(place),
-            }
+            let place = match Permission::from_words(words)? {
+                Permission::Allow { place, reach } => {
+                    self.lines.allow(place, reach);
+                    place
+                }
+                Permission::Forbid { place } => {
+                    self.lines.forbid(place);
+                    place
+                }
+            };
+            self.bytes.fill(0);
+            window_of(place).clear(WINDOW_BYTES);
             return Some(count_to_words(Some(0)));
         }
         let place = usize::try_from(badge.checked_sub(1)?).ok()?;
         if place >= MOST_PLACES {
             return None;
         }
-        let window = WINDOWS_OF_INTERNET + place * WINDOW_BYTES;
-        let mut window = Shared::new(window, WINDOW_BYTES);
+        let mut window = window_of(place);
         let lines = &mut self.lines;
         Some(match Request::from_words(words)? {
             Request::Open { port, host_bytes } => {
@@ -141,6 +148,10 @@ impl Desk {
             }
         })
     }
+}
+
+const fn window_of(place: usize) -> Shared {
+    Shared::new(WINDOWS_OF_INTERNET + place * WINDOW_BYTES, WINDOW_BYTES)
 }
 
 fn fill(bytes: &mut [u8]) -> bool {

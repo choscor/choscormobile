@@ -14,15 +14,17 @@ const SERVICES: [&str; 7] = [
     "touch-driver",
 ];
 const CHECKS: [&str; 3] = ["attacker", "echo", "referee"];
-const APP: [&str; 8] = [
+const APP: [&str; 10] = [
     "appbox",
     "hoarder",
     "intruder",
     "keeper",
     "modembox",
+    "netbox",
     "shell-service",
     "storebox",
     "textbox",
+    "tlsbox",
 ];
 const STORAGE: [&str; 2] = ["storebox", "store-checks"];
 const INTERNET: [&str; 2] = ["netbox", "net-checks"];
@@ -39,15 +41,17 @@ const SOURCES: [&str; 9] = [
     "touch/src",
 ];
 const STORM: [&str; 2] = ["watcher", "wild"];
-const SOURCES_OF_APP: [&str; 18] = [
+const SOURCES_OF_APP: [&str; 22] = [
     "app",
     "appbox",
     "apphost/src",
     "catalog/src",
     "clib",
+    "internet/src",
     "keeper",
     "luau",
     "modem/src",
+    "netbox",
     "package/src",
     "sdk",
     "sms/src",
@@ -56,6 +60,8 @@ const SOURCES_OF_APP: [&str; 18] = [
     "system",
     "textbox",
     "third_party/luau",
+    "tls/src",
+    "tlsbox",
     "ui",
     "Cargo.lock",
 ];
@@ -84,7 +90,9 @@ fn main() {
     let (own, packages, sources): (&[&str], &[&str], &[&str]) = if runs_app {
         (
             &APP,
-            &["user", "appbox", "keeper", "storebox", "textbox"],
+            &[
+                "user", "appbox", "keeper", "netbox", "storebox", "textbox", "tlsbox",
+            ],
             &SOURCES_OF_APP,
         )
     } else if env::var_os("CARGO_FEATURE_STORAGE").is_some() {

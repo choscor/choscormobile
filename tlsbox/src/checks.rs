@@ -1,6 +1,9 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
+use alloc::vec;
 use choscormobile_internet::internet::Reach;
 use choscormobile_internet::lines::Problem;
 use choscormobile_internet::places::Ticket;
@@ -13,6 +16,7 @@ use choscormobile_user::clock::{ticks, ticks_per_second};
 use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{Slot, power_off, restart, stop, wait_for_notice};
 use choscormobile_user::layout::WINDOW_OF_INTERNET;
+use choscormobile_user::shared::Shared;
 use choscormobile_user::text::Console;
 use core::fmt::{Display, Write as _};
 
@@ -208,7 +212,21 @@ fn check_file(checks: &mut Checks, app: &mut Internet, other: &mut Internet) {
         ),
         is_right,
     );
-    app.close_all();
+    checks.record(
+        "nothing that an app read is left when its place gets another app",
+        is_right && !is_window_empty() && allow(PLACE) && is_window_empty(),
+    );
+    checks.record(
+        "the lines of an app end when its place gets another app",
+        app.state(line).is_none() && app.read(line, &mut [0; 8]).is_none(),
+    );
+}
+
+fn is_window_empty() -> bool {
+    let window = Shared::new(WINDOW_OF_INTERNET, MOST_BYTES_AT_ONCE);
+    let mut bytes = vec![0; MOST_BYTES_AT_ONCE];
+    window.load(&mut bytes);
+    bytes.iter().all(|byte| *byte == 0)
 }
 
 fn check_restarts(checks: &mut Checks, app: &mut Internet) {
