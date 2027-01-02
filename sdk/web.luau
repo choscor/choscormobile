@@ -51,6 +51,11 @@ local function isWithin(host: string, site: string): boolean
 	return host == site or string.sub(host, -#site - 1) == `.{site}`
 end
 
+local function originOf(address: string): string
+	local place = string.match(address, "^https://([^/?#]+)") or ""
+	return (string.gsub(string.lower(place), ":443$", ""))
+end
+
 local function seconds(): number
 	return math.floor((env.clock.at + task.clock - env.clock.since) / 1000)
 end
@@ -494,6 +499,10 @@ function hear(page: any, found: { string }?)
 			page.typing.value = false
 		elseif wish == "rename" then
 			local address, isNew = take(), take() == "yes"
+			if originOf(address) ~= originOf(page.address.value) then
+				fail(page, "stopped")
+				return
+			end
 			page.address.value = address
 			if isNew then
 				leaveFrom(page)
