@@ -219,6 +219,7 @@ dependencies = [
  "choscormobile-netcard",
  "choscormobile-notice",
  "choscormobile-settings",
+ "choscormobile-slots",
  "choscormobile-sound",
  "choscormobile-touch",
 ]
@@ -228,6 +229,7 @@ name = "choscormobile-loader"
 version = "0.0.0"
 dependencies = [
  "choscormobile-kcore",
+ "choscormobile-slots",
  "choscormobile-startup",
 ]
 
@@ -315,6 +317,10 @@ version = "0.0.0"
 dependencies = [
  "choscormobile-startup",
 ]
+
+[[package]]
+name = "choscormobile-slots"
+version = "0.0.0"
 
 [[package]]
 name = "choscormobile-sms"
@@ -412,6 +418,15 @@ dependencies = [
 [[package]]
 name = "choscormobile-unpack"
 version = "0.0.0"
+
+[[package]]
+name = "choscormobile-updater"
+version = "0.0.0"
+dependencies = [
+ "choscormobile-kcore",
+ "choscormobile-slots",
+ "choscormobile-user",
+]
 
 [[package]]
 name = "choscormobile-user"

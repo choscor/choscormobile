@@ -49,7 +49,9 @@ addresses_are_moved:
     mov     x0, x19
     bl      choose_system
     mov     x19, x0
+    mov     x20, x1
     ic      iallu
     dsb     sy
     isb
+    mov     x0, x20
     br      x19

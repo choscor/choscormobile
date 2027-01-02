@@ -1,6 +1,5 @@
 use choscormobile_kcore::device_tree::{
-    HEADER_BYTES, core_addresses, core_capacity, file_from_firmware, find_property, has_part,
-    memory, taken_memory,
+    HEADER_BYTES, core_addresses, core_capacity, find_property, has_part, memory, taken_memory,
 };
 use choscormobile_kcore::random::{Generator, SEED_BYTES, chacha20_block};
 
@@ -109,11 +108,7 @@ fn tree_of(structure: &[u8], names: &[u8]) -> Vec<u8> {
 }
 
 fn phone_tree() -> Vec<u8> {
-    phone_tree_with_file(&[0x40, 0, 2, 0], &[0, 0, 0, 0, 0x40, 0, 3, 7])
-}
-
-fn phone_tree_with_file(file_start: &[u8], file_end: &[u8]) -> Vec<u8> {
-    let names = b"reg\0compatible\0linux,initrd-start\0linux,initrd-end\0capacity-dmips-mhz\0";
+    let names = b"reg\0compatible\0capacity-dmips-mhz\0";
     let mut structure = Vec::new();
     let begin = |name: &[u8]| [&1_u32.to_be_bytes()[..], name, &[0; 4][name.len() % 4..]].concat();
     let property = |name: u32, value: &[u8]| {
@@ -134,7 +129,7 @@ fn phone_tree_with_file(file_start: &[u8], file_end: &[u8]) -> Vec<u8> {
         structure.extend(begin(name));
         structure.extend(property(0, address));
         if name == b"cpu@2" {
-            structure.extend(property(51, &[0, 0, 4, 0]));
+            structure.extend(property(15, &[0, 0, 4, 0]));
         }
         structure.extend(end);
     }
@@ -155,10 +150,6 @@ fn phone_tree_with_file(file_start: &[u8], file_end: &[u8]) -> Vec<u8> {
     structure.extend(begin(b"firmware@40000800"));
     structure.extend(property(0, &pairs(&[0x4000_0800, 0x100])));
     structure.extend([end, end].concat());
-    structure.extend(begin(b"chosen"));
-    structure.extend(property(15, file_start));
-    structure.extend(property(34, file_end));
-    structure.extend(end);
     structure.extend(begin(b"soc"));
     structure.extend(begin(b"interrupts"));
     structure.extend(property(4, b"maker,chip\0arm,gic-v3\0"));
@@ -192,21 +183,6 @@ fn memory_and_its_taken_parts_are_read_from_a_phone() {
 }
 
 #[test]
-fn the_file_from_the_firmware_must_lie_in_memory() {
-    let found = |start: &[u8], end: &[u8]| file_from_firmware(&phone_tree_with_file(start, end));
-    assert_eq!(
-        file_from_firmware(&phone_tree()),
-        Some(0x4000_0200..0x4000_0307)
-    );
-    assert_eq!(found(&[0x40, 0, 2, 0], &[0x40, 0, 0x10, 1]), None);
-    assert_eq!(found(&[0x3F, 0, 2, 0], &[0x40, 0, 3, 0]), None);
-    assert_eq!(found(&[0x40, 0, 3, 0], &[0x40, 0, 2, 0]), None);
-    assert_eq!(found(&[0x40, 0, 3, 0], &[0x40, 0, 3, 0]), None);
-    assert_eq!(found(&[0x40, 0, 3], &[0x40, 0, 4, 0]), None);
-    assert_eq!(file_from_firmware(&example_tree()), None);
-}
-
-#[test]
 fn a_property_is_found_in_its_own_node_only() {
     let tree = example_tree();
     let found = find_property(&tree, b"chosen", b"rng-seed").unwrap();
@@ -228,8 +204,6 @@ fn damaged_trees_never_crash_or_point_outside() {
             assert!(core_addresses(&damaged).count() <= whole_phone.len());
             let _ = has_part(&damaged, b"arm,gic-v3");
             let _ = core_capacity(&damaged, 0x1_0000_0702);
-            let file = file_from_firmware(&damaged);
-            assert!(file.is_none_or(|file| file.start < file.end));
             assert!(memory(&damaged).chain(taken_memory(&damaged)).count() <= whole_phone.len());
         }
     }

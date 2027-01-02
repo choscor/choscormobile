@@ -13,14 +13,14 @@ use super::{
 };
 use crate::programs::{
     APPBOX, HOARDER, INTRUDER, KEEPER, MODEMBOX, MUTINOUS_BUTTON, MUTINOUS_DISK, MUTINOUS_DISPLAY,
-    MUTINOUS_TOUCH, Program, RAIDER, ROGUE, SHELL_SERVICE, STOREBOX, TEXTBOX, TURNCOAT,
+    MUTINOUS_TOUCH, Program, RAIDER, ROGUE, SHELL_SERVICE, STOREBOX, TEXTBOX, TURNCOAT, UPDATER,
 };
 use choscormobile_kcore::capability::{Badge, Capability};
 use choscormobile_kcore::cores::Pace;
 use choscormobile_kcore::paging::PAGE_SIZE;
 use choscormobile_kcore::system::Urgency;
 
-pub const PROCESSES: usize = SERVICES + 7 + SURFACES + 1;
+pub const PROCESSES: usize = SERVICES + 8 + SURFACES + 1;
 
 const SURFACES: usize = 7;
 const APPS: u64 = SURFACES as u64 - 1;
@@ -42,6 +42,7 @@ const MODEM_PROCESS: usize = SERVICES + 3;
 const NETBOX_PROCESS: usize = SERVICES + 4;
 const TLSBOX_PROCESS: usize = SERVICES + 5;
 const WEBBOX_PROCESS: usize = SERVICES + 6;
+const UPDATER_PROCESS: usize = SERVICES + 7;
 const TEXTS_QUOTA: u16 = 160;
 const TEXTS_STACK_PAGES: usize = 16;
 const MODEM_ADDRESS: u64 = 0x6B00_0000;
@@ -140,7 +141,7 @@ static VIEWS_OF_KEEPER: [View; 3] = [
         is_cleared_on_start: false,
     },
 ];
-static RIGHTS_OF_KEEPER: [Capability; 13] = [
+static RIGHTS_OF_KEEPER: [Capability; 14] = [
     receive_at(KEEPER_PROCESS),
     Capability::Send {
         endpoint: endpoint_of(SHELL_PROCESS),
@@ -163,6 +164,7 @@ static RIGHTS_OF_KEEPER: [Capability; 13] = [
     call_tlsbox(TLSBOX_PROCESS, MANAGER_OF_INTERNET),
     supervise(WEBBOX_PROCESS),
     supervise(NETWORK_PROCESS),
+    supervise(UPDATER_PROCESS),
 ];
 static VIEWS_OF_TEXTS: [View; 2] = [window_of(WINDOW_OF_TEXTS), MODEM_VIEW];
 static VIEWS_OF_MODEM: [View; 1] = [MODEM_VIEW];
@@ -192,6 +194,8 @@ static RIGHTS_OF_NETBOX: [Capability; 3] = [
     send_to(NETWORK_PROCESS),
     send_to(TLSBOX_PROCESS),
 ];
+static RIGHTS_OF_UPDATER: [Capability; 2] =
+    [receive_at(UPDATER_PROCESS), print_as(UPDATER_PROCESS)];
 static RIGHTS_OF_WEBBOX: [Capability; SURFACES] = every_right_of_webbox();
 static RIGHTS_OF_TLSBOX: [Capability; RIGHTS_TO_ENCRYPT] = every_right_of_tlsbox();
 static VIEWS_OF_HOME: [View; 2] = [surface_to_draw(0), package_of(0)];
@@ -214,7 +218,7 @@ const fn region_of(surface: usize) -> Region {
 }
 
 const fn process_of(surface: usize) -> usize {
-    WEBBOX_PROCESS + 1 + surface
+    UPDATER_PROCESS + 1 + surface
 }
 
 pub const fn reads_messages_from_strangers(process: usize) -> bool {
@@ -507,6 +511,12 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[WEBBOX_PROCESS] = Entry {
         reports_to: Some(endpoint_of(KEEPER_PROCESS)),
         ..webbox(&RIGHTS_OF_WEBBOX)
+    };
+    entries[UPDATER_PROCESS] = Entry {
+        urgency: URGENCY_OF_APPS,
+        marks_system: true,
+        starts_stopped: true,
+        ..service("updater", &UPDATER, &RIGHTS_OF_UPDATER)
     };
     entries[SHELL_PROCESS] = Entry {
         urgency: URGENCY_OF_SHELL,

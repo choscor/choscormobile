@@ -5,8 +5,9 @@ use crate::interrupts::{self, Interrupt};
 use crate::lock::{self, MOST_CORES};
 use crate::log::Log;
 use crate::manifest::{
-    BUTTON_ENDPOINT, CONSOLE_PROCESS, DISK_ENDPOINT, Driven, MANIFEST, NETWORK_ENDPOINT, PROCESSES,
-    Region, SCREEN_PIXELS, SHARED_REGIONS, SPEAKER_ENDPOINT, TOUCH_ENDPOINT, URGENCIES,
+    BUTTON_ENDPOINT, CONSOLE_PROCESS, DISK_ENDPOINT, Driven, MANIFEST, MARKS_ADDRESS,
+    NETWORK_ENDPOINT, PROCESSES, Region, SCREEN_PIXELS, SHARED_REGIONS, SPEAKER_ENDPOINT,
+    TOUCH_ENDPOINT, URGENCIES,
 };
 use crate::memory::{
     PhysicalMemory, clear_page, constant_page, empty_user_root, is_outside_kernel, table_outside,
@@ -18,7 +19,7 @@ use crate::programs::{PROGRAMS, Segment};
 use crate::screen;
 use crate::touch;
 use crate::vectors::VectorRegisters;
-use crate::{delivery, disk, netcard, sound};
+use crate::{delivery, disk, netcard, sound, systems};
 use choscormobile_kcore::abi::KernelCall;
 use choscormobile_kcore::budgets::{Budgets, Limits};
 use choscormobile_kcore::capability::{Badge, Capability, EndpointId, ProcessId};
@@ -303,6 +304,14 @@ impl Kernel {
         );
         if let Some(window) = &entry.device {
             self.share(process, window.address, window.device, UserAccess::Device);
+        }
+        if entry.marks_system {
+            self.share(
+                process,
+                MARKS_ADDRESS,
+                systems::marks_of_running(),
+                UserAccess::Device,
+            );
         }
         for view in entry.views {
             if view.is_cleared_on_start {

@@ -20,6 +20,7 @@ mod programs;
 mod screen;
 mod seed;
 mod sound;
+mod systems;
 mod touch;
 mod vectors;
 mod virtio;
@@ -111,7 +112,13 @@ fn start_other_cores(addresses: &[Option<u64>]) -> usize {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn kernel_main(start_ticks: u64, starting_level: u64, moved_by: u64) -> ! {
+extern "C" fn kernel_main(
+    start_ticks: u64,
+    starting_level: u64,
+    moved_by: u64,
+    running_slot: u64,
+) -> ! {
+    systems::remember_running(running_slot);
     memory::remember_move(moved_by);
     board::remember_firmware_call(starting_level == 2);
     memory::build_kernel_tables();
