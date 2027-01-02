@@ -1,11 +1,11 @@
 use crate::manifest::{NET_DESCRIPTORS, NET_RECEIVED, NET_REQUESTS, NET_RESULTS, NET_TO_SEND};
 use crate::memory::clear_page;
-use crate::virtio::{Device, Direction, Kind, Queue, load, store};
+use crate::virtio::{Device, Direction, Kind, Queue, load, store, wait_for_memory};
 use choscormobile_netcard::frame::LONGEST;
 use choscormobile_netcard::layout::{
-    BUFFER_BYTES, BUFFERS, DESCRIPTORS_PER_BUFFER, EMPTY_HEADER, HEADER_BYTES, OWN_ADDRESS,
-    QUEUE_ENTRIES, RECEIVE_AVAILABLE, RECEIVE_USED, RECEIVED_HEADERS, SEND_AVAILABLE,
-    SEND_DESCRIPTORS, SEND_LENGTHS, SEND_USED,
+    BUFFER_BYTES, BUFFERS, DESCRIPTORS_PER_BUFFER, EMPTY_HEADER, HEADER_BYTES, INDEX_OFFSET,
+    OWN_ADDRESS, QUEUE_ENTRIES, RECEIVE_AVAILABLE, RECEIVE_USED, RECEIVED_HEADERS, SEND_AVAILABLE,
+    SEND_DESCRIPTORS, SEND_LENGTHS, SEND_OFFERED, SEND_USED,
 };
 
 const TELLS_ITS_ADDRESS: u32 = 1 << 5;
@@ -114,6 +114,9 @@ pub fn look_at_requests() -> bool {
         let length = load::<u16>(at(lengths, usize::from(buffer) * size_of::<u16>()));
         describe_sent(&send, buffer, length);
     }
+    let offered = load::<u16>(at(NET_REQUESTS.first_page().address(), SEND_OFFERED));
+    wait_for_memory();
+    store(send.available + INDEX_OFFSET as u64, offered);
     CARD.look_at_queue(RECEIVE_QUEUE) && CARD.look_at_queue(SEND_QUEUE)
 }
 

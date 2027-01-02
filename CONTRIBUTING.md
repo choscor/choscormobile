@@ -674,6 +674,8 @@ Drivers and services are ordinary processes, and so is the serial console.
   restarting the driver resets the card. On the phone only the network service may
   call the driver. In the simulator the card
   reaches only the emulator itself, not your computer's network.
+  The kernel writes the length of each packet before it lets the card see the packet, because a
+  card that is still busy with the last one may look at any time.
 - A service can give a right to a process that asks it, in its answer. A request can't carry a
   right, so nobody can fill a service's table of rights.
 - A process can notify another without waiting for it, if it may send to it. A notice carries

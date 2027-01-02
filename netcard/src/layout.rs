@@ -13,6 +13,7 @@ pub const USED_ENTRY_BYTES: usize = 8;
 pub const RECEIVE_AVAILABLE: usize = 0;
 pub const SEND_AVAILABLE: usize = 1024;
 pub const SEND_LENGTHS: usize = 2048;
+pub const SEND_OFFERED: usize = SEND_LENGTHS + 2 * BUFFERS as usize;
 
 pub const RECEIVE_USED: usize = 0;
 pub const SEND_USED: usize = 1024;

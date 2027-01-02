@@ -5,7 +5,7 @@ use choscormobile_kcore::system::{Message, Status};
 use choscormobile_netcard::frame::{length_received, length_to_send};
 use choscormobile_netcard::layout::{
     BUFFERS, INDEX_OFFSET, OWN_ADDRESS, RECEIVE_AVAILABLE, RECEIVE_USED, RING_OFFSET,
-    SEND_AVAILABLE, SEND_LENGTHS, SEND_USED, USED_ENTRY_BYTES,
+    SEND_AVAILABLE, SEND_LENGTHS, SEND_OFFERED, SEND_USED, USED_ENTRY_BYTES,
 };
 use choscormobile_netcard::ring::{Finished, Returned, Ring};
 use choscormobile_user::kernel::{
@@ -25,6 +25,7 @@ choscormobile_user::program!(main);
 struct Queue {
     ring: Ring,
     available: usize,
+    offered: usize,
     used: usize,
 }
 
@@ -38,8 +39,12 @@ struct Card {
 fn main(_: u64) {
     let mut card = Card {
         is_present: false,
-        received: Queue::new(RECEIVE_AVAILABLE, RECEIVE_USED),
-        sent: Queue::new(SEND_AVAILABLE, SEND_USED),
+        received: Queue::new(
+            RECEIVE_AVAILABLE,
+            RECEIVE_AVAILABLE + INDEX_OFFSET,
+            RECEIVE_USED,
+        ),
+        sent: Queue::new(SEND_AVAILABLE, SEND_OFFERED, SEND_USED),
         read_by_owner: None,
     };
     store(card.sent.available, NO_INTERRUPTS);
@@ -126,10 +131,11 @@ impl Card {
 }
 
 impl Queue {
-    fn new(available: usize, used: usize) -> Self {
+    fn new(available: usize, offered: usize, used: usize) -> Self {
         Self {
             ring: Ring::default(),
             available: NET_REQUESTS + available,
+            offered: NET_REQUESTS + offered,
             used: NET_RESULTS + used,
         }
     }
@@ -141,7 +147,7 @@ impl Queue {
         let entry = usize::from(offer.place) * size_of::<u16>();
         store(self.available + RING_OFFSET + entry, offer.first_descriptor);
         fence(Ordering::Release);
-        store(self.available + INDEX_OFFSET, offer.offered);
+        store(self.offered, offer.offered);
         true
     }
 
