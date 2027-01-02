@@ -6,6 +6,8 @@ use choscormobile_kcore::system::Message;
 use choscormobile_user::clock::{ticks, ticks_per_second};
 use choscormobile_user::dice::Dice;
 use choscormobile_user::kernel::enter;
+use choscormobile_user::layout::MEMORY_BROKE;
+use choscormobile_user::pages::KnownPages;
 
 const SLOTS_IN_USE: u64 = 12;
 const SLOTS_AND_BEYOND: u64 = 80;
@@ -28,7 +30,11 @@ choscormobile_user::program!(main);
 
 fn main(argument: u64) {
     let mut dice = Dice::new(argument);
+    let mut pages = KnownPages::NONE;
     loop {
+        if dice.is_one_in(10) && !pages.try_something(&mut dice) {
+            unsafe { (MEMORY_BROKE as *mut u64).write_volatile(0) };
+        }
         if dice.is_one_in(200) {
             touch_memory(&mut dice);
         }

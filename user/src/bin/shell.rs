@@ -144,9 +144,7 @@ impl Waiting {
         {
             return true;
         }
-        if let Event::Settings(_) = event
-            && self.replaced_settings(event)
-        {
+        if self.has_news_already(event) {
             return true;
         }
         if self.count == WAITING_EVENTS {
@@ -157,15 +155,20 @@ impl Waiting {
         true
     }
 
-    const fn replaced_settings(&mut self, event: Event) -> bool {
+    const fn has_news_already(&mut self, event: Event) -> bool {
         let mut nth = 0;
         while nth < self.count {
             let place = &mut self.events[(self.first + nth) % WAITING_EVENTS];
-            if matches!(place, Some(Event::Settings(_))) {
-                *place = Some(event);
-                return true;
+            match (&place, event) {
+                (Some(Event::Settings(_)), Event::Settings(_)) => {
+                    *place = Some(event);
+                    return true;
+                }
+                (Some(Event::Place), Event::Place)
+                | (Some(Event::List), Event::List)
+                | (Some(Event::Texts), Event::Texts) => return true,
+                _ => nth += 1,
             }
-            nth += 1;
         }
         false
     }

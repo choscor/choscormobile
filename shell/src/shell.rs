@@ -95,6 +95,7 @@ struct Running {
     picks_for: Option<Slot>,
     has_picture: bool,
     has_dark_bars: bool,
+    was_tapped: bool,
     unanswered: Option<u32>,
 }
 
@@ -216,6 +217,11 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     #[must_use]
     pub fn picks_for(&self, slot: Slot) -> Option<Slot> {
         self.slot(slot)?.picks_for
+    }
+
+    #[must_use]
+    pub fn was_tapped(&self, slot: Slot) -> bool {
+        self.slot(slot).is_some_and(|running| running.was_tapped)
     }
 
     pub fn recent(&self) -> impl Iterator<Item = (Slot, AppId)> {
@@ -554,7 +560,9 @@ impl<const SLOTS: usize> Shell<SLOTS> {
         let Surface::App(asker) = from else {
             return false;
         };
-        if self.is_locked || self.in_front() != from || self.picks_for(asker).is_some() {
+        let is_wanted =
+            self.in_front() == from && self.picks_for(asker).is_none() && self.was_tapped(asker);
+        if self.is_locked || !is_wanted {
             return false;
         }
         let Some(free) = self.make_room(Some(asker), effect) else {
@@ -602,6 +610,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
             picks_for,
             has_picture: false,
             has_dark_bars: false,
+            was_tapped: false,
             unanswered: Some(WAIT_FOR_ANSWER),
         });
     }
@@ -709,6 +718,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
                     effect(Effect::PickEnded(asker));
                 }
             } else {
+                self.set_tapped(slot, false);
                 self.ask(Surface::App(slot));
                 effect(Effect::Pause(Surface::App(slot)));
             }
@@ -785,6 +795,9 @@ impl<const SLOTS: usize> Shell<SLOTS> {
             Surface::Home => self.edges.screen,
             Surface::App(_) => self.edges.window,
         };
+        if let (Surface::App(slot), Phase::Up) = (to, phase) {
+            self.set_tapped(slot, true);
+        }
         self.ask(to);
         effect(Effect::Touch(
             to,
@@ -795,6 +808,12 @@ impl<const SLOTS: usize> Shell<SLOTS> {
                 y: y - origin.top,
             },
         ));
+    }
+
+    fn set_tapped(&mut self, slot: Slot, was_tapped: bool) {
+        if let Some(running) = self.slot_mut(slot) {
+            running.was_tapped = was_tapped;
+        }
     }
 
     fn ask(&mut self, surface: Surface) {

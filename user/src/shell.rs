@@ -548,7 +548,7 @@ impl Permission {
         })
     }
 
-    const fn from_message(Message([kind, pass, ..]): Message) -> Option<Self> {
+    pub const fn from_message(Message([kind, pass, ..]): Message) -> Option<Self> {
         match kind {
             MAY_CONNECT => Some(Self::Allowed { pass }),
             MAY_NOT_CONNECT => Some(Self::Refused),

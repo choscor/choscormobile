@@ -2,6 +2,7 @@ pub const CONSOLE_DEVICE: usize = 0x1000_0000;
 pub const BUTTON_DEVICE: usize = 0x1000_1000;
 pub const SECRET_PAGE: usize = 0x5000_0000;
 pub const SCRATCH_PAGES: usize = 0x5100_0000;
+pub const MEMORY_BROKE: usize = 0xBAD0_0000;
 pub const PAGE_SIZE: usize = 4096;
 pub const SHARED_VIEW: usize = 0x6000_0000;
 pub const SHARED_VIEW_BYTES: usize = 2 * PAGE_SIZE;

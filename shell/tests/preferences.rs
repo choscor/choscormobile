@@ -1,9 +1,12 @@
+mod common;
+
 use std::collections::HashSet;
 
 use choscormobile_shell::{
     AppId, CONTACTS, Colors, Edges, Preferences, Request, SCREEN_TIMES, SETTINGS, Shell, Slot,
     Surface, TEXT_SIZES,
 };
+use common::tap_and_pick;
 
 const FLAGS: [&str; 4] = [
     "boldText",
@@ -106,7 +109,7 @@ fn only_settings_in_front_changes_settings() {
         let surface = Surface::App(Slot(0));
         assert_eq!(shell.may_change_settings(surface), app == SETTINGS);
         assert!(!shell.may_change_settings(Surface::App(Slot(1))));
-        shell.request(surface, Request::Pick(CONTACTS), |_| {});
+        tap_and_pick(&mut shell, surface, CONTACTS);
         assert!(!shell.may_change_settings(surface), "{app:?} picks");
         assert!(!shell.may_change_settings(Surface::App(Slot(1))));
         shell.request(Surface::Home, Request::GoHome, |_| {});
@@ -178,7 +181,7 @@ fn only_the_home_screen_answers_an_app_in_front_and_only_while_it_asks() {
 fn a_picker_and_a_locked_phone_ask_for_nothing() {
     let mut shell = Shell::<2>::new(Edges::new(360, 800, 32, 24));
     shell.request(Surface::Home, Request::Open(AppId(1000)), |_| {});
-    shell.request(Surface::App(Slot(0)), Request::Pick(CONTACTS), |_| {});
+    tap_and_pick(&mut shell, Surface::App(Slot(0)), CONTACTS);
     let picker = Surface::App(Slot(1));
     assert_eq!(shell.in_front(), picker);
     assert!(!shell.request(picker, Request::AskToConnect(CONTACTS), |_| {}));

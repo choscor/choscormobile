@@ -1,6 +1,9 @@
+mod common;
+
 use choscormobile_shell::{
     Alarms, AppId, Edges, Guard, NewTexts, Report, Request, Shell, Slot, Surface,
 };
+use common::tap_and_pick;
 
 const EDGES: Edges = Edges::new(100, 200, 10, 10);
 const CLOCK: AppId = AppId(1);
@@ -52,7 +55,7 @@ fn only_the_app_in_front_sets_an_alarm_and_only_its_own() {
     assert!(alarms.set(&shell, second, Some(1)));
     alarms.advance(1);
     assert_eq!(ringing(&alarms), [NOTES]);
-    shell.request(second, Request::Pick(CLOCK), |_| {});
+    tap_and_pick(&mut shell, second, CLOCK);
     assert!(
         !alarms.set(&shell, Surface::App(Slot(2)), Some(1)),
         "a picker"

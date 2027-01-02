@@ -15,6 +15,7 @@ internet = []
 encryption = []
 intruder = ["app"]
 online = ["app"]
+raider = ["app"]
 storage = []
 storm = []
 

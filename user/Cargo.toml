@@ -87,6 +87,12 @@ test = false
 bench = false
 
 [[bin]]
+name = "choscormobile-raider"
+path = "src/bin/raider.rs"
+test = false
+bench = false
+
+[[bin]]
 name = "choscormobile-speaker"
 path = "src/bin/speaker.rs"
 test = false

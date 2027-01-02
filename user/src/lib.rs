@@ -10,6 +10,7 @@ pub mod heap;
 pub mod kernel;
 pub mod layout;
 pub mod network;
+pub mod pages;
 pub mod registers;
 pub mod screen;
 pub mod shared;

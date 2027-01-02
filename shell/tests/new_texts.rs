@@ -1,6 +1,9 @@
+mod common;
+
 use choscormobile_shell::{
     Alarms, AppId, Edges, Guard, MESSAGES, NewTexts, Report, Request, Shell, Slot, Surface,
 };
+use common::tap_and_pick;
 
 const EDGES: Edges = Edges::new(100, 200, 10, 10);
 const NOTES: AppId = AppId(2);
@@ -36,7 +39,7 @@ fn only_messages_in_front_makes_texts_seen() {
     texts.see(&shell);
     assert_eq!(texts.unread(), 1);
     let mut asking = shell_with(NOTES);
-    asking.request(Surface::App(Slot(0)), Request::Pick(MESSAGES), |_| {});
+    tap_and_pick(&mut asking, Surface::App(Slot(0)), MESSAGES);
     texts.see(&asking);
     assert_eq!(texts.unread(), 1, "a picker shows something else");
     texts.see(&shell_with(MESSAGES));
