@@ -505,12 +505,16 @@ pub const fn has_new_widgets(message: [u64; 4]) -> Option<(Ticket, bool)> {
     }
 }
 
-pub fn read_passes(keeper: Slot, passes: &mut [u64]) -> bool {
+pub fn read_passes(
+    keeper: Slot,
+    [v4, first_half, second_half]: [u64; 3],
+    passes: &mut [u64],
+) -> bool {
     (0..)
         .step_by(MESSAGE_WORDS)
         .zip(passes.chunks_mut(MESSAGE_WORDS))
         .all(|(first, passes)| {
-            let answer = call(keeper, Message([first, 0, 0, 0]));
+            let answer = call(keeper, Message([first, v4, first_half, second_half]));
             passes.copy_from_slice(&answer.message.0[..passes.len()]);
             answer.status == Status::Completed
         })

@@ -270,11 +270,13 @@ function settings.storage(): any
 	if not found then
 		return nil
 	end
-	local storage: { [string]: any } = { apps = {} }
+	local storage: { [string]: any } = { apps = {}, addresses = {} }
 	for line in string.gmatch(found[1], "[^\n]+") do
 		local kind, first, second, third, color, name, vietnamese, internet = table.unpack(string.split(line, "\t"))
 		if kind == "space" then
 			storage.free, storage.total, storage.version = tonumber(first), tonumber(second), third
+		elseif kind == "addresses" then
+			storage.addresses = { v4 = if first == "" then nil else first, v6 = if second == "" then nil else second }
 		else
 			table.insert(storage.apps, {
 				id = tonumber(first),

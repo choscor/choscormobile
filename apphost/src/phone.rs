@@ -2,8 +2,11 @@ use core::mem::take;
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::{Arguments, Write as _};
 use std::io;
+use std::net::Ipv4Addr;
 
-use choscormobile_catalog::{Board, Catalog, Connections, Live, Offer, Refusal, free_file_name};
+use choscormobile_catalog::{
+    Board, Catalog, Connections, Live, Offer, Refusal, describe_addresses, free_file_name,
+};
 use choscormobile_package::Signed;
 use choscormobile_shell::{
     Alarms, AppId, Area, Attempt, CONTACTS, Colors, Edges, Effect, FILES, Guard, MESSAGES,
@@ -27,6 +30,7 @@ const ALARMS: usize = 16;
 const BAR: f32 = 32.0;
 const STRIP: f32 = 24.0;
 const DISK_BYTES: u64 = 64 << 20;
+const ADDRESS: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
 const PICKERS: [AppId; 3] = [CONTACTS, PHOTOS, FILES];
 
 #[derive(Clone, Copy)]
@@ -173,7 +177,7 @@ impl Phone {
             new_texts: NewTexts::NONE,
             texts: SimulatedTexts::new(clock.milliseconds),
             connections: Connections::default(),
-            internet: SimulatedInternet::default(),
+            internet: SimulatedInternet::at(ADDRESS),
             passcode: None,
             canvas,
             damage: edges.screen,
@@ -562,11 +566,13 @@ impl Phone {
             files + package.map_or(0, |program| program.pack().len() as u64)
         };
         let all: u64 = self.catalog.apps().map(|(app, _)| used(app)).sum();
-        self.catalog.describe_space(
+        let SimulatedInternet { v4, v6, .. } = self.internet;
+        let about = self.catalog.describe_space(
             (DISK_BYTES.saturating_sub(all), DISK_BYTES),
             used,
             &self.connections,
-        )
+        );
+        about + &describe_addresses(v4, v6)
     }
 
     fn use_settings(&mut self, surface: Surface, request: &Asked) -> Vec<Effect> {

@@ -1,4 +1,5 @@
 --!strict
+local internet = require("./internet")
 local look = require("./shared/look")
 local say = require("./shared/words")
 local storage = require("./storage")
@@ -66,8 +67,25 @@ return function()
 		return all
 	end
 
+	local function link(label: string, page: string): ui.View
+		return ui.Button(
+			ui.Row({
+				ui.Text(label):color("text"),
+				ui.Spacer(),
+				ui.Icon("forward"):font(16):color("tertiary"),
+			}),
+			function()
+				ui.task(function()
+					space.value = ui.settings.storage() or false
+				end)
+				path:set({ page })
+			end
+		):style(look.Line)
+	end
+
 	local function form(): ui.View
 		return ui.Form({
+			ui.Section({}, { link("Internet", "internet") }):style(look.Rows),
 			ui.Section({
 				footer = say({
 					en = "Automatic is dark in the evening and at night.",
@@ -105,16 +123,7 @@ return function()
 				),
 			}),
 			ui.Section({}, {
-				ui.Button(
-					ui.Row({
-						ui.Text(say({ en = "Apps and storage", vi = "Ứng dụng và bộ nhớ" })):color("text"),
-						ui.Spacer(),
-						ui.Icon("forward"):font(16):color("tertiary"),
-					}),
-					function()
-						path:set({ "storage" })
-					end
-				):style(look.Line),
+				link(say({ en = "Apps and storage", vi = "Ứng dụng và bộ nhớ" }), "storage"),
 			}):style(look.Rows),
 			ui.Section({
 				footer = say({
@@ -139,7 +148,17 @@ return function()
 		})
 	end
 
-	local function details(): ui.View
+	local function details(page: string): ui.View
+		if page == "internet" then
+			return ui.Screen("Internet", {
+				if space.value
+					then internet(space.value.addresses)
+					else ui.Notice(
+						say({ en = "The network can't be read", vi = "Không đọc được mạng" }),
+						{ icon = "settings" }
+					),
+			})
+		end
 		return ui.Screen(say({ en = "Apps and storage", vi = "Ứng dụng và bộ nhớ" }), {
 			if space.value
 				then storage(space.value, allowInternet)

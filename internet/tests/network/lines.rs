@@ -1,4 +1,4 @@
-use crate::home::{Dice, Habits, Home, PHONE, Seen};
+use crate::home::{Dice, Habits, Home, LEASE_SECONDS, PHONE, Seen};
 use choscormobile_internet::connection::{End, Read};
 use choscormobile_internet::dns::Family;
 use choscormobile_internet::internet::Reach;
@@ -22,7 +22,7 @@ fn ready(habits: Habits) -> Phone {
     let mut home = Home::with(Lines::start(PHONE, Dice(0x5EED), Moment(0)), habits);
     home.run_until(20 * SECOND);
     home.seen.clear();
-    home.phone.has_news();
+    home.has_news();
     home
 }
 
@@ -31,6 +31,10 @@ impl Phone {
         let line = self.phone.open(owner, wanted, Moment(self.now));
         self.exchange();
         line
+    }
+
+    fn has_news(&mut self) -> bool {
+        self.phone.has_news(Moment(self.now))
     }
 
     fn state(&mut self, line: Ticket) -> State {
@@ -72,15 +76,15 @@ fn a_line_to_a_name_carries_words_both_ways() {
     let line = home.open(APP, SITE).unwrap();
     assert_eq!(home.state(line), State::Open);
     assert_eq!(home.segments(Mark::Start), 1);
-    assert!(home.phone.has_news());
-    assert!(!home.phone.has_news());
+    assert!(home.has_news());
+    assert!(!home.has_news());
     home.write(line, b"hello");
-    assert!(home.phone.has_news());
+    assert!(home.has_news());
     assert_eq!(home.read(line), (Read::Bytes(5), b"hello".to_vec()));
     assert_eq!(home.read(line).0, Read::NothingYet);
-    assert!(!home.phone.has_news());
+    assert!(!home.has_news());
     home.write(line, b"again");
-    assert!(home.phone.has_news());
+    assert!(home.has_news());
     home.phone.connection(APP, line).unwrap().finish();
     home.exchange();
     assert_eq!(home.read(line).0, Read::Bytes(5));
@@ -89,6 +93,22 @@ fn a_line_to_a_name_carries_words_both_ways() {
     home.exchange();
     assert_eq!(home.phone.state(APP, line), None);
     assert_eq!(home.segments(Mark::Reset), 0);
+}
+
+#[test]
+fn a_new_or_lost_address_is_news_once() {
+    let lines = Lines::start(PHONE, Dice(0x5EED), Moment(0));
+    let mut home = Home::with(lines, Habits::SILENT);
+    assert!(home.has_news(), "no address yet");
+    assert!(!home.has_news());
+    home.habits = Habits::GOOD;
+    home.run_until(20 * SECOND);
+    assert!(home.has_news());
+    assert!(!home.has_news());
+    home.habits = Habits::SILENT;
+    home.run_until((LEASE_SECONDS + 1) * SECOND);
+    assert!(home.has_news());
+    assert!(!home.has_news());
 }
 
 #[test]
@@ -172,10 +192,10 @@ fn every_failed_line_says_why_and_then_rests() {
     };
     let mut home = ready(silent);
     let line = home.open(APP, SITE).unwrap();
-    home.phone.has_news();
+    home.has_news();
     home.wait(60 * SECOND);
     assert_eq!(home.state(line), State::Failed(Problem::NoNameServer));
-    assert!(home.phone.has_news());
+    assert!(home.has_news());
 
     let mut home = ready(Habits::GOOD);
     home.habits.silent_servers = Some(Family::V4);
@@ -282,7 +302,7 @@ fn closing_a_line_while_it_opens_leaves_nothing_behind() {
         home.seen.clear();
         home.wait(120 * SECOND);
         assert!(home.seen.is_empty(), "{:?}", home.seen);
-        assert!(!home.phone.has_news());
+        assert!(!home.has_news());
     }
 }
 
@@ -290,12 +310,12 @@ fn closing_a_line_while_it_opens_leaves_nothing_behind() {
 fn a_line_that_breaks_says_so() {
     let mut home = ready(Habits::GOOD);
     let line = home.open(APP, SITE).unwrap();
-    home.phone.has_news();
+    home.has_news();
     home.habits.silent_servers = Some(Family::V6);
     let connection = home.phone.connection(APP, line).unwrap();
     assert_eq!(connection.write(b"anyone?"), 7);
     home.wait(1_200 * SECOND);
     assert_eq!(home.state(line), State::Ended(End::Lost));
-    assert!(home.phone.has_news());
+    assert!(home.has_news());
     assert_eq!(home.read(line).0, Read::Ended(End::Lost));
 }

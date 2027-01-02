@@ -6,11 +6,11 @@ use choscormobile_internet::ethernet::Station;
 use choscormobile_internet::lines::{Lines, Problem, Wanted};
 use choscormobile_internet::random::Random;
 use choscormobile_internet::wire::{
-    LONGEST_HOST, MOST_BYTES_AT_ONCE, Request, Words, count_to_words, opened_to_words,
-    read_to_words, state_to_words,
+    LONGEST_HOST, MOST_BYTES_AT_ONCE, Request, Words, addresses_to_words, count_to_words,
+    opened_to_words, read_to_words, state_to_words,
 };
 use choscormobile_kcore::system::{Message, Status};
-use choscormobile_netbox::{LONGEST_SLEEP, addresses_to_words, now, ticks_at};
+use choscormobile_netbox::{LONGEST_SLEEP, now, ticks_at};
 use choscormobile_user::clock::ticks;
 use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{Slot, exit, notify, random_words, receive_until, reply};
@@ -99,7 +99,7 @@ impl Desk {
             send_all(lines, &mut self.card, &mut self.next_buffer);
         }
         send_all(lines, &mut self.card, &mut self.next_buffer);
-        if lines.has_news() {
+        if lines.has_news(now()) {
             notify(CLIENT);
         }
         if has_more {
@@ -122,7 +122,10 @@ impl Desk {
         };
         let now = now();
         match request {
-            Request::Describe => addresses_to_words(lines.addresses(now)),
+            Request::Describe => {
+                let [v4, first, second] = addresses_to_words(lines.addresses(now));
+                [v4, first, second, 0]
+            }
             Request::Open {
                 owner,
                 port,

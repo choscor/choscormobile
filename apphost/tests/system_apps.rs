@@ -905,6 +905,8 @@ fn settings_show_what_the_system_kept() {
 #[test]
 fn settings_list_the_apps_and_ask_to_remove_only_what_was_installed() {
     let mut person = Person::opens("settings");
+    let (low, high) = (Point { x: 180.0, y: 700.0 }, Point { x: 180.0, y: 200.0 });
+    swipes(&mut person, low, high);
     person.taps("Apps and storage");
     assert!(person.sees("can't be read"), "{:#?}", person.words());
     person.taps("Back");
@@ -938,6 +940,31 @@ fn settings_list_the_apps_and_ask_to_remove_only_what_was_installed() {
     assert!(person.sees("Ghi chú"), "{:#?}", person.words());
     assert!(person.sees("Gỡ Guest"), "{:#?}", person.words());
     assert!(person.sees("58,0 MB"), "{:#?}", person.words());
+}
+
+#[test]
+fn settings_show_the_address_of_the_phone() {
+    let mut person = Person::opens("settings");
+    person.taps("Internet");
+    assert!(person.sees("can't be read"), "{:#?}", person.words());
+    person.taps("Back");
+    for (space, status, v4, v6) in [
+        ("addresses\t\t\n", "Not connected", "None", "None"),
+        ("addresses\t10.0.2.15\t\n", "Connected", "10.0.2.15", "None"),
+        ("addresses\t\tfd00::5\n", "Connected", "None", "fd00::5"),
+    ] {
+        person.space = Some(space);
+        person.taps("Internet");
+        let words = person.words();
+        for pair in [
+            ["Status", status],
+            ["IPv4 address", v4],
+            ["IPv6 address", v6],
+        ] {
+            assert!(words.windows(2).any(|near| near == pair), "{words:#?}");
+        }
+        person.taps("Back");
+    }
 }
 
 fn starts_message(person: &mut Person, number: &str) {

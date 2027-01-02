@@ -216,10 +216,12 @@ export type StoredApp = {
 	read canRemove: boolean,
 	read internet: boolean?,
 }
+export type Addresses = { read v4: string?, read v6: string? }
 export type Storage = {
 	read free: number,
 	read total: number,
 	read version: string,
+	read addresses: Addresses,
 	read apps: { StoredApp },
 }
 export type SystemSettings = {

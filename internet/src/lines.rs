@@ -73,7 +73,8 @@ struct Line {
 
 pub struct Lines<Chance> {
     internet: Internet<Chance>,
-    lines: Places<Line>,
+    open: Places<Line>,
+    last_told: Option<Addresses>,
 }
 
 impl<Chance: Random> Lines<Chance> {
@@ -81,7 +82,8 @@ impl<Chance: Random> Lines<Chance> {
     pub fn start(station: Station, random: Chance, now: Moment) -> Self {
         Self {
             internet: Internet::start(station, random, now),
-            lines: Places::new(MOST_LINES),
+            open: Places::new(MOST_LINES),
+            last_told: None,
         }
     }
 
@@ -91,7 +93,7 @@ impl<Chance: Random> Lines<Chance> {
     }
 
     pub fn open(&mut self, owner: u64, wanted: Wanted<'_>, now: Moment) -> Result<Ticket, Problem> {
-        if self.lines.count(owner) >= MOST_LINES_OF_ONE {
+        if self.open.count(owner) >= MOST_LINES_OF_ONE {
             return Err(Problem::TooMany);
         }
         let mut search = Search::new(wanted);
@@ -110,16 +112,16 @@ impl<Chance: Random> Lines<Chance> {
                 can_write: false,
             },
         };
-        self.lines.put(owner, line).ok_or(Problem::TooMany)
+        self.open.put(owner, line).ok_or(Problem::TooMany)
     }
 
     pub fn state(&mut self, owner: u64, ticket: Ticket) -> Option<State> {
-        let line = self.lines.find(owner, ticket)?.as_ref()?;
+        let line = self.open.find(owner, ticket)?.as_ref()?;
         Some(line.value.now(owner, &mut self.internet).state)
     }
 
     pub fn connection(&mut self, owner: u64, ticket: Ticket) -> Option<&mut Connection> {
-        let line = self.lines.find(owner, ticket)?.as_ref()?;
+        let line = self.open.find(owner, ticket)?.as_ref()?;
         match line.value.stage {
             Stage::Connected(ticket) => self.internet.connection(owner, ticket),
             Stage::Searching(_) | Stage::Failed(_) => None,
@@ -127,7 +129,7 @@ impl<Chance: Random> Lines<Chance> {
     }
 
     pub fn close(&mut self, owner: u64, ticket: Ticket) {
-        let Some(place) = self.lines.find(owner, ticket) else {
+        let Some(place) = self.open.find(owner, ticket) else {
             return;
         };
         match place.take().map(|line| line.value.stage) {
@@ -138,7 +140,7 @@ impl<Chance: Random> Lines<Chance> {
     }
 
     pub fn close_all(&mut self, owner: u64) {
-        for place in &mut self.lines.all {
+        for place in &mut self.open.all {
             place.take_if(|line| line.owner == Some(owner));
         }
         self.internet.leave_all(owner);
@@ -146,7 +148,7 @@ impl<Chance: Random> Lines<Chance> {
 
     #[must_use]
     pub fn wakes_at(&self, now: Moment) -> Option<Moment> {
-        let searches = self.lines.values().map(|line| match &line.stage {
+        let searches = self.open.values().map(|line| match &line.stage {
             Stage::Searching(search) => search.wakes_at(),
             Stage::Connected(_) | Stage::Failed(_) => None,
         });
@@ -167,9 +169,11 @@ impl<Chance: Random> Lines<Chance> {
         }
     }
 
-    pub fn has_news(&mut self) -> bool {
-        let mut has_news = false;
-        for place in self.lines.all.iter_mut().flatten() {
+    pub fn has_news(&mut self, now: Moment) -> bool {
+        let addresses = Some(self.addresses(now));
+        let mut has_news = addresses != self.last_told;
+        self.last_told = addresses;
+        for place in self.open.all.iter_mut().flatten() {
             let Some(owner) = place.owner else {
                 continue;
             };
@@ -185,7 +189,7 @@ impl<Chance: Random> Lines<Chance> {
 
     fn search(&mut self, now: Moment) -> bool {
         let mut has_changed = false;
-        for place in self.lines.all.iter_mut().flatten() {
+        for place in self.open.all.iter_mut().flatten() {
             let (Some(owner), Stage::Searching(search)) = (place.owner, &mut place.value.stage)
             else {
                 continue;

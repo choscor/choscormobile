@@ -68,8 +68,10 @@ LOCK_BUTTON=316,85
 CALENDAR_APP=53,442
 OTHER_PAGE=180,607
 SETTINGS_APP=53,544
-DARK_COLORS=180,236
-VIETNAMESE=255,160
+DARK_COLORS=180,312
+VIETNAMESE=255,236
+INTERNET_IN_SETTINGS=100,138
+ADDRESS_PICTURE=target/address.ppm
 CHANGED_SETTINGS_PICTURE=target/settings.ppm
 CHANGED_HOME_PICTURE=target/settings-home.ppm
 ADD_WIDGET=330,60
@@ -1340,6 +1342,8 @@ find_settings_again() {
     shows "$CHANGED_HOME_PICTURE" "$BYTES_ABOVE_ICONS"
     tap "$SETTINGS_APP"
     shows "$CHANGED_SETTINGS_PICTURE"
+    tap "$INTERNET_IN_SETTINGS"
+    shows "$ADDRESS_PICTURE"
     echo '{"execute":"quit"}'
 }
 
@@ -1350,6 +1354,7 @@ settings_test() {
         taps+=(--tap "$key")
     done
     draw_here "$CHANGED_SETTINGS_PICTURE" "${taps[@]}"
+    draw_here "$ADDRESS_PICTURE" "${taps[@]}" --tap "$INTERNET_IN_SETTINGS"
     draw_here "$CHANGED_HOME_PICTURE" "${taps[@]}" --tap "$HOME_STRIP"
     ! cmp -s -i "$BYTES_ABOVE_ICONS" "$CHANGED_HOME_PICTURE" "$HOME_PICTURE" || die 'the settings changed nothing on this computer'
     create_disk
@@ -1359,7 +1364,7 @@ settings_test() {
     KEEPS_DISK=0
     ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped' "$log" "$second_log" ||
         die "the settings went wrong, see $log, $second_log and $INSTALL_PICTURE"
-    say 'Settings test passed: dark colors and Vietnamese changed Settings and the home screen at once, and were there after a restart'
+    say 'Settings test passed: dark colors and Vietnamese changed Settings and the home screen at once, and were there after a restart, and Settings showed the address that the network gave the phone'
 }
 
 place_widget() {
