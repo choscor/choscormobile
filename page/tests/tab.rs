@@ -853,3 +853,159 @@ fn the_page_has_loaded_only_when_its_last_picture_is_there() {
     trial.tab.give(Kind::Picture, source, Some(GREEN));
     assert_eq!(says(&mut trial, "heard"), "9");
 }
+
+const SHEET: &str = "<style id=own media=screen>@import url(a.css) layer(base) screen;\
+    @layer one, two; @media (min-width: 10px) { .box { color: red } .box { width: 5px; } }\
+    @keyframes go { from { left: 0 } 50% { left: 5px } to { left: 9px } }\
+    @container side (min-width: 9px) { p { color: red } }\
+    .box { height: 20px; & i { color: blue } }</style><div class=box id=box></div><script></script>";
+
+#[test]
+fn rules_inside_rules_can_be_read_and_changed() {
+    let mut trial = Trial::new(SHEET);
+    let mut is = |source: &str, wanted: &str| assert_eq!(says(&mut trial, source), wanted);
+    is(
+        "var rules = own.sheet.cssRules; Array.from(rules, (rule) => rule.constructor.name + rule.type).join()",
+        "CSSImportRule3,CSSLayerStatementRule0,CSSMediaRule4,CSSKeyframesRule7,CSSContainerRule0,CSSStyleRule1",
+    );
+    is(
+        "[rules[0].href, rules[0].layerName, rules[0].media.mediaText, rules[1].nameList].join()",
+        "a.css,base,screen,one,two",
+    );
+    is(
+        "var media = rules[2]; [media.conditionText, media.cssRules.length, media.cssRules[0].selectorText,\
+            media.cssRules[0].parentRule === media, media instanceof CSSGroupingRule].join()",
+        "(min-width: 10px),2,.box,true,true",
+    );
+    is("getComputedStyle(box).width", "5px");
+    is(
+        "media.cssRules[1].style.width = '30px'; getComputedStyle(box).width",
+        "30px",
+    );
+    is(
+        "media.insertRule('.box { width: 40px }', 2); getComputedStyle(box).width + media.cssRules.length",
+        "40px3",
+    );
+    is("media.deleteRule(2); getComputedStyle(box).width", "30px");
+    is(
+        "media.media.mediaText = '(min-width: 9999px)'; getComputedStyle(box).color + own.sheet.media[0]",
+        "rgb(0, 0, 0)undefined",
+    );
+    is(
+        "Array.from(rules[3].cssRules, (rule) => rule.keyText + rule.style.left).join()",
+        "0%0px,50%5px,100%9px",
+    );
+    is(
+        "rules[3].deleteRule('50%'); [rules[3].name, rules[3].cssRules.length, rules[3].findRule('to').style.left].join()",
+        "go,2,9px",
+    );
+    is(
+        "[rules[4].containerName, rules[4].containerQuery].join()",
+        "side,(min-width: 9px)",
+    );
+    is(
+        "var style = own.sheet.cssRules[5]; style.style.height = '25px'; \
+            [getComputedStyle(box).height, style.cssRules.length, style.cssRules[0].selectorText].join()",
+        "25px,1,& i",
+    );
+    is(
+        "try { media.insertRule('.a {} .b {}') } catch (error) { error.name }",
+        "SyntaxError",
+    );
+}
+
+#[test]
+fn pages_time_their_own_work() {
+    let mut trial = Trial::new("<p>x</p><script></script>");
+    let source = "var seen = []; new PerformanceObserver((list, own) => {\
+            seen.push(list.getEntriesByType('measure').map((entry) => entry.name + entry.duration)) })\
+            .observe({ entryTypes: ['measure', 'paint'] });\
+        performance.mark('a', { startTime: 10, detail: { n: 1 } }); performance.mark('b', { startTime: 25 });\
+        var whole = performance.measure('whole', 'a', 'b');\
+        performance.measure('part', { start: 'a', duration: 5 });\
+        [whole.startTime, whole.duration, performance.getEntriesByName('a')[0].detail.n,\
+            performance.getEntriesByType('mark').length, JSON.stringify(whole)].join()";
+    assert_eq!(
+        says(&mut trial, source),
+        "10,15,1,2,{\"name\":\"whole\",\"entryType\":\"measure\",\"startTime\":10,\"duration\":15,\"detail\":null}"
+    );
+    assert_eq!(says(&mut trial, "seen.length"), "0");
+    trial.now += 20;
+    trial.tab.set_time(trial.now);
+    trial.tab.tick();
+    assert_eq!(says(&mut trial, "seen.join()"), "whole15,part5");
+    let source = "performance.clearMarks('a'); try { performance.measure('x', 'a') } catch (error) {\
+        error.name + performance.getEntries().length }";
+    assert_eq!(says(&mut trial, source), "SyntaxError3");
+}
+
+#[test]
+fn planned_tasks_run_later_and_can_be_stopped() {
+    let mut trial = Trial::new("<p>x</p><script></script>");
+    let source = "var log = []; var stop = new AbortController();\
+        scheduler.postTask(() => { log.push('one'); return 5 }).then((value) => log.push(value));\
+        scheduler.postTask(() => log.push('never'), { signal: stop.signal }).catch((error) => log.push(error.name));\
+        scheduler.postTask(() => { throw 'bad' }).catch((error) => log.push(error));\
+        stop.abort(); (async () => { await scheduler.yield(); log.push('end') })();\
+        requestIdleCallback((time) => log.push(time instanceof IdleDeadline && time.timeRemaining() > 0)); log.length";
+    assert_eq!(says(&mut trial, source), "0");
+    for _ in 0..3 {
+        trial.now += 20;
+        trial.tab.set_time(trial.now);
+        trial.tab.tick();
+    }
+    assert_eq!(
+        says(&mut trial, "log.join()"),
+        "one,5,AbortError,bad,end,true"
+    );
+}
+
+#[test]
+fn a_page_decides_how_a_finger_scrolls() {
+    let scrolled = |style: &str| {
+        let text = format!("<div class=tall style='{style}'></div><script></script>");
+        let mut trial = Trial::new(&text);
+        trial.drag((50.0, 180.0), (50.0, 30.0));
+        says(&mut trial, "scrollY > 50")
+    };
+    for style in ["", "touch-action:pan-y", "touch-action:manipulation"] {
+        assert_eq!(scrolled(style), "true", "{style}");
+    }
+    for style in ["touch-action:none", "touch-action:pan-x pinch-zoom"] {
+        assert_eq!(scrolled(style), "false", "{style}");
+    }
+}
+
+#[test]
+fn ranges_matrices_and_switches_answer_like_other_browsers() {
+    let mut trial = Trial::new(
+        "<p id=one>abcd</p><p id=two spellcheck=false style='cursor:url(x.png) 2 2, grab'>efgh</p><script></script>",
+    );
+    let mut is = |source: &str, wanted: &str| assert_eq!(says(&mut trial, source), wanted);
+    is(
+        "var range = new Range(); range.setStart(one.firstChild, 1); range.setEnd(one.firstChild, 3);\
+            var other = new Range(); other.selectNodeContents(one);\
+            [0, 1, 2, 3].map((how) => range.compareBoundaryPoints(how, other)).join()",
+        "1,1,-1,-1",
+    );
+    is(
+        "[range.comparePoint(one.firstChild, 0), range.comparePoint(one.firstChild, 2), range.comparePoint(two, 0),\
+            range.isPointInRange(one.firstChild, 3), range.intersectsNode(one), range.intersectsNode(two)].join()",
+        "-1,0,1,true,true,false",
+    );
+    is(
+        "var matrix = new DOMMatrix(); matrix.translateSelf(3, 4).scaleSelf(2); matrix.m42 = 9; matrix.b = 1;\
+            [matrix.a, matrix.m11, matrix.e, matrix.f, matrix.m12].join()",
+        "2,2,3,9,1",
+    );
+    is(
+        "[getComputedStyle(two).cursor, two.spellcheck, one.spellcheck, CSS.supports('cursor', 'hand'),\
+            CSS.supports('scrollbar-gutter', 'stable both-edges'), getComputedStyle(one).touchAction].join()",
+        "grab,false,true,false,true,auto",
+    );
+    is(
+        "two.style = 'transform:translate(30px, 7px)'; \
+            [two.offsetLeft, two.offsetTop - one.offsetHeight, two.getBoundingClientRect().left].join()",
+        "0,0,30",
+    );
+}

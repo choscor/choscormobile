@@ -12,7 +12,7 @@ use choscormobile_ui::{Canvas, Mark, Scene};
 
 use crate::address;
 use crate::css::conditions::Surroundings;
-use crate::css::kinds::Overflow;
+use crate::css::kinds::{Overflow, Panning};
 use crate::css::selectors::input_kind;
 use crate::dom::{Document, Element, NodeId};
 use crate::family::Family;
@@ -772,6 +772,22 @@ impl Tab {
             .map(|(id, _)| id)
     }
 
+    fn panning(&self, at: Point, holder: Option<NodeId>) -> Panning {
+        let (Some(top), Some(shown)) = (self.touched(at).next(), self.shown.as_ref()) else {
+            return Panning::ALL;
+        };
+        let mut allowed = Panning::ALL;
+        for (id, _) in self.up(top) {
+            if let Some(style) = shown.drawn.styles.of(id) {
+                allowed = allowed.and(style.effects.touch_action);
+            }
+            if Some(id) == holder {
+                break;
+            }
+        }
+        allowed
+    }
+
     fn scroller(&self, at: Point, by: Point) -> Option<NodeId> {
         let top = self.touched(at).next()?;
         let shown = self.shown.as_ref()?;
@@ -855,8 +871,15 @@ impl Tab {
         if !finger.has_moved && far.0.abs().max(far.1.abs()) > limit {
             finger.has_moved = true;
             finger.holder = self.scroller(finger.start, far);
+            let allowed = self.panning(finger.start, finger.holder);
+            let is_across = far.0.abs() > far.1.abs();
+            finger.is_blocked = !if is_across {
+                allowed.across
+            } else {
+                allowed.down
+            };
         }
-        if finger.has_moved {
+        if finger.has_moved && !finger.is_blocked {
             let by = (finger.last.0 - at.0, finger.last.1 - at.1);
             let place = self.place(finger.holder);
             self.move_to(finger.holder, (place.0 + by.0, place.1 + by.1));

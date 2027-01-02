@@ -1098,6 +1098,170 @@ pub fn several_or_none<T>(
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Word(pub &'static str);
+
+impl Resolve for Word {
+    type Out = Self;
+
+    fn resolve(&self, _: &Context<'_>) -> Self {
+        *self
+    }
+
+    fn said(out: &Self) -> String {
+        out.0.into()
+    }
+}
+
+pub fn word_of(words: &'static [&'static str]) -> impl Fn(&mut Cursor<'_>) -> Option<Word> {
+    move |cursor| {
+        let found = words.iter().find(|word| cursor.eat_word(word));
+        found.map(|word| Word(word))
+    }
+}
+
+const POINTERS: &[&str] = &[
+    "auto",
+    "default",
+    "none",
+    "context-menu",
+    "help",
+    "pointer",
+    "progress",
+    "wait",
+    "cell",
+    "crosshair",
+    "text",
+    "vertical-text",
+    "alias",
+    "copy",
+    "move",
+    "no-drop",
+    "not-allowed",
+    "grab",
+    "grabbing",
+    "e-resize",
+    "n-resize",
+    "ne-resize",
+    "nw-resize",
+    "s-resize",
+    "se-resize",
+    "sw-resize",
+    "w-resize",
+    "ew-resize",
+    "ns-resize",
+    "nesw-resize",
+    "nwse-resize",
+    "col-resize",
+    "row-resize",
+    "all-scroll",
+    "zoom-in",
+    "zoom-out",
+    "-webkit-grab",
+    "-webkit-grabbing",
+    "-webkit-zoom-in",
+    "-webkit-zoom-out",
+];
+
+pub fn pointer(cursor: &mut Cursor<'_>) -> Option<Word> {
+    while image(cursor).is_some() {
+        while number(cursor).is_some() {}
+        cursor.eat(',').then_some(())?;
+    }
+    word_of(POINTERS)(cursor)
+}
+
+pub fn size_adjust(cursor: &mut Cursor<'_>) -> Option<Word> {
+    let word = word_of(&["auto", "none"])(cursor);
+    word.or_else(|| {
+        let share = cursor.attempt(|cursor| match cursor.solid() {
+            Some(Token::Percent(share)) => Some(share),
+            _ => None,
+        })?;
+        (share >= 0.0).then_some(Word("100%"))
+    })
+}
+
+pub fn scrollbar_gutter(cursor: &mut Cursor<'_>) -> Option<Word> {
+    if cursor.eat_word("auto") {
+        return Some(Word("auto"));
+    }
+    let is_both = cursor.eat_word("both-edges");
+    cursor.eat_word("stable").then_some(())?;
+    Some(Word(if is_both || cursor.eat_word("both-edges") {
+        "stable both-edges"
+    } else {
+        "stable"
+    }))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Panning {
+    pub across: bool,
+    pub down: bool,
+}
+
+impl Panning {
+    pub const ALL: Self = Self {
+        across: true,
+        down: true,
+    };
+
+    pub fn read(cursor: &mut Cursor<'_>) -> Option<Self> {
+        if cursor.eat_word("auto") || cursor.eat_word("manipulation") {
+            return Some(Self::ALL);
+        }
+        let mut found = Self {
+            across: false,
+            down: false,
+        };
+        if cursor.eat_word("none") {
+            return Some(found);
+        }
+        let mut count = 0;
+        loop {
+            let has = |cursor: &mut Cursor<'_>, words: [&str; 3]| {
+                words.iter().any(|word| cursor.eat_word(word))
+            };
+            if !found.across && has(cursor, ["pan-x", "pan-left", "pan-right"]) {
+                found.across = true;
+            } else if !found.down && has(cursor, ["pan-y", "pan-up", "pan-down"]) {
+                found.down = true;
+            } else if !cursor.eat_word("pinch-zoom") {
+                break;
+            }
+            count += 1;
+        }
+        (1..=3).contains(&count).then_some(found)
+    }
+
+    #[must_use]
+    pub const fn and(self, other: Self) -> Self {
+        Self {
+            across: self.across && other.across,
+            down: self.down && other.down,
+        }
+    }
+}
+
+impl Resolve for Panning {
+    type Out = Self;
+
+    fn resolve(&self, _: &Context<'_>) -> Self {
+        *self
+    }
+
+    fn said(out: &Self) -> String {
+        let word = match (out.across, out.down) {
+            (true, true) => "auto",
+            (true, false) => "pan-x",
+            (false, true) => "pan-y",
+            (false, false) => "none",
+        };
+        word.into()
+    }
+}
+
 pub fn or_word<T>(
     word: &'static str,
     read: fn(&mut Cursor<'_>) -> Option<T>,

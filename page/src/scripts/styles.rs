@@ -9,7 +9,7 @@ use choscormobile_script::{Call, Done, Engine, Native, method, numbers};
 use super::classes::Sort;
 use super::{
     Key, collections, count, document, elements, fail, held, inside, named, names, nodes, page,
-    places, same_object, set_inside, string, text_argument, text_of, this_held, this_node, wrap,
+    places, rules, same_object, string, text_argument, text_of, this_held, this_node, wrap,
     wrapped,
 };
 use crate::css::color;
@@ -156,8 +156,21 @@ pub static DECLARATION: &[Native] = &[
         change(e, object, &name, "", false)?;
         Ok(string(e, &old))
     }),
-    method("get parentRule", 0, |_, _| Ok(Value::Null)),
+    method("get parentRule", 0, |e, c| {
+        let object = this_held(e, c, Sort::CSSStyleDeclaration)?;
+        let is_rule = inside(e, object, 1) == Value::Number(RULE_STYLE);
+        Ok(if is_rule {
+            inside(e, object, 0)
+        } else {
+            Value::Null
+        })
+    }),
 ];
+
+pub fn of_rule(engine: &mut Engine, rule: ObjectRef) -> Value {
+    let values = Vec::from([Value::Object(rule), Value::Number(RULE_STYLE)]);
+    Value::Object(named(engine, Sort::CSSStyleDeclaration, values))
+}
 
 fn property_argument(engine: &mut Engine, call: &Call) -> Done<String> {
     let name = text_argument(engine, call, 0)?;
@@ -191,6 +204,12 @@ fn this_entries(engine: &mut Engine, call: &Call) -> Done<(ObjectRef, Vec<Entry>
 }
 
 fn entries_of(engine: &mut Engine, object: ObjectRef) -> Vec<Entry> {
+    if inside(engine, object, 1) == Value::Number(RULE_STYLE) {
+        let text = inside(engine, object, 0)
+            .object()
+            .map(|rule| rules::declarations(engine, rule));
+        return read(text.as_deref().unwrap_or_default());
+    }
     let Some(id) = wrapped(engine, inside(engine, object, 0)) else {
         return Vec::new();
     };
@@ -198,12 +217,6 @@ fn entries_of(engine: &mut Engine, object: ObjectRef) -> Vec<Entry> {
         Value::Number(INLINE) => {
             let text = elements::attribute(engine, id, "style");
             read(text.as_deref().unwrap_or_default())
-        }
-        Value::Number(RULE_STYLE) => {
-            let text = rule_text(engine, object, id).map(|(_, text)| text);
-            let text = text.unwrap_or_default();
-            let inner = text.split_once('{').map_or("", |(_, inner)| inner);
-            read(inner.trim_end().trim_end_matches('}'))
         }
         _ => Vec::new(),
     }
@@ -340,6 +353,12 @@ fn written(entries: &[Entry]) -> String {
 }
 
 fn store(engine: &mut Engine, object: ObjectRef, entries: &[Entry]) -> Done<()> {
+    if let (Value::Object(rule), Value::Number(RULE_STYLE)) =
+        (inside(engine, object, 0), inside(engine, object, 1))
+    {
+        rules::set_declarations(engine, rule, &written(entries));
+        return Ok(());
+    }
     let Some(id) = wrapped(engine, inside(engine, object, 0)) else {
         return Ok(());
     };
@@ -349,17 +368,6 @@ fn store(engine: &mut Engine, object: ObjectRef, entries: &[Entry]) -> Done<()> 
             let has_any = elements::attribute(engine, id, "style").is_some();
             if has_any || !text.is_empty() {
                 elements::set(engine, id, "style", Some(&text))?;
-            }
-            Ok(())
-        }
-        Value::Number(RULE_STYLE) => {
-            if let Some((place, old)) = rule_text(engine, object, id) {
-                let selector = old.split_once('{').map_or("", |(selector, _)| selector);
-                let new = string(engine, &format!("{selector}{{ {text} }}"));
-                set_inside(engine, object, 3, new);
-                let new: Rc<str> = Rc::from(text_of(engine, new)?);
-                page(engine).rules_of(id)[place] = new;
-                page(engine).touch();
             }
             Ok(())
         }
@@ -607,8 +615,12 @@ fn computed_value(engine: &mut Engine, (id, part): (NodeId, Option<Pseudo>), nam
 }
 
 pub static STYLE_SHEET: &[Native] = &[
-    method("get cssRules", 0, rules),
-    method("get rules", 0, rules),
+    method("get cssRules", 0, rules::all),
+    method("get rules", 0, rules::all),
+    method("get media", 0, |e, c| {
+        let sheet = this_held(e, c, Sort::CSSStyleSheet)?;
+        Ok(rules::media_list(e, sheet))
+    }),
     method("insertRule", 1, |e, c| {
         let id = this_sheet(e, c)?;
         let text = text_argument(e, c, 0)?;
@@ -680,7 +692,7 @@ fn replace(engine: &mut Engine, call: &Call) -> Done<()> {
     Ok(())
 }
 
-fn this_sheet(engine: &mut Engine, call: &Call) -> Done<NodeId> {
+pub fn this_sheet(engine: &mut Engine, call: &Call) -> Done<NodeId> {
     let sheet = this_held(engine, call, Sort::CSSStyleSheet)?;
     match wrapped(engine, inside(engine, sheet, 0)) {
         Some(id) => Ok(id),
@@ -688,102 +700,7 @@ fn this_sheet(engine: &mut Engine, call: &Call) -> Done<NodeId> {
     }
 }
 
-fn rules(engine: &mut Engine, call: &Call) -> Done<Value> {
-    let id = this_sheet(engine, call)?;
-    let owner = wrap(engine, id);
-    let rules = page(engine).rules_of(id).clone();
-    let mut made = Vec::new();
-    for (place, text) in rules.iter().enumerate() {
-        let text = string(engine, text);
-        let sort = if is_plain(engine, text) {
-            Sort::CSSStyleRule
-        } else {
-            Sort::CSSRule
-        };
-        let values = Vec::from([owner, Value::Number(RULE_STYLE), count(place), text]);
-        made.push(Value::Object(held(engine, sort, values)));
-    }
-    let list = collections::simple(engine, Sort::CSSRuleList, &made);
-    Ok(Value::Object(list))
-}
-
-fn is_plain(engine: &mut Engine, text: Value) -> bool {
-    text_of(engine, text).is_ok_and(|text| !text.starts_with('@'))
-}
-
-fn rule_text(engine: &mut Engine, object: ObjectRef, id: NodeId) -> Option<(usize, String)> {
-    let text = inside(engine, object, 3);
-    let text = text_of(engine, text).ok()?;
-    let Value::Number(place) = inside(engine, object, 2) else {
-        return None;
-    };
-    let place = numbers::to_usize(place);
-    let rules = page(engine).rules_of(id);
-    let is_it = |rule: &Rc<str>| **rule == *text;
-    let found = if rules.get(place).is_some_and(is_it) {
-        place
-    } else {
-        rules.iter().position(is_it)?
-    };
-    Some((found, text))
-}
-
-fn this_rule(engine: &mut Engine, call: &Call) -> Done<ObjectRef> {
-    let plain = this_held(engine, call, Sort::CSSStyleRule);
-    match plain {
-        Ok(rule) => Ok(rule),
-        Err(_) => this_held(engine, call, Sort::CSSRule),
-    }
-}
-
-pub static RULE: &[Native] = &[
-    method("get cssText", 0, |e, c| {
-        let rule = this_rule(e, c)?;
-        Ok(inside(e, rule, 3))
-    }),
-    method("get type", 0, |e, c| {
-        let rule = this_rule(e, c)?;
-        let text = inside(e, rule, 3);
-        let text = text_of(e, text)?;
-        let kinds = [
-            ("@import", 3.0),
-            ("@media", 4.0),
-            ("@font-face", 5.0),
-            ("@keyframes", 7.0),
-            ("@supports", 12.0),
-        ];
-        let kind = kinds.iter().find(|(start, _)| text.starts_with(start));
-        let other = if text.starts_with('@') { 0.0 } else { 1.0 };
-        Ok(Value::Number(kind.map_or(other, |(_, kind)| *kind)))
-    }),
-    method("get parentStyleSheet", 0, |e, c| {
-        let rule = this_rule(e, c)?;
-        let owner = inside(e, rule, 0);
-        Ok(Value::Object(held(
-            e,
-            Sort::CSSStyleSheet,
-            Vec::from([owner]),
-        )))
-    }),
-    method("get parentRule", 0, |_, _| Ok(Value::Null)),
-];
-
-pub static STYLE_RULE: &[Native] = &[
-    method("get selectorText", 0, |e, c| {
-        let rule = this_held(e, c, Sort::CSSStyleRule)?;
-        let text = inside(e, rule, 3);
-        let text = text_of(e, text)?;
-        let selector = text.split_once('{').map_or("", |(selector, _)| selector);
-        Ok(string(e, selector.trim()))
-    }),
-    method("get style", 0, |e, c| {
-        let rule = this_held(e, c, Sort::CSSStyleRule)?;
-        let values = (0..4).map(|place| inside(e, rule, place)).collect();
-        Ok(Value::Object(named(e, Sort::CSSStyleDeclaration, values)))
-    }),
-];
-
-fn sheet_of(engine: &mut Engine, id: NodeId) -> Value {
+pub fn sheet_of(engine: &mut Engine, id: NodeId) -> Value {
     let Value::Object(own) = wrap(engine, id) else {
         return Value::Null;
     };

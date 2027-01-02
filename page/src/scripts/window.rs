@@ -96,10 +96,8 @@ pub static WINDOW: &[Native] = &[
     method("requestIdleCallback", 1, |e, c| {
         let work = e.argument(c, 0);
         let work = e.callable(work)?;
-        let deadline = e.new_object();
-        let left = Value::Object(e.native(&TIME_LEFT, &[]));
-        e.put(deadline, "timeRemaining", left)?;
-        e.put(deadline, "didTimeout", Value::Bool(false))?;
+        let values = Vec::from([Value::Bool(false), Value::Null]);
+        let deadline = held(e, Sort::IdleDeadline, values);
         let id = timers::add(e, work, Vec::from([Value::Object(deadline)]), 1.0, false);
         Ok(Value::Number(id.into()))
     }),
@@ -222,8 +220,6 @@ pub fn base64(bytes: &[u8]) -> String {
     }
     out
 }
-
-static TIME_LEFT: Native = method("timeRemaining", 0, |_, _| Ok(Value::Number(10.0)));
 
 static RUN_QUIETLY: Native = method("", 0, |e, c| {
     let work = e.data(c, 0);
@@ -535,23 +531,6 @@ pub static SCREEN: &[Native] = &[
     method("get pixelDepth", 0, |_, _| Ok(Value::Number(24.0))),
 ];
 
-pub static PERFORMANCE: &[Native] = &[
-    method("now", 0, |e, _| {
-        let now = (e.clock)(e) - world(e).started;
-        Ok(Value::Number(now))
-    }),
-    method("get timeOrigin", 0, |e, _| {
-        Ok(Value::Number(world(e).started))
-    }),
-    method("mark", 1, nothing),
-    method("measure", 1, nothing),
-    method("clearMarks", 0, nothing),
-    method("clearMeasures", 0, nothing),
-    method("getEntries", 0, |e, _| Ok(e.array(Vec::new()))),
-    method("getEntriesByType", 1, |e, _| Ok(e.array(Vec::new()))),
-    method("getEntriesByName", 1, |e, _| Ok(e.array(Vec::new()))),
-];
-
 pub static MEDIA: &[Native] = &[
     method("get matches", 0, |e, c| {
         let list = this_held(e, c, Sort::MediaQueryList)?;
@@ -590,7 +569,13 @@ pub fn media_changed(engine: &mut Engine) -> Done<()> {
         let does = does_match(engine, list)?;
         if inside(engine, list, 1) != Value::Bool(does) {
             super::set_inside(engine, list, 1, Value::Bool(does));
-            events::fire(engine, list, "change", false)?;
+            let given = [
+                ("matches", Value::Bool(does)),
+                ("media", inside(engine, list, 0)),
+            ];
+            let sort = Sort::MediaQueryListEvent;
+            let event = events::new(engine, sort, "change", (false, false), &given);
+            events::dispatch(engine, list, event)?;
         }
     }
     Ok(())
@@ -944,6 +929,7 @@ pub fn prepare(engine: &mut Engine) {
         ("navigator", Sort::Navigator, None),
         ("screen", Sort::Screen, None),
         ("performance", Sort::Performance, None),
+        ("scheduler", Sort::Scheduler, None),
         ("crypto", Sort::Crypto, None),
         ("localStorage", Sort::Storage, Some(0.0)),
         ("sessionStorage", Sort::Storage, Some(1.0)),

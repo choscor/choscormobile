@@ -508,6 +508,50 @@ pub static RANGE: &[Native] = &[
         }
         Ok(Value::Undefined)
     }),
+    method("compareBoundaryPoints", 2, |e, c| {
+        let range = this_held(e, c, Sort::Range)?;
+        let how = numbers::to_u32(super::number_argument(e, c, 0)?);
+        let other = match e.argument(c, 1) {
+            Value::Object(other) if super::sort_of(e, other) == Some(Sort::Range) => other,
+            _ => return Err(e.wrong("This is not a range")),
+        };
+        let (own, its) = match how {
+            0 => (START, START),
+            1 => (END, START),
+            2 => (END, END),
+            3 => (START, END),
+            _ => return Err(fail(e, "NotSupportedError", "There is no such comparison")),
+        };
+        let (own, its) = (edge(e, range, own), edge(e, other, its));
+        let held = document(e);
+        if held.root_of(own.0) != held.root_of(its.0) {
+            return Err(fail(e, "WrongDocumentError", "The ranges are far apart"));
+        }
+        Ok(Value::Number(compared(held, own, its)))
+    }),
+    method("comparePoint", 2, |e, c| match point_in(e, c)? {
+        Some(place) => Ok(Value::Number(place)),
+        None => Err(fail(e, "WrongDocumentError", "The node is somewhere else")),
+    }),
+    method("isPointInRange", 2, |e, c| {
+        Ok(Value::Bool(point_in(e, c)? == Some(0.0)))
+    }),
+    method("intersectsNode", 1, |e, c| {
+        let range = this_held(e, c, Sort::Range)?;
+        let id = node_argument(e, c, 0)?;
+        let (start, end) = (edge(e, range, START), edge(e, range, END));
+        let held = document(e);
+        if held.root_of(id) != held.root_of(start.0) {
+            return Ok(Value::Bool(false));
+        }
+        let Some(parent) = held.parent(id) else {
+            return Ok(Value::Bool(true));
+        };
+        let place = held.children(parent).position(|at| at == id).unwrap_or(0);
+        let is_before = is_after(held, end, (parent, place));
+        let is_behind = is_after(held, (parent, place + 1), start);
+        Ok(Value::Bool(is_before && is_behind))
+    }),
     method("getBoundingClientRect", 0, |e, c| {
         let range = this_held(e, c, Sort::Range)?;
         let id = edge(e, range, START).0;
@@ -669,6 +713,39 @@ fn is_after(document: &Document, one: Edge, two: Edge) -> bool {
         return child_place(two.0, one.0).is_some_and(|place| place >= two.1);
     }
     nodes::order(document, one.0, two.0).is_gt()
+}
+
+fn compared(document: &Document, one: Edge, two: Edge) -> f64 {
+    if one == two {
+        0.0
+    } else if is_after(document, one, two) {
+        1.0
+    } else {
+        -1.0
+    }
+}
+
+fn point_in(engine: &mut Engine, call: &Call) -> Done<Option<f64>> {
+    let range = this_held(engine, call, Sort::Range)?;
+    let id = node_argument(engine, call, 0)?;
+    let at = engine.argument(call, 1);
+    let at = numbers::to_u32(engine.to_number(at)?) as usize;
+    let (start, end) = (edge(engine, range, START), edge(engine, range, END));
+    let held = document(engine);
+    if held.root_of(id) != held.root_of(start.0) {
+        return Ok(None);
+    }
+    if at > most_in(held, id) {
+        return Err(fail(engine, "IndexSizeError", "The offset is past the end"));
+    }
+    let point = (id, at);
+    Ok(Some(if is_after(held, start, point) {
+        -1.0
+    } else if is_after(held, point, end) {
+        1.0
+    } else {
+        0.0
+    }))
 }
 
 fn place_edge(engine: &mut Engine, range: ObjectRef, which: usize, place: Edge) {
