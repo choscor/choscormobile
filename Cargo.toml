@@ -19,6 +19,7 @@ members = [
     "netcard",
     "notice",
     "package",
+    "page",
     "settings",
     "shell",
     "signature",
@@ -56,6 +57,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.choscormobile-modem]
+opt-level = 2
+
+[profile.dev.package.choscormobile-page]
 opt-level = 2
 
 [profile.dev.package.choscormobile-sms]
