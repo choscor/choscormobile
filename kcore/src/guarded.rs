@@ -326,6 +326,27 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
             old(self).is_valid(),
         ensures
             final(self).is_valid(),
+            done is Ok <==> caller.0 < PROCESSES,
+            done is Ok ==> final(self).state() =~~= old(self).state().stop_calling(caller.0 as nat),
+            done is Err ==> final(self).state() == old(self).state(),
+    ))]
+    pub const fn stop_calling(
+        &mut self,
+        caller: ProcessId,
+        reason: Status,
+    ) -> Result<(), WrongMoment> {
+        if (caller.0 as usize) >= PROCESSES {
+            return Err(WrongMoment);
+        }
+        self.system.stop_calling(caller, reason);
+        Ok(())
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(done =>
+        requires
+            old(self).is_valid(),
+        ensures
+            final(self).is_valid(),
             done is Ok <==> process.0 < PROCESSES,
             done is Ok ==> final(self).state() =~~= old(self).state().resume(process.0 as nat),
             done is Err ==> final(self).state() == old(self).state(),

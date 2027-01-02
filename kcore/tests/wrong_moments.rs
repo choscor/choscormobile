@@ -59,6 +59,8 @@ fn only_a_live_process_stops_and_only_a_stopped_one_restarts() {
     assert!(is_refused(&system, |system| system.stop(NOBODY)));
     assert!(is_refused(&system, |system| system
         .stop_receiving(NOBODY, Status::Notified)));
+    assert!(is_refused(&system, |system| system
+        .stop_calling(NOBODY, Status::DeadlinePassed)));
     assert!(is_refused(&system, |system| system.resume(NOBODY, Status::Notified)));
     system.stop(server).expect("the server lives");
     assert!(is_refused(&system, |system| system.stop(server)));

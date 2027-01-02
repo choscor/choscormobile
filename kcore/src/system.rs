@@ -1179,6 +1179,47 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
     #[cfg_attr(verus_keep_ghost, verus_spec(
         requires
             old(self).is_valid(),
+            caller.0 < PROCESSES,
+        ensures
+            final(self).is_valid(),
+            final(self)@ =~~= old(self)@.stop_calling(caller.0 as nat),
+    ))]
+    pub const fn stop_calling(&mut self, caller: ProcessId, reason: Status) {
+        #[cfg(verus_keep_ghost)]
+        proof! { messaging::stop_calling_keeps_the_system_valid(self@, caller.0 as nat); }
+        match self.processes[caller.0 as usize].activity {
+            Activity::AwaitingReply { server } => {
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert(self@.processes[caller.0 as nat].activity
+                        == (messaging::Activity::AwaitingReply { server: server.0 as nat }));
+                    assert(self@.processes[server.0 as nat].owes_reply_to == Some(caller.0 as nat));
+                }
+                self.processes[server.0 as usize].owes_reply_to = None;
+            }
+            Activity::Sending { endpoint } => {
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert(self@.processes[caller.0 as nat].activity
+                        == messaging::sending(endpoint.0 as nat));
+                    assert(self@.senders[endpoint.0 as nat].contains(caller.0 as nat));
+                    assert(self@.senders[endpoint.0 as nat].no_duplicates());
+                }
+                self.endpoints[endpoint.0 as usize].senders.remove(caller);
+            }
+            _ => return,
+        }
+        self.wake(caller, Delivery::status_only(reason));
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(self@ =~~= old(self)@.stop_calling(caller.0 as nat));
+            assert(is_tidy(self@, PROCESSES as nat, ENDPOINTS as nat));
+        }
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        requires
+            old(self).is_valid(),
             old(self)@.may_act(process.0 as nat),
             process.0 < PROCESSES,
         ensures

@@ -429,6 +429,41 @@ fn check_stop_receiving(before: &SmallSystem, server: ProcessId) {
     }
 }
 
+fn check_stop_calling(before: &SmallSystem, caller: ProcessId) {
+    let mut step = Step::new(before);
+    step.after.stop_calling(caller, Status::DeadlinePassed);
+    step.keeps_system_valid();
+    step.gains_only(&[]);
+    let record = &step.after.processes[caller.index()];
+    let server = match before.processes[caller.index()].activity {
+        Activity::Sending { .. } => None,
+        Activity::AwaitingReply { server } => Some(server),
+        _ => {
+            assert_eq!(step.after, *before);
+            return;
+        }
+    };
+    let passed = Delivery::status_only(Status::DeadlinePassed);
+    assert_eq!(record.activity, Activity::Ready);
+    assert_eq!(record.delivery, Some(passed));
+    assert_eq!(
+        record.capabilities,
+        before.processes[caller.index()].capabilities
+    );
+    let others: Vec<_> = server
+        .into_iter()
+        .filter(|other| *other != caller)
+        .collect();
+    assert_eq!(changed_others(before, &step.after, caller), others);
+    if let Some(server) = server {
+        let mut freed = before.processes[server.index()];
+        freed.owes_reply_to = None;
+        if server != caller {
+            assert_eq!(step.after.processes[server.index()], freed);
+        }
+    }
+}
+
 fn check_pause(before: &SmallSystem, process: ProcessId) {
     let mut step = Step::new(before);
     step.after.pause(process);
@@ -490,6 +525,7 @@ fn check_every_step(before: &SmallSystem) {
         if record.is_live() {
             check_stop(before, process);
             check_stop_receiving(before, process);
+            check_stop_calling(before, process);
             check_resume(before, process);
         }
         if record.activity != Activity::Ready || record.delivery.is_some() {

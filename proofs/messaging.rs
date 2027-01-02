@@ -248,6 +248,26 @@ impl System {
         }
     }
 
+    pub open spec fn stop_calling(self, caller: nat) -> System {
+        match self.processes[caller].activity {
+            Activity::AwaitingReply { server } => {
+                let freed = self.with(
+                    server,
+                    Process { owes_reply_to: None, ..self.processes[server] },
+                );
+                freed.with(caller, freed.processes[caller].woken())
+            },
+            Activity::Sending { endpoint } => {
+                let queue = self.senders[endpoint];
+                System {
+                    senders: self.senders.insert(endpoint, queue.remove(queue.index_of(caller))),
+                    ..self.with(caller, self.processes[caller].woken())
+                }
+            },
+            _ => self,
+        }
+    }
+
     pub open spec fn is_orphaned(self, p: nat) -> bool {
         match self.processes[p].activity {
             Activity::Sending { endpoint } => !self.has_live_receiver(endpoint),
@@ -822,6 +842,43 @@ pub proof fn stop_receiving_keeps_the_system_valid(system: System, server: nat)
         assert(after.debts_match());
         assert(after.queues_match());
     }
+}
+
+pub proof fn stop_calling_keeps_the_system_valid(system: System, caller: nat)
+    requires
+        system.is_valid(),
+    ensures
+        system.stop_calling(caller).is_valid(),
+        !(system.stop_calling(caller).processes[caller].activity is AwaitingReply),
+        !(system.stop_calling(caller).processes[caller].activity is Sending),
+{
+    let after = system.stop_calling(caller);
+    assert(nobody_loses(system, after));
+    assert(nobody_dies(system, after));
+    receivers_stay(system, after);
+    if let Activity::Sending { endpoint } = system.processes[caller].activity {
+        let queue = system.senders[endpoint];
+        assert(queue.contains(caller));
+        let place = queue.index_of(caller);
+        let rest = queue.remove(place);
+        assert forall|p: nat| rest.contains(p) <==> p != caller && queue.contains(p) by {
+            if rest.contains(p) {
+                let found = rest.index_of(p);
+                let original = if found < place { found } else { found + 1 };
+                assert(queue[original] == p);
+            }
+            if p != caller && queue.contains(p) {
+                let found = queue.index_of(p);
+                let moved = if found < place { found } else { found - 1 };
+                assert(rest[moved] == p);
+            }
+        }
+        assert(rest.no_duplicates());
+    }
+    assert(after.queues_match());
+    assert(after.debts_match());
+    waiting_rights_stay(system, after, caller);
+    assert(after.nobody_waits_in_vain());
 }
 
 pub proof fn pause_keeps_the_system_valid(system: System, p: nat)

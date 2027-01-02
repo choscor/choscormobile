@@ -16,13 +16,15 @@ use choscormobile_sms::outbox::State;
 use choscormobile_sms::transfer::Encoded;
 use choscormobile_user::clock::{ticks, ticks_per_second};
 use choscormobile_user::heap::Heap;
-use choscormobile_user::kernel::{Received, Slot, call, receive_until, reply, unix_time_ns};
+use choscormobile_user::kernel::{Received, Slot, call_within, receive_until, reply, unix_time_ns};
 use choscormobile_user::layout::{MODEM_PAGE, PAGE_SIZE, STORE_WINDOW};
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::tell_about_texts;
 use choscormobile_user::store::{Answer, MOST_DEPOSITED_BYTES, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
-use choscormobile_user::texts::{ARRIVING, CLIENT, MOST_MODEM_OCTETS, SENDING, claim_texts_store};
+use choscormobile_user::texts::{
+    ARRIVING, CLIENT, MOST_MODEM_OCTETS, SENDING, claim_texts_store, report_silent_modem,
+};
 use core::fmt::Write as _;
 
 const REQUESTS: Slot = Slot(0);
@@ -35,6 +37,7 @@ const SECONDS_BEFORE_ANOTHER_TRY: i64 = 15;
 const NANOSECONDS_PER_SECOND: u64 = 1_000_000_000;
 const SECONDS_OF_REST: u64 = 1;
 const LONGEST_NAME: usize = 64;
+const PATIENCE_IN_SECONDS: u64 = 5;
 
 #[global_allocator]
 static HEAP: Heap = Heap::new();
@@ -50,7 +53,11 @@ struct Modem {
 impl Modem {
     fn ask(&mut self, request: wire::Request) -> Option<[u64; 3]> {
         let [first, second, third] = request.to_words();
-        let answer = call(MODEM, Message([first, second, third, 0]));
+        let request = Message([first, second, third, 0]);
+        let answer = call_within(PATIENCE_IN_SECONDS, MODEM, request);
+        if answer.status == Status::DeadlinePassed {
+            report_silent_modem(KEEPER);
+        }
         let [start, words @ ..] = answer.message.0;
         if answer.status != Status::Completed {
             self.lost_it |= self.start.take().is_some();

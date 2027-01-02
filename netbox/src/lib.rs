@@ -12,11 +12,12 @@ use choscormobile_internet::wire::{
 };
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_user::clock::{ticks, ticks_per_second};
-use choscormobile_user::kernel::{Slot, call};
+use choscormobile_user::kernel::{Slot, call_or_exit};
 use choscormobile_user::layout::{FROM_NETWORK, TO_NETWORK};
 use choscormobile_user::shared::Shared;
 
 const MILLISECONDS_PER_SECOND: Milliseconds = 1_000;
+const PATIENCE_IN_SECONDS: u64 = 10;
 pub const LONGEST_SLEEP: Milliseconds = 24 * 60 * 60 * MILLISECONDS_PER_SECOND;
 
 pub struct NetworkService {
@@ -96,7 +97,11 @@ impl NetworkService {
     }
 
     fn ask(&self, request: Request) -> Option<Words> {
-        let answer = call(self.endpoint, Message(request.to_words()));
+        let answer = call_or_exit(
+            PATIENCE_IN_SECONDS,
+            self.endpoint,
+            Message(request.to_words()),
+        );
         (answer.status == Status::Completed).then_some(answer.message.0)
     }
 }

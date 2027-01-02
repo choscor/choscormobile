@@ -14,12 +14,13 @@ const SERVICES: [&str; 7] = [
     "touch-driver",
 ];
 const CHECKS: [&str; 3] = ["attacker", "echo", "referee"];
-const APP: [&str; 13] = [
+const APP: [&str; 14] = [
     "appbox",
     "hoarder",
     "intruder",
     "keeper",
     "modembox",
+    "rogue",
     "netbox",
     "raider",
     "shell-service",
@@ -32,12 +33,13 @@ const APP: [&str; 13] = [
 const STORAGE: [&str; 2] = ["storebox", "store-checks"];
 const INTERNET: [&str; 2] = ["netbox", "net-checks"];
 const ENCRYPTION: [&str; 3] = ["netbox", "tlsbox-on-trial", "tls-checks"];
-const ONLINE: [&str; 14] = [
+const ONLINE: [&str; 15] = [
     "appbox",
     "hoarder",
     "intruder",
     "keeper",
     "modembox",
+    "rogue",
     "netbox",
     "raider",
     "shell-service",

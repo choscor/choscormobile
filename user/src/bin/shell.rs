@@ -3,9 +3,9 @@
 
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_shell::{
-    Alarms, AppId, Area, Attempt, Background, CONTACTS, Edges, Effect, FILES, Guard, Light,
-    MESSAGES, NewTexts, Outcome, PHOTOS, Phase as Contact, Preferences, Report, Request, Ringer,
-    Shell, Slot as AppSlot, Surface, Touch as Contacted, Turn, is_passcode,
+    Alarms, AppId, Area, Attempt, Background, CONTACTS, Chime, Edges, Effect, FILES, Guard, Latest,
+    Light, MESSAGES, NewTexts, Outcome, PHOTOS, Phase as Contact, Preferences, Report, Request,
+    Ringer, Shell, Slot as AppSlot, Surface, Touch as Contacted, Turn, is_passcode,
 };
 use choscormobile_user::button::ButtonService;
 use choscormobile_user::clock::{minute_of_day, ticks, ticks_per_second, ticks_to_ns};
@@ -125,6 +125,8 @@ struct System {
     kept_alarms: [u64; ALARMS],
     ringer: Ringer,
     speaker_plays: bool,
+    chime: Chime,
+    waiting_texts: Latest,
     texts: NewTexts,
     home_runs: bool,
     damage: Option<Area>,
@@ -328,6 +330,8 @@ fn main(_: u64) {
         kept_alarms: [0; ALARMS],
         ringer: Ringer::Quiet,
         speaker_plays: false,
+        chime: Chime::rested(),
+        waiting_texts: Latest::NONE,
         texts: NewTexts::NONE,
         home_runs: true,
         damage: Some(edges.screen),
@@ -377,11 +381,18 @@ fn start(surface: Surface, argument: u64) {
     restart(process(surface), argument);
 }
 
-fn play(tone: Tone) {
+fn play(tone: Tone) -> bool {
     if is_stopped(SPEAKER_PROCESS) {
         restart(SPEAKER_PROCESS, 0);
     }
-    SpeakerService(SPEAKER).play(tone);
+    has_answered(SpeakerService(SPEAKER).play(tone))
+}
+
+fn has_answered(answer: Option<bool>) -> bool {
+    if answer.is_none() {
+        stop(SPEAKER_PROCESS);
+    }
+    answer.is_some()
 }
 
 fn area(rectangle: Rectangle) -> Area {
@@ -412,11 +423,7 @@ impl System {
         if request.status == Status::Completed && request.badge == TEXTS {
             reply(Message::default());
             let waiting = u32::try_from(request.message.0[1]).unwrap_or(u32::MAX);
-            if self.texts.count(waiting) && !self.ringer.is_loud() {
-                play(Tone::Message);
-            }
-            self.apply(Effect::Report);
-            self.tell_messages();
+            self.waiting_texts.learn(waiting);
         } else if request.status == Status::Completed {
             self.respond(&request);
         }
@@ -427,9 +434,24 @@ impl System {
             self.notice_stopped();
         }
         self.rest_background();
+        self.hear_about_texts();
         self.keep_alarms();
         self.sound();
         self.show();
+    }
+
+    fn hear_about_texts(&mut self) {
+        let Some(waiting) = self.waiting_texts.take() else {
+            return;
+        };
+        if self.texts.count(waiting)
+            && !self.ringer.is_loud()
+            && self.chime.may_sound(milliseconds())
+        {
+            play(Tone::Message);
+        }
+        self.apply(Effect::Report);
+        self.tell_messages();
     }
 
     fn keep_alarms(&mut self) {
@@ -453,6 +475,7 @@ impl System {
             self.alarms.next_change(),
             self.ringer.next_change(),
             self.background.next_change(),
+            self.waiting_texts.next_change(),
         ];
         let longest = if is_on {
             LONGEST_SLEEP
@@ -501,6 +524,7 @@ impl System {
             self.now = now;
             self.change(|shell, effects| shell.advance(elapsed, |effect| effects.push(effect)));
             self.ringer.advance(elapsed);
+            self.waiting_texts.advance(elapsed);
             let has_rung = self.alarms.advance(elapsed);
             if self.guard.advance(elapsed) | has_rung {
                 self.apply(Effect::Report);
@@ -556,10 +580,10 @@ impl System {
             return;
         }
         self.speaker_plays = is_loud;
-        if is_loud {
-            play(Tone::Alarm);
-        } else {
-            SpeakerService(SPEAKER).silence();
+        if !is_loud {
+            has_answered(SpeakerService(SPEAKER).silence());
+        } else if !play(Tone::Alarm) {
+            self.ringer.speaker_did_not_answer();
         }
     }
 

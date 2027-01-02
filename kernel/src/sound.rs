@@ -108,3 +108,7 @@ pub fn look_at_requests() -> bool {
 pub fn take_interrupt(slot: usize) -> bool {
     SPEAKER.take_interrupt(slot)
 }
+
+pub fn listen_again() {
+    SPEAKER.listen_again();
+}

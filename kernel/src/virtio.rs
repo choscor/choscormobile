@@ -2,7 +2,7 @@ use crate::board::{DEVICE_SLOT_BYTES, DEVICE_SLOTS, FIRST_DEVICE_SLOT};
 use crate::interrupts;
 use crate::memory::{kernel_memory, kernel_register};
 use core::arch::asm;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const MAGIC: u64 = 0x000;
 const VERSION: u64 = 0x004;
@@ -82,15 +82,21 @@ impl Queue {
     }
 }
 
-pub struct Device(AtomicUsize);
+pub struct Device {
+    slot: AtomicUsize,
+    is_muted: AtomicBool,
+}
 
 impl Device {
     pub const fn absent() -> Self {
-        Self(AtomicUsize::new(NO_DEVICE))
+        Self {
+            slot: AtomicUsize::new(NO_DEVICE),
+            is_muted: AtomicBool::new(false),
+        }
     }
 
     fn slot(&self) -> Option<usize> {
-        Some(self.0.load(Ordering::Relaxed)).filter(|slot| *slot != NO_DEVICE)
+        Some(self.slot.load(Ordering::Relaxed)).filter(|slot| *slot != NO_DEVICE)
     }
 
     pub fn start(&self, kind: Kind, features: u32, queues: &[(u32, &Queue)]) -> bool {
@@ -115,15 +121,17 @@ impl Device {
             return false;
         }
         write(slot, STATUS, agreed | DRIVER_READY);
-        self.0.store(slot, Ordering::Relaxed);
+        self.slot.store(slot, Ordering::Relaxed);
+        self.is_muted.store(false, Ordering::Relaxed);
         interrupts::enable_device(slot);
         true
     }
 
     pub fn stop(&self) {
         if let Some(slot) = self.slot() {
+            interrupts::disable_device(slot);
             reset(slot);
-            self.0.store(NO_DEVICE, Ordering::Relaxed);
+            self.slot.store(NO_DEVICE, Ordering::Relaxed);
         }
     }
 
@@ -140,8 +148,18 @@ impl Device {
         let is_ours = self.slot() == Some(slot);
         if is_ours {
             write(slot, INTERRUPT_ACKNOWLEDGE, read(slot, INTERRUPT_STATUS));
+            interrupts::disable_device(slot);
+            self.is_muted.store(true, Ordering::Relaxed);
         }
         is_ours
+    }
+
+    pub fn listen_again(&self) {
+        if self.is_muted.swap(false, Ordering::Relaxed)
+            && let Some(slot) = self.slot()
+        {
+            interrupts::listen_to_device_again(slot);
+        }
     }
 
     pub fn first_setting(&self) -> u64 {

@@ -7,28 +7,26 @@ use choscormobile_tls::wire::{
     LONGEST_HOST, Permission, Request, Words, count_from_words, opened_from_words, read_from_words,
     state_from_words,
 };
-use choscormobile_user::kernel::{Slot, call};
+use choscormobile_user::kernel::{Slot, call, call_within};
 use choscormobile_user::shared::Shared;
+use core::cell::Cell;
+
+const PATIENCE_IN_SECONDS: u64 = 15;
 
 pub struct Internet {
     endpoint: Slot,
     window: Shared,
     pass: Pass,
+    is_silent: Cell<bool>,
 }
 
 pub struct Permissions(pub Slot);
 
-fn ask(endpoint: Slot, words: Words) -> Option<Words> {
-    let answer = call(endpoint, Message(words));
-    (answer.status == Status::Completed).then_some(answer.message.0)
-}
-
 impl Permissions {
     #[must_use]
     pub fn set(&self, permission: Permission) -> bool {
-        ask(self.0, permission.to_words())
-            .and_then(count_from_words)
-            .is_some()
+        let answer = call(self.0, Message(permission.to_words()));
+        answer.status == Status::Completed && count_from_words(answer.message.0).is_some()
     }
 }
 
@@ -38,6 +36,7 @@ impl Internet {
         Self {
             endpoint,
             pass,
+            is_silent: Cell::new(false),
             window: Shared::new(window, WINDOW_BYTES),
         }
     }
@@ -90,6 +89,12 @@ impl Internet {
     }
 
     fn ask(&self, request: Request) -> Option<Words> {
-        ask(self.endpoint, request.to_words(self.pass))
+        if self.is_silent.get() {
+            return None;
+        }
+        let request = Message(request.to_words(self.pass));
+        let answer = call_within(PATIENCE_IN_SECONDS, self.endpoint, request);
+        self.is_silent.set(answer.status == Status::DeadlinePassed);
+        (answer.status == Status::Completed).then_some(answer.message.0)
     }
 }

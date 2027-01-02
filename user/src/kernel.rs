@@ -1,3 +1,4 @@
+use crate::clock::{ticks, ticks_per_second};
 use choscormobile_kcore::abi::KernelCall;
 use choscormobile_kcore::system::{Message, ReceivedRight, Status};
 use core::arch::asm;
@@ -26,6 +27,22 @@ impl Received {
 
 pub fn call(endpoint: Slot, message: Message) -> Received {
     enter_kernel(KernelCall::Call as u64, endpoint.0, message)
+}
+
+pub fn call_within(seconds: u64, endpoint: Slot, message: Message) -> Received {
+    call_until(ticks() + seconds * ticks_per_second(), endpoint, message)
+}
+
+pub fn call_until(deadline: u64, endpoint: Slot, message: Message) -> Received {
+    enter(KernelCall::Call as u64, endpoint.0, message, 0, deadline)
+}
+
+pub fn call_or_exit(seconds: u64, endpoint: Slot, message: Message) -> Received {
+    let answer = call_within(seconds, endpoint, message);
+    if answer.status == Status::DeadlinePassed {
+        exit();
+    }
+    answer
 }
 
 pub fn receive(endpoint: Slot) -> Received {
