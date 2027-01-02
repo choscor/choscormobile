@@ -81,7 +81,7 @@ pub struct Document {
 }
 
 impl NodeId {
-    const fn index(self) -> usize {
+    pub(crate) const fn index(self) -> usize {
         self.0 as usize
     }
 }

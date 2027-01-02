@@ -9,5 +9,9 @@ publish = false
 doctest = false
 bench = false
 
+[dependencies]
+choscormobile-math = { path = "../math" }
+choscormobile-ui = { path = "../ui" }
+
 [lints.rust]
 unsafe_code = "forbid"

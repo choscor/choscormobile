@@ -56,7 +56,7 @@ jobs:
               fi
           }
           built=(. ':!*.md' ':!.claude' ':!check.sh' ':!deny.toml' ':!tools' ':!proofs' ':!prove.sh' ':!app.sh' ':!.luaurc')
-          only_apps=(':!app' ':!appbox' ':!apphost' ':!apps' ':!catalog' ':!clib' ':!keeper' ':!luau' ':!modem' ':!package' ':!page' ':!sdk' ':!sms' ':!system' ':!textbox' ':!third_party' ':!ui')
+          only_apps=(':!app' ':!appbox' ':!apphost' ':!apps' ':!catalog' ':!clib' ':!keeper' ':!luau' ':!math' ':!modem' ':!package' ':!page' ':!sdk' ':!sms' ':!system' ':!textbox' ':!third_party' ':!ui')
           echo 'code=true' | tee -a "$GITHUB_OUTPUT"
           needs planted check.sh deny.toml tools rust-toolchain.toml .github
           needs tests "${built[@]}" ':!kernel' ':!sim.sh' ':!user'
