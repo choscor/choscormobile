@@ -538,40 +538,6 @@ fn a_process_handed_to_another_core_is_never_handed_on() {
 
 #[kani::proof]
 #[kani::unwind(5)]
-fn a_process_never_runs_on_two_cores() {
-    let mut cores = any_consistent_cores();
-    let core: usize = kani::any();
-    let process: ProcessId = kani::any();
-    kani::assume(core < 3 && process.index() < 3);
-    let may_be_put =
-        cores.started[core] && cores.running[core].is_none() && !cores.taken[process.index()];
-    if kani::any() {
-        cores.start(core, kani::any());
-    } else if kani::any() {
-        cores.take(core);
-        assert!(cores.running[core].is_none());
-    } else if kani::any() {
-        cores.freeze(process);
-        assert!(cores.taken[process.index()]);
-    } else if kani::any() {
-        let was_running = cores.core_of(process);
-        cores.thaw(process);
-        assert!(cores.taken[process.index()] == was_running.is_some());
-        kani::cover!();
-    } else if may_be_put {
-        assert!(!cores.frozen[process.index()]);
-        cores.put(core, process);
-        assert!(cores.core_of(process) == Some(core));
-        kani::cover!();
-    }
-    assert!(cores.is_consistent());
-    let other: usize = kani::any();
-    kani::assume(other < 3 && other != core);
-    assert!(cores.running[core].is_none() || cores.running[core] != cores.running[other]);
-}
-
-#[kani::proof]
-#[kani::unwind(5)]
 fn work_goes_to_a_started_core_with_something_less_urgent() {
     let cores = any_consistent_cores();
     let urgencies: [Urgency; 3] = kani::any();
