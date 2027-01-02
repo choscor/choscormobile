@@ -13,6 +13,13 @@ const PROGRAM_HEADER_BYTES: usize = 56;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if let [key, public] = &arguments[..] {
+        let maker = read_or_make_key(Path::new(key))?.maker().bytes();
+        if fs::read(public).ok().as_deref() != Some(&maker[..]) {
+            fs::write(public, maker)?;
+        }
+        return Ok(());
+    }
     let [kernel, age, version, key, public, image] = &arguments[..] else {
         return Err("give KERNEL AGE VERSION SECRET_KEY PUBLIC_KEY IMAGE".into());
     };
@@ -34,7 +41,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     if trusted(&signed, &maker, age) != Ok(system) {
         return Err("the new signature is wrong".into());
     }
-    fs::write(public, maker.bytes())?;
+    if fs::read(public).ok().as_deref() != Some(&maker.bytes()[..]) {
+        fs::write(public, maker.bytes())?;
+    }
     fs::write(image, signed)?;
     Ok(())
 }

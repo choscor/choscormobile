@@ -76,6 +76,12 @@ SETTINGS_APP=53,544
 DARK_COLORS=180,312
 VIETNAMESE=255,236
 INTERNET_IN_SETTINGS=100,138
+UPDATE_IN_SETTINGS=100,186
+LOOK_FOR_UPDATE=100,200
+UPDATE_ADDRESS=https://10.0.2.101
+UPDATABLE_PICTURE=target/updatable.ppm
+UPDATE_PICTURE=target/update.ppm
+UPDATE_QUESTION_PICTURE=target/update-question.ppm
 ADDRESS_PICTURE=target/address.ppm
 CHANGED_SETTINGS_PICTURE=target/settings.ppm
 CHANGED_HOME_PICTURE=target/settings-home.ppm
@@ -202,7 +208,7 @@ MINUTES_FOR_A_PHONE=${MINUTES_FOR_A_PHONE:-10}
 BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
-PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test settings_test intruder_test raider_test turncoat_test rogue_test mutiny_test hoarder_test speaker_test online_test browser_test)
+PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test settings_test intruder_test raider_test turncoat_test rogue_test mutiny_test hoarder_test speaker_test online_test browser_test update_test)
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
 CORES=${CORES:-2}
@@ -364,7 +370,8 @@ build_with_app() {
     say "Building the whole phone (feature $feature)"
     get_app_engine
     create_authority
-    CHOSCORMOBILE_TEST_AUTHORITY=$PWD/$AUTHORITY/certificate.der \
+    create_system_key
+    CHOSCORMOBILE_TEST_AUTHORITY=$PWD/$AUTHORITY/certificate.der CHOSCORMOBILE_SYSTEM_MAKER=$PWD/$SYSTEM_MAKER \
         rustup run "$RUST_VERSION" cargo build --release --locked --features "$feature"
     sign_system
     create_dirty_ram
@@ -463,6 +470,11 @@ sign_with() {
     shift 2
     rustup run "$RUST_VERSION" cargo run --quiet --release --locked --target host-tuple --target-dir "$HOST_BUILD" \
         --package choscormobile-signer -- "$IMAGE" "$age" "$version" "$@"
+}
+
+create_system_key() {
+    rustup run "$RUST_VERSION" cargo run --quiet --release --locked --target host-tuple --target-dir "$HOST_BUILD" \
+        --package choscormobile-signer -- "$SYSTEM_KEY" "$SYSTEM_MAKER"
 }
 
 sign_system() {
@@ -1077,6 +1089,102 @@ read_after_restart() {
     tap "$READ_BUTTON"
     wait_for_lines 3 'read ' "$log"
     echo '{"execute":"quit"}'
+}
+
+write_answer() {
+    printf 'HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %s\r\n\r\n' "$(wc -c <"$1" | tr -d ' ')" >"$2"
+    cat "$1" >>"$2"
+}
+
+publish_update() {
+    local folder=$1 system=$2 version=$3 part number=0
+    split -b 1048576 "$system" "$folder/part-"
+    for part in "$folder"/part-*; do
+        number=$((number + 1))
+        write_answer "$part" "$folder/system-$version-$number"
+        rm "$part"
+    done
+    printf '%s %s\n' "$version" "$number" >"$folder/about-update"
+    write_answer "$folder/about-update" "$folder/version"
+}
+
+look_for_update() {
+    tap "$SETTINGS_APP"
+    wait_for_line 'app 9 is open\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    shows "$UPDATABLE_PICTURE"
+    tap "$UPDATE_IN_SETTINGS"
+    shows "$UPDATE_PICTURE"
+    tap "$LOOK_FOR_UPDATE"
+}
+
+install_update() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    choose_passcode
+    look_for_update
+    shows "$UPDATE_QUESTION_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$ANSWER_ALLOW"
+    wait_for_line 'can be installed\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$LOOK_FOR_UPDATE"
+    wait_for_line 'of the system is installed\|an update\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    echo '{"execute":"quit"}'
+}
+
+open_after_update() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    enter "${PASSCODE[@]}"
+    wait_for_home "$APP_PICTURE"
+    sleep "$SECONDS_TO_SETTLE"
+    echo '{"execute":"quit"}'
+}
+
+draw_update_steps() {
+    local taps=() key
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}" "$SETTINGS_APP"; do taps+=(--tap "$key"); done
+    draw_here "$UPDATABLE_PICTURE" "${taps[@]}"
+    taps+=(--tap "$UPDATE_IN_SETTINGS")
+    draw_here "$UPDATE_PICTURE" "${taps[@]}"
+    draw_here "$UPDATE_QUESTION_PICTURE" "${taps[@]}" --tap "$LOOK_FOR_UPDATE"
+}
+
+update_test() {
+    local -x CHOSCORMOBILE_UPDATES=$UPDATE_ADDRESS
+    build_with_app online
+    draw_expected
+    local folder newer=target/newer-system copy
+    local refused_log=target/update-refused.log log=target/update.log trial_log=target/update-trial.log last_log=target/update-works.log
+    say 'Fetching and installing a newer system in Settings'
+    draw_update_steps
+    folder=$(mktemp -d)
+    connect_to_servers "$folder"
+    sign_with "$SYSTEM_AGE" "$((SYSTEM_VERSION + 1))" "$SYSTEM_KEY" "$SYSTEM_MAKER" "$newer"
+    publish_update "$folder" "$newer" "$((SYSTEM_VERSION + 1))"
+    create_phone
+    KEEPS_PHONE=1
+    run_phone "$log" install_update
+    run_phone "$trial_log" open_after_update
+    run_phone "$last_log" open_after_update
+    for copy in 1 2; do copy_is_marked_as_working "$copy" || die "copy $copy of the system did not count as working after the update"; done
+    printf 'changed' | dd of="$folder/system-$((SYSTEM_VERSION + 1))-2" bs=1 seek=500000 conv=notrunc 2>/dev/null
+    create_phone
+    run_phone "$refused_log" install_update
+    run_phone "$refused_log.after" open_after_update
+    KEEPS_PHONE=0
+    NETWORK=
+    sleep 0.2
+    rm -rf "$folder"
+    ! grep 'never saw\|PANIC\|stopped' "$log" "$trial_log" "$last_log" "$refused_log" "$refused_log.after" || die "updating the system went wrong, see $log and $INSTALL_PICTURE"
+    grep "version $((SYSTEM_VERSION + 1)) of the system is installed" "$log" >/dev/null || die "the update was not installed, see $log"
+    grep 'copy 2 of the system .* on trial' "$trial_log" >/dev/null || die "the new system did not start on trial, see $trial_log"
+    grep 'this copy of the system works' "$trial_log" >/dev/null || die "the new system never counted as working, see $trial_log"
+    grep 'copy 2 of the system is signed by its maker$' "$last_log" >/dev/null || die "the new system did not stay, see $last_log"
+    grep 'an update was refused: Changed' "$refused_log" >/dev/null || die "a changed update was not refused, see $refused_log"
+    grep 'copy 1 of the system is signed by its maker$' "$refused_log.after" >/dev/null || die "a changed update kept the phone from starting, see $refused_log.after"
+    say 'Update test passed: Settings fetched a newer system from OpenSSL, the phone installed it beside the old one, started it on trial and kept it once the passcode opened the storage; it refused a changed one and went on with the old system'
 }
 
 what_was_read() { tr -d '\r' <"$1" | grep -o -E '(not read [a-zA-Z]+|read [0-9 ]+)$' | tr '\n' ','; }

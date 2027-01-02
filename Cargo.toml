@@ -81,6 +81,12 @@ opt-level = 2
 [profile.dev.package.choscormobile-sms]
 opt-level = 2
 
+[profile.dev.package.choscormobile-startup]
+opt-level = 2
+
+[profile.dev.package.choscormobile-signature]
+opt-level = 2
+
 [profile.dev.package.choscormobile-store]
 opt-level = 2
 

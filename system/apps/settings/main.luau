@@ -4,6 +4,7 @@ local look = require("./shared/look")
 local say = require("./shared/words")
 local storage = require("./storage")
 local ui = require("@choscormobile/ui")
+local update = require("./update")
 
 type Name =
 	"language"
@@ -85,7 +86,12 @@ return function()
 
 	local function form(): ui.View
 		return ui.Form({
-			ui.Section({}, { link("Internet", "internet") }):style(look.Rows),
+			ui.Section({}, {
+				link("Internet", "internet"),
+				if space.value and space.value.system and space.value.system.updates
+					then link(say({ en = "System update", vi = "Cập nhật hệ thống" }), "update")
+					else false,
+			}):style(look.Rows),
 			ui.Section({
 				footer = say({
 					en = "Automatic is dark in the evening and at night.",
@@ -157,6 +163,11 @@ return function()
 						say({ en = "The network can't be read", vi = "Không đọc được mạng" }),
 						{ icon = "settings" }
 					),
+			})
+		end
+		if page == "update" then
+			return ui.Screen(say({ en = "System update", vi = "Cập nhật hệ thống" }), {
+				if space.value and space.value.system then update(space.value.system) else ui.Spacer(),
 			})
 		end
 		return ui.Screen(say({ en = "Apps and storage", vi = "Ứng dụng và bộ nhớ" }), {

@@ -24,6 +24,7 @@ pub mod text;
 pub mod texts;
 pub mod thread;
 pub mod touch;
+pub mod updates;
 
 use core::panic::PanicInfo;
 

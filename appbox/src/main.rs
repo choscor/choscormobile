@@ -27,6 +27,7 @@ use choscormobile_user::shell::{
 use choscormobile_user::store::{Answer, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
 use choscormobile_user::touch::{Phase, TimedTouch};
+use choscormobile_user::updates::{PIECE, Progress, Wish, ask_to_update};
 use core::fmt::Write as _;
 use core::mem::take;
 
@@ -510,6 +511,15 @@ impl Running {
                 .app
                 .answer(request.number, if is_known { &found } else { &[] });
         }
+        if request.kind == "settings update" {
+            let progress = self.update_system(request);
+            let name = progress.map(Progress::name);
+            let found = name.as_ref().map(|name| [name.as_bytes()]);
+            return self.app.answer(
+                request.number,
+                found.as_ref().map_or(&[], |found| &found[..]),
+            );
+        }
         if request.kind == "settings internet" {
             let is_done = self.decide_to_connect(&request.text);
             return self
@@ -532,6 +542,14 @@ impl Running {
             _ => found.filter(|_| self.shell.ask(CHANGE_PASSCODE, NO_APP)),
         };
         self.app.answer_about_settings(request, found)
+    }
+
+    fn update_system(&mut self, request: &Request) -> Option<Progress> {
+        let wish = Wish::from_name(&request.text)?;
+        if wish == Wish::Add {
+            self.store.as_mut()?.save(PIECE, &request.data).ok()?;
+        }
+        ask_to_update(KEEPER, self.ticket?, wish)
     }
 
     fn decide_to_connect(&self, text: &str) -> bool {

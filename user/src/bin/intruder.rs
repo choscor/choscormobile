@@ -16,6 +16,7 @@ use choscormobile_user::shell::{
 };
 use choscormobile_user::text::Console;
 use choscormobile_user::texts::claim_texts;
+use choscormobile_user::updates::{Wish, ask_to_update};
 use core::fmt::Write as _;
 
 const CONSOLE: Slot = Slot(0);
@@ -114,6 +115,13 @@ fn freeze(console: &mut Console) {
     }
     if learned > 0 {
         let _ = writeln!(console, "FAILED an app learned which apps are installed");
+    }
+    let may_update = |guess| ask_to_update(KEEPER, guess, Wish::Start).is_some();
+    if (0..GUESSES).map(Ticket).chain([ticket]).any(may_update) {
+        let _ = writeln!(
+            console,
+            "FAILED an app other than Settings replaced the system"
+        );
     }
     KeeperService(SHELL).report(Outcome::Failed, 0);
     let dark = Preferences::NEW.with("colors", "dark").unwrap_or_default();

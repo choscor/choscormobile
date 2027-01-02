@@ -2,6 +2,7 @@
 
 extern crate alloc;
 
+pub mod install;
 pub mod place;
 
 use alloc::vec::Vec;

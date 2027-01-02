@@ -82,7 +82,14 @@ pub fn salt(secret: &Node, extra: &Node, message: &[&[u8]]) -> Node {
 }
 
 pub fn choices(salt: &Node, seed: &Node, root: &Node, message: &[&[u8]]) -> [u8; CHOICE_BYTES] {
-    let digest = Sha256::default().with(&[salt, seed, root]).with(message);
+    chosen_by(salt, seed, start_choosing(salt, seed, root).with(message))
+}
+
+pub fn start_choosing(salt: &Node, seed: &Node, root: &Node) -> Sha256 {
+    Sha256::default().with(&[salt, seed, root])
+}
+
+pub fn chosen_by(salt: &Node, seed: &Node, digest: Sha256) -> [u8; CHOICE_BYTES] {
     let spread = Sha256::of(&[salt, seed, &digest.finish(), &[0; 4]]);
     let mut choices = [0; CHOICE_BYTES];
     choices.copy_from_slice(&spread[..CHOICE_BYTES]);

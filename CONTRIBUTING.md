@@ -199,6 +199,8 @@ screen and who gets each touch:
   `ui.settings.changePasscode()` locks the phone, and the lock screen asks for the old passcode and
   then for a new one. Only built-in number 8, Settings, can change anything, and only while it is
   in front. No app sees a passcode.
+- `ui.settings.updateSystem(step, piece)` lets Settings, and no other app, install a new system: `start`, then
+  `add` with each piece, then `finish`, and `look` until the answer isn't `working` any more.
 - `ui.settings.storage()` tells Settings, and no other app, the free and total bytes of the storage,
   the system's version, and each app with its `id`, name, icon, color, `size` and `canRemove`. The size
   is what its files take, with the package of an installed app. `ui.settings.removeApp(id)` only goes
@@ -605,11 +607,19 @@ the system. When neither can be used, the loader says why and turns the phone of
   fails doesn't lock out the old one. Once it works and has a higher age, the old one is refused for good.
 - The marks only decide which copy goes first. A whole, signed and new enough copy is never refused because
   of its marks, whatever anyone wrote there.
-- The updater is the only process that reaches the flash memory, and only the page with the marks of the
-  running copy. A hostile updater could erase those marks, which starts a new trial, or use up the tries, which
+- The updater reaches one page of the flash memory, the one with the marks of the running copy. A hostile updater could erase those marks, which starts a new trial, or use up the tries, which
   starts the other copy if that one is signed and new enough. It reaches neither the copies nor the age.
-- Nothing restarts a phone whose new system hangs or stops. The person turns it off and on again. A phone
-  doesn't receive updates yet: only `sim.sh` puts a second copy into the flash memory.
+- Settings fetches an update over HTTPS in pieces of at most 1 MiB. `CHOSCORMOBILE_UPDATES`, set while building,
+  says from where: `version` holds the newest version and its number of pieces, such as `7 10`, and
+  `system-7-1` up to `system-7-10` are the signed system cut into pieces. Without that address Settings has no
+  page for updates, and there is no server for a real release yet.
+- A process of its own, `updater/src/installer.rs`, writes the pieces over the copy that isn't running and reads each
+  back. It is stopped until Settings starts it. The kernel gives it the other copy and its marks, never
+  the running copy, its marks or the age. Settings only hands over bytes, and the signature decides.
+- The installer refuses a system that isn't newer, has a lower age or is too large before it changes anything.
+  It erases the first word of the old copy first, and writes that of the new one last, when everything has arrived
+  and the signature fits. Until then the loader sees an empty place. The phone has no second copy meanwhile.
+- Nothing restarts a phone whose new system hangs or stops. The person turns it off and on again.
 - What the loader leaves out of the check: the files that the emulator hands to the kernel, and the
   device tree, which describes the hardware.
 
@@ -827,6 +837,7 @@ tools:
 | Fixed permissions | `./check.sh`, and every build of the kernel | The list of processes compiled into each kernel, so the build fails when it breaks a rule. No two apps share memory, call each other or look the same to a service, and no app holds a device or can stop a process or turn the phone off. The services that read what strangers send are no more urgent than apps. Nobody receives another's messages, sees shared memory that wasn't cleared at boot, or can change where a device writes, and everything that is guaranteed fits the memory together. It covers the rights that processes start with, not those that a service gives out later |
 | Signed system | `cargo test --release -p choscormobile-startup -p choscormobile-slots --target <your computer>`, and `./sim.sh boot` | A change in any tried byte, another signer, and a file that is too short or too long are refused, and so is an older system. The counter reaches every age, never goes back, and a cut at any write leaves an age between the old and the new one. In the emulator, seven wrong systems don't start, and the right one does in every other test. It is tested, not proved |
 | Two copies of the system | `./prove.sh` (Kani), `cargo test --release -p choscormobile-slots --test every_order --target <your computer>`, `./sim.sh boot` and `./sim.sh app` | Proved for every version and everything that can stand in the marks: the loader looks at both copies, a copy that failed never goes before one that may work, and otherwise the newer goes first. Counting a try never makes a copy count as working. Tested in every order of starts, power cuts while a try or a mark is written, new copies and damage, for five systems of which two never work: a whole copy that is new enough always starts, an older age never comes back, and a good copy that may work is reached after at most 3 failed starts. In the emulator, a new system that fails three times gives way to the old one, one that works locks the old one out, and the phone counts as working after the passcode, not before. Writing to the flash chip itself is only tested |
+| Installing an update | `cargo test --release -p choscormobile-startup --test install --target <your computer>`, `./sim.sh app`, and as part of `./sim.sh test`, with OpenSSL | A power cut at every step of an installation, with a write or erase cut in half, leaves the old copy, no copy or the whole new one with fresh marks. An update that isn't newer, has a lower age or is too large changes nothing, one that is changed, cut, longer or signed by someone else never gets its first word, and a word that the chip doesn't take is noticed. In the emulator, Settings fetches a newer system from OpenSSL's server, the phone starts it on trial and keeps it, and goes on with the old one after a changed piece. An app other than Settings can't start an installation. It is tested, not proved. Cutting the power of the whole phone while it installs isn't tested |
 | Random attacks | `./sim.sh storm`, 40 boots every night and 1 for each change to what boots | Six programs make random kernel calls, with random rights, addresses and deadlines, and give memory back and check that what they get is empty and what they keep is unchanged, while a watcher stops and restarts them, 5,000 rounds for each boot, once on one core, once on four, and once on two slow and two fast ones. The kernel is built with its own checks on, so after every call it tests all its messaging rules, and that stopped programs keep no memory or deadline. `STORM_SEED` repeats the same random choices, but the timing can differ slightly, and on four cores it always differs. That an urgent program never waits for a whole turn is checked on one core only, because on four the emulator's own threads wait for this computer |
 | Long use | `./sim.sh long` and `LONG_CORES=2 ./sim.sh long`, each for three hours every night | The whole phone in the emulator, used again and again: six apps open, a seventh stops at once, and the button turns the screen off and on. Every screen has to appear, the first app has to count every tap, and no part of the phone may keep more rights, get more than 10% slower, or take more than 10% and two pages more memory in the second half than in the first. A slower leak goes unnoticed. The kernel is built with a counter that prints this at each press of the button. On 2 cores the time depends on what else the computer does, so there the test prints the time for each round but doesn't check it. It installs one app once, and doesn't restart the phone |
 | Days of use | `LONG_PARTS=15 LONG_PART=1 ./sim.sh long`, then the same with `LONG_PART=2` and so on, every Saturday for 75 hours | The test of the row above for three days on 2 cores, with one phone that is never restarted. GitHub stops a job after 6 hours, so each part saves the running phone with its memory, and the next part goes on with it. The phone stands still between two parts, and its clock then jumps. The emulator can't save a speaker, so this phone has none. Any part fails as soon as a screen doesn't appear, and growth is judged over all parts at the end |
@@ -939,9 +950,9 @@ What this leaves open:
 | `prove.sh`, `proofs/` | Runs every proof, and the proved description of the messaging rules |
 | `check.sh`, `deny.toml`, `tools/check` | The code checks and their rules |
 | `loader/` | Starts first, and starts the system only when its signature is right. `boot.s` is its handwritten assembly |
-| `startup/` | The form of a signed system and the check of its signature, without unsafe code |
+| `startup/` | The form of a signed system, the check of its signature, and the steps that install one, without unsafe code |
 | `slots/` | Which of the two copies of the system starts, their marks, the counter for the age, and where each lies in flash memory. `flash.rs` writes to the chip |
-| `updater/` | The process that says that the running copy of the system works |
+| `updater/` | Two processes: one says that the running copy of the system works, and `installer.rs` writes an update over the other copy |
 | `signer/` | Signs the system on the computer that built it |
 | `settings/` | Reads the files that the emulator hands over to the kernel |
 | `notice/` | Draws the reason on the screen when the kernel has to stop |
