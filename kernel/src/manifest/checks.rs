@@ -1,9 +1,9 @@
 use super::{
     BUTTON_PROCESS, CONSOLE_PROCESS, DISK_DATA, DISK_PROCESS, DISPLAY_PROCESS, DRAWING_TO_WRITE,
-    Entry, Region, SERVICES, SHARED_BY_SERVICES, SOUND_SAMPLES, SPEAKER_PROCESS, TOUCH_PROCESS,
-    URGENCY_OF_APPS, URGENCY_OF_SERVICES, View, ViewAccess, button, console, delivery_in, disk,
-    display, endpoint_of, print_as, receive_at, send_to, service, speaker, touch,
-    with_regions_of_services,
+    Entry, NET_RECEIVED, NET_TO_SEND, NETWORK_PROCESS, Region, SERVICES, SHARED_BY_SERVICES,
+    SOUND_SAMPLES, SPEAKER_PROCESS, TOUCH_PROCESS, URGENCY_OF_APPS, URGENCY_OF_SERVICES, View,
+    ViewAccess, button, console, delivery_in, disk, display, endpoint_of, network, print_as,
+    receive_at, send_to, service, speaker, touch, with_regions_of_services,
 };
 use crate::programs::{ATTACKER, ECHO, REFEREE};
 use choscormobile_kcore::capability::{Capability, ProcessId};
@@ -17,7 +17,7 @@ const ECHO_PROCESS: usize = SERVICES;
 const SPARE_PROCESS: usize = SERVICES + 1;
 const FIRST_ATTACKER_PROCESS: usize = SERVICES + 2;
 const REFEREE_PROCESS: usize = PROCESSES - 1;
-const REFEREE_RIGHTS: usize = 12 + 2 * ATTACKERS;
+const REFEREE_RIGHTS: usize = 14 + 2 * ATTACKERS;
 const REFEREE_QUOTA: u16 = 128;
 const URGENCY_OF_REFEREE: Urgency = Urgency(1);
 
@@ -28,6 +28,8 @@ const DELIVERY_REGION: Region = Region::after(SPARE_REGION, 2);
 const SHARED_VIEW_ADDRESS: u64 = 0x6000_0000;
 const PRIVATE_VIEW_ADDRESS: u64 = 0x6010_0000;
 const DISK_DATA_ADDRESS: u64 = 0x6410_0000;
+const NET_RECEIVED_ADDRESS: u64 = 0x6C10_0000;
+const NET_TO_SEND_ADDRESS: u64 = 0x6C20_0000;
 const SPARE_VIEW_ADDRESS: u64 = 0x6020_0000;
 
 pub const DELIVERY: Option<Region> = Some(DELIVERY_REGION);
@@ -35,7 +37,21 @@ pub const DELIVERY: Option<Region> = Some(DELIVERY_REGION);
 pub static SHARED_REGIONS: [Region; SHARED_BY_SERVICES + 4] =
     with_regions_of_services([SHARED_REGION, PRIVATE_REGION, SPARE_REGION, DELIVERY_REGION]);
 
-static VIEWS_OF_REFEREE: [View; 6] = [
+static RIGHTS_OF_NETWORK_HERE: [Capability; 2] =
+    [receive_at(NETWORK_PROCESS), send_to(REFEREE_PROCESS)];
+static VIEWS_OF_REFEREE: [View; 8] = [
+    View {
+        address: NET_RECEIVED_ADDRESS,
+        region: NET_RECEIVED,
+        access: ViewAccess::ReadOnly,
+        is_cleared_on_start: false,
+    },
+    View {
+        address: NET_TO_SEND_ADDRESS,
+        region: NET_TO_SEND,
+        access: ViewAccess::ReadWrite,
+        is_cleared_on_start: false,
+    },
     delivery_in(DELIVERY_REGION),
     DRAWING_TO_WRITE,
     View {
@@ -106,6 +122,10 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[BUTTON_PROCESS] = button();
     entries[DISK_PROCESS] = disk();
     entries[SPEAKER_PROCESS] = speaker();
+    entries[NETWORK_PROCESS] = Entry {
+        granted: &RIGHTS_OF_NETWORK_HERE,
+        ..network()
+    };
     entries[ECHO_PROCESS] = Entry {
         urgency: URGENCY_OF_APPS,
         views: &READ_ONLY_VIEW,
@@ -149,9 +169,11 @@ const fn every_referee_right() -> [Capability; REFEREE_RIGHTS] {
     rights[6] = supervise(SPARE_PROCESS);
     rights[7] = send_to(DISK_PROCESS);
     rights[8] = supervise(DISK_PROCESS);
-    rights[REFEREE_RIGHTS - 3] = receive_at(REFEREE_PROCESS);
-    rights[REFEREE_RIGHTS - 2] = send_to(BUTTON_PROCESS);
-    rights[REFEREE_RIGHTS - 1] = send_to(SPEAKER_PROCESS);
+    rights[REFEREE_RIGHTS - 5] = receive_at(REFEREE_PROCESS);
+    rights[REFEREE_RIGHTS - 4] = send_to(BUTTON_PROCESS);
+    rights[REFEREE_RIGHTS - 3] = send_to(SPEAKER_PROCESS);
+    rights[REFEREE_RIGHTS - 2] = send_to(NETWORK_PROCESS);
+    rights[REFEREE_RIGHTS - 1] = supervise(NETWORK_PROCESS);
     let mut number = 0;
     while number < ATTACKERS {
         let attacker = FIRST_ATTACKER_PROCESS + number;

@@ -1,6 +1,6 @@
 use super::{
-    Capability, DISK_DESCRIPTORS, Entry, MANIFEST, PAGE_SIZE, PROCESSES, Region, SHARED_REGIONS,
-    SOUND_DESCRIPTORS, TOUCH_DESCRIPTORS, View, board,
+    Capability, DISK_DESCRIPTORS, Entry, MANIFEST, NET_DESCRIPTORS, PAGE_SIZE, PROCESSES, Region,
+    SHARED_REGIONS, SOUND_DESCRIPTORS, TOUCH_DESCRIPTORS, View, board,
 };
 
 const _: () = {
@@ -59,6 +59,7 @@ const fn views_are_sound(entry: &Entry) {
         assert!(
             !overlap(view.region, TOUCH_DESCRIPTORS)
                 && !overlap(view.region, DISK_DESCRIPTORS)
+                && !overlap(view.region, NET_DESCRIPTORS)
                 && !overlap(view.region, SOUND_DESCRIPTORS),
             "a process could choose where a device writes"
         );

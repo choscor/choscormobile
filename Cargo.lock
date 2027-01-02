@@ -155,6 +155,7 @@ version = "0.0.0"
 dependencies = [
  "choscormobile-disk",
  "choscormobile-kcore",
+ "choscormobile-netcard",
  "choscormobile-settings",
  "choscormobile-sound",
  "choscormobile-touch",
@@ -181,6 +182,10 @@ version = "0.0.0"
 dependencies = [
  "choscormobile-sms",
 ]
+
+[[package]]
+name = "choscormobile-netcard"
+version = "0.0.0"
 
 [[package]]
 name = "choscormobile-package"
@@ -273,6 +278,7 @@ dependencies = [
  "choscormobile-disk",
  "choscormobile-heap",
  "choscormobile-kcore",
+ "choscormobile-netcard",
  "choscormobile-shell",
  "choscormobile-sound",
  "choscormobile-store-api",

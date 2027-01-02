@@ -12,6 +12,7 @@ mod lock;
 mod log;
 mod manifest;
 mod memory;
+mod netcard;
 mod processor;
 mod programs;
 mod screen;
