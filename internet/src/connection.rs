@@ -156,6 +156,11 @@ impl Connection {
         self.to_send.free()
     }
 
+    #[must_use]
+    pub const fn has_something_to_read(&self) -> bool {
+        self.received.used() > 0 || self.has_their_finish()
+    }
+
     pub fn read(&mut self, into: &mut [u8], now: Moment) -> Read {
         let count = into.len().min(self.received.used());
         if count > 0 {

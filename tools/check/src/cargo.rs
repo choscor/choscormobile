@@ -4,7 +4,11 @@ use crate::{fail_with, lints};
 use std::process::Command;
 
 const BARE_METAL: &str = "aarch64-unknown-none-softfloat";
-const SETUPS: [&str; 2] = ["choscormobile-kernel/storage", "choscormobile-kernel/storm"];
+const SETUPS: [&str; 3] = [
+    "choscormobile-kernel/internet",
+    "choscormobile-kernel/storage",
+    "choscormobile-kernel/storm",
+];
 const HOST: &str = "host-tuple";
 const OWN_MANIFEST: &str = "tools/check/Cargo.toml";
 

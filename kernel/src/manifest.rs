@@ -12,8 +12,18 @@ use choscormobile_sound::layout as sound_layout;
 
 #[cfg(feature = "app")]
 mod app;
-#[cfg(not(any(feature = "app", feature = "storage", feature = "storm")))]
+#[cfg(not(any(
+    feature = "app",
+    feature = "storage",
+    feature = "storm",
+    feature = "internet"
+)))]
 mod checks;
+#[cfg(all(
+    feature = "internet",
+    not(any(feature = "app", feature = "storage", feature = "storm"))
+))]
+mod internet;
 mod rules;
 #[cfg(all(feature = "storage", not(feature = "app")))]
 mod storage;
@@ -22,8 +32,18 @@ mod storm;
 
 #[cfg(feature = "app")]
 pub use app::{DELIVERY, MANIFEST, PROCESSES, SHARED_REGIONS};
-#[cfg(not(any(feature = "app", feature = "storage", feature = "storm")))]
+#[cfg(not(any(
+    feature = "app",
+    feature = "storage",
+    feature = "storm",
+    feature = "internet"
+)))]
 pub use checks::{DELIVERY, MANIFEST, PROCESSES, SHARED_REGIONS};
+#[cfg(all(
+    feature = "internet",
+    not(any(feature = "app", feature = "storage", feature = "storm"))
+))]
+pub use internet::{DELIVERY, MANIFEST, PROCESSES, SHARED_REGIONS};
 #[cfg(all(feature = "storage", not(feature = "app")))]
 pub use storage::{DELIVERY, MANIFEST, PROCESSES, SHARED_REGIONS};
 #[cfg(all(feature = "storm", not(any(feature = "app", feature = "storage"))))]
@@ -211,19 +231,28 @@ const NET_RESULTS_ADDRESS: u64 = 0x6C00_1000;
 const SOUND_REQUESTS_ADDRESS: u64 = 0x6480_0000;
 const SOUND_RESULTS_ADDRESS: u64 = 0x6480_1000;
 const SOUND_SAMPLES_ADDRESS: u64 = 0x6490_0000;
-#[cfg(any(feature = "app", not(any(feature = "storage", feature = "storm"))))]
+#[cfg(any(
+    feature = "app",
+    not(any(feature = "storage", feature = "storm", feature = "internet"))
+))]
 const DELIVERY_ADDRESS: u64 = 0x6030_0000;
 const DRAWING_ADDRESS: u64 = 0x6100_0000;
 const SCREEN_PIXELS_ADDRESS: u64 = 0x6200_0000;
 
-#[cfg(any(feature = "app", not(any(feature = "storage", feature = "storm"))))]
+#[cfg(any(
+    feature = "app",
+    not(any(feature = "storage", feature = "storm", feature = "internet"))
+))]
 const DRAWING_TO_WRITE: View = View {
     address: DRAWING_ADDRESS,
     region: DRAWING,
     access: ViewAccess::ReadWrite,
     is_cleared_on_start: false,
 };
-#[cfg(any(feature = "app", not(any(feature = "storage", feature = "storm"))))]
+#[cfg(any(
+    feature = "app",
+    not(any(feature = "storage", feature = "storm", feature = "internet"))
+))]
 const fn delivery_in(region: Region) -> View {
     View {
         address: DELIVERY_ADDRESS,

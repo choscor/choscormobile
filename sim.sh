@@ -25,6 +25,7 @@ WRITTEN_BLOCK=9
 TEST_DATE=2031-02-03T04:05:06
 TEST_DATE_UNIX_SECONDS=1927857906
 DIRTY_RAM_MIB=232
+MILLISECONDS_OF_SILENCE=9000
 SECONDS_TO_RELEASE_BUTTON=0.3
 DELIVERY=target/delivery
 MOST_DELIVERED_BYTES_IN_TEST=4096
@@ -194,6 +195,7 @@ Usage: ./sim.sh [command] [--yes]
   test    The same, but fail unless the system reports a good boot
   boot    Only the part of test that checks the kernel
   app     Boot with the home screen, use two apps, and check the picture
+  internet Boot with the network service, and talk to the network of the emulator
   storage Boot with encrypted storage, and kill the emulator while it saves
   measure Report the kernel's size and boot speed
   storm   Attack the kernel with random calls, for STORMS boots (default 1)
@@ -327,6 +329,13 @@ build_with_storage() {
     create_dirty_ram
 }
 
+build_with_internet() {
+    say 'Building with the network service'
+    rustup run "$RUST_VERSION" cargo build --release --locked --features internet
+    sign_system
+    create_dirty_ram
+}
+
 sign_with() {
     local age=$1
     shift
@@ -387,7 +396,7 @@ emulate() {
         -drive "file=$DISK,if=none,id=disk,format=raw" -device virtio-blk-device,drive=disk \
         ${DELIVER:+-fw_cfg "name=opt/choscormobile/delivery,file=$DELIVER"} \
         -audiodev "${SOUND:-driver=none},id=sound" -device virtio-sound-device,audiodev=sound \
-        -netdev user,id=network,restrict=on,ipv6=off -device virtio-net-device,netdev=network \
+        -netdev "${NETWORK:-user,restrict=on,ipv6=off},id=network" -device virtio-net-device,netdev=network \
         -device ramfb -display none -no-reboot \
         ${SYSTEM:+-fw_cfg "name=opt/choscormobile/system,file=$SYSTEM"} -kernel "$LOADER" "$@"
 }
@@ -1476,6 +1485,39 @@ storage_test() {
     say "Storage test passed: $STORE_KILLS kills while saving lost no finished save"
 }
 
+internet_test() {
+    local log=target/internet.log
+    NETWORK='user,restrict=on,ipv6=off,guestfwd=tcp:10.0.2.100:7-cmd:cat'
+    boot_logged "$log"
+    NETWORK=
+    cat "$log"
+    strangers_test
+    say "Internet test passed: the phone exchanged bytes with the network of the emulator, which is another program, and found its server among false packets"
+}
+
+strangers_test() {
+    local log=target/internet-strangers.log sent=target/internet-sent.log folder pid ended last status=0
+    folder=$(mktemp -d)
+    rustup run "$RUST_VERSION" cargo build --quiet --release --locked --target host-tuple --target-dir "$HOST_BUILD" \
+        --package choscormobile-internet --example strangers
+    "$(find "$HOST_BUILD" -path '*/release/examples/strangers' -type f | head -n 1)" \
+        "$folder/network" "$folder/phone" "$sent" &
+    pid=$!
+    NETWORK="dgram,local.type=unix,local.path=$folder/phone,remote.type=unix,remote.path=$folder/network"
+    (boot_logged "$log") || status=$?
+    ended=$(date +%s%3N)
+    NETWORK=
+    kill "$pid" 2>/dev/null || status=1
+    wait "$pid" 2>/dev/null || true
+    rm -rf "$folder"
+    cat "$log"
+    [ "$status" = 0 ] || die "the phone or the network of strangers stopped, see $log"
+    last=$(tail -n 1 "$sent")
+    [ $((ended - last)) -ge "$MILLISECONDS_OF_SILENCE" ] ||
+        die "the phone still sent something $((ended - last)) ms before the end, while nothing was asked of it"
+    say "The phone sent $(wc -l <"$sent" | tr -d ' ') packets, then nothing for the last $((ended - last)) ms"
+}
+
 sees() {
     wait_for_picture "$LONG_PICTURE" "$1" "$2"
     cmp -s -i "$2" "$LONG_PICTURE" "$1" || echo "never saw $1" >>"$log"
@@ -1856,7 +1898,7 @@ for arg in "$@"; do
     case $arg in
         --yes) ASSUME_YES=1 ;;
         -h | --help | help) usage; exit ;;
-        run | test | boot | app | storage | storm | long | measure | setup) [ -z "$COMMAND" ] || die 'give one command'; COMMAND=$arg ;;
+        run | test | boot | app | internet | storage | storm | long | measure | setup) [ -z "$COMMAND" ] || die 'give one command'; COMMAND=$arg ;;
         *) usage >&2; exit 2 ;;
     esac
 done
@@ -1864,9 +1906,10 @@ done
 setup
 case ${COMMAND:-run} in
     setup) say 'Everything is installed. Start with ./sim.sh' ;;
-    test) build; boot_test; build hide; hidden_test; build_with_storage; storage_test; phone_tests ;;
+    test) build; boot_test; build hide; hidden_test; build_with_storage; storage_test; build_with_internet; internet_test; phone_tests ;;
     boot) build; boot_test; build hide; hidden_test ;;
     app) phone_tests ;;
+    internet) build_with_internet; internet_test ;;
     storage) build_with_storage; storage_test ;;
     storm) build_storm; storm ;;
     long) build_with_app census; long_test ;;

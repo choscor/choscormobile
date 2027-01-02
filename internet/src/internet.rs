@@ -7,6 +7,7 @@ use crate::ip::{Packet, Protocol, Route, USUAL_HOPS};
 use crate::leasing::Leasing;
 use crate::name::Name;
 use crate::neighbors::{EVERY_ROUTER, EVERYONE, Message, group_of, station_of_group};
+use crate::places::{Owned, Places, Ticket};
 use crate::random::Random;
 use crate::resolver::Lookup;
 use crate::site::{Question, Site};
@@ -20,14 +21,10 @@ use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 pub const MOST_CONNECTIONS: usize = 32;
 pub const MOST_CONNECTIONS_OF_ONE: usize = 8;
-pub const MOST_LOOKUPS: usize = 16;
-pub const MOST_LOOKUPS_OF_ONE: usize = 4;
+pub const MOST_LOOKUPS: usize = 48;
+pub const MOST_LOOKUPS_OF_ONE: usize = 12;
 
 const MOST_ANSWERS_WAITING: usize = 4;
-const INDEX_BITS: u32 = 8;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Ticket(pub u32);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
@@ -69,18 +66,6 @@ enum Reply {
     },
 }
 
-struct Owned<Value> {
-    owner: Option<u64>,
-    generation: u32,
-    value: Value,
-}
-
-struct Places<Value> {
-    all: Vec<Option<Owned<Value>>>,
-    most: usize,
-    generation: u32,
-}
-
 struct Open {
     route: Route,
     connection: Box<Connection>,
@@ -96,63 +81,6 @@ pub struct Internet<Chance> {
     connections: Places<Open>,
     replies: [Option<Reply>; MOST_ANSWERS_WAITING],
     turn: usize,
-}
-
-impl<Value> Places<Value> {
-    const fn new(most: usize) -> Self {
-        Self {
-            all: Vec::new(),
-            most,
-            generation: 0,
-        }
-    }
-
-    fn count(&self, owner: u64) -> usize {
-        let is_its = |place: &&Owned<Value>| place.owner == Some(owner);
-        self.all.iter().flatten().filter(is_its).count()
-    }
-
-    fn put(&mut self, owner: u64, value: Value) -> Option<Ticket> {
-        let free = self.all.iter().position(Option::is_none);
-        let left = || {
-            let is_left = |place: &Option<Owned<Value>>| {
-                place.as_ref().is_some_and(|place| place.owner.is_none())
-            };
-            self.all.iter().position(is_left)
-        };
-        let index = if let Some(index) = free {
-            index
-        } else if self.all.len() < self.most {
-            self.all.push(None);
-            self.all.len() - 1
-        } else {
-            left()?
-        };
-        self.generation = (self.generation + 1) % (1 << (u32::BITS - INDEX_BITS));
-        self.all[index] = Some(Owned {
-            owner: Some(owner),
-            generation: self.generation,
-            value,
-        });
-        let index = u32::try_from(index).ok()?;
-        Some(Ticket(self.generation << INDEX_BITS | index))
-    }
-
-    fn find(&mut self, owner: u64, ticket: Ticket) -> Option<&mut Option<Owned<Value>>> {
-        let index = usize::try_from(ticket.0 % (1 << INDEX_BITS)).ok()?;
-        let place = self.all.get_mut(index)?;
-        let found = place.as_ref()?;
-        let is_its = found.owner == Some(owner) && found.generation == ticket.0 >> INDEX_BITS;
-        is_its.then_some(place)
-    }
-
-    fn values(&self) -> impl Iterator<Item = &Value> {
-        self.all.iter().flatten().map(|place| &place.value)
-    }
-
-    fn values_mut(&mut self) -> impl Iterator<Item = &mut Value> {
-        self.all.iter_mut().flatten().map(|place| &mut place.value)
-    }
 }
 
 impl<Chance: Random> Internet<Chance> {
@@ -248,7 +176,11 @@ impl<Chance: Random> Internet<Chance> {
     pub fn leave(&mut self, owner: u64, ticket: Ticket) {
         if let Some(place) = self.connections.find(owner, ticket) {
             leave(place);
-        } else if let Some(place) = self.lookups.find(owner, ticket) {
+        }
+    }
+
+    pub fn forget(&mut self, owner: u64, question: Ticket) {
+        if let Some(place) = self.lookups.find(owner, question) {
             *place = None;
         }
     }
