@@ -924,7 +924,18 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
             messaging::call_keeps_the_system_valid(
                 self@, caller.0 as nat, endpoint.0 as nat, badge.0 as nat, parcel.right@);
         }
-        if !self.has_live_receiver(endpoint) {
+        let receiver = self.endpoints[endpoint.0 as usize].receiver;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            if let Some(server) = receiver {
+                assert(self@.receivers[endpoint.0 as nat] == Some(server.0 as nat));
+                assert(self@.processes[server.0 as nat].activity
+                    == messaging::receiving(endpoint.0 as nat));
+                assert(self@.may_wait(server.0 as nat));
+                assert(self@.processes[server.0 as nat].is_live());
+            }
+        }
+        if receiver.is_none() && !self.has_live_receiver(endpoint) {
             self.wake(caller, Delivery::status_only(Status::PeerStopped));
             #[cfg(verus_keep_ghost)]
             proof! {
@@ -940,7 +951,7 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
         let sender = &mut self.processes[caller.0 as usize];
         sender.outgoing = parcel;
         sender.outgoing_badge = badge;
-        if let Some(server) = self.endpoints[endpoint.0 as usize].receiver {
+        if let Some(server) = receiver {
             #[cfg(verus_keep_ghost)]
             proof! {
                 assert(old(self)@.receivers[endpoint.0 as nat] == Some(server.0 as nat));
