@@ -333,6 +333,11 @@ extern "C" bool choscormobile_engine_call(Engine* engine, Text module, Text entr
     return run(*engine, call, &request, steps, output);
 }
 
+extern "C" void choscormobile_engine_collect(Engine* engine)
+{
+    lua_gc(engine->state, LUA_GCCOLLECT, 0);
+}
+
 extern "C" size_t choscormobile_engine_memory(const Engine* engine)
 {
     return engine->memory_used;

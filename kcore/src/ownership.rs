@@ -119,9 +119,23 @@ impl<const FRAMES: usize, const OWNERS: usize> FramePool<FRAMES, OWNERS> {
             }
     }
 
+    pub open spec fn knows_what_is_before(&self, frame: int) -> bool {
+        self.records@[frame].owner matches Some(owner) ==> {
+            let before = self.previous@[frame].0 as int;
+            ||| self.holdings@[owner.0 as int].first == Some(FrameIndex(frame as u16))
+            ||| before < FRAMES && self.records@[before].owner == Some(owner)
+                && self.records@[before].next == Some(FrameIndex(frame as u16))
+        }
+    }
+
+    pub open spec fn can_go_back(&self) -> bool {
+        forall|frame: int| 0 <= frame < FRAMES ==> #[trigger] self.knows_what_is_before(frame)
+    }
+
     #[verifier::opaque]
     pub open spec fn is_well_formed(&self) -> bool {
-        exists|lists: Lists| self.is_described_by(lists)
+        &&& self.can_go_back()
+        &&& exists|lists: Lists| self.is_described_by(lists)
     }
 
     pub open spec fn owner_at(&self, frame: int) -> Option<nat> {
@@ -351,6 +365,7 @@ pub proof fn a_promise_change_keeps_the_pool_well_formed<const FRAMES: usize, co
     requires
         before.is_well_formed(),
         after.records == before.records,
+        after.previous == before.previous,
         after.first_free == before.first_free,
         after.first_unused == before.first_unused,
         0 <= changed < OWNERS,
@@ -376,6 +391,279 @@ pub proof fn a_promise_change_keeps_the_pool_well_formed<const FRAMES: usize, co
         assert(before.holds_list(lists.held[owner], owner));
     }
     assert(after.is_described_by(lists));
+    assert forall|frame: int| 0 <= frame < FRAMES implies #[trigger] after.knows_what_is_before(
+        frame,
+    ) by {
+        assert(before.knows_what_is_before(frame));
+    }
+}
+
+pub open spec fn puts_in_front<const FRAMES: usize, const OWNERS: usize>(
+    before: FramePool<FRAMES, OWNERS>,
+    after: FramePool<FRAMES, OWNERS>,
+    moved: FrameIndex,
+    owner: int,
+) -> bool {
+    after.previous@ == match before.holdings@[owner].first {
+        Some(first) => before.previous@.update(first.0 as int, moved),
+        None => before.previous@,
+    }
+}
+
+pub open spec fn with_one_in_front(list: Seq<nat>, place: int) -> Seq<nat> {
+    seq![list[place]] + list.remove(place)
+}
+
+pub open spec fn is_brought_to_front<const FRAMES: usize, const OWNERS: usize>(
+    before: FramePool<FRAMES, OWNERS>,
+    after: FramePool<FRAMES, OWNERS>,
+    owner: int,
+    moved: FrameIndex,
+) -> bool {
+    let earlier = before.previous@[moved.0 as int];
+    let later = before.records@[moved.0 as int].next;
+    let first = before.holdings@[owner].first;
+    &&& after.first_free == before.first_free
+    &&& after.first_unused == before.first_unused
+    &&& after.claimed == before.claimed
+    &&& after.records@ == before.records@.update(
+        earlier.0 as int,
+        FrameRecord { owner: before.records@[earlier.0 as int].owner, next: later },
+    ).update(
+        moved.0 as int,
+        FrameRecord { owner: before.records@[moved.0 as int].owner, next: first },
+    )
+    &&& after.holdings@ == before.holdings@.update(
+        owner,
+        Holding { first: Some(moved), ..before.holdings@[owner] },
+    )
+    &&& after.previous@ == match later {
+        Some(later) => before.previous@.update(later.0 as int, earlier),
+        None => before.previous@,
+    }.update(first.unwrap().0 as int, moved)
+}
+
+pub proof fn bringing_to_front_keeps_the_list(
+    before: Seq<FrameRecord>,
+    after: Seq<FrameRecord>,
+    first: Option<FrameIndex>,
+    list: Seq<nat>,
+    owner: Option<nat>,
+    place: int,
+)
+    requires
+        is_list_of(before, first, list, owner),
+        0 < place < list.len(),
+        before.len() == after.len() <= 65536,
+        forall|frame: int|
+            0 <= frame < before.len() && frame != list[place] && frame != list[place - 1]
+                ==> #[trigger] after[frame] == before[frame],
+        after[list[place] as int].owner == before[list[place] as int].owner,
+        after[list[place - 1] as int].owner == before[list[place - 1] as int].owner,
+        after[list[place] as int].next == first,
+        after[list[place - 1] as int].next == before[list[place] as int].next,
+    ensures
+        is_list_of(
+            after,
+            Some(FrameIndex(list[place] as u16)),
+            with_one_in_front(list, place),
+            owner,
+        ),
+{
+    let changed = with_one_in_front(list, place);
+    assert(list[place] < before.len());
+    assert forall|position: int| 0 <= position < changed.len() implies {
+        &&& (#[trigger] changed[position]) < after.len()
+        &&& owner_named(after[changed[position] as int].owner) == owner
+        &&& named(after[changed[position] as int].next) == entry(changed, position + 1)
+    } by {
+        if position == 0 {
+            assert(changed[1] == list[0]);
+        } else if position < place {
+            assert(changed[position] == list[position - 1]);
+            assert(changed[position + 1] == list[position]);
+            assert(list[position - 1] != list[place] && list[position - 1] != list[place - 1]);
+        } else if position == place {
+            assert(changed[position] == list[place - 1]);
+            assert(list[place] != list[place - 1]);
+            assert(entry(changed, place + 1) == entry(list, place + 1));
+        } else {
+            assert(changed[position] == list[position]);
+            assert(list[position] != list[place] && list[position] != list[place - 1]);
+            assert(entry(changed, position + 1) == entry(list, position + 1));
+        }
+    }
+    assert forall|i: int, j: int|
+        0 <= i < changed.len() && 0 <= j < changed.len() && i != j implies changed[i]
+        != changed[j] by {
+        let original = |position: int|
+            if position == 0 {
+                place
+            } else if position <= place {
+                position - 1
+            } else {
+                position
+            };
+        assert(changed[i] == list[original(i)]);
+        assert(changed[j] == list[original(j)]);
+    }
+}
+
+pub proof fn a_list_without_changed_frames_stays(
+    before: Seq<FrameRecord>,
+    after: Seq<FrameRecord>,
+    first: Option<FrameIndex>,
+    list: Seq<nat>,
+    owner: Option<nat>,
+)
+    requires
+        is_list_of(before, first, list, owner),
+        before.len() == after.len(),
+        forall|frame: int|
+            0 <= frame < before.len() && owner_named(before[frame].owner) == owner
+                ==> #[trigger] after[frame] == before[frame],
+    ensures
+        is_list_of(after, first, list, owner),
+{
+    assert forall|position: int| 0 <= position < list.len() implies {
+        &&& (#[trigger] list[position]) < after.len()
+        &&& owner_named(after[list[position] as int].owner) == owner
+        &&& named(after[list[position] as int].next) == entry(list, position + 1)
+    } by {
+        assert(after[list[position] as int] == before[list[position] as int]);
+    }
+}
+
+pub proof fn bringing_to_front_keeps_the_way_back<const FRAMES: usize, const OWNERS: usize>(
+    before: FramePool<FRAMES, OWNERS>,
+    after: FramePool<FRAMES, OWNERS>,
+    owner: int,
+    moved: FrameIndex,
+)
+    requires
+        before.can_go_back(),
+        FRAMES <= 65535,
+        0 <= owner < OWNERS,
+        moved.0 < FRAMES,
+        before.owner_at(moved.0 as int) == Some(owner as nat),
+        before.holdings@[owner].first matches Some(first) && first != moved && first.0 < FRAMES
+            && before.owner_at(first.0 as int) == Some(owner as nat),
+        before.records@[moved.0 as int].next matches Some(later) ==> later != moved && later.0
+            < FRAMES && before.owner_at(later.0 as int) == Some(owner as nat),
+        before.previous@[moved.0 as int] != moved,
+        is_brought_to_front(before, after, owner, moved),
+    ensures
+        after.can_go_back(),
+{
+    assert(before.knows_what_is_before(moved.0 as int));
+    assert forall|other: int| 0 <= other < FRAMES implies #[trigger] after.knows_what_is_before(
+        other,
+    ) by {
+        assert(before.knows_what_is_before(other));
+    }
+}
+
+pub proof fn bringing_to_front_keeps_the_pool_well_formed<
+    const FRAMES: usize,
+    const OWNERS: usize,
+>(
+    before: FramePool<FRAMES, OWNERS>,
+    after: FramePool<FRAMES, OWNERS>,
+    owner: int,
+    moved: FrameIndex,
+)
+    requires
+        before.is_well_formed(),
+        0 <= owner < OWNERS,
+        moved.0 < FRAMES,
+        before.owner_at(moved.0 as int) == Some(owner as nat),
+        before.holdings@[owner].first != Some(moved),
+        is_brought_to_front(before, after, owner, moved),
+    ensures
+        after.is_well_formed(),
+{
+    reveal(FramePool::is_well_formed);
+    let lists = choose|lists: Lists| before.is_described_by(lists);
+    let list = lists.held[owner];
+    let frame = moved.0 as int;
+    let earlier = before.previous@[frame].0 as int;
+    assert(before.knows_what_is_before(frame));
+    assert(before.holds_list(list, owner));
+    assert(before.records@[frame].owner is Some && before.records@[earlier].owner is Some);
+    assert(list.contains(frame as nat) && list.contains(earlier as nat));
+    let place = list.index_of(frame as nat);
+    let place_before = list.index_of(earlier as nat);
+    assert(named(before.records@[list[place_before] as int].next) == entry(list, place_before + 1));
+    assert(list[place_before + 1] == list[place]);
+    assert(place_before + 1 == place);
+    bringing_to_front_keeps_the_list(
+        before.records@,
+        after.records@,
+        before.holdings@[owner].first,
+        list,
+        Some(owner as nat),
+        place,
+    );
+    the_neighbours_of_a_frame_are_known(before, owner, moved);
+    assert(named(before.records@[frame].next) == entry(list, place + 1));
+    bringing_to_front_keeps_the_way_back(before, after, owner, moved);
+    let changed = with_one_in_front(list, place);
+    let next = Lists { free: lists.free, held: lists.held.update(owner, changed) };
+    assert(after.holds_list(changed, owner));
+    a_list_without_changed_frames_stays(
+        before.records@,
+        after.records@,
+        before.first_free,
+        lists.free,
+        None,
+    );
+    assert forall|other: int| 0 <= other < OWNERS implies after.holds_list(
+        #[trigger] next.held[other],
+        other,
+    ) by {
+        if other != owner {
+            assert(before.holds_list(lists.held[other], other));
+            a_list_without_changed_frames_stays(
+                before.records@,
+                after.records@,
+                before.holdings@[other].first,
+                lists.held[other],
+                Some(other as nat),
+            );
+        }
+    }
+    bringing_to_front_keeps_every_frame_listed(list, place);
+    assert forall|frame: int| 0 <= frame < FRAMES implies match (
+    #[trigger] after.records@[frame]).owner {
+        None => after.first_unused <= frame || next.free.contains(frame as nat),
+        Some(holder) => holder.0 < OWNERS && next.held[holder.0 as int].contains(frame as nat),
+    } by {
+        assert(after.records@[frame].owner == before.records@[frame].owner);
+    }
+    one_promise_changes_the_sum(before.holdings@, after.holdings@, owner);
+    assert(after.is_described_by(next));
+}
+
+pub proof fn bringing_to_front_keeps_every_frame_listed(list: Seq<nat>, place: int)
+    requires
+        0 <= place < list.len(),
+    ensures
+        forall|frame: nat|
+            list.contains(frame) ==> #[trigger] with_one_in_front(list, place).contains(frame),
+        with_one_in_front(list, place).len() == list.len(),
+{
+    let changed = with_one_in_front(list, place);
+    assert forall|frame: nat| list.contains(frame) implies #[trigger] changed.contains(frame) by {
+        let position = list.index_of(frame);
+        let now = if position == place {
+            0
+        } else if position < place {
+            position + 1
+        } else {
+            position
+        };
+        assert(changed[now] == frame);
+    }
 }
 
 pub open spec fn after_allocating(lists: Lists, owner: int) -> Lists {
@@ -405,6 +693,7 @@ pub proof fn allocating_keeps_the_pool_well_formed<const FRAMES: usize, const OW
         after.owner_at(before.first_free.unwrap().0 as int) == Some(owner as nat),
         after.records@[before.first_free.unwrap().0 as int].next
             == before.holdings@[owner].first,
+        puts_in_front(before, after, before.first_free.unwrap(), owner),
         after.first_unused == before.first_unused,
         after.first_free == before.records@[before.first_free.unwrap().0 as int].next,
         after.holdings@[owner].first == before.first_free,
@@ -449,6 +738,11 @@ pub proof fn allocating_keeps_the_pool_well_formed<const FRAMES: usize, const OW
     }
     one_promise_changes_the_sum(before.holdings@, after.holdings@, owner);
     assert(after.is_described_by(next));
+    assert forall|frame: int| 0 <= frame < FRAMES implies #[trigger] after.knows_what_is_before(
+        frame,
+    ) by {
+        assert(before.knows_what_is_before(frame));
+    }
 }
 
 pub proof fn allocating_an_unused_frame_keeps_the_pool_well_formed<
@@ -463,6 +757,7 @@ pub proof fn allocating_an_unused_frame_keeps_the_pool_well_formed<
         changes_only_frame(before.records@, after.records@, before.first_unused as int),
         after.owner_at(before.first_unused as int) == Some(owner as nat),
         after.records@[before.first_unused as int].next == before.holdings@[owner].first,
+        puts_in_front(before, after, FrameIndex(before.first_unused), owner),
         after.first_unused == before.first_unused + 1,
         after.first_free is None,
         after.holdings@[owner].first == Some(FrameIndex(before.first_unused)),
@@ -507,6 +802,11 @@ pub proof fn allocating_an_unused_frame_keeps_the_pool_well_formed<
     }
     one_promise_changes_the_sum(before.holdings@, after.holdings@, owner);
     assert(after.is_described_by(next));
+    assert forall|frame: int| 0 <= frame < FRAMES implies #[trigger] after.knows_what_is_before(
+        frame,
+    ) by {
+        assert(before.knows_what_is_before(frame));
+    }
 }
 
 pub proof fn releasing_keeps_the_pool_well_formed<const FRAMES: usize, const OWNERS: usize>(
@@ -525,6 +825,7 @@ pub proof fn releasing_keeps_the_pool_well_formed<const FRAMES: usize, const OWN
         ),
         after.owner_at(before.holdings@[owner].first.unwrap().0 as int) is None,
         after.records@[before.holdings@[owner].first.unwrap().0 as int].next == before.first_free,
+        after.previous == before.previous,
         after.holdings@[owner].first
             == before.records@[before.holdings@[owner].first.unwrap().0 as int].next,
         after.first_unused == before.first_unused,
@@ -570,6 +871,11 @@ pub proof fn releasing_keeps_the_pool_well_formed<const FRAMES: usize, const OWN
     }
     one_promise_changes_the_sum(before.holdings@, after.holdings@, owner);
     assert(after.is_described_by(next));
+    assert forall|frame: int| 0 <= frame < FRAMES implies #[trigger] after.knows_what_is_before(
+        frame,
+    ) by {
+        assert(before.knows_what_is_before(frame));
+    }
 }
 
 pub proof fn another_list_stays<const FRAMES: usize, const OWNERS: usize>(
@@ -662,6 +968,39 @@ pub proof fn a_first_frame_is_really_held<const FRAMES: usize, const OWNERS: usi
     }
     if pool.first_free is Some {
         assert(lists.free[0] < FRAMES);
+    }
+}
+
+pub proof fn the_neighbours_of_a_frame_are_known<const FRAMES: usize, const OWNERS: usize>(
+    pool: FramePool<FRAMES, OWNERS>,
+    owner: int,
+    frame: FrameIndex,
+)
+    requires
+        pool.is_well_formed(),
+        0 <= owner < OWNERS,
+        frame.0 < FRAMES,
+        pool.owner_at(frame.0 as int) == Some(owner as nat),
+    ensures
+        pool.holdings@[owner].first matches Some(first) && first.0 < FRAMES && (first != frame ==> {
+            &&& pool.previous@[frame.0 as int].0 < FRAMES
+            &&& pool.previous@[frame.0 as int] != frame
+            &&& pool.records@[frame.0 as int].next matches Some(later) ==> later.0 < FRAMES
+        }),
+{
+    reveal(FramePool::is_well_formed);
+    let lists = choose|lists: Lists| pool.is_described_by(lists);
+    let list = lists.held[owner];
+    assert(pool.knows_what_is_before(frame.0 as int));
+    assert(pool.holds_list(list, owner));
+    assert(pool.records@[frame.0 as int].owner is Some);
+    assert(list.contains(frame.0 as nat));
+    let place = list.index_of(frame.0 as nat);
+    assert(list[0] < FRAMES);
+    assert(named(pool.records@[list[place] as int].next) == entry(list, place + 1));
+    if place + 1 < list.len() {
+        assert(list[place + 1] < FRAMES);
+        assert(list[place + 1] != list[place]);
     }
 }
 

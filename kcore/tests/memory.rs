@@ -3,7 +3,7 @@ use choscormobile_kcore::frames::{FrameError, FrameIndex, FrameMemory, FramePool
 use choscormobile_kcore::paging::{
     Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelPage, MapError, PAGE_SIZE,
     PhysicalPage, TableMemory, USER_END, USER_START, UserAccess, UserPage, Visibility, lookup,
-    map_kernel, map_user,
+    map_kernel, map_user, unmap_user,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -116,6 +116,20 @@ fn every_reachable_pool_keeps_its_owners_apart_and_its_guarantees() {
             released_all.release_all(owner);
             assert_eq!(released_all.held_by(owner), 0);
             assert!((0..5).all(|index| released_all.owner_of(FrameIndex(index)) != Some(owner)));
+            for index in 0..6 {
+                let frame = FrameIndex(index);
+                let mut released = before.clone();
+                let is_owner = before.owner_of(frame) == Some(owner);
+                assert_eq!(released.release(owner, frame), is_owner);
+                assert_eq!(
+                    released.owner_of(frame).is_some(),
+                    !is_owner && before.owner_of(frame).is_some()
+                );
+                assert!(released.is_consistent());
+                if seen.insert(format!("{released:?}")) {
+                    waiting.push_back(released);
+                }
+            }
             for after in [allocated, released_one, released_all] {
                 assert!(after.is_consistent());
                 if seen.insert(format!("{after:?}")) {
@@ -192,6 +206,44 @@ fn mapped_pages_are_found_and_their_neighbours_are_not() {
             );
         }
     }
+}
+
+#[test]
+fn a_page_that_is_taken_out_is_gone_and_can_be_mapped_again() {
+    let mut tables = HostTables::default();
+    let root = tables.zeroed_table().unwrap();
+    let [first, second] =
+        [USER_START, USER_START + PAGE_SIZE].map(|address| UserPage::new(address).unwrap());
+    let target = PhysicalPage::new(0x8000_0000).unwrap();
+    let access = UserAccess::ReadWrite;
+    assert_eq!(unmap_user(&mut tables, root, first), None);
+    for page in [first, second] {
+        map_user(
+            &mut tables,
+            root,
+            page,
+            target,
+            access,
+            HostTables::zeroed_table,
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        unmap_user(&mut tables, root, first),
+        Some(access.descriptor(target))
+    );
+    assert_eq!(lookup(&tables, root, first.address()), None);
+    assert!(lookup(&tables, root, second.address()).is_some());
+    assert_eq!(unmap_user(&mut tables, root, first), None);
+    map_user(
+        &mut tables,
+        root,
+        first,
+        target,
+        access,
+        HostTables::zeroed_table,
+    )
+    .unwrap();
 }
 
 #[test]

@@ -62,7 +62,10 @@ fn call_number(dice: &mut Dice) -> u64 {
 }
 
 fn first_argument(dice: &mut Dice, number: u64) -> u64 {
-    if number == KernelCall::MapMemory as u64 {
+    if [KernelCall::MapMemory, KernelCall::GiveMemoryBack]
+        .map(|call| call as u64)
+        .contains(&number)
+    {
         dice.pick(&ADDRESSES)
     } else {
         slot(dice)

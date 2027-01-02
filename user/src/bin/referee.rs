@@ -10,9 +10,9 @@ use choscormobile_user::echo::{
     ANSWER_LATE, OPEN_SESSION, READ_SHARED_WORD, REPORT_ARGUMENT, REPORT_BADGE, SPIN_FOREVER,
 };
 use choscormobile_user::kernel::{
-    Slot, call, call_with_right, create_send_right, drop_right, enter_kernel, is_stopped,
-    map_memory, map_pages, notify, power_off, random_words, receive, receive_until, reply, restart,
-    start_device, stop, unix_time_ns, wait_for_notice, wait_for_stop, yield_now,
+    Slot, call, call_with_right, create_send_right, drop_right, enter_kernel, give_pages_back,
+    is_stopped, map_memory, map_pages, notify, power_off, random_words, receive, receive_until,
+    reply, restart, start_device, stop, unix_time_ns, wait_for_notice, wait_for_stop, yield_now,
 };
 use choscormobile_user::layout::{
     DELIVERED, DELIVERED_LENGTH, PAGE_SIZE, PRIVATE_VIEW, SCRATCH_PAGES, SECRET_PAGE, SHARED_VIEW,
@@ -124,6 +124,7 @@ fn main(_: u64) {
         "late_while_busy",
     );
     check_mapping_many_pages(&mut checks);
+    check_giving_memory_back(&mut checks);
     check_quota(&mut checks);
     check_notices(&mut checks);
     check_supervision(&mut checks);
@@ -636,8 +637,13 @@ fn let_others_run() -> bool {
     wait_for_notice(OWN_REQUESTS, long_enough) == Status::DeadlinePassed
 }
 
+fn wait_until_time_allowance_is_new() {
+    receive_until(OWN_REQUESTS, ticks() + ticks_per_second() / 5);
+}
+
 fn check_deadline(checks: &mut Checks, name: &str, metric: &str) {
     let wait = ticks_per_second() / 50;
+    wait_until_time_allowance_is_new();
     let mut lateness = [0; DEADLINES];
     let never_early = lateness.iter_mut().all(|late| {
         let deadline = ticks() + wait;
@@ -748,6 +754,37 @@ fn check_mapping_many_pages(checks: &mut Checks) {
     checks.record(
         "a request for too many pages is refused",
         map_pages(SCRATCH_PAGES + 256 * PAGE_SIZE, u64::MAX) == (Status::TooManyPages, 0),
+    );
+}
+
+fn check_giving_memory_back(checks: &mut Checks) {
+    let start = SCRATCH_PAGES + 128 * PAGE_SIZE;
+    let whole_range = |word: u64| {
+        map_pages(start, 64) == (Status::Completed, 64)
+            && (0..64).all(|page| {
+                let first = (start + page * PAGE_SIZE) as *mut u64;
+                let was_empty = unsafe { first.read_volatile() } == 0;
+                unsafe { first.write_volatile(word) };
+                was_empty
+            })
+    };
+    let all_return = (0..1000).all(|round| {
+        whole_range(round + 1) && give_pages_back(start, 64) == (Status::Completed, 64)
+    });
+    checks.record(
+        "memory that is given back can be used again and arrives empty",
+        all_return,
+    );
+    let middle = start + PAGE_SIZE;
+    let has_hole = map_pages(start, 3) == (Status::Completed, 3)
+        && give_pages_back(middle, 1) == (Status::Completed, 1)
+        && give_pages_back(start, 3) == (Status::BadAddress, 1)
+        && give_pages_back(middle + PAGE_SIZE, 1) == (Status::Completed, 1);
+    checks.record("a page can be given back only once", has_hole);
+    checks.record(
+        "code and shared memory can't be given back",
+        [0x40_0000, SHARED_VIEW].map(|address| give_pages_back(address, 1))
+            == [(Status::Denied, 0); 2],
     );
 }
 

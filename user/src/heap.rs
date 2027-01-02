@@ -1,7 +1,7 @@
-use crate::kernel::map_pages;
+use crate::kernel::{give_pages_back, map_pages};
 use crate::layout::PAGE_SIZE;
 use choscormobile_heap::classes::{CLASSES, LARGEST_SMALL, SMALLEST, STEP_OF_LARGE, class_of};
-use choscormobile_heap::runs::Runs;
+use choscormobile_heap::space::Space;
 use choscormobile_kcore::system::Status;
 use core::alloc::{GlobalAlloc, Layout};
 use core::cell::UnsafeCell;
@@ -9,7 +9,7 @@ use core::ptr;
 
 const START: usize = 0x10_0000_0000;
 const CACHE_LINE: usize = 64;
-const PAGES_PER_CALL: u64 = 64;
+const PAGES_PER_CALL: usize = 64;
 const PIECE_FOR_SMALL: usize = 4 * PAGE_SIZE;
 const MOST_FREE_RUNS: usize = 512;
 
@@ -19,8 +19,7 @@ pub struct Heap {
 }
 
 struct State {
-    mapped: usize,
-    free_large: Runs<MOST_FREE_RUNS>,
+    large: Space<PAGE_SIZE, MOST_FREE_RUNS>,
     free_small: [*mut u8; CLASSES],
     next_small: usize,
     end_of_small: usize,
@@ -36,8 +35,7 @@ impl Heap {
     pub const fn making_room_with(make_room: fn() -> bool) -> Self {
         Self {
             state: UnsafeCell::new(State {
-                mapped: START,
-                free_large: Runs::new(),
+                large: Space::starting_at(START),
                 free_small: [ptr::null_mut(); CLASSES],
                 next_small: START,
                 end_of_small: START,
@@ -45,6 +43,21 @@ impl Heap {
             make_room,
         }
     }
+
+    pub fn give_back(&self) {
+        let state = unsafe { &mut *self.state.get() };
+        while let Some((start, bytes)) = state.large.pages_to_give_back(PAGES_PER_CALL) {
+            let (_, pages) = give_pages_back(start, (bytes / PAGE_SIZE) as u64);
+            if pages == 0 {
+                return;
+            }
+            state.large.has_given_back(start, bytes_in(pages));
+        }
+    }
+}
+
+fn bytes_in(pages: u64) -> usize {
+    usize::try_from(pages).unwrap_or(0) * PAGE_SIZE
 }
 
 impl Default for Heap {
@@ -74,34 +87,19 @@ fn block_for(layout: Layout) -> Option<Block> {
 }
 
 impl State {
-    fn map_more(&mut self, size: usize, make_room: fn() -> bool) -> bool {
-        let missing = size - self.free_large.free_before(self.mapped).min(size);
-        let Some(end) = self.mapped.checked_add(missing) else {
-            return false;
-        };
-        while self.mapped < end {
-            let wanted = (end - self.mapped).div_ceil(PAGE_SIZE) as u64;
-            let (status, pages) = map_pages(self.mapped, wanted.min(PAGES_PER_CALL));
-            if pages == 0 && !(status == Status::OutOfMemory && make_room()) {
-                return false;
-            }
-            let bytes = usize::try_from(pages).unwrap_or(0) * PAGE_SIZE;
-            if bytes > 0 {
-                self.free_large.give(self.mapped, bytes);
-                self.mapped += bytes;
-            }
-        }
-        true
-    }
-
     fn take_large(&mut self, size: usize, make_room: fn() -> bool) -> Option<usize> {
-        if let Some(start) = self.free_large.take(size) {
-            return Some(start);
-        }
-        if self.map_more(size, make_room) {
-            self.free_large.take(size)
-        } else {
-            None
+        loop {
+            if let Some(start) = self.large.take(size) {
+                return Some(start);
+            }
+            let (start, missing) = self.large.place_to_map(size)?;
+            let wanted = (missing / PAGE_SIZE).min(PAGES_PER_CALL) as u64;
+            let (status, pages) = map_pages(start, wanted);
+            if pages > 0 {
+                self.large.has_mapped(start, bytes_in(pages));
+            } else if !(status == Status::OutOfMemory && make_room()) {
+                return None;
+            }
         }
     }
 
@@ -146,7 +144,7 @@ unsafe impl GlobalAlloc for Heap {
         let state = unsafe { &mut *self.state.get() };
         match block_for(layout) {
             None => {}
-            Some(Block::Large { size }) => state.free_large.give(block.expose_provenance(), size),
+            Some(Block::Large { size }) => state.large.give(block.expose_provenance(), size),
             Some(Block::Small { class, .. }) => {
                 unsafe {
                     block

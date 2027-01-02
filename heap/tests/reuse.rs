@@ -1,5 +1,6 @@
 use choscormobile_heap::classes::{CLASSES, LARGEST_SMALL, SMALLEST, class_of};
 use choscormobile_heap::runs::Runs;
+use choscormobile_heap::space::Space;
 
 const STEPS: usize = 200_000;
 const UNITS: usize = 512;
@@ -80,6 +81,101 @@ fn free_memory_at_the_end_is_found() {
     runs.give(7, 3);
     assert_eq!(runs.free_before(10), 3);
     assert_eq!(runs.free_before(11), 0);
+}
+
+const PAGE: usize = 8;
+const MOST_MAPPED_AT_ONCE: usize = 3;
+
+struct Phone<const MOST: usize> {
+    space: Space<PAGE, MOST>,
+    is_mapped: Vec<bool>,
+    used: Vec<(usize, usize)>,
+}
+
+impl<const MOST: usize> Phone<MOST> {
+    const fn new() -> Self {
+        Self {
+            space: Space::starting_at(0),
+            is_mapped: Vec::new(),
+            used: Vec::new(),
+        }
+    }
+
+    fn take(&mut self, size: usize) {
+        let start = loop {
+            if let Some(start) = self.space.take(size) {
+                break start;
+            }
+            let (start, bytes) = self.space.place_to_map(size).unwrap();
+            let bytes = bytes.min(MOST_MAPPED_AT_ONCE * PAGE);
+            assert!(bytes > 0 && start.is_multiple_of(PAGE) && bytes.is_multiple_of(PAGE));
+            let end = start + bytes;
+            self.is_mapped.resize(self.is_mapped.len().max(end), false);
+            assert!(self.is_mapped[start..end].iter().all(|mapped| !mapped));
+            self.is_mapped[start..end].fill(true);
+            self.space.has_mapped(start, bytes);
+        };
+        assert!(
+            self.is_mapped[start..start + size]
+                .iter()
+                .all(|mapped| *mapped)
+        );
+        let overlaps =
+            |&(other, length): &(usize, usize)| start < other + length && other < start + size;
+        assert!(!self.used.iter().any(overlaps));
+        self.used.push((start, size));
+    }
+
+    fn give_back(&mut self) {
+        while let Some((start, bytes)) = self.space.pages_to_give_back(5) {
+            assert!(start.is_multiple_of(PAGE) && bytes.is_multiple_of(PAGE));
+            let end = start + bytes;
+            assert!(self.is_mapped[start..end].iter().all(|mapped| *mapped));
+            let overlaps =
+                |&(other, length): &(usize, usize)| start < other + length && other < end;
+            assert!(!self.used.iter().any(overlaps));
+            self.is_mapped[start..end].fill(false);
+            self.space.has_given_back(start, bytes);
+        }
+    }
+
+    fn live_a_day(&mut self, seed: u64) {
+        let mut dice = Dice(seed);
+        for _ in 0..STEPS / 10 {
+            match dice.below(40) {
+                0 => self.give_back(),
+                1..=20 if self.used.len() < 60 => self.take(1 + dice.below(60)),
+                _ if !self.used.is_empty() => {
+                    let (start, size) = self.used.swap_remove(dice.below(self.used.len()));
+                    self.space.give(start, size);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[test]
+fn memory_given_back_to_the_kernel_is_mapped_again_before_it_is_used() {
+    for seed in 1..=3 {
+        let mut phone = Phone::<256>::new();
+        phone.live_a_day(seed);
+        let addresses = phone.is_mapped.len();
+        for (start, size) in std::mem::take(&mut phone.used) {
+            phone.space.give(start, size);
+        }
+        phone.give_back();
+        assert!(phone.is_mapped.iter().all(|mapped| !mapped));
+        phone.live_a_day(seed);
+        assert!(phone.is_mapped.len() <= addresses * 5 / 4);
+    }
+}
+
+#[test]
+fn full_lists_never_lead_to_memory_that_is_not_there() {
+    for seed in 1..=3 {
+        Phone::<4>::new().live_a_day(seed);
+    }
 }
 
 #[test]
