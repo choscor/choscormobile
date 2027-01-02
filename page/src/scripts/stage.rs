@@ -766,6 +766,7 @@ fn furnish(engine: &mut Engine) {
     events::add_handler(engine, media, "change");
     let ready = world(engine).prototype(Sort::Document);
     events::add_handler(engine, ready, "readystatechange");
+    events::add_handler(engine, ready, "visibilitychange");
     for (sort, names) in [
         (
             Sort::XMLHttpRequestEventTarget,
@@ -868,6 +869,8 @@ impl Stage {
             last_load: 0,
             secrets: Secrets::new(start.secret),
             media: Vec::new(),
+            timings: Vec::new(),
+            clocks: Vec::new(),
             face_waits: Vec::new(),
             selection: None,
             customs: super::customs::Customs::default(),

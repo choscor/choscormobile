@@ -27,6 +27,7 @@ pub struct Place {
     id: NodeId,
     at: Point,
     size: Point,
+    own_at: Point,
     own_size: Point,
     border: [f32; 4],
     padding: [f32; 4],
@@ -96,6 +97,7 @@ impl Places {
                 id,
                 at,
                 size,
+                own_at: from.at,
                 own_size: fragment.size,
                 border: fragment.border,
                 padding: fragment.padding,
@@ -379,16 +381,16 @@ fn offset(engine: &mut Engine, call: &Call, is_across: bool) -> Done<Value> {
     let from = match parent.filter(|_| !is_in_body) {
         Some(parent) => place_of(engine, parent).map_or((0.0, 0.0), |parent| {
             (
-                parent.at.0 + parent.border[3],
-                parent.at.1 + parent.border[0],
+                parent.own_at.0 + parent.border[3],
+                parent.own_at.1 + parent.border[0],
             )
         }),
         None => (0.0, 0.0),
     };
     Ok(rounded(if is_across {
-        place.at.0 - from.0
+        place.own_at.0 - from.0
     } else {
-        place.at.1 - from.1
+        place.own_at.1 - from.1
     }))
 }
 
@@ -617,7 +619,15 @@ fn picture_side(engine: &mut Engine, call: &Call, is_across: bool, is_own: bool)
     Ok(rounded(if is_across { width } else { height }))
 }
 
+fn corner(engine: &mut Engine, call: &Call, is_across: bool) -> Done<Value> {
+    let id = this_node(engine, call)?;
+    let (x, y) = place_of(engine, id).map_or((0.0, 0.0), |place| place.own_at);
+    Ok(rounded(if is_across { x } else { y }))
+}
+
 pub static IMAGE: &[Native] = &[
+    method("get x", 0, |e, c| corner(e, c, true)),
+    method("get y", 0, |e, c| corner(e, c, false)),
     method("get width", 0, |e, c| picture_side(e, c, true, false)),
     method("get height", 0, |e, c| picture_side(e, c, false, false)),
     method("set width", 1, |e, c| set_side(e, c, "width")),

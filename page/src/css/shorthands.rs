@@ -89,6 +89,10 @@ const ALIASES: &[(&str, &str)] = &[
     ("-moz-tab-size", "tab-size"),
     ("-moz-appearance", "appearance"),
     ("-moz-user-select", "user-select"),
+    ("-webkit-print-color-adjust", "print-color-adjust"),
+    ("color-adjust", "print-color-adjust"),
+    ("-webkit-text-size-adjust", "text-size-adjust"),
+    ("-moz-text-size-adjust", "text-size-adjust"),
 ];
 
 use Property as P;

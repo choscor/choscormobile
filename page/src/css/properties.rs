@@ -156,6 +156,10 @@ properties! {
         ListPlace list_place "list-style-position": ListPlace = ListPlace::Outside, ListPlace::read;
         ListImage list_image "list-style-image": Image<Color, Amount> = Image::None, image;
         TextShadow text_shadow "text-shadow": Rc<[Shadow<Color, Amount>]> = Rc::from([]), several_or_none(shadow);
+        Pointer pointer "cursor": Word = Word("auto"), pointer;
+        PrintAdjust print_adjust "print-color-adjust": Word = Word("economy"), word_of(&["economy", "exact"]);
+        ForcedAdjust forced_adjust "forced-color-adjust": Word = Word("auto"), word_of(&["auto", "none", "preserve-parent-color"]);
+        SizeAdjust size_adjust "text-size-adjust": Word = Word("auto"), size_adjust;
         PointerEvents pointer_events "pointer-events": PointerEvents = PointerEvents::Auto, PointerEvents::read;
         UserSelect user_select "user-select": UserSelect = UserSelect::Auto, UserSelect::read;
         ColorScheme schemes "color-scheme": Schemes = Schemes::default(), schemes;
@@ -317,6 +321,9 @@ properties! {
         OverscrollX overscroll_x "overscroll-behavior-x": Overscroll = Overscroll::Auto, Overscroll::read;
         OverscrollY overscroll_y "overscroll-behavior-y": Overscroll = Overscroll::Auto, Overscroll::read;
         ScrollBehavior scroll_behavior "scroll-behavior": ScrollBehavior = ScrollBehavior::Auto, ScrollBehavior::read;
+        ScrollbarGutter scrollbar_gutter "scrollbar-gutter": Word = Word("auto"), scrollbar_gutter;
+        OverflowAnchor overflow_anchor "overflow-anchor": Word = Word("auto"), word_of(&["auto", "none"]);
+        TouchAction touch_action "touch-action": Panning = Panning::ALL, Panning::read;
         ScrollbarWidth scrollbar_width "scrollbar-width": ScrollbarWidth = ScrollbarWidth::Auto, ScrollbarWidth::read;
         Resizing resize "resize": Resizing = Resizing::None, Resizing::read;
         TransitionProperty transition_property "transition-property": Names = Rc::from([Rc::from("all")]), names;

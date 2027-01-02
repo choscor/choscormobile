@@ -299,8 +299,46 @@ pub static ELEMENT: &[Native] = &[
     method("getAnimations", 0, |e, _| Ok(e.array(Vec::new()))),
 ];
 
+fn switch(engine: &mut Engine, call: &Call, name: &str, off: &str) -> Done<Value> {
+    let id = this_node(engine, call)?;
+    let given = attribute(engine, id, name);
+    let is_off = given.is_some_and(|given| given.eq_ignore_ascii_case(off));
+    Ok(Value::Bool(!is_off))
+}
+
+fn set_switch(engine: &mut Engine, call: &Call, name: &str, words: [&str; 2]) -> Done<Value> {
+    let id = this_node(engine, call)?;
+    let is_on = bool_argument(engine, call, 0);
+    set(engine, id, name, Some(words[usize::from(!is_on)]))?;
+    Ok(Value::Undefined)
+}
+
 pub static HTML: &[Native] = &[
     method("attachInternals", 0, super::customs::attach_internals),
+    method("get spellcheck", 0, |e, c| {
+        switch(e, c, "spellcheck", "false")
+    }),
+    method("set spellcheck", 1, |e, c| {
+        set_switch(e, c, "spellcheck", ["true", "false"])
+    }),
+    method("get autocorrect", 0, |e, c| {
+        switch(e, c, "autocorrect", "off")
+    }),
+    method("set autocorrect", 1, |e, c| {
+        set_switch(e, c, "autocorrect", ["on", "off"])
+    }),
+    method("get writingSuggestions", 0, |e, c| {
+        let Value::Bool(is_on) = switch(e, c, "writingsuggestions", "false")? else {
+            return Ok(Value::Undefined);
+        };
+        Ok(string(e, if is_on { "true" } else { "false" }))
+    }),
+    method("set writingSuggestions", 1, |e, c| {
+        let id = this_node(e, c)?;
+        let text = text_argument(e, c, 0)?;
+        set(e, id, "writingsuggestions", Some(&text))?;
+        Ok(Value::Undefined)
+    }),
     method("get style", 0, super::styles::of_element),
     method("set style", 1, |e, c| {
         let id = this_node(e, c)?;

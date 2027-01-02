@@ -20,6 +20,7 @@ mod parcels;
 mod places;
 mod reflected;
 mod relatives;
+mod rules;
 mod searches;
 mod secrets;
 mod shadows;
@@ -28,6 +29,7 @@ mod streams;
 mod styles;
 mod text;
 mod timers;
+mod timings;
 mod watchers;
 mod window;
 
@@ -151,6 +153,8 @@ pub struct World {
     last_load: u32,
     secrets: Secrets,
     media: Vec<ObjectRef>,
+    timings: Vec<ObjectRef>,
+    clocks: Vec<ObjectRef>,
     face_waits: Vec<(ObjectRef, Value)>,
     selection: Option<ObjectRef>,
     customs: customs::Customs,
@@ -213,7 +217,9 @@ impl Host for World {
         );
         found.extend(self.sights.iter().map(|sight| Value::Object(sight.watcher)));
         found.extend(self.loads.iter().map(|load| Value::Object(load.target)));
-        found.extend(self.media.iter().map(|object| Value::Object(*object)));
+        let timings = self.timings.iter().chain(&self.clocks);
+        let timings = timings.chain(&self.media);
+        found.extend(timings.map(|object| Value::Object(*object)));
         found.extend(self.selection.map(Value::Object));
         self.customs.values(found);
         let windows = self.relatives.values().copied();

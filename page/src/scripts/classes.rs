@@ -6,8 +6,8 @@ use choscormobile_script::{Call, Done, Engine, Known, Native, class};
 
 use super::{
     boards, bytes, collections, copies, customs, documents, elements, events, fields, forms, links,
-    loads, nodes, observers, pairs, places, reflected, searches, secrets, shadows, streams, styles,
-    text, watchers, window, world,
+    loads, nodes, observers, pairs, places, reflected, rules, searches, secrets, shadows, streams,
+    styles, text, timings, watchers, window, world,
 };
 use crate::dom::{Content, Document, NodeId, Space};
 
@@ -66,7 +66,7 @@ classes! {
     HTMLHeadElement < HTMLElement "head" "" &[], [];
     HTMLTitleElement < HTMLElement "title" "" &[], [elements::TEXT];
     HTMLBaseElement < HTMLElement "base" "@href target" &[], [];
-    HTMLLinkElement < HTMLElement "link" "@href ~crossOrigin rel as media integrity hreflang type referrerPolicy ?disabled imageSrcset imageSizes charset rev target" &[], [elements::REL, styles::SHEET];
+    HTMLLinkElement < HTMLElement "link" "@href ~crossOrigin rel fetchPriority as media integrity hreflang type referrerPolicy ?disabled imageSrcset imageSizes charset rev target" &[], [elements::REL, styles::SHEET];
     HTMLMetaElement < HTMLElement "meta" "name httpEquiv=http-equiv content media scheme" &[], [];
     HTMLStyleElement < HTMLElement "style" "media type" &[], [styles::SHEET];
     HTMLBodyElement < HTMLElement "body" "text link vLink aLink bgColor background" &[], [];
@@ -105,7 +105,7 @@ classes! {
     HTMLTableSectionElement < HTMLElement "tbody thead tfoot" "align ch=char chOff=charoff vAlign" &[], [forms::SECTION];
     HTMLTableRowElement < HTMLElement "tr" "align ch=char chOff=charoff vAlign bgColor" &[], [forms::ROW];
     HTMLTableCellElement < HTMLElement "td th" "#colSpan=colspan:1 #rowSpan=rowspan:1 headers scope abbr align axis height width ch=char chOff=charoff ?noWrap vAlign bgColor" &[], [forms::CELL];
-    HTMLFormElement < HTMLElement "form" "acceptCharset=accept-charset autocomplete name ?noValidate target rel" &[], [forms::FORM];
+    HTMLFormElement < HTMLElement "form" "acceptCharset=accept-charset autocomplete name ?noValidate target rel" &[], [forms::FORM, elements::REL];
     HTMLLabelElement < HTMLElement "label" "htmlFor=for" &[], [forms::LABEL, forms::OWNED];
     HTMLInputElement < HTMLElement "input" "accept alt autocomplete ?defaultChecked=checked defaultValue=value dirName ?disabled formEnctype formMethod ?formNoValidate formTarget #height max #maxLength=maxlength:-1 min #minLength=minlength:-1 ?multiple name pattern placeholder ?readOnly ?required #size=size:20 @src step #width align useMap" &[], [forms::INPUT, forms::CONTROL, forms::OWNED, forms::SELECTION];
     HTMLButtonElement < HTMLElement "button" "?disabled formEnctype formMethod ?formNoValidate formTarget name value" &[], [forms::BUTTON, forms::CONTROL, forms::OWNED];
@@ -133,8 +133,8 @@ classes! {
     TextMetrics "" "width:0 actualBoundingBoxLeft:0 actualBoundingBoxRight:0 fontBoundingBoxAscent:0 fontBoundingBoxDescent:0 actualBoundingBoxAscent:0 actualBoundingBoxDescent:0 emHeightAscent:0 emHeightDescent:0 hangingBaseline:0 alphabeticBaseline:0 ideographicBaseline:0" &[], [];
     ImageData "" "width:0 height:0 data:null colorSpace:text" &[], [];
     ImageBitmap "" "width:0 height:0" &[], [boards::BITMAP];
-    DOMMatrixReadOnly "" "a:1 b:0 c:0 d:1 e:0 f:0 is2D" &[], [boards::MATRIX];
-    DOMMatrix < DOMMatrixReadOnly "" "" &[], [];
+    DOMMatrixReadOnly "" "a:1 b:0 c:0 d:1 e:0 f:0 is2D" &[], [boards::MEMBERS, boards::MATRIX];
+    DOMMatrix < DOMMatrixReadOnly "" "" &[], [boards::OPEN_MEMBERS, boards::MATRIX_SELF];
     DOMPointReadOnly "" "x:0 y:0 z:0 w:1" &[], [];
     DOMPoint < DOMPointReadOnly "" "" &[], [];
     HTMLDirectoryElement < HTMLElement "dir" "?compact" &[], [];
@@ -156,8 +156,21 @@ classes! {
     StyleSheetList "" "" &[], [collections::SIMPLE];
     CSSStyleSheet "" "" &[], [styles::STYLE_SHEET];
     CSSRuleList "" "" &[], [collections::SIMPLE];
-    CSSRule "" "STYLE_RULE:1 IMPORT_RULE:3 MEDIA_RULE:4 FONT_FACE_RULE:5 KEYFRAMES_RULE:7 SUPPORTS_RULE:12" &[], [styles::RULE];
-    CSSStyleRule < CSSRule "" "" &[], [styles::STYLE_RULE];
+    CSSRule "" "STYLE_RULE:1 IMPORT_RULE:3 MEDIA_RULE:4 FONT_FACE_RULE:5 KEYFRAMES_RULE:7 KEYFRAME_RULE:8 NAMESPACE_RULE:10 SUPPORTS_RULE:12" &[], [rules::RULE];
+    CSSGroupingRule < CSSRule "" "" &[], [rules::GROUP];
+    CSSStyleRule < CSSGroupingRule "" "" &[], [rules::STYLE];
+    CSSConditionRule < CSSGroupingRule "" "" &[], [rules::CONDITION];
+    CSSMediaRule < CSSConditionRule "" "" &[], [rules::MEDIA];
+    CSSSupportsRule < CSSConditionRule "" "" &[], [];
+    CSSContainerRule < CSSConditionRule "" "" &[], [rules::CONTAINER];
+    CSSLayerBlockRule < CSSGroupingRule "" "" &[], [rules::NAME];
+    CSSLayerStatementRule < CSSRule "" "" &[], [rules::NAMES];
+    CSSImportRule < CSSRule "" "" &[], [rules::IMPORT, rules::MEDIA];
+    CSSNamespaceRule < CSSRule "" "" &[], [rules::NAMESPACE];
+    CSSFontFaceRule < CSSRule "" "" &[], [rules::DECLARED];
+    CSSKeyframesRule < CSSRule "" "" &[], [rules::NAME, rules::FRAMES];
+    CSSKeyframeRule < CSSRule "" "" &[], [rules::FRAME, rules::DECLARED];
+    MediaList "" "" &[], [rules::MEDIA_LIST];
     DOMRectReadOnly "" "x:0 y:0 width:0 height:0" &[], [places::RECT];
     DOMRect < DOMRectReadOnly "" "" places::RECT_KINDS, [places::OPEN_RECT];
     DOMRectList "" "" &[], [collections::SIMPLE];
@@ -180,8 +193,15 @@ classes! {
     History "" "" &[], [window::HISTORY];
     Navigator "" "" &[], [window::NAVIGATOR];
     Screen "" "" &[], [window::SCREEN];
-    Performance < EventTarget "" "" &[], [window::PERFORMANCE];
+    Performance < EventTarget "" "" &[], [timings::PERFORMANCE];
     MediaQueryList < EventTarget "" "" &[], [window::MEDIA];
+    IdleDeadline "" "didTimeout" &[], [timings::DEADLINE];
+    Scheduler "" "" &[], [timings::SCHEDULER];
+    PerformanceEntry "" "name:text entryType:text startTime:0 duration:0" &[], [timings::ENTRY];
+    PerformanceMark < PerformanceEntry "" "detail:null" &[], [];
+    PerformanceMeasure < PerformanceEntry "" "detail:null" &[], [];
+    PerformanceObserver "" "" timings::KINDS, [timings::OBSERVER];
+    PerformanceObserverEntryList "" "" &[], [timings::LIST];
     Storage "" "" &[], [window::STORAGE];
     Crypto "" "" &[], [secrets::CRYPTO];
     SubtleCrypto "" "" &[], [secrets::SUBTLE];
@@ -220,7 +240,7 @@ classes! {
     CustomEvent < Event "" "detail:null" &[], [events::CUSTOM];
     UIEvent < Event "" "view:null detail:0" &[], [];
     MouseEvent < UIEvent "" "screenX:0 screenY:0 clientX:0 clientY:0 button:0 buttons:0 relatedTarget:null ctrlKey shiftKey altKey metaKey movementX:0 movementY:0" &[], [events::MOUSE, events::KEYS];
-    PointerEvent < MouseEvent "" "pointerId:0 width:1 height:1 pressure:0 tangentialPressure:0 tiltX:0 tiltY:0 twist:0 pointerType:text isPrimary" &[], [];
+    PointerEvent < MouseEvent "" "pointerId:0 width:1 height:1 pressure:0 tangentialPressure:0 tiltX:0 tiltY:0 twist:0 pointerType:text isPrimary persistentDeviceId:0" &[], [events::POINTER];
     WheelEvent < MouseEvent "" "deltaX:0 deltaY:0 deltaZ:0 deltaMode:0" &[], [];
     DragEvent < MouseEvent "" "dataTransfer:null" &[], [];
     KeyboardEvent < UIEvent "" "key:text code:text location:0 ctrlKey shiftKey altKey metaKey repeat isComposing keyCode:0 charCode:0" &[], [events::KEYS];
@@ -244,6 +264,7 @@ classes! {
     AnimationEvent < Event "" "animationName:text elapsedTime:0 pseudoElement:text" &[], [];
     TransitionEvent < Event "" "propertyName:text elapsedTime:0 pseudoElement:text" &[], [];
     ClipboardEvent < Event "" "clipboardData:null" &[], [];
+    MediaQueryListEvent < Event "" "media:text matches" &[], [];
     BeforeUnloadEvent < Event "" "returnValue:text" &[], [];
 }
 
@@ -419,6 +440,8 @@ fn make(engine: &mut Engine, call: &Call) -> Done<Value> {
             Sort::Range => documents::new_range(engine),
             Sort::AbortController => events::new_controller(engine),
             Sort::MutationObserver => observers::construct(engine, call)?,
+            Sort::PerformanceObserver => timings::construct(engine, call)?,
+            Sort::PerformanceMark => timings::new_mark(engine, call)?,
             Sort::CSSStyleSheet => styles::new_sheet(engine),
             Sort::URL => links::construct(engine, call)?,
             Sort::URLSearchParams => {

@@ -698,27 +698,109 @@ fn is_same(engine: &mut Engine, call: &Call) -> Done<Value> {
     ))
 }
 
+fn multiply(e: &mut Engine, c: &Call) -> Done<Value> {
+    let other = e.argument(c, 0);
+    let other = matrix_of(e, other)?.unwrap_or(Matrix::SAME);
+    turned(e, c, |matrix| Some(matrix.after(&other)))
+}
+
+fn translate(e: &mut Engine, c: &Call) -> Done<Value> {
+    let (x, y) = (number_or(e, c, 0, 0.0)?, number_or(e, c, 1, 0.0)?);
+    turned(e, c, |matrix| Some(matrix.after(&shift(x, y))))
+}
+
+fn scale(e: &mut Engine, c: &Call) -> Done<Value> {
+    let x = number_or(e, c, 0, 1.0)?;
+    let y = number_or(e, c, 1, x)?;
+    turned(e, c, |matrix| Some(matrix.after(&stretch(x, y))))
+}
+
+fn rotate(e: &mut Engine, c: &Call) -> Done<Value> {
+    let turn = number_or(e, c, 0, 0.0)?.to_radians();
+    turned(e, c, |matrix| Some(matrix.after(&board::rotation(turn))))
+}
+
+fn invert(e: &mut Engine, c: &Call) -> Done<Value> {
+    turned(e, c, Matrix::inverse)
+}
+
+fn member(engine: &mut Engine, call: &Call, place: usize) -> Done<Value> {
+    let Value::Object(matrix) = call.this else {
+        return Err(engine.wrong("Illegal invocation"));
+    };
+    Ok(inside(engine, matrix, place))
+}
+
+fn set_part(engine: &mut Engine, call: &Call, place: usize) -> Done<Value> {
+    let value = engine.argument(call, 0);
+    let value = Value::Number(engine.to_number(value)?);
+    if let Value::Object(matrix) = call.this {
+        set_inside(engine, matrix, place, value);
+    }
+    Ok(Value::Undefined)
+}
+
+fn turn(
+    engine: &mut Engine,
+    call: &Call,
+    work: fn(&mut Engine, &Call) -> Done<Value>,
+) -> Done<Value> {
+    let Value::Object(own) = call.this else {
+        return Err(engine.wrong("Illegal invocation"));
+    };
+    if let Value::Object(new) = work(engine, call)? {
+        for place in 0..6 {
+            let value = inside(engine, new, place);
+            set_inside(engine, own, place, value);
+        }
+    }
+    Ok(call.this)
+}
+
+macro_rules! members {
+    ($($name:literal $place:literal)*) => {
+        &[$(
+            method(concat!("get ", $name), 0, |e, c| member(e, c, $place)),
+            method(concat!("set ", $name), 1, |e, c| set_part(e, c, $place)),
+        )*]
+    };
+}
+
+pub static OPEN_MEMBERS: &[Native] = members!(
+    "a" 0 "b" 1 "c" 2 "d" 3 "e" 4 "f" 5 "m11" 0 "m12" 1 "m21" 2 "m22" 3 "m41" 4 "m42" 5
+);
+
+pub static MEMBERS: &[Native] = &[
+    method("get m11", 0, |e, c| member(e, c, 0)),
+    method("get m12", 0, |e, c| member(e, c, 1)),
+    method("get m21", 0, |e, c| member(e, c, 2)),
+    method("get m22", 0, |e, c| member(e, c, 3)),
+    method("get m41", 0, |e, c| member(e, c, 4)),
+    method("get m42", 0, |e, c| member(e, c, 5)),
+];
+
+pub static MATRIX_SELF: &[Native] = &[
+    method("invertSelf", 0, |e, c| turn(e, c, invert)),
+    method("multiplySelf", 0, |e, c| turn(e, c, multiply)),
+    method("preMultiplySelf", 0, |e, c| {
+        turn(e, c, |e, c| {
+            let other = e.argument(c, 0);
+            let other = matrix_of(e, other)?.unwrap_or(Matrix::SAME);
+            turned(e, c, |matrix| Some(other.after(matrix)))
+        })
+    }),
+    method("translateSelf", 0, |e, c| turn(e, c, translate)),
+    method("scaleSelf", 0, |e, c| turn(e, c, scale)),
+    method("rotateSelf", 0, |e, c| turn(e, c, rotate)),
+];
+
 pub static MATRIX: &[Native] = &[
     method("get isIdentity", 0, is_same),
-    method("inverse", 0, |e, c| turned(e, c, Matrix::inverse)),
-    method("multiply", 0, |e, c| {
-        let other = e.argument(c, 0);
-        let other = matrix_of(e, other)?.unwrap_or(Matrix::SAME);
-        turned(e, c, |matrix| Some(matrix.after(&other)))
-    }),
-    method("translate", 0, |e, c| {
-        let (x, y) = (number_or(e, c, 0, 0.0)?, number_or(e, c, 1, 0.0)?);
-        turned(e, c, |matrix| Some(matrix.after(&shift(x, y))))
-    }),
-    method("scale", 0, |e, c| {
-        let x = number_or(e, c, 0, 1.0)?;
-        let y = number_or(e, c, 1, x)?;
-        turned(e, c, |matrix| Some(matrix.after(&stretch(x, y))))
-    }),
-    method("rotate", 0, |e, c| {
-        let turn = number_or(e, c, 0, 0.0)?.to_radians();
-        turned(e, c, |matrix| Some(matrix.after(&board::rotation(turn))))
-    }),
+    method("inverse", 0, invert),
+    method("multiply", 0, multiply),
+    method("translate", 0, translate),
+    method("scale", 0, scale),
+    method("rotate", 0, rotate),
     method("transformPoint", 0, |e, c| {
         let given = e.argument(c, 0);
         let (x, y) = (option(e, given, "x")?, option(e, given, "y")?);

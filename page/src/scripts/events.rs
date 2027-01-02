@@ -196,6 +196,18 @@ pub static CUSTOM: &[Native] = &[method("initCustomEvent", 1, |e, c| {
     Ok(Value::Undefined)
 })];
 
+pub static POINTER: &[Native] = &[
+    method("getCoalescedEvents", 0, |e, c| {
+        let is_own = plain_field(e, c, "isTrusted")? == Value::Bool(true);
+        Ok(e.array(if is_own {
+            Vec::from([c.this])
+        } else {
+            Vec::new()
+        }))
+    }),
+    method("getPredictedEvents", 0, |e, _| Ok(e.array(Vec::new()))),
+];
+
 pub static MOUSE: &[Native] = &[
     method("get pageX", 0, |e, c| mouse_place(e, c, "clientX")),
     method("get pageY", 0, |e, c| mouse_place(e, c, "clientY")),
