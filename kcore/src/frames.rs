@@ -7,8 +7,8 @@ use crate::ownership::{
     a_promise_change_keeps_the_pool_well_formed, a_promised_frame_is_free,
     allocating_an_unused_frame_keeps_the_pool_well_formed, allocating_keeps_the_pool_well_formed,
     an_empty_list_means_no_frames, an_unknown_owner_holds_nothing,
-    bringing_to_front_keeps_the_pool_well_formed, releasing_keeps_the_pool_well_formed,
-    the_neighbours_of_a_frame_are_known,
+    bringing_to_front_keeps_the_pool_well_formed, changes_only_one_frame, holds_only_zeros,
+    releasing_keeps_the_pool_well_formed, the_neighbours_of_a_frame_are_known,
 };
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -183,7 +183,8 @@ impl<const FRAMES: usize, const OWNERS: usize> FramePool<FRAMES, OWNERS> {
             final(self).is_well_formed(),
             outcome is Err ==> *final(self) == *old(self) && *final(memory) == *old(memory),
             outcome matches Ok(frame) ==> {
-                &&& final(memory).holds_only_zeros(frame.0 as nat)
+                &&& holds_only_zeros(final(memory), frame.0 as nat)
+                &&& changes_only_one_frame(old(memory), final(memory), frame.0 as nat)
                 &&& frame.0 < FRAMES
                 &&& owner.0 < OWNERS
                 &&& old(self).owner_at(frame.0 as int) is None

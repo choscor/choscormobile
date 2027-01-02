@@ -33,7 +33,7 @@ use core::fmt::Write as _;
 use core::panic::PanicInfo;
 use core::ptr::addr_of_mut;
 use core::sync::atomic::{AtomicBool, Ordering};
-use kernel::{Context, Frames, Kernel};
+use kernel::{Context, Kernel, Memory};
 use lock::{Guard, Locked, MOST_CORES};
 use phone::Description;
 
@@ -52,8 +52,8 @@ const INTERRUPT: u64 = 1;
 
 static HAS_FAILED: AtomicBool = AtomicBool::new(false);
 
-static mut FRAMES: Frames = Frames::new();
-static KERNEL: Locked<Kernel> = Locked::new(Kernel::new(unsafe { &mut *addr_of_mut!(FRAMES) }));
+static mut MEMORY: Memory = Memory::new();
+static KERNEL: Locked<Kernel> = Locked::new(Kernel::new(unsafe { &mut *addr_of_mut!(MEMORY) }));
 
 unsafe extern "C" {
     static _start_other_core: u8;

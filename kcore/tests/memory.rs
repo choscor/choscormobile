@@ -3,7 +3,7 @@ use choscormobile_kcore::frames::{FrameError, FrameIndex, FrameMemory, FramePool
 use choscormobile_kcore::paging::{
     Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelPage, MapError, PAGE_SIZE,
     PhysicalPage, TableMemory, USER_END, USER_START, UserAccess, UserPage, Visibility, lookup,
-    map_kernel, map_user, unmap_user,
+    map_kernel,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -175,18 +175,19 @@ fn mapped_pages_are_found_and_their_neighbours_are_not() {
     let mut tables = HostTables::default();
     let root = tables.zeroed_table().unwrap();
     let addresses = [
-        USER_START,
+        0x1_0000,
         0x1F_F000,
         0x20_0000,
         0x3FFF_F000,
         0x4000_0000,
-        USER_END - PAGE_SIZE,
-    ];
+        0x40_0000_0000 - PAGE_SIZE,
+    ]
+    .map(|offset| KERNEL_START + offset);
     let target = |index: usize| PhysicalPage::new(0x8000_0000 + index as u64 * PAGE_SIZE).unwrap();
     for (index, address) in addresses.iter().enumerate() {
-        let page = UserPage::new(*address).unwrap();
-        let access = UserAccess::ReadWrite;
-        map_user(
+        let page = KernelPage::new(*address).unwrap();
+        let access = (KernelAccess::ReadWrite, Visibility::InEveryTable);
+        map_kernel(
             &mut tables,
             root,
             page,
@@ -209,61 +210,23 @@ fn mapped_pages_are_found_and_their_neighbours_are_not() {
 }
 
 #[test]
-fn a_page_that_is_taken_out_is_gone_and_can_be_mapped_again() {
-    let mut tables = HostTables::default();
-    let root = tables.zeroed_table().unwrap();
-    let [first, second] =
-        [USER_START, USER_START + PAGE_SIZE].map(|address| UserPage::new(address).unwrap());
-    let target = PhysicalPage::new(0x8000_0000).unwrap();
-    let access = UserAccess::ReadWrite;
-    assert_eq!(unmap_user(&mut tables, root, first), None);
-    for page in [first, second] {
-        map_user(
-            &mut tables,
-            root,
-            page,
-            target,
-            access,
-            HostTables::zeroed_table,
-        )
-        .unwrap();
-    }
-    assert_eq!(
-        unmap_user(&mut tables, root, first),
-        Some(access.descriptor(target))
-    );
-    assert_eq!(lookup(&tables, root, first.address()), None);
-    assert!(lookup(&tables, root, second.address()).is_some());
-    assert_eq!(unmap_user(&mut tables, root, first), None);
-    map_user(
-        &mut tables,
-        root,
-        first,
-        target,
-        access,
-        HostTables::zeroed_table,
-    )
-    .unwrap();
-}
-
-#[test]
 fn a_page_is_never_silently_replaced() {
     let mut tables = HostTables::default();
     let root = tables.zeroed_table().unwrap();
-    let page = UserPage::new(USER_START).unwrap();
+    let page = KernelPage::new(KERNEL_START).unwrap();
     let mut map = |access| {
         let target = PhysicalPage::new(0x8000_0000).unwrap();
-        map_user(
+        map_kernel(
             &mut tables,
             root,
             page,
             target,
-            access,
+            (access, Visibility::InEveryTable),
             HostTables::zeroed_table,
         )
     };
-    assert_eq!(map(UserAccess::ReadOnly), Ok(()));
-    assert_eq!(map(UserAccess::ReadWrite), Err(MapError::AlreadyMapped));
+    assert_eq!(map(KernelAccess::ReadOnly), Ok(()));
+    assert_eq!(map(KernelAccess::ReadWrite), Err(MapError::AlreadyMapped));
 }
 
 #[test]

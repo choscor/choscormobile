@@ -29,7 +29,7 @@ const PLACE_OF_PASS: usize = PLACE_OF_TICKET - 1;
 const NO_SUCH_HOST: &[u8] = b"a.invalid";
 const SERVICES: usize = 6;
 const FIRST_CLAIMED: usize = 4;
-const REQUESTS_BETWEEN_REPORTS: u64 = 10_000;
+const REQUESTS_BETWEEN_REPORTS: u64 = 1_000;
 const REQUESTS_BETWEEN_PASSES: u64 = 500;
 const WINDOWS: [(usize, u64); 3] = [
     (STORE_WINDOW, 16 * WORDS_PER_PAGE),
