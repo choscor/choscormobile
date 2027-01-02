@@ -8,8 +8,11 @@ publish = false
 [dependencies]
 choscormobile-app = { path = "../app" }
 choscormobile-catalog = { path = "../catalog" }
+choscormobile-internet = { path = "../internet" }
 choscormobile-kcore = { path = "../kcore" }
 choscormobile-sms = { path = "../sms" }
+choscormobile-tls = { path = "../tls" }
+choscormobile-tlsbox = { path = "../tlsbox" }
 choscormobile-ui = { path = "../ui" }
 choscormobile-user = { path = "../user" }
 

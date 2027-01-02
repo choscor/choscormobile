@@ -57,6 +57,8 @@ pub enum Request {
     MakeRoom,
     DarkBars(bool),
     AskToRemove(AppId),
+    AskToConnect(AppId),
+    LetConnect(AppId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -111,6 +113,7 @@ pub struct Shell<const SLOTS: usize> {
     home_rests: u32,
     is_locked: bool,
     may_remove: Option<AppId>,
+    may_connect: Option<AppId>,
     returns_to: Option<Slot>,
 }
 
@@ -132,6 +135,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
             home_rests: 0,
             is_locked: false,
             may_remove: None,
+            may_connect: None,
             returns_to: None,
         }
     }
@@ -165,6 +169,20 @@ impl<const SLOTS: usize> Shell<SLOTS> {
     #[must_use]
     pub const fn may_remove(&self) -> Option<AppId> {
         self.may_remove
+    }
+
+    #[must_use]
+    pub const fn may_connect(&self) -> Option<AppId> {
+        self.may_connect
+    }
+
+    #[must_use]
+    pub fn may_decide(&self, from: Surface, app: AppId) -> bool {
+        let is_answer = from == Surface::Home
+            && self.in_front() == from
+            && !self.is_locked
+            && self.may_connect == Some(app);
+        is_answer || self.may_change_settings(from)
     }
 
     #[must_use]
@@ -248,6 +266,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
         self.returns_to = returns_to;
         self.is_locked = true;
         self.may_remove = None;
+        self.may_connect = None;
         self.motion = None;
         effect(Effect::Report);
         effect(Effect::Draw(self.edges.screen));
@@ -310,6 +329,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
                 }
                 return is_asked;
             }
+            Request::AskToConnect(app) => return self.ask_to_connect(from, app, &mut effect),
             _ => {}
         }
         if self.is_locked || from != Surface::Home || self.in_front() != Surface::Home {
@@ -323,6 +343,13 @@ impl<const SLOTS: usize> Shell<SLOTS> {
                 };
                 self.close(slot, &mut effect);
                 true
+            }
+            Request::LetConnect(app) => {
+                let is_answer = self.may_connect.take() == Some(app);
+                if is_answer && !self.open(app, &mut effect) {
+                    effect(Effect::Report);
+                }
+                is_answer
             }
             Request::GoHome => {
                 self.show(View::Home, &mut effect);
@@ -539,6 +566,25 @@ impl<const SLOTS: usize> Shell<SLOTS> {
         true
     }
 
+    fn ask_to_connect(
+        &mut self,
+        from: Surface,
+        app: AppId,
+        effect: &mut impl FnMut(Effect),
+    ) -> bool {
+        let Surface::App(slot) = from else {
+            return false;
+        };
+        let is_asked = self.in_front() == from
+            && self.app_in(slot) == Some(app)
+            && self.picks_for(slot).is_none();
+        if is_asked {
+            self.may_connect = Some(app);
+            self.show(View::Home, effect);
+        }
+        is_asked
+    }
+
     fn end_pick(&mut self, from: Surface, effect: &mut impl FnMut(Effect)) -> bool {
         let Surface::App(picker) = from else {
             return false;
@@ -671,6 +717,7 @@ impl<const SLOTS: usize> Shell<SLOTS> {
         if let View::App(slot) = view {
             self.trouble = None;
             self.may_remove = None;
+            self.may_connect = None;
             if self.picks_for(slot).is_none() {
                 self.leave_recent(slot);
                 self.recent.rotate_right(1);

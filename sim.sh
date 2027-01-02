@@ -120,6 +120,11 @@ OK_STOLEN=302,336
 OK_REFUSED=302,320
 TALLY_BUTTON=180,338
 TALLY=target/tally.pack
+READER=target/reader.pack
+READ_BUTTON=180,63
+ANSWER_ALLOW=291,307
+ANSWER_REFUSE=188,307
+QUESTION_PICTURE=target/reader-asks.ppm
 DAMAGED_BYTE=8000
 DAMAGED_TALLY=target/tally-damaged.pack
 POSTCARD=target/postcard.pack
@@ -168,7 +173,7 @@ SECONDS_STILL_LIT=20
 BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
-PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test settings_test intruder_test hoarder_test speaker_test)
+PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test settings_test intruder_test hoarder_test speaker_test online_test)
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
 CORES=${CORES:-2}
@@ -320,7 +325,9 @@ build_with_app() {
     local feature=${1:-app}
     say "Building the whole phone (feature $feature)"
     get_app_engine
-    rustup run "$RUST_VERSION" cargo build --release --locked --features "$feature"
+    create_authority
+    CHOSCORMOBILE_TEST_AUTHORITY=$PWD/$AUTHORITY/certificate.der \
+        rustup run "$RUST_VERSION" cargo build --release --locked --features "$feature"
     sign_system
     create_dirty_ram
     rustup run "$RUST_VERSION" cargo build --quiet --locked --target host-tuple --target-dir "$HOST_BUILD" \
@@ -373,6 +380,7 @@ create_servers() {
     openssl x509 -req -in "$folder/asked" -signkey "$folder/key" \
         -set_serial 2 -days 30 -sha256 -extfile "$folder/about" -out "$folder/unknown" 2>/dev/null
     yes 'The phone reads this over an encrypted line.' 2>/dev/null | head -c 1048576 >"$folder/file" || true
+    { printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1048576\r\n\r\n'; cat "$folder/file"; } >"$folder/page"
 }
 
 answer_once() {
@@ -390,14 +398,19 @@ answer_once() {
     kill "$server" "$reader"
 }
 
-encryption_test() {
-    local log=target/encryption.log folder status=0
-    folder=$(mktemp -d)
+connect_to_servers() {
+    local folder=$1
     create_servers "$folder"
     { declare -p SERVER_PORT; declare -f answer_once; printf 'answer_once "$@"\n'; } >"$folder/answer"
     NETWORK="user,restrict=on,ipv6=off,guestfwd=tcp:10.0.2.101:443-cmd:bash $folder/answer $folder known"
     NETWORK+=",guestfwd=tcp:10.0.2.102:443-cmd:bash $folder/answer $folder known"
     NETWORK+=",guestfwd=tcp:10.0.2.103:443-cmd:bash $folder/answer $folder unknown"
+}
+
+encryption_test() {
+    local log=target/encryption.log folder status=0
+    folder=$(mktemp -d)
+    connect_to_servers "$folder"
     (boot_logged "$log") || status=$?
     NETWORK=
     sleep 0.2
@@ -869,6 +882,113 @@ install_and_use() {
     tap "$HOME_STRIP"
     shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
     echo '{"execute":"quit"}'
+}
+
+prepare_reader() {
+    local keys taps=(--deliver "$READER") key page pages=''
+    keys=$(mktemp -d)
+    for page in 10.0.2.101 10.0.2.102 10.0.2.103; do pages+="\"https:\\/\\/$page\\/page\", "; done
+    cp -R apps/reader "$keys/reader"
+    sed -i.old "s/^local PAGES = .*/local PAGES = { $pages}/" "$keys/reader/main.luau"
+    rm "$keys/reader/main.luau.old"
+    ./app.sh --new-key "$keys/maker" >/dev/null
+    ./app.sh "$keys/reader" --pack "$READER" --key "$keys/maker"
+    rm -r "$keys"
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}"; do taps+=(--tap "$key"); done
+    draw_here "$OFFERED_PICTURE" "${taps[@]}"
+    taps+=(--tap "$ANSWER_YES")
+    draw_here "$INSTALLED_PICTURE" "${taps[@]}"
+    draw_here "$QUESTION_PICTURE" "${taps[@]}" --tap "$INSTALLED_APP" --tap "$READ_BUTTON"
+}
+
+wait_for_lines() {
+    for _ in $(seq $((BOOT_TIMEOUT_SECONDS * 10))); do
+        [ "$(grep -c "$2" "$3")" -lt "$1" ] || return 0
+        sleep 0.1
+    done
+}
+
+install_reader() {
+    wait_for_phone "$log"
+    choose_passcode "$OFFERED_PICTURE"
+    tap "$ANSWER_YES"
+    shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$INSTALLED_APP"
+    wait_for_line 'app 1001 is open\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$READ_BUTTON"
+    shows "$QUESTION_PICTURE" "$BYTES_ABOVE_CARD"
+    ! grep 'read ' "$log" >/dev/null || echo 'never saw the app wait for an answer' >>"$log"
+}
+
+refuse_the_internet() {
+    local log=$1 touches=0
+    install_reader
+    tap "$ANSWER_REFUSE"
+    wait_for_lines 3 'read ' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$READ_BUTTON"
+    wait_for_lines 6 'read ' "$log"
+    echo '{"execute":"quit"}'
+}
+
+allow_the_internet() {
+    local log=$1 touches=0
+    install_reader
+    tap "$ANSWER_ALLOW"
+    wait_for_lines 3 'read ' "$log"
+    tap "$HOME_STRIP"
+    shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$LOCK_BUTTON"
+    shows "$LOCKED_PICTURE" "$BYTES_ABOVE_KEYS"
+    enter "${PASSCODE[@]}"
+    shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$INSTALLED_APP"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$READ_BUTTON"
+    wait_for_lines 6 'read ' "$log"
+    echo '{"execute":"quit"}'
+}
+
+read_after_restart() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    enter "${PASSCODE[@]}"
+    shows "$INSTALLED_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$INSTALLED_APP"
+    wait_for_line 'app 1001 is open\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$READ_BUTTON"
+    wait_for_lines 3 'read ' "$log"
+    echo '{"execute":"quit"}'
+}
+
+what_was_read() { tr -d '\r' <"$1" | sed -n 's/^.*\(not read [a-zA-Z]*\|read [0-9 ]*\)$/\1/p' | tr '\n' ','; }
+
+online_test() {
+    local refused_log=target/online-refused.log log=target/online.log second_log=target/online-after-restart.log
+    local folder no='not read notAllowed' yes='read 200 1048576,not read notTrusted,not read notTrusted,'
+    build_with_app online
+    draw_expected
+    prepare_reader
+    folder=$(mktemp -d)
+    connect_to_servers "$folder"
+    DELIVER=$READER run_phone "$refused_log" refuse_the_internet
+    create_disk
+    KEEPS_DISK=1
+    DELIVER=$READER run_phone "$log" allow_the_internet
+    run_phone "$second_log" read_after_restart
+    KEEPS_DISK=0
+    NETWORK=
+    sleep 0.2
+    rm -rf "$folder"
+    ! grep 'never saw\|PANIC\|stopped' "$refused_log" "$log" "$second_log" ||
+        die "an app on the internet went wrong, see $log and $INSTALL_PICTURE"
+    [ "$(what_was_read "$refused_log")" = "$no,$no,$no,$no,$no,$no," ] ||
+        die "an app that was refused did not learn it, see $refused_log"
+    [ "$(what_was_read "$log")" = "$yes$yes" ] || die "an allowed app did not read the page, see $log"
+    [ "$(what_was_read "$second_log")" = "$yes" ] || die "the permission was lost after a restart, see $second_log"
+    say 'Online test passed: an app read a file of 1 MiB from OpenSSL once the person allowed it, again after the phone was locked, and after a restart without a second question; it got nothing from servers that the phone does not trust, and nothing at all when the person refused'
 }
 
 draw_pick_steps() {

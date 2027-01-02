@@ -3,12 +3,13 @@ use choscormobile_internet::lines::Problem;
 use choscormobile_internet::places::Ticket;
 use choscormobile_internet::wire::PROBLEMS;
 use choscormobile_tls::channel::Failure;
-use choscormobile_tls::lines::{MOST_PLACES, Read, Reason, State};
+use choscormobile_tls::lines::{MOST_PLACES, Pass, Read, Reason, State};
 use choscormobile_tls::wire::{
     LONGEST_HOST, MOST_BYTES_AT_ONCE, Permission, Request, opened_from_words, opened_to_words,
     read_from_words, read_to_words, state_from_words, state_to_words,
 };
 
+const PASS: Pass = Pass(u64::MAX);
 const LINE: Ticket = Ticket(u32::MAX);
 
 fn reasons() -> Vec<Reason> {
@@ -47,16 +48,21 @@ fn every_request_arrives_as_it_was_sent() {
         Request::Close { line: LINE },
         Request::CloseAll,
     ] {
-        assert_eq!(Request::from_words(request.to_words()), Some(request));
+        assert_eq!(
+            Request::from_words(request.to_words(PASS)),
+            Some((request, PASS))
+        );
     }
     for permission in [
         Permission::Allow {
             place: 0,
             reach: Reach::Internet,
+            pass: PASS,
         },
         Permission::Allow {
             place: MOST_PLACES - 1,
             reach: Reach::NearbyToo,
+            pass: PASS,
         },
         Permission::Forbid { place: 1 },
     ] {
@@ -105,7 +111,7 @@ fn sizes_and_places_beyond_the_limits_are_refused() {
             room: long,
         },
     ] {
-        assert_eq!(Request::from_words(request.to_words()), None);
+        assert_eq!(Request::from_words(request.to_words(PASS)), None);
     }
     assert_eq!(
         read_from_words(read_to_words(Some(Read::Bytes(long)))),
@@ -116,7 +122,11 @@ fn sizes_and_places_beyond_the_limits_are_refused() {
     let place = MOST_PLACES;
     let reach = Reach::Internet;
     for permission in [
-        Permission::Allow { place, reach },
+        Permission::Allow {
+            place,
+            reach,
+            pass: PASS,
+        },
         Permission::Forbid { place },
     ] {
         assert_eq!(Permission::from_words(permission.to_words()), None);

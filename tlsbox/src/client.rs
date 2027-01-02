@@ -2,7 +2,7 @@ use crate::WINDOW_BYTES;
 use choscormobile_internet::lines::Problem;
 use choscormobile_internet::places::Ticket;
 use choscormobile_kcore::system::{Message, Status};
-use choscormobile_tls::lines::{Read, State};
+use choscormobile_tls::lines::{Pass, Read, State};
 use choscormobile_tls::wire::{
     LONGEST_HOST, Permission, Request, Words, count_from_words, opened_from_words, read_from_words,
     state_from_words,
@@ -13,6 +13,7 @@ use choscormobile_user::shared::Shared;
 pub struct Internet {
     endpoint: Slot,
     window: Shared,
+    pass: Pass,
 }
 
 pub struct Permissions(pub Slot);
@@ -33,9 +34,10 @@ impl Permissions {
 
 impl Internet {
     #[must_use]
-    pub const fn new(endpoint: Slot, window: usize) -> Self {
+    pub const fn new(endpoint: Slot, window: usize, pass: Pass) -> Self {
         Self {
             endpoint,
+            pass,
             window: Shared::new(window, WINDOW_BYTES),
         }
     }
@@ -88,6 +90,6 @@ impl Internet {
     }
 
     fn ask(&self, request: Request) -> Option<Words> {
-        ask(self.endpoint, request.to_words())
+        ask(self.endpoint, request.to_words(self.pass))
     }
 }

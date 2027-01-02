@@ -60,6 +60,9 @@ impl<const SLOTS: usize, const ALARMS: usize> Display for Report<'_, SLOTS, ALAR
         if let Some(app) = shell.may_remove() {
             write!(formatter, " removes={}", app.0)?;
         }
+        if let Some(app) = shell.may_connect() {
+            write!(formatter, " connects={}", app.0)?;
+        }
         for (_, app, area) in shell.cards() {
             write!(
                 formatter,

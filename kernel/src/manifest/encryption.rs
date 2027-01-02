@@ -15,6 +15,7 @@ pub const PROCESSES: usize = SERVICES + 3;
 const NETBOX_PROCESS: usize = SERVICES;
 const TLSBOX_PROCESS: usize = SERVICES + 1;
 const CHECKS_PROCESS: usize = SERVICES + 2;
+const WITH_CHECKS: u64 = 0;
 const CHECKS_QUOTA: u16 = 128;
 const CHECKS_STACK_PAGES: usize = 16;
 pub const DELIVERY: Option<Region> = None;
@@ -63,7 +64,7 @@ pub static MANIFEST: [Entry; PROCESSES] = [
         ..network()
     },
     netbox(&RIGHTS_OF_NETBOX),
-    tlsbox(&TLSBOX_ON_TRIAL, &RIGHTS_OF_TLSBOX),
+    tlsbox(&TLSBOX_ON_TRIAL, WITH_CHECKS, &RIGHTS_OF_TLSBOX),
     Entry {
         guaranteed: CHECKS_QUOTA,
         quota: CHECKS_QUOTA,

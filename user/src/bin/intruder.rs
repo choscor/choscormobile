@@ -7,10 +7,11 @@ use choscormobile_user::kernel::{Slot, call, exit, is_stopped, receive, stop};
 use choscormobile_user::layout::{DRAWING, PACKAGE, PACKAGE_BYTES, SURFACE, SURFACES_TO_READ};
 use choscormobile_user::screen::{DESCRIBE, HEIGHT, Rectangle, WIDTH};
 use choscormobile_user::shell::{
-    ASK_TO_REMOVE, CANT_OPEN, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE, COPIED, DECLINE, DISMISS,
-    END_PICK, Event, GIVE, GO_HOME, HIDE_LIVE, INSTALL, KEEP_PASSCODE, KeeperService, LAUNCH,
-    LISTED, LOCK, NEXT_ORDER, OPEN_WIDGET, PLACE_WIDGET, READ_PICKED, READ_PLACE, REMOVE, SILENCE,
-    SURFACE_SPACING, ShellService, TAKE_WIDGET, Ticket, claim_store, read_about_apps,
+    APPS, ASK_TO_REMOVE, CANT_OPEN, CHANGE_PASSCODE, CHANGE_SETTINGS, CLOSE, COPIED, DECLINE,
+    DISMISS, END_PICK, Event, GIVE, GO_HOME, HIDE_LIVE, INSTALL, KEEP_PASSCODE, KeeperService,
+    LAUNCH, LISTED, LOCK, NEXT_ORDER, NO_PASS, OPEN_WIDGET, PLACE_WIDGET, Permission, READ_PICKED,
+    READ_PLACE, REMOVE, SILENCE, SURFACE_SPACING, ShellService, TAKE_WIDGET, Ticket,
+    WANTS_TO_CONNECT, ask_to_connect, claim_store, read_about_apps, read_passes,
 };
 use choscormobile_user::text::Console;
 use choscormobile_user::texts::claim_texts;
@@ -90,6 +91,18 @@ fn freeze(console: &mut Console) {
             "FAILED an app reached the internet without permission"
         );
     }
+    let has_pass = |guess| {
+        let permission = ask_to_connect(KEEPER, guess, false);
+        matches!(permission, Some(Permission::Allowed { .. }))
+    };
+    if (0..GUESSES).map(Ticket).chain([ticket]).any(has_pass) {
+        let _ = writeln!(console, "FAILED an app got a pass without permission");
+    }
+    let mut passes = [NO_PASS; APPS];
+    read_passes(KEEPER, &mut passes);
+    if passes != [NO_PASS; APPS] {
+        let _ = writeln!(console, "FAILED an app read the passes of others");
+    }
     let mut learned = 0;
     for guess in (0..GUESSES).map(Ticket).chain([ticket]) {
         read_about_apps(KEEPER, guess, |part| learned += part.len());
@@ -153,9 +166,13 @@ fn ask_for_everything(shell: &mut ShellService, console: &mut Console) {
         TAKE_WIDGET,
         OPEN_WIDGET,
         HIDE_LIVE,
+        WANTS_TO_CONNECT,
     ] {
         if shell.ask(request, 1) {
             let _ = writeln!(console, "FAILED the shell did what an app asked");
         }
+    }
+    if (0..SLOTS).any(|app| shell.decide_to_connect(app, true)) {
+        let _ = writeln!(console, "FAILED an app allowed an app to use the internet");
     }
 }

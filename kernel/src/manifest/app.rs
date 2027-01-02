@@ -11,7 +11,7 @@ use super::{
     speaker, touch, with_regions_of_services,
 };
 use crate::programs::{
-    APPBOX, HOARDER, INTRUDER, KEEPER, MODEMBOX, Program, SHELL_SERVICE, STOREBOX, TEXTBOX, TLSBOX,
+    APPBOX, HOARDER, INTRUDER, KEEPER, MODEMBOX, Program, SHELL_SERVICE, STOREBOX, TEXTBOX,
 };
 use choscormobile_kcore::capability::{Badge, Capability};
 use choscormobile_kcore::paging::PAGE_SIZE;
@@ -43,6 +43,8 @@ const TEXTS_STACK_PAGES: usize = 16;
 const MODEM_ADDRESS: u64 = 0x6B00_0000;
 const MODEM_PAGE: Region = Region::after(region_of(SURFACES - 1), 1);
 const BADGE_OF_TEXTS: Badge = Badge(SURFACES as u64 + 1);
+const BADGE_OF_TLSBOX: Badge = Badge(SURFACES as u64 + 2);
+const RIGHTS_TO_ENCRYPT: usize = 11;
 const BADGE_OF_MESSAGES: Badge = Badge(1);
 const STORE_QUOTA: u16 = 6500;
 const STORE_STACK_PAGES: usize = 16;
@@ -70,6 +72,11 @@ const APP_PROGRAM: &Program = if cfg!(feature = "intruder") {
 } else {
     &APPBOX
 };
+#[cfg(not(feature = "online"))]
+const ENCRYPTION_PROGRAM: &Program = &crate::programs::TLSBOX;
+#[cfg(feature = "online")]
+const ENCRYPTION_PROGRAM: &Program = &crate::programs::TLSBOX_ON_TRIAL;
+const WITH_KEEPER: u64 = 1;
 const SURFACE_ADDRESS: u64 = 0x6700_0000;
 const SURFACES_TO_READ_ADDRESS: u64 = 0x6800_0000;
 
@@ -157,7 +164,7 @@ static RIGHTS_OF_NETBOX: [Capability; 3] = [
     send_to(NETWORK_PROCESS),
     send_to(TLSBOX_PROCESS),
 ];
-static RIGHTS_OF_TLSBOX: [Capability; SURFACES + 1] = every_right_of_tlsbox();
+static RIGHTS_OF_TLSBOX: [Capability; RIGHTS_TO_ENCRYPT] = every_right_of_tlsbox();
 static VIEWS_OF_HOME: [View; 2] = [surface_to_draw(0), package_of(0)];
 static VIEWS_OF_APPS: [[View; 4]; SURFACES] = every_view_of_an_app();
 static RIGHTS_OF_HOME: [Capability; 3] = rights_of_surface(0);
@@ -248,8 +255,12 @@ const fn place_of_internet(surface: usize) -> View {
     }
 }
 
-const fn every_right_of_tlsbox() -> [Capability; SURFACES + 1] {
-    let mut rights = [Capability::Empty; SURFACES + 1];
+const fn every_right_of_tlsbox() -> [Capability; RIGHTS_TO_ENCRYPT] {
+    let mut rights = [Capability::Empty; RIGHTS_TO_ENCRYPT];
+    rights[RIGHTS_TO_ENCRYPT - 1] = Capability::Send {
+        endpoint: endpoint_of(KEEPER_PROCESS),
+        badge: BADGE_OF_TLSBOX,
+    };
     rights[0] = receive_at(TLSBOX_PROCESS);
     rights[1] = call_netbox(NETBOX_PROCESS);
     let mut surface = 1;
@@ -427,7 +438,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[TLSBOX_PROCESS] = Entry {
         urgency: URGENCY_OF_SHELL,
         reports_to: Some(endpoint_of(KEEPER_PROCESS)),
-        ..tlsbox(&TLSBOX, &RIGHTS_OF_TLSBOX)
+        ..tlsbox(ENCRYPTION_PROGRAM, WITH_KEEPER, &RIGHTS_OF_TLSBOX)
     };
     entries[SHELL_PROCESS] = Entry {
         urgency: URGENCY_OF_SHELL,

@@ -183,7 +183,7 @@ impl Person {
         };
         if matches!(
             request.kind.as_str(),
-            "settings passcode" | "settings remove"
+            "settings passcode" | "settings remove" | "settings internet"
         ) {
             self.asked.push(request.clone());
         }
@@ -910,8 +910,8 @@ fn settings_list_the_apps_and_ask_to_remove_only_what_was_installed() {
     person.taps("Back");
     person.space = Some(concat!(
         "space\t60817408\t67108864\t0.1.0\n",
-        "builtin\t2\t900\tedit\t#C98A12\tNotes\tGhi chú\n",
-        "installed\t1000\t5242880\tpicture\t#3A6EA5\tGuest\t\n",
+        "builtin\t2\t900\tedit\t#C98A12\tNotes\tGhi chú\t\n",
+        "installed\t1000\t5242880\tpicture\t#3A6EA5\tGuest\t\tallowed\n",
     ));
     person.app.set_active(false).expect("background");
     person.waits(1000);
@@ -924,6 +924,11 @@ fn settings_list_the_apps_and_ask_to_remove_only_what_was_installed() {
     assert!(!person.sees("Remove Notes"), "{:#?}", person.words());
     let (guest, notes) = (person.middle_of("Guest").y, person.middle_of("Notes").y);
     assert!(guest < notes, "the largest comes first");
+    assert!(!person.sees("Internet for Notes"), "it never asked");
+    person.taps("Internet for Guest");
+    let asked = person.asked.pop().expect("a change");
+    assert_eq!(asked.kind, "settings internet");
+    assert_eq!(asked.text, "1000 0");
     person.taps("Remove Guest");
     let asked = person.asked.pop().expect("a question");
     assert_eq!(asked.kind, "settings remove");

@@ -36,6 +36,13 @@ return function()
 		space.value = ui.settings.storage() or false
 	end
 
+	local function allowInternet(id: number, isAllowed: boolean)
+		ui.task(function()
+			ui.settings.allowInternet(id, isAllowed)
+			space.value = ui.settings.storage() or false
+		end)
+	end
+
 	local function setting(name: Name): any
 		return ui.part(function(): any
 			return now.value[name]
@@ -135,7 +142,7 @@ return function()
 	local function details(): ui.View
 		return ui.Screen(say({ en = "Apps and storage", vi = "Ứng dụng và bộ nhớ" }), {
 			if space.value
-				then storage(space.value)
+				then storage(space.value, allowInternet)
 				else ui.Notice(say({ en = "Storage can't be read", vi = "Không đọc được bộ nhớ" }), { icon = "settings" }),
 		})
 	end

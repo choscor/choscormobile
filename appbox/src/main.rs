@@ -3,8 +3,8 @@
 #![expect(clippy::float_arithmetic)]
 
 use choscormobile_app::{
-    App, AppError, Clock, Contact, Extent, Files, Hand, LONGEST_FILE_NAME, Package, Program,
-    Request, Saved, Widget, pack, unpack_all,
+    App, AppError, Clock, Contact, Extent, Fetches, Files, Hand, LONGEST_FILE_NAME, Package,
+    Program, Request, Saved, Widget, pack, unpack_all,
 };
 use choscormobile_catalog::Live;
 use choscormobile_ui::{Insets, PixelRect, Point, Screen, Size, Theme};
@@ -33,12 +33,14 @@ use core::mem::take;
 extern crate alloc;
 
 mod texts;
+mod web;
 
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::texts::TextService;
+use crate::web::Web;
 
 static SYSTEM: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/system.pack"));
 
@@ -82,6 +84,8 @@ struct Running {
     about_files: Vec<Request>,
     about_texts: Vec<Request>,
     texts: Option<TextService>,
+    fetches: Fetches,
+    web: Web,
     ticket: Option<Ticket>,
     new_widgets: [Option<Vec<u8>>; 2],
     opened_widget: Option<(u64, u64)>,
@@ -122,6 +126,8 @@ fn main(argument: u64) {
                 about_files: Vec::new(),
                 about_texts: Vec::new(),
                 texts: opened.texts.filter(|_| !is_picking),
+                fetches: Fetches::default(),
+                web: Web::new(opened.ticket, is_picking),
                 ticket: opened.ticket,
                 new_widgets: [None, None],
                 opened_widget: opened.widget,
@@ -379,6 +385,10 @@ impl Running {
                 self.about_texts.push(request);
                 continue;
             }
+            if request.is_fetch() {
+                self.fetches.add(&request, milliseconds());
+                continue;
+            }
             if matches!(request.kind.as_str(), "widgets" | "live") {
                 let are_live = request.kind == "live";
                 self.new_widgets[usize::from(are_live)] =
@@ -404,7 +414,8 @@ impl Running {
         self.open_widget()?;
         self.hand_over_widgets(false);
         self.hand_over_widgets(true);
-        let is_answered = self.use_files()? | self.use_texts()? | has_answered;
+        let is_answered =
+            self.use_files()? | self.use_texts()? | self.use_internet()? | has_answered;
         let saves_in = self.keep_saved();
         let waits = match self.app.next_change() {
             _ if has_more || is_answered => 0,
@@ -415,6 +426,8 @@ impl Running {
             None => LONGEST_SLEEP,
         };
         let waits = saves_in.map_or(waits, |saves| waits.min(saves));
+        let fetches_in = self.fetches.next_change(milliseconds());
+        let waits = fetches_in.map_or(waits, |change| waits.min(change));
         let wakes = started + u64::from(waits) * ticks_per_second() / 1000;
         if self.activity == Activity::Paused && waits == LONGEST_PAUSE {
             self.app.let_go_of_unused_memory();
@@ -486,6 +499,12 @@ impl Running {
                 .app
                 .answer(request.number, if is_known { &found } else { &[] });
         }
+        if request.kind == "settings internet" {
+            let is_done = self.decide_to_connect(&request.text);
+            return self
+                .app
+                .answer(request.number, if is_done { &[b"done"] } else { &[] });
+        }
         if request.kind == "settings remove" {
             let app = request.text.parse().unwrap_or(NO_APP);
             let is_asked = self.shell.ask(ASK_TO_REMOVE, app);
@@ -502,6 +521,12 @@ impl Running {
             _ => found.filter(|_| self.shell.ask(CHANGE_PASSCODE, NO_APP)),
         };
         self.app.answer_about_settings(request, found)
+    }
+
+    fn decide_to_connect(&self, text: &str) -> bool {
+        let (app, is_allowed) = text.split_once(' ').unwrap_or_default();
+        let app = app.parse().unwrap_or(NO_APP);
+        self.shell.decide_to_connect(app, is_allowed == "1")
     }
 
     fn use_files(&mut self) -> Result<bool, AppError> {
@@ -543,6 +568,13 @@ impl Running {
             is_answered = true;
         }
         Ok(is_answered)
+    }
+
+    fn use_internet(&mut self) -> Result<bool, AppError> {
+        let may_ask = !self.is_paused();
+        let now = milliseconds();
+        self.app
+            .carry_on(&mut self.fetches, &mut self.web, now, may_ask)
     }
 
     fn save_now(&mut self) -> bool {
@@ -618,6 +650,10 @@ impl Running {
             self.shell.unlock(request.text.as_bytes());
             return;
         }
+        if request.kind == "let connect" {
+            self.decide_to_connect(&request.text);
+            return;
+        }
         let about_widgets = match request.kind.as_str() {
             "place widget" => Some(PLACE_WIDGET),
             "take widget" => Some(TAKE_WIDGET),
@@ -680,12 +716,15 @@ impl Running {
             Event::Resume => {
                 if self.is_paused() {
                     self.activity = Activity::Active;
+                    self.fetches.returned();
                     self.catch_up()?;
                 }
                 self.app.set_active(true)
             }
             Event::Storage(ticket) => {
                 self.ticket = Some(ticket);
+                self.web.ticket = Some(ticket);
+                self.fetches.start_again();
                 self.store =
                     claim_store(KEEPER, ticket).map(|right| StoreService::new(right, STORE_WINDOW));
                 if let Some(texts) = TextService::claim(KEEPER, ticket.0) {

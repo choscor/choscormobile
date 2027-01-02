@@ -62,10 +62,19 @@ struct Line {
     wants_to_finish: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pass(pub u64);
+
+#[derive(Clone, Copy)]
+struct Allowed {
+    reach: Reach,
+    pass: Pass,
+}
+
 pub struct Lines<Net> {
     network: Net,
     trust: Trust,
-    allowed: [Option<Reach>; MOST_PLACES],
+    allowed: [Option<Allowed>; MOST_PLACES],
     has_news: [bool; MOST_PLACES],
     open: Vec<Line>,
     last_ticket: u32,
@@ -96,11 +105,22 @@ impl<Net: Network> Lines<Net> {
         &mut self.network
     }
 
-    pub fn allow(&mut self, place: usize, reach: Reach) {
+    pub fn allow(&mut self, place: usize, reach: Reach, pass: Pass) {
         self.forbid(place);
         if let Some(allowed) = self.allowed.get_mut(place) {
-            *allowed = Some(reach);
+            *allowed = Some(Allowed { reach, pass });
         }
+    }
+
+    #[must_use]
+    pub fn pass(&self, place: usize) -> Option<Pass> {
+        let allowed = self.allowed.get(place).copied().flatten();
+        allowed.map(|allowed| allowed.pass)
+    }
+
+    #[must_use]
+    pub fn is_allowed(&self, place: usize, pass: Pass) -> bool {
+        self.pass(place) == Some(pass)
     }
 
     pub fn forbid(&mut self, place: usize) {
@@ -118,7 +138,7 @@ impl<Net: Network> Lines<Net> {
         now: Moment,
     ) -> Result<Ticket, Problem> {
         let allowed = self.allowed.get(place).copied().flatten();
-        let reach = allowed.ok_or(Problem::NotAllowed)?;
+        let Allowed { reach, .. } = allowed.ok_or(Problem::NotAllowed)?;
         let of_place = self.open.iter().filter(|line| line.place == place);
         if of_place.count() >= MOST_LINES_OF_ONE || self.open.len() >= MOST_LINES {
             return Err(Problem::TooMany);

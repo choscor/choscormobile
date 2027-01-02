@@ -171,6 +171,21 @@ export type Texts = {
 	read keep: (key: number) -> boolean,
 	read change: () -> boolean,
 }
+export type FetchOptions = {
+	read method: ("GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE")?,
+	read headers: { [string]: string }?,
+	read body: string?,
+}
+export type FetchAnswer = { read status: number, read headers: { [string]: string }, read body: string }
+export type FetchFailure =
+	"notAllowed"
+	| "noNetwork"
+	| "noSuchName"
+	| "noAnswer"
+	| "notTrusted"
+	| "notEncrypted"
+	| "badRequest"
+	| "damaged"
 export type Settings = {
 	read language: "en" | "vi",
 	read colors: "light" | "dark" | "automatic",
@@ -199,6 +214,7 @@ export type StoredApp = {
 	read name: string,
 	read vietnamese: string,
 	read canRemove: boolean,
+	read internet: boolean?,
 }
 export type Storage = {
 	read free: number,
@@ -209,6 +225,7 @@ export type Storage = {
 export type SystemSettings = {
 	read storage: () -> Storage?,
 	read removeApp: (id: number) -> boolean,
+	read allowInternet: (id: number, isAllowed: boolean) -> boolean,
 	read textSizes: { number },
 	read screenTimes: { number },
 	read read: () -> Settings?,
@@ -540,6 +557,7 @@ type Ui = {
 	phone: Phone,
 	files: Files,
 	texts: Texts,
+	fetch: (address: string, options: FetchOptions?) -> (FetchAnswer?, FetchFailure?),
 	settings: SystemSettings,
 	query: <T>(List<T> | State<{ T }>, { where: ((T) -> boolean)?, sort: (string | (T, T) -> boolean)?, most: number? }) -> Computed<{ T }>,
 	parts: (View) -> { View },

@@ -52,6 +52,8 @@ pub const TAKE_WIDGET: u64 = 37;
 pub const OPEN_WIDGET: u64 = 38;
 pub const HIDE_LIVE: u64 = 39;
 pub const KNOWN_ALARM: u64 = 40;
+pub const DECIDE_TO_CONNECT: u64 = 41;
+pub const WANTS_TO_CONNECT: u64 = 42;
 pub const LIVE: &[u8] = b"live";
 pub const WIDGETS: &[u8] = b"widgets";
 pub const GIVES_FILE: u64 = 1;
@@ -63,12 +65,18 @@ pub const LONGEST_PICKED: usize = 256;
 pub const PICKING: u64 = 1 << 32;
 pub const KEEPER: u64 = SURFACES as u64;
 pub const TEXTS: u64 = KEEPER + 1;
+pub const INTERNET: u64 = TEXTS + 1;
+pub const NO_PASS: u64 = 0;
 pub const STORE_WINDOWS_IN_USE: u64 = SURFACES as u64 + 1;
 pub const NO_APP: u64 = u64::MAX;
 
 const ABOUT_APPS: u64 = 2;
 const NEW_WIDGETS: u64 = 3;
 const NEW_LIVE: u64 = 4;
+const CONNECT: u64 = 5;
+const MAY_CONNECT: u64 = 1;
+const MAY_NOT_CONNECT: u64 = 2;
+const IS_UNDECIDED: u64 = 3;
 const NOTHING: u64 = 0;
 const PAUSE: u64 = 5;
 const RESUME: u64 = 6;
@@ -96,6 +104,8 @@ const ORDER_PLACE_WIDGET: u64 = 13;
 const ORDER_TAKE_WIDGET: u64 = 14;
 const ORDER_HIDE_LIVE: u64 = 15;
 const ORDER_KEEP_ALARM: u64 = 16;
+const ORDER_DECIDE: u64 = 17;
+const ORDER_DISCONNECT: u64 = 18;
 const NEEDS_PACKAGE: u64 = 1 << 32;
 const OUTCOMES: [Outcome; 5] = [
     Outcome::Missing,
@@ -187,6 +197,12 @@ impl ShellService {
 
     pub fn ask_about_widget(&self, request: u64, [app, index, extent]: [u64; 3]) {
         call(self.0, Message([request, app, index, extent]));
+    }
+
+    pub fn decide_to_connect(&self, app: u64, is_allowed: bool) -> bool {
+        let words = [DECIDE_TO_CONNECT, app, is_allowed.into(), 0];
+        let answer = call(self.0, Message(words));
+        answer.status == Status::Completed && answer.message.0[0] == 1
     }
 
     pub fn settings(&self) -> Option<Preferences> {
@@ -329,6 +345,8 @@ pub enum Order {
     TakeWidget(u32),
     HideLive(u32),
     Copy { from: u32, to: u32, is_offer: bool },
+    DecideToConnect { app: u32, is_allowed: bool },
+    Disconnect(u8),
 }
 
 impl Order {
@@ -361,6 +379,10 @@ impl Order {
             }
             Some(Self::HideLive(app)) => with(ORDER_HIDE_LIVE, [app.into(), 0, 0]),
             Some(Self::TakeWidget(number)) => with(ORDER_TAKE_WIDGET, [number.into(), 0, 0]),
+            Some(Self::DecideToConnect { app, is_allowed }) => {
+                with(ORDER_DECIDE, [app.into(), is_allowed.into(), 0])
+            }
+            Some(Self::Disconnect(slot)) => with(ORDER_DISCONNECT, [slot.into(), 0, 0]),
             Some(Self::Copy { from, to, is_offer }) => {
                 with(ORDER_COPY, [from.into(), to.into(), is_offer.into()])
             }
@@ -397,6 +419,11 @@ impl Order {
             }),
             ORDER_HIDE_LIVE => u32::try_from(first).ok().map(Self::HideLive),
             ORDER_TAKE_WIDGET => u32::try_from(first).ok().map(Self::TakeWidget),
+            ORDER_DECIDE => Some(Self::DecideToConnect {
+                app: u32::try_from(first).ok()?,
+                is_allowed: second == 1,
+            }),
+            ORDER_DISCONNECT => u8::try_from(first).ok().map(Self::Disconnect),
             ORDER_COPY => Some(Self::Copy {
                 from: u32::try_from(first).ok()?,
                 to: u32::try_from(second).ok()?,
@@ -448,6 +475,13 @@ impl KeeperService {
         call(self.0, Message([COPIED, is_done.into(), 0, 0]));
     }
 
+    pub fn wants_to_connect(&self, slot: u8, app: u32) {
+        call(
+            self.0,
+            Message([WANTS_TO_CONNECT, slot.into(), app.into(), 0]),
+        );
+    }
+
     pub fn listed(&self) {
         call(self.0, Message([LISTED, 0, 0, 0]));
     }
@@ -468,6 +502,71 @@ pub const fn has_new_widgets(message: [u64; 4]) -> Option<(Ticket, bool)> {
         NEW_WIDGETS => Some((Ticket(ticket), false)),
         NEW_LIVE => Some((Ticket(ticket), true)),
         _ => None,
+    }
+}
+
+pub fn read_passes(keeper: Slot, passes: &mut [u64]) -> bool {
+    (0..)
+        .step_by(MESSAGE_WORDS)
+        .zip(passes.chunks_mut(MESSAGE_WORDS))
+        .all(|(first, passes)| {
+            let answer = call(keeper, Message([first, 0, 0, 0]));
+            passes.copy_from_slice(&answer.message.0[..passes.len()]);
+            answer.status == Status::Completed
+        })
+}
+
+pub fn passes_from(passes: &[u64], first: u64) -> Message {
+    let mut words = [NO_PASS; MESSAGE_WORDS];
+    let asked = usize::try_from(first)
+        .ok()
+        .and_then(|first| passes.get(first..));
+    for (word, pass) in words.iter_mut().zip(asked.unwrap_or_default()) {
+        *word = *pass;
+    }
+    Message(words)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Permission {
+    Allowed { pass: u64 },
+    Refused,
+    Undecided,
+}
+
+impl Permission {
+    pub const fn to_message(permission: Option<Self>) -> Message {
+        Message(match permission {
+            Some(Self::Allowed { pass }) => [MAY_CONNECT, pass, 0, 0],
+            Some(Self::Refused) => [MAY_NOT_CONNECT, 0, 0, 0],
+            Some(Self::Undecided) => [IS_UNDECIDED, 0, 0, 0],
+            None => [0; MESSAGE_WORDS],
+        })
+    }
+
+    const fn from_message(Message([kind, pass, ..]): Message) -> Option<Self> {
+        match kind {
+            MAY_CONNECT => Some(Self::Allowed { pass }),
+            MAY_NOT_CONNECT => Some(Self::Refused),
+            IS_UNDECIDED => Some(Self::Undecided),
+            _ => None,
+        }
+    }
+}
+
+pub fn ask_to_connect(keeper: Slot, ticket: Ticket, asks_person: bool) -> Option<Permission> {
+    let answer = call(keeper, Message([ticket.0, CONNECT, asks_person.into(), 0]));
+    (answer.status == Status::Completed)
+        .then(|| Permission::from_message(answer.message))
+        .flatten()
+}
+
+pub const fn asked_to_connect(message: [u64; 4]) -> Option<(Ticket, bool)> {
+    let [ticket, kind, asks_person, _] = message;
+    if kind == CONNECT {
+        Some((Ticket(ticket), asks_person == 1))
+    } else {
+        None
     }
 }
 
