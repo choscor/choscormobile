@@ -42,6 +42,8 @@ const CONSOLE: Slot = Slot(4);
 const TEXTS: Slot = Slot(5);
 const TEXTS_SUPERVISION: Slot = Slot(6);
 const MODEM_SUPERVISION: Slot = Slot(7);
+const NETWORK_SUPERVISION: Slot = Slot(8);
+const ENCRYPTION_SUPERVISION: Slot = Slot(9);
 const MOST_RESTARTS: u8 = 8;
 const WINDOW_OF_TEXTS: u8 = WINDOW + 1;
 const WINDOW: u8 = 6;
@@ -107,7 +109,7 @@ fn main(_: u64) {
         while let Some(order) = keeper.shell.next_order() {
             keeper.carry_out(order);
         }
-        keeper.restart_texts();
+        keeper.restart_stopped();
         let request = receive(WAKES);
         match request.status {
             Status::Completed => keeper.answer(&request),
@@ -174,8 +176,13 @@ const fn area_of(app: u32) -> Option<u32> {
 }
 
 impl Keeper {
-    fn restart_texts(&mut self) {
-        for process in [MODEM_SUPERVISION, TEXTS_SUPERVISION] {
+    fn restart_stopped(&mut self) {
+        for process in [
+            MODEM_SUPERVISION,
+            TEXTS_SUPERVISION,
+            NETWORK_SUPERVISION,
+            ENCRYPTION_SUPERVISION,
+        ] {
             if self.restarts_left > 0 && is_stopped(process) {
                 self.restarts_left -= 1;
                 restart(process, 0);
