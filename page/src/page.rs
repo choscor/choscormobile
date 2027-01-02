@@ -114,6 +114,11 @@ impl Page {
         self.wants.push((kind, address));
     }
 
+    pub const fn resize(&mut self, view: Point, density: f32) {
+        self.around.view = view;
+        self.around.density = density;
+    }
+
     pub fn give(&mut self, kind: Kind, address: &str, data: Option<&[u8]>) {
         let resource = match (kind, data) {
             (_, None) => Resource::Missing,

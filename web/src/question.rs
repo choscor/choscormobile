@@ -7,6 +7,7 @@ use core::fmt::Write as _;
 pub const MOST_QUESTION_BYTES: usize = 4 << 20;
 const MOST_FIELD_BYTES: usize = 32 << 10;
 const AGENT: &str = "ChoscorMobile";
+const BROWSER: &str = "Mozilla/5.0 (Linux; Mobile) ChoscorMobile/0";
 const OWN_FIELDS: [&str; 12] = [
     "accept-encoding",
     "connection",
@@ -45,6 +46,7 @@ pub struct Question {
     method: Method,
     fields: Vec<(String, String)>,
     body: Vec<u8>,
+    is_browsing: bool,
 }
 
 impl Method {
@@ -108,7 +110,18 @@ impl Question {
             method,
             fields,
             body,
+            is_browsing: false,
         })
+    }
+
+    #[must_use]
+    pub const fn browsing(mut self) -> Self {
+        self.is_browsing = true;
+        self
+    }
+
+    pub(crate) const fn is_browsing(&self) -> bool {
+        self.is_browsing
     }
 
     #[must_use]
@@ -118,8 +131,13 @@ impl Question {
 
     #[must_use]
     pub fn to_bytes(&self, address: &Address) -> Vec<u8> {
+        let (agent, packing) = if self.is_browsing {
+            (BROWSER, "gzip, br")
+        } else {
+            (AGENT, "identity")
+        };
         let mut head = format!(
-            "{} {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {AGENT}\r\nAccept-Encoding: identity\r\nConnection: close\r\n",
+            "{} {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {agent}\r\nAccept-Encoding: {packing}\r\nConnection: close\r\n",
             self.method.name(),
             address.path(),
             address.place(),

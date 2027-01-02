@@ -1,0 +1,294 @@
+use std::fs;
+use std::path::Path;
+
+use choscormobile_apphost::app::{Bundle, Clock};
+use choscormobile_apphost::device::Device as _;
+use choscormobile_apphost::phone::{Look, Phone};
+use choscormobile_apphost::{folder, png};
+use choscormobile_shell::Surface;
+use choscormobile_ui::{KeyPress, Language, Point, Size, Spoken, Theme, Touch};
+
+const SIZE: Size = Size {
+    width: 360.0,
+    height: 640.0,
+};
+const NEW_YEAR: u64 = 1_798_797_060_000;
+const PAGE: &str = "<!DOCTYPE html><meta name=viewport content='width=device-width'>\
+<title>Chợ nhỏ</title><link rel=stylesheet href=https://styles.example/a.css>\
+<body><a href=https://next.example/a?b#c>Next</a>\
+<form action=https://find.example/go method=post><input name=q><input type=hidden name=z value=1></form>";
+const SHEET: &str = "body { margin: 0; background: #00ff00 } a { display: block; height: 100px; background: #0000ff }\
+ input { display: block; width: 200px; height: 60px }";
+const GREEN: u32 = 0xFF00_FF00;
+const BLUE: u32 = 0xFF00_00FF;
+
+fn phone() -> Phone {
+    let system = Path::new(env!("CARGO_MANIFEST_DIR")).join("../system");
+    let home = folder::read(&system.join("home.luau")).expect("the home screen");
+    let browser = folder::read(&system.join("apps/browser")).expect("the browser");
+    let look = Look {
+        size: SIZE,
+        scale: 2.0,
+        theme: Theme::Light,
+        language: Language::English,
+    };
+    let clock = Clock {
+        milliseconds: NEW_YEAR,
+        ..Clock::default()
+    };
+    let built_in: [Bundle; 1] = [browser];
+    let mut phone = Phone::start(&home, &built_in, look, clock).expect("the phone starts");
+    settle(&mut phone);
+    phone
+}
+
+fn serve(phone: &mut Phone, host: &str, head: &str, body: &str) {
+    let answer = format!(
+        "HTTP/1.1 {head}\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    phone.internet.serve(host, answer.as_bytes());
+}
+
+fn settle(phone: &mut Phone) {
+    for _ in 0..40 {
+        phone.advance(50).expect("time passes");
+    }
+}
+
+fn tap(phone: &mut Phone, place: Point) {
+    phone.touch(Touch::Down(place)).expect("down");
+    phone.touch(Touch::Up(place)).expect("up");
+    settle(phone);
+}
+
+fn spoken(phone: &Phone) -> Vec<Spoken> {
+    let surface = phone.shell().in_front();
+    let app = phone.app(surface).expect("what is in front runs");
+    app.spoken()
+}
+
+fn press(phone: &mut Phone, label: &str) {
+    let all = spoken(phone);
+    let found = all.iter().find(|item| item.label == label);
+    let area = found
+        .unwrap_or_else(|| panic!("nothing is called {label}: {all:#?}"))
+        .area;
+    let top = if phone.shell().in_front() == Surface::Home {
+        0.0
+    } else {
+        BAR
+    };
+    tap(
+        phone,
+        Point {
+            x: area.origin.x + area.size.width / 2.0,
+            y: top + area.origin.y + area.size.height / 2.0,
+        },
+    );
+}
+
+const BAR: f32 = 32.0;
+
+fn address(phone: &Phone) -> String {
+    let all = spoken(phone);
+    let found = all.iter().find(|item| item.label == "Address");
+    found.map_or_else(String::new, |item| item.value.clone())
+}
+
+fn write(phone: &mut Phone, text: &str) {
+    for letter in text.chars() {
+        let key = KeyPress::Text(letter.to_string());
+        phone.type_key(&key).expect("a key");
+    }
+    settle(phone);
+}
+
+fn color(phone: &mut Phone, x: i32, y: i32) -> u32 {
+    phone.take_damage();
+    phone.canvas().pixel(x * 2, y * 2)
+}
+
+fn save(phone: &mut Phone, name: &str) {
+    phone.take_damage();
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/pictures");
+    fs::create_dir_all(&folder).expect("folder");
+    fs::write(folder.join(name), png::encode(phone.canvas())).expect("picture");
+}
+
+fn opens(phone: &mut Phone, place: &str) {
+    press(phone, "Address");
+    let old = address_typed(phone);
+    for _ in old.chars() {
+        phone.type_key(&KeyPress::Delete).expect("delete");
+    }
+    write(phone, place);
+    phone.type_key(&KeyPress::Return).expect("return");
+    settle(phone);
+}
+
+fn address_typed(phone: &Phone) -> String {
+    let all = spoken(phone);
+    let found = all.iter().find(|item| item.label == "Address or search");
+    found.map_or_else(String::new, |item| item.value.clone())
+}
+
+#[test]
+fn a_page_opens_with_its_styles_links_forms_and_cookies() {
+    let mut phone = phone();
+    serve(
+        &mut phone,
+        "shop.example",
+        "200 OK\r\nContent-Type: text/html; charset=utf-8\r\nSet-Cookie: a=1; Path=/; Secure; HttpOnly\r\nSet-Cookie: b=2; Domain=example.com",
+        PAGE,
+    );
+    serve(
+        &mut phone,
+        "old.example",
+        "301 Go\r\nLocation: https://shop.example/",
+        "",
+    );
+    serve(
+        &mut phone,
+        "styles.example",
+        "200 OK\r\nContent-Type: text/css",
+        SHEET,
+    );
+    serve(
+        &mut phone,
+        "next.example",
+        "200 OK\r\nContent-Type: text/plain",
+        "a <b> c",
+    );
+    serve(
+        &mut phone,
+        "find.example",
+        "200 OK\r\nContent-Type: text/html",
+        "<title>Found</title>",
+    );
+    press(&mut phone, "Browser");
+    save(&mut phone, "browser-start.png");
+    opens(&mut phone, "old.example");
+    press(&mut phone, "Allow");
+    settle(&mut phone);
+    save(&mut phone, "browser-page.png");
+    assert_eq!(address(&phone), "https://shop.example/");
+    assert_eq!(color(&mut phone, 300, 90), BLUE);
+    assert_eq!(color(&mut phone, 300, 300), GREEN);
+    assert!(says(&phone, "Chợ nhỏ"));
+    assert!(!asked(&phone, "styles.example").contains("Cookie"));
+
+    press(&mut phone, "Load again");
+    let again = asked(&phone, "shop.example");
+    assert!(again.contains("Cookie: a=1\r\n"), "{again}");
+
+    tap(&mut phone, Point { x: 100.0, y: 160.0 });
+    save(&mut phone, "browser-typing.png");
+    assert!(says(&phone, "Done"), "{}", phone.take_log());
+    write(&mut phone, "phở & bún");
+    save(&mut phone, "browser-typing.png");
+    phone.type_key(&KeyPress::Return).expect("return");
+    settle(&mut phone);
+    assert_eq!(address(&phone), "https://find.example/go");
+    let sent = asked(&phone, "find.example");
+    assert!(sent.starts_with("POST /go HTTP/1.1\r\n"), "{sent}");
+    assert!(sent.contains("Content-Type: application/x-www-form-urlencoded\r\n"));
+    assert!(
+        sent.ends_with("\r\n\r\nq=ph%E1%BB%9F+%26+b%C3%BAn&z=1"),
+        "{sent}"
+    );
+    assert!(!sent.contains("Cookie"));
+
+    press(&mut phone, "Back");
+    assert_eq!(address(&phone), "https://shop.example/");
+    assert_eq!(color(&mut phone, 300, 90), BLUE);
+    tap(&mut phone, Point { x: 100.0, y: 80.0 });
+    assert_eq!(address(&phone), "https://next.example/a?b#c");
+    assert!(asked(&phone, "next.example").starts_with("GET /a?b HTTP/1.1\r\n"));
+    press(&mut phone, "More");
+    press(&mut phone, "Add bookmark");
+    press(&mut phone, "More");
+    press(&mut phone, "Start page");
+    assert!(says(&phone, "Bookmarks") && says(&phone, "Recent"));
+    save(&mut phone, "browser-places.png");
+}
+
+#[test]
+fn pages_scroll_and_glide_and_keep_their_place() {
+    let mut phone = phone();
+    let long = "<!DOCTYPE html><meta name=viewport content='width=device-width'><body style='margin:0'>\
+        <div style='height:1000px;background:#00f'></div><div style='height:3000px;background:#0f0'></div>\
+        <a href=https://other.example/ style='position:fixed;top:0;left:0;width:60px;height:60px;background:#f00'></a>";
+    serve(&mut phone, "long.example", "200 OK", long);
+    serve(&mut phone, "other.example", "200 OK", "<body>Other");
+    press(&mut phone, "Browser");
+    opens(&mut phone, "long.example");
+    press(&mut phone, "Allow");
+    settle(&mut phone);
+    assert_eq!(color(&mut phone, 200, 400), BLUE);
+    let place = |y: f32| Point { x: 180.0, y };
+    for _ in 0..2 {
+        phone.touch(Touch::Down(place(500.0))).expect("down");
+        for step in 1..=10_u8 {
+            phone.advance(16).expect("time passes");
+            let to = place(500.0 - 40.0 * f32::from(step));
+            phone.touch(Touch::Move(to)).expect("move");
+        }
+        phone.touch(Touch::Up(place(100.0))).expect("up");
+        settle(&mut phone);
+    }
+    assert_eq!(color(&mut phone, 200, 400), GREEN, "it scrolled");
+    assert_eq!(color(&mut phone, 20, 50), 0xFFFF_0000, "the corner stays");
+    tap(&mut phone, Point { x: 20.0, y: 50.0 });
+    assert_eq!(address(&phone), "https://other.example/");
+    press(&mut phone, "Back");
+    assert_eq!(color(&mut phone, 200, 400), GREEN, "back where it was");
+}
+
+#[test]
+fn what_cannot_be_opened_says_why() {
+    let mut phone = phone();
+    serve(
+        &mut phone,
+        "file.example",
+        "200 OK\r\nContent-Type: application/zip",
+        "PK",
+    );
+    serve(
+        &mut phone,
+        "round.example",
+        "302 Go\r\nLocation: https://round.example/",
+        "",
+    );
+    serve(
+        &mut phone,
+        "html.duckduckgo.com",
+        "200 OK",
+        "<title>Results</title>",
+    );
+    press(&mut phone, "Browser");
+    opens(&mut phone, "file.example");
+    press(&mut phone, "Allow");
+    settle(&mut phone);
+    assert!(says(&phone, "This kind of file can't be shown."));
+    opens(&mut phone, "nobody.example");
+    assert!(says(&phone, "No site has this address."));
+    opens(&mut phone, "round.example");
+    assert!(says(&phone, "The site sent an answer that can't be read."));
+    opens(&mut phone, "giá vàng");
+    assert_eq!(
+        address(&phone),
+        "https://html.duckduckgo.com/html/?q=gi%C3%A1+v%C3%A0ng"
+    );
+    assert!(says(&phone, "Results"));
+}
+
+fn says(phone: &Phone, words: &str) -> bool {
+    spoken(phone).iter().any(|item| item.label.contains(words))
+}
+
+fn asked(phone: &Phone, host: &str) -> String {
+    let mut all = phone.internet.asked.iter().rev();
+    let found = all.find(|(asked, _)| asked == host);
+    found.map_or_default(|(_, text)| text.clone())
+}

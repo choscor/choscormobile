@@ -71,6 +71,7 @@ struct Shown {
     at: (i32, i32),
     above: Vec<Mark>,
     hits: Vec<Hit>,
+    is_new: bool,
 }
 
 pub struct Tab {
@@ -87,6 +88,10 @@ pub struct Tab {
     wishes: Vec<Wish>,
     choosing: Option<NodeId>,
     is_stale: bool,
+    must_show_focus: bool,
+    density: f32,
+    least_wide: f32,
+    returns_to: f32,
     has_moved_inside: bool,
 }
 
@@ -129,6 +134,7 @@ impl Tab {
         is_dark: bool,
     ) -> Self {
         let text = read(file, charset);
+        let density = scale;
         let mut view = (pixels(size.0) / scale, pixels(size.1) / scale);
         let mut scale = scale;
         let around = |view: Point, density: f32| Surroundings {
@@ -139,9 +145,14 @@ impl Tab {
             ..Surroundings::default()
         };
         let document = crate::html::parse(&text, false);
-        if !is_made_for_phones(&document) && view.0 < WIDE_PAGE {
-            scale *= view.0 / WIDE_PAGE;
-            view = (WIDE_PAGE, view.1 * WIDE_PAGE / view.0);
+        let least_wide = if is_made_for_phones(&document) {
+            0.0
+        } else {
+            WIDE_PAGE
+        };
+        if view.0 < least_wide {
+            scale *= view.0 / least_wide;
+            view = (least_wide, view.1 * least_wide / view.0);
         }
         let mut tab = Self {
             page: Page::of(address, document, around(view, scale)),
@@ -157,6 +168,10 @@ impl Tab {
             wishes: Vec::new(),
             choosing: None,
             is_stale: true,
+            must_show_focus: false,
+            density,
+            least_wide,
+            returns_to: 0.0,
             has_moved_inside: false,
         };
         if let Some((_, fragment)) = address.split_once('#') {
@@ -277,21 +292,49 @@ impl Tab {
         (!name.is_empty()).then(|| has("id").or_else(|| has("name")))?
     }
 
-    fn reveal(&mut self, id: NodeId) {
-        let at = self.shown.as_ref().and_then(|shown| {
-            let boxes = &shown.drawn.tree.boxes;
-            placed(&shown.drawn.root, (0.0, 0.0), &|fragment| {
-                boxes[fragment.id].source == Some(id)
-            })
+    fn top(&self, id: NodeId) -> Option<f32> {
+        let shown = self.shown.as_ref()?;
+        let boxes = &shown.drawn.tree.boxes;
+        let at = placed(&shown.drawn.root, (0.0, 0.0), &|fragment| {
+            boxes[fragment.id].source == Some(id)
         });
-        if let Some((_, top)) = at {
+        at.map(|(_, top)| top)
+    }
+
+    fn reveal(&mut self, id: NodeId) {
+        if let Some(top) = self.top(id) {
             self.move_to(None, (self.scroll.0, top));
         }
     }
 
-    pub fn draw(&mut self, out: &mut Canvas) -> bool {
-        let is_new = self.is_stale || self.shown.is_none();
-        if is_new {
+    fn uncover(&mut self, id: NodeId) {
+        if let Some(top) = self.top(id)
+            && !(self.scroll.1..self.scroll.1 + self.view.1 * 0.8).contains(&top)
+        {
+            self.move_to(None, (self.scroll.0, top - self.view.1 * 0.3));
+        }
+    }
+
+    pub fn resize(&mut self, size: (i32, i32)) {
+        let old = self.below.bounds();
+        if (old.width(), old.height()) == size {
+            return;
+        }
+        let mut view = (pixels(size.0) / self.density, pixels(size.1) / self.density);
+        self.scale = self.density;
+        if view.0 < self.least_wide {
+            self.scale *= view.0 / self.least_wide;
+            view = (self.least_wide, view.1 * self.least_wide / view.0);
+        }
+        self.view = view;
+        self.page.resize(view, self.scale);
+        self.below = Canvas::new(size.0, size.1);
+        self.is_stale = true;
+        self.must_show_focus = true;
+    }
+
+    pub fn arrange(&mut self) {
+        if self.is_stale || self.shown.is_none() {
             let first = self.shown.is_none();
             self.is_stale = false;
             let drawn = self.page.arrange();
@@ -303,15 +346,29 @@ impl Tab {
                 at: (0, 0),
                 above: Vec::new(),
                 hits: Vec::new(),
+                is_new: true,
             });
             self.move_to(None, self.scroll);
             if first && let Some(target) = self.page.situation.target {
                 self.reveal(target);
             }
+            if self.returns_to > 0.0 {
+                self.move_to(None, (self.scroll.0, self.returns_to));
+            }
+            if core::mem::take(&mut self.must_show_focus)
+                && let Some(focused) = self.page.situation.focused
+            {
+                self.uncover(focused);
+            }
         }
+    }
+
+    pub fn draw(&mut self, out: &mut Canvas) -> bool {
+        self.arrange();
         let Some(mut shown) = self.shown.take() else {
             return false;
         };
+        let is_new = core::mem::take(&mut shown.is_new);
         let at = (
             nearest(self.scroll.0 * self.scale),
             nearest(self.scroll.1 * self.scale),
@@ -415,6 +472,7 @@ impl Tab {
     pub fn press(&mut self, at: Point, now: u64) {
         let at = self.inside(at);
         let was_gliding = self.glide.take().is_some();
+        self.returns_to = 0.0;
         self.finger = Some(Finger {
             start: at,
             last: at,
@@ -462,6 +520,26 @@ impl Tab {
                 at: now,
             });
         }
+    }
+
+    #[must_use]
+    pub const fn is_held(&self) -> bool {
+        self.finger.is_some()
+    }
+
+    pub const fn return_to(&mut self, down: f32) {
+        self.returns_to = down;
+    }
+
+    #[must_use]
+    pub const fn place_down(&self) -> f32 {
+        self.scroll.1
+    }
+
+    pub fn go_to_top(&mut self) {
+        self.glide = None;
+        self.returns_to = 0.0;
+        self.move_to(None, (self.scroll.0, 0.0));
     }
 
     pub const fn leave(&mut self) {

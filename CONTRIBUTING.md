@@ -202,6 +202,12 @@ screen and who gets each touch:
   answer with `status`, `headers` and `body`, or nothing and a reason: `notAllowed`, `noNetwork`,
   `noSuchName`, `noAnswer`, `notTrusted`, `notEncrypted`, `badRequest` or `damaged`. Only `https` works, with
   TLS 1.3, and an answer can have up to 8 MiB. `apps/reader` shows it.
+- `ui.WebView(page)` shows a web page, and `ui.webPage()` makes the page that it shows. The page has
+  `load(address)`, `back`, `forward`, `reload` and `stop`, and the states `address`, `title`,
+  `isLoading`, `failure`, `canGoBack` and `canGoForward`. An app shows one page at a time. Scripts
+  don't run yet. `ui.webPage({ cookies = ui.saved("cookies", {}) })` keeps the cookies between runs;
+  servers of another site never get or set any. `system/apps/browser` shows all of it. So far only
+  `apphost/tests/browser.rs` runs it, and not yet the simulated phone.
 - An app has no internet until the person allows it. The first `ui.fetch` of an app leads to the
   home screen, which asks. After the answer the app is open again, and it isn't asked about a second
   time. An app can only ask while it is in front, and not while it picks something for another app.

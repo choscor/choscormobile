@@ -165,6 +165,7 @@ dependencies = [
  "choscormobile-shell",
  "choscormobile-sms",
  "choscormobile-ui",
+ "choscormobile-webbox",
 ]
 
 [[package]]
@@ -419,6 +420,15 @@ dependencies = [
 [[package]]
 name = "choscormobile-web"
 version = "0.0.0"
+
+[[package]]
+name = "choscormobile-webbox"
+version = "0.0.0"
+dependencies = [
+ "choscormobile-page",
+ "choscormobile-ui",
+ "choscormobile-unpack",
+]
 
 [[package]]
 name = "cipher"

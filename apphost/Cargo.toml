@@ -16,3 +16,4 @@ choscormobile-package = { path = "../package" }
 choscormobile-shell = { path = "../shell" }
 choscormobile-sms = { path = "../sms" }
 choscormobile-ui = { path = "../ui" }
+choscormobile-webbox = { path = "../webbox" }

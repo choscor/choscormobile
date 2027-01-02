@@ -65,7 +65,7 @@ impl Fetch {
         let reader = core::mem::replace(&mut self.reader, Reader::new(self.question.method()));
         let answer = reader.finish().map_err(Problem::Damaged)?;
         let moves_to = match answer.status {
-            301 | 302 | 303 | 307 | 308 => answer.field("location"),
+            301 | 302 | 303 | 307 | 308 if !self.question.is_browsing() => answer.field("location"),
             _ => None,
         };
         let Some(target) = moves_to else {

@@ -19,7 +19,7 @@ const SMALL: Size = Size {
 const NEW_YEAR: u64 = 1_798_794_000_000;
 const MOST_ANSWERS: usize = 200;
 const DAY: u32 = 86_400_000;
-const APPS: [&str; 9] = [
+const APPS: [&str; 10] = [
     "calculator",
     "clock",
     "notes",
@@ -29,6 +29,7 @@ const APPS: [&str; 9] = [
     "photos",
     "files",
     "settings",
+    "browser",
 ];
 
 fn apps() -> PathBuf {
@@ -278,6 +279,7 @@ fn every_app_opens_in_both_languages_and_themes() {
         "Ảnh",
         "Tệp",
         "Cài đặt",
+        "Bạn muốn đi đâu?",
     ];
     for (name, title) in APPS.into_iter().zip(titles) {
         for (size, theme) in [(SIZE, Theme::Light), (SMALL, Theme::Dark)] {
