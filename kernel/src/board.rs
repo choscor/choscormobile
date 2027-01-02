@@ -1,3 +1,4 @@
+use crate::lock::MOST_CORES;
 use crate::memory::kernel_register;
 use crate::processor::finish_writes;
 use choscormobile_kcore::paging::{PAGE_SIZE, PhysicalPage};
@@ -9,16 +10,14 @@ pub const KERNEL_HAS_OWN_TABLES: bool = cfg!(feature = "hide");
 
 pub const SERIAL_PORT: PhysicalPage = device_page(0x0900_0000);
 pub const BUTTONS: PhysicalPage = device_page(0x0903_0000);
-pub const DEVICE_PAGES: [PhysicalPage; 9] = [
-    SERIAL_PORT,
-    device_page(REAL_TIME_CLOCK),
-    device_page(INTERRUPT_DISTRIBUTOR),
-    device_page(INTERRUPT_CPU_INTERFACE),
-    device_page(FIRMWARE_SETTINGS),
-    device_page(FIRST_DEVICE_SLOT),
-    device_page(FIRST_DEVICE_SLOT + PAGE_SIZE),
-    device_page(FIRST_DEVICE_SLOT + 2 * PAGE_SIZE),
-    device_page(FIRST_DEVICE_SLOT + 3 * PAGE_SIZE),
+pub const DEVICE_MEMORY: [(u64, u64); 7] = [
+    (INTERRUPT_DISTRIBUTOR, BYTES_OF_DISTRIBUTOR),
+    (INTERRUPT_CPU_INTERFACE, PAGE_SIZE),
+    (INTERRUPTS_OF_CORES, BYTES_OF_INTERRUPTS_OF_CORES),
+    (SERIAL_PORT.address(), PAGE_SIZE),
+    (REAL_TIME_CLOCK, PAGE_SIZE),
+    (FIRMWARE_SETTINGS, PAGE_SIZE),
+    (FIRST_DEVICE_SLOT, 4 * PAGE_SIZE),
 ];
 pub const DEVICE_TREE: u64 = 0x4000_0000;
 pub const MOST_DEVICE_TREE_BYTES: usize = 0x20_0000;
@@ -40,29 +39,16 @@ const SERIAL_DATA: u64 = 0x0900_0000;
 const SERIAL_FLAGS: u64 = 0x0900_0018;
 const SERIAL_TRANSMIT_FULL: u32 = 1 << 5;
 
-const INTERRUPT_DISTRIBUTOR: u64 = 0x0800_0000;
-const DISTRIBUTOR_CONTROL: u64 = INTERRUPT_DISTRIBUTOR;
-const DISTRIBUTOR_ENABLE: u64 = INTERRUPT_DISTRIBUTOR + 0x100;
-const DISTRIBUTOR_TARGETS: u64 = INTERRUPT_DISTRIBUTOR + 0x800;
-const DISTRIBUTOR_TRIGGERS: u64 = INTERRUPT_DISTRIBUTOR + 0xC00;
-const INTERRUPTS_PER_TRIGGER_REGISTER: u32 = 16;
-const FIRST_PROCESSOR_ONLY: u8 = 1;
-const INTERRUPT_CPU_INTERFACE: u64 = 0x0801_0000;
-const CPU_CONTROL: u64 = INTERRUPT_CPU_INTERFACE;
-const CPU_PRIORITY_MASK: u64 = INTERRUPT_CPU_INTERFACE + 0x4;
-const CPU_ACKNOWLEDGE: u64 = INTERRUPT_CPU_INTERFACE + 0xC;
-const CPU_END_OF_INTERRUPT: u64 = INTERRUPT_CPU_INTERFACE + 0x10;
-const ACCEPT_EVERY_PRIORITY: u32 = 0xFF;
-const INTERRUPT_NUMBER_MASK: u32 = 0x3FF;
-const TIMER_INTERRUPT: u32 = 30;
-const BUTTON_INTERRUPT: u32 = 39;
-const FIRST_DEVICE_INTERRUPT: u32 = 48;
-
-const DISTRIBUTOR_CALL_CORES: u64 = INTERRUPT_DISTRIBUTOR + 0xF00;
-const FIRST_CALLED_CORE_SHIFT: usize = 16;
-const CALL_FROM_ANOTHER_CORE: u32 = 0;
+pub const INTERRUPT_DISTRIBUTOR: u64 = 0x0800_0000;
+pub const INTERRUPT_CPU_INTERFACE: u64 = 0x0801_0000;
+pub const INTERRUPTS_OF_CORES: u64 = 0x080A_0000;
+const BYTES_OF_DISTRIBUTOR: u64 = 0x1_0000;
+const BYTES_OF_INTERRUPTS_OF_CORES: u64 = MOST_CORES as u64 * 0x2_0000;
+pub const BUTTON_INTERRUPT: u32 = 39;
+pub const FIRST_DEVICE_INTERRUPT: u32 = 48;
 
 const PSCI_SYSTEM_OFF: u64 = 0x8400_0008;
+const PSCI_STOP_THIS_CORE: u64 = 0x8400_0002;
 const PSCI_START_CORE: u64 = 0xC400_0003;
 
 static FIRMWARE_IS_ABOVE_HYPERVISOR: AtomicBool = AtomicBool::new(false);
@@ -74,11 +60,11 @@ const fn device_page(address: u64) -> PhysicalPage {
     }
 }
 
-fn read_register(address: u64) -> u32 {
+pub fn read_register(address: u64) -> u32 {
     unsafe { kernel_register::<u32>(address).read_volatile() }
 }
 
-fn write_register(address: u64, value: u32) {
+pub fn write_register(address: u64, value: u32) {
     unsafe { kernel_register::<u32>(address).write_volatile(value) }
 }
 
@@ -107,74 +93,18 @@ impl fmt::Write for Serial {
     }
 }
 
-pub fn remember_starting_level(level: u64) {
-    FIRMWARE_IS_ABOVE_HYPERVISOR.store(level == 2, Ordering::Relaxed);
+pub fn remember_firmware_call(is_above_hypervisor: bool) {
+    FIRMWARE_IS_ABOVE_HYPERVISOR.store(is_above_hypervisor, Ordering::Relaxed);
 }
 
-pub fn enable_interrupts_of_this_core() {
-    let wanted = 1 << TIMER_INTERRUPT | 1 << CALL_FROM_ANOTHER_CORE;
-    write_register(DISTRIBUTOR_ENABLE, wanted);
-    write_register(DISTRIBUTOR_CONTROL, 1);
-    write_register(CPU_PRIORITY_MASK, ACCEPT_EVERY_PRIORITY);
-    write_register(CPU_CONTROL, 1);
-}
-
-pub fn interrupt_core(core: usize) {
+pub fn start_core(address: u64, entry: u64, stack_top: u64) -> bool {
     finish_writes();
-    write_register(
-        DISTRIBUTOR_CALL_CORES,
-        1 << (FIRST_CALLED_CORE_SHIFT + core),
-    );
+    ask_firmware(PSCI_START_CORE, [address, entry, stack_top]) == 0
 }
 
-#[expect(clippy::cast_possible_truncation)]
-pub fn enable_device_interrupt(slot: usize) {
-    assert!(slot < DEVICE_SLOTS);
-    enable_interrupt(FIRST_DEVICE_INTERRUPT + slot as u32);
-}
-
-pub fn enable_button_interrupt() {
-    let register =
-        DISTRIBUTOR_TRIGGERS + u64::from(BUTTON_INTERRUPT / INTERRUPTS_PER_TRIGGER_REGISTER) * 4;
-    let happens_once_per_press = 2 << (BUTTON_INTERRUPT % INTERRUPTS_PER_TRIGGER_REGISTER * 2);
-    write_register(register, read_register(register) | happens_once_per_press);
-    enable_interrupt(BUTTON_INTERRUPT);
-}
-
-fn enable_interrupt(number: u32) {
-    let target = kernel_register::<u8>(DISTRIBUTOR_TARGETS + u64::from(number));
-    unsafe { target.write_volatile(FIRST_PROCESSOR_ONLY) };
-    let enable = DISTRIBUTOR_ENABLE + u64::from(number / 32) * 4;
-    write_register(enable, 1 << (number % 32));
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Interrupt {
-    Timer,
-    Button,
-    Device { slot: usize },
-    AnotherCore,
-    Unexpected,
-}
-
-pub fn handle_interrupt(action: impl FnOnce(Interrupt)) {
-    let acknowledged = read_register(CPU_ACKNOWLEDGE);
-    let number = acknowledged & INTERRUPT_NUMBER_MASK;
-    action(match number.checked_sub(FIRST_DEVICE_INTERRUPT) {
-        _ if number == TIMER_INTERRUPT => Interrupt::Timer,
-        _ if number == CALL_FROM_ANOTHER_CORE => Interrupt::AnotherCore,
-        _ if number == BUTTON_INTERRUPT => Interrupt::Button,
-        Some(slot) if (slot as usize) < DEVICE_SLOTS => Interrupt::Device {
-            slot: slot as usize,
-        },
-        _ => Interrupt::Unexpected,
-    });
-    write_register(CPU_END_OF_INTERRUPT, acknowledged);
-}
-
-pub fn start_core(core: usize, entry: u64, stack_top: u64) -> bool {
-    finish_writes();
-    ask_firmware(PSCI_START_CORE, [core as u64, entry, stack_top]) == 0
+pub fn stop_this_core() -> ! {
+    ask_firmware(PSCI_STOP_THIS_CORE, [0; 3]);
+    rest_forever()
 }
 
 fn ask_firmware(request: u64, details: [u64; 3]) -> u64 {
@@ -194,6 +124,10 @@ fn ask_firmware(request: u64, details: [u64; 3]) -> u64 {
 
 pub fn power_off() -> ! {
     ask_firmware(PSCI_SYSTEM_OFF, [0; 3]);
+    rest_forever()
+}
+
+fn rest_forever() -> ! {
     loop {
         unsafe { asm!("wfe", options(nomem, nostack)) };
     }

@@ -10,6 +10,7 @@ pub mod device_tree;
 pub mod frames;
 pub mod guarded;
 pub mod guessing;
+pub mod interrupts;
 pub mod invariants;
 pub mod paging;
 pub mod queue;

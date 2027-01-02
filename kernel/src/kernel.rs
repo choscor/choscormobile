@@ -1,6 +1,7 @@
-use crate::board::{self, FRAME_POOL_FRAMES, Interrupt, KERNEL_HAS_OWN_TABLES, Serial};
+use crate::board::{self, FRAME_POOL_FRAMES, KERNEL_HAS_OWN_TABLES, Serial};
 #[cfg(feature = "census")]
 use crate::census::Census;
+use crate::interrupts::{self, Interrupt};
 use crate::lock::{self, MOST_CORES};
 use crate::log::Log;
 use crate::manifest::{
@@ -451,7 +452,7 @@ impl Kernel {
     pub fn handle_interrupt(&mut self) -> Option<ProcessId> {
         let mut slice_is_over = false;
         let mut woken = None;
-        board::handle_interrupt(|interrupt| match interrupt {
+        interrupts::handle(|interrupt| match interrupt {
             Interrupt::Timer => slice_is_over = self.handle_timer(),
             other => woken = self.handle_device(other),
         });
@@ -462,7 +463,7 @@ impl Kernel {
     pub fn handle_interrupt_while_idle(&mut self) {
         #[cfg(feature = "census")]
         self.census.wake(self.core);
-        board::handle_interrupt(|interrupt| {
+        interrupts::handle(|interrupt| {
             self.handle_device(interrupt);
         });
         self.wake_receivers_past_their_deadline();
@@ -800,7 +801,7 @@ impl Kernel {
             entry.name, stopped.0
         );
         if let Some(core) = self.cores.core_of(stopped) {
-            board::interrupt_core(core);
+            interrupts::interrupt_core(core);
             lock::wait_until_parked(core);
             self.cores.take(core);
         }
@@ -883,7 +884,7 @@ impl Kernel {
         if let Some(waiting) = self.next_to_run()
             && let Some(core) = self.cores.core_for(waiting, &self.budgets.urgencies)
         {
-            board::interrupt_core(core);
+            interrupts::interrupt_core(core);
         }
     }
 

@@ -11,6 +11,9 @@ const END_NODE: u32 = 2;
 const PROPERTY: u32 = 3;
 const SKIP: u32 = 4;
 const WORD: usize = 4;
+const TWO_WORDS: usize = 2 * WORD;
+const NODE_BELOW_ROOT: usize = 2;
+const DEEPEST_NAMED: usize = 8;
 
 pub fn total_size(header: &[u8]) -> Option<usize> {
     (word_at(header, 0)? == MAGIC)
@@ -19,39 +22,120 @@ pub fn total_size(header: &[u8]) -> Option<usize> {
 }
 
 pub fn find_property(tree: &[u8], node: &[u8], name: &[u8]) -> Option<Range<usize>> {
-    total_size(tree)?;
-    let names = index_at(tree, NAMES_OFFSET)?;
-    let mut position = index_at(tree, STRUCTURE_OFFSET)?;
-    let mut depth = 0_usize;
-    let mut is_inside = false;
-    loop {
-        let token = word_at(tree, position)?;
-        position = position.checked_add(WORD)?;
-        match token {
+    properties(tree)
+        .find(|found| found.depth == NODE_BELOW_ROOT && found.node == node && found.name == name)
+        .map(|found| found.place)
+}
+
+pub fn has_part(tree: &[u8], kind: &[u8]) -> bool {
+    properties(tree)
+        .filter(|found| found.name == b"compatible")
+        .filter_map(|found| tree.get(found.place))
+        .any(|kinds| kinds.split(|byte| *byte == 0).any(|found| found == kind))
+}
+
+pub fn core_addresses(tree: &[u8]) -> impl Iterator<Item = u64> + '_ {
+    properties(tree)
+        .filter(|found| {
+            found.depth == NODE_BELOW_ROOT + 1
+                && found.parent == b"cpus"
+                && found.node.starts_with(b"cpu@")
+                && found.name == b"reg"
+        })
+        .filter_map(|found| {
+            let address = tree.get(found.place)?;
+            match address.len() {
+                WORD => word_at(address, 0).map(u64::from),
+                TWO_WORDS => Some(u64::from_be_bytes(address.try_into().ok()?)),
+                _ => None,
+            }
+        })
+}
+
+pub struct Property<'tree> {
+    depth: usize,
+    parent: &'tree [u8],
+    node: &'tree [u8],
+    name: &'tree [u8],
+    place: Range<usize>,
+}
+
+pub struct Properties<'tree> {
+    tree: &'tree [u8],
+    names: usize,
+    position: Option<usize>,
+    depth: usize,
+    nodes: [&'tree [u8]; DEEPEST_NAMED],
+    found: Option<Property<'tree>>,
+}
+
+fn properties(tree: &[u8]) -> Properties<'_> {
+    let start = total_size(tree).and_then(|_| {
+        let names = index_at(tree, NAMES_OFFSET)?;
+        Some((names, index_at(tree, STRUCTURE_OFFSET)?))
+    });
+    Properties {
+        tree,
+        names: start.map_or(0, |(names, _)| names),
+        position: start.map(|(_, structure)| structure),
+        depth: 0,
+        nodes: [&[]; DEEPEST_NAMED],
+        found: None,
+    }
+}
+
+impl Properties<'_> {
+    fn step(&mut self) -> Option<()> {
+        let token = self.position?;
+        let position = token.checked_add(WORD)?;
+        self.position = match word_at(self.tree, token)? {
             BEGIN_NODE => {
-                let found = text_at(tree, position)?;
-                depth += 1;
-                is_inside = depth == 2 && found == node;
-                position = aligned(position.checked_add(found.len() + 1)?)?;
+                let name = text_at(self.tree, position)?;
+                if let Some(place) = self.nodes.get_mut(self.depth) {
+                    *place = name;
+                }
+                self.depth += 1;
+                aligned(position.checked_add(name.len() + 1)?)
             }
             END_NODE => {
-                depth = depth.checked_sub(1)?;
-                is_inside = false;
+                self.depth = self.depth.checked_sub(1)?;
+                Some(position)
             }
             PROPERTY => {
-                let length = index_at(tree, position)?;
-                let name_offset = index_at(tree, position.checked_add(WORD)?)?;
-                let start = position.checked_add(2 * WORD)?;
+                let length = index_at(self.tree, position)?;
+                let name = index_at(self.tree, position.checked_add(WORD)?)?;
+                let start = position.checked_add(TWO_WORDS)?;
                 let end = start.checked_add(length)?;
-                tree.get(start..end)?;
-                if is_inside && text_at(tree, names.checked_add(name_offset)?)? == name {
-                    return Some(start..end);
-                }
-                position = aligned(end)?;
+                self.tree.get(start..end)?;
+                let named = |levels_up| {
+                    let level = self.depth.checked_sub(levels_up);
+                    level.and_then(|level| self.nodes.get(level)).copied()
+                };
+                self.found = Some(Property {
+                    depth: self.depth,
+                    parent: named(2).unwrap_or_default(),
+                    node: named(1).unwrap_or_default(),
+                    name: text_at(self.tree, self.names.checked_add(name)?)?,
+                    place: start..end,
+                });
+                aligned(end)
             }
-            SKIP => {}
-            _ => return None,
+            SKIP => Some(position),
+            _ => None,
+        };
+        Some(())
+    }
+}
+
+impl<'tree> Iterator for Properties<'tree> {
+    type Item = Property<'tree>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.found.is_none() && self.step().is_some() {}
+        if self.found.is_none() {
+            self.position = None;
         }
+        self.found.take()
     }
 }
 

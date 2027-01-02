@@ -7,12 +7,14 @@ mod census;
 mod delivery;
 mod disk;
 mod firmware_settings;
+mod interrupts;
 mod kernel;
 mod lock;
 mod log;
 mod manifest;
 mod memory;
 mod netcard;
+mod phone;
 mod processor;
 mod programs;
 mod screen;
@@ -24,13 +26,14 @@ mod virtio;
 
 use board::KERNEL_HAS_OWN_TABLES;
 use choscormobile_kcore::capability::ProcessId;
-use choscormobile_kcore::guessing::protection_for;
+use choscormobile_kcore::guessing::{Protection, protection_for};
 use core::arch::global_asm;
 use core::fmt::Write as _;
 use core::panic::PanicInfo;
 use core::ptr::addr_of_mut;
 use kernel::{Context, Frames, Kernel};
 use lock::{Guard, Locked, MOST_CORES};
+use phone::Description;
 
 global_asm!(include_str!("boot.s"));
 global_asm!(include_str!("copy.s"));
@@ -72,12 +75,9 @@ fn run_a_process(
     }
 }
 
-fn prepare_core(number: usize) {
+fn prepare_core(number: usize, protection: Protection) {
     processor::remember_core(number);
-    let protection = protection_for(processor::identity(), KERNEL_HAS_OWN_TABLES);
-    processor::protect_from_history_of_users(protection.expect(
-        "apps could learn what the kernel knows on this processor, and the kernel can't prevent it",
-    ));
+    processor::protect_from_history_of_users(protection);
     processor::use_kernel_tables(memory::kernel_root(), memory::empty_user_root());
     processor::harden();
     if KERNEL_HAS_OWN_TABLES {
@@ -89,24 +89,33 @@ fn prepare_core(number: usize) {
 }
 
 fn start_running(core: usize, mut kernel: Guard<'static, Kernel>) -> ! {
-    board::enable_interrupts_of_this_core();
+    interrupts::listen_on_this_core(core);
     kernel.start_core();
     let mut context = Context::EMPTY;
     run_a_process(kernel, &mut context, None);
     unsafe { enter_first_process(&raw const context, memory::stack_top(core)) }
 }
 
-fn start_other_cores() -> usize {
+fn start_other_cores(addresses: &[Option<u64>]) -> usize {
     let entry = memory::physical_address(&raw const _start_other_core);
-    let has_started = |core: &usize| board::start_core(*core, entry, memory::stack_top(*core));
-    (1..MOST_CORES).take_while(has_started).count()
+    let cores = (1..MOST_CORES).zip(addresses.iter().flatten());
+    cores
+        .filter(|(core, address)| board::start_core(**address, entry, memory::stack_top(*core)))
+        .count()
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn kernel_main(start_ticks: u64, starting_level: u64) -> ! {
-    board::remember_starting_level(starting_level);
+    board::remember_firmware_call(starting_level == 2);
     memory::build_kernel_tables();
-    prepare_core(0);
+    let protection = protection_for(processor::identity(), KERNEL_HAS_OWN_TABLES);
+    prepare_core(0, protection.expect(
+        "apps could learn what the kernel knows on this processor, and the kernel can't prevent it",
+    ));
+    let phone = Description::read(starting_level);
+    board::remember_firmware_call(phone.firmware_is_above_hypervisor);
+    interrupts::start(phone.has_newer_interrupts);
+    interrupts::listen_on_this_core(0);
     #[cfg(feature = "hide")]
     memory::assert_processes_cannot_see_the_kernel();
 
@@ -130,16 +139,24 @@ extern "C" fn kernel_main(start_ticks: u64, starting_level: u64) -> ! {
         "METRIC memory_bytes {}",
         memory::image_bytes_in_memory()
     );
-    board::enable_button_interrupt();
+    interrupts::enable_button();
     touch::start();
-    let _ = writeln!(out, "  cores : {}", 1 + start_other_cores());
+    let _ = writeln!(
+        out,
+        "  cores : {}",
+        1 + start_other_cores(&phone.other_cores)
+    );
     start_running(0, kernel)
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn other_core_main() -> ! {
-    let core = usize::try_from(processor::core_started_by_firmware()).expect("a small number");
-    prepare_core(core);
+extern "C" fn other_core_main(own_stack_top: u64) -> ! {
+    let core = (1..MOST_CORES).find(|core| memory::stack_top(*core) == own_stack_top);
+    let core = core.expect("a core starts with a stack of its own");
+    let Some(protection) = protection_for(processor::identity(), KERNEL_HAS_OWN_TABLES) else {
+        board::stop_this_core()
+    };
+    prepare_core(core, protection);
     start_running(core, enter_kernel(core))
 }
 
