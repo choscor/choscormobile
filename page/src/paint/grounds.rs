@@ -1,26 +1,26 @@
 use alloc::vec::Vec;
 
 use choscormobile_math as math;
-use choscormobile_ui::{
-    Blend, Pattern, Picture, PixelRect, Point as Dot, Rgba, Shape, Size, Spread,
-};
+use choscormobile_ui::{Blend, Pattern, PixelRect, Point as Dot, Rgba, Shape, Size, Spread};
 
 use super::pen::{Area, Corners, Limit, Pen, to_f32, whole};
 use super::shades::length;
-use super::{Painter, View, borders};
+use super::{Painter, Shown, View, borders};
 use crate::css::kinds::{
     Attachment, BoxPart, Gradient, GradientShape, Image, ImageSize, ObjectFit, Reach, Repeating,
     Stop,
 };
 use crate::css::properties::Style;
 use crate::css::values::Length;
+use crate::layout::tree::Natural;
 
 const MOST_TILES: i32 = 20_000;
+const MOST_DRAWINGS: i32 = 500;
 const MOST_STOPS: usize = 256;
 const WHITE: Rgba = Rgba::from_hex(0xFFFF_FFFF);
 
 enum Source<'s> {
-    Picture(Picture),
+    Shown(Shown),
     Gradient(&'s Gradient<Rgba, Length>),
 }
 
@@ -36,6 +36,16 @@ pub fn fitted(fit: ObjectFit, natural: (f32, f32), room: (f32, f32)) -> (f32, f3
         ObjectFit::Cover => by(across.max(down)),
         ObjectFit::None => natural,
         ObjectFit::ScaleDown => by(across.min(down).min(1.0)),
+    }
+}
+
+pub fn whole_size(natural: &Natural, room: (f32, f32)) -> (f32, f32) {
+    match (natural.width, natural.height, natural.ratio) {
+        (Some(width), Some(height), _) => (width, height),
+        (Some(width), None, Some(ratio)) => (width, width / ratio),
+        (None, Some(height), Some(ratio)) => (height * ratio, height),
+        (None, None, Some(ratio)) => fitted(ObjectFit::Contain, (ratio, 1.0), room),
+        (width, height, _) => (width.unwrap_or(room.0), height.unwrap_or(room.1)),
     }
 }
 
@@ -162,17 +172,26 @@ impl Painter<'_> {
             let source = match &paint.background_image[index] {
                 Image::None => continue,
                 Image::Address(address) => match (self.pictures)(address) {
-                    Some(picture) => Source::Picture(picture),
+                    Some(picture) => Source::Shown(picture),
                     None => continue,
                 },
                 Image::Gradient(gradient) => Source::Gradient(gradient),
             };
             let natural = match &source {
-                Source::Picture(picture) => {
+                Source::Shown(Shown::Picture(picture)) => {
                     let size = picture.size();
                     Some((size.width, size.height))
                 }
+                Source::Shown(Shown::Drawing(drawing)) => {
+                    let natural = &drawing.natural;
+                    (natural.ratio.is_some() || natural.width.is_some())
+                        .then(|| whole_size(natural, room.size))
+                }
                 Source::Gradient(_) => None,
+            };
+            let most = match &source {
+                Source::Shown(Shown::Drawing(_)) => MOST_DRAWINGS,
+                _ => MOST_TILES,
             };
             let mut size = sized(picked(&paint.background_size, index), natural, room.size);
             let (across, down) = picked(&paint.background_repeat, index)
@@ -197,7 +216,7 @@ impl Painter<'_> {
             );
             let (step_y, rows) =
                 steps(down, room.size.1, &mut size.1, &mut y, shown.1.0, shown.1.1);
-            if columns.saturating_mul(rows) > MOST_TILES {
+            if columns.saturating_mul(rows) > most {
                 continue;
             }
             for row in 0..rows {
@@ -217,7 +236,7 @@ impl Painter<'_> {
 
     fn tile(&mut self, source: &Source<'_>, tile: &Area, limit: Limit) {
         match source {
-            Source::Picture(picture) => self.pen.picture(picture.clone(), tile, limit),
+            Source::Shown(shown) => self.shown(shown, tile, limit),
             Source::Gradient(gradient) => {
                 let pixels = self.pen.snap(tile);
                 if pixels.intersect(limit.area).is_empty() {

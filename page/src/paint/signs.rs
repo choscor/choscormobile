@@ -325,7 +325,7 @@ impl Painter<'_> {
                     self.flood(&knob, &[(side / 2.0, side / 2.0); 4], accent, view.limit);
                 }
             }
-            Replaced::Picture(_) | Replaced::Drawing | Replaced::Blank => {}
+            Replaced::Picture(_) | Replaced::Drawing(_) | Replaced::Blank => {}
         }
     }
 }

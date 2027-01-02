@@ -568,7 +568,7 @@ pub struct Ratio {
 pub enum Paint<C> {
     None,
     Color(C),
-    Address(Rc<str>),
+    Address(Rc<str>, Option<C>),
     Context,
 }
 
@@ -896,7 +896,10 @@ impl<C: Resolve> Resolve for Paint<C> {
         match self {
             Self::None => Paint::None,
             Self::Color(color) => Paint::Color(color.resolve(context)),
-            Self::Address(address) => Paint::Address(Rc::clone(address)),
+            Self::Address(address, other) => {
+                let other = other.as_ref().map(|color| color.resolve(context));
+                Paint::Address(Rc::clone(address), other)
+            }
             Self::Context => Paint::Context,
         }
     }
@@ -1170,7 +1173,7 @@ pub fn place(cursor: &mut Cursor<'_>) -> Option<(Amount, Amount)> {
         [Item::Amount(across), Item::Side('y' | 'c', down)] => Some((across.clone(), plain(*down))),
         [Item::Amount(across), Item::Amount(down)] => Some((across.clone(), down.clone())),
         [_, _, _, ..] => {
-            let (mut across, mut down) = (None, None);
+            let (mut across, mut down, mut middle) = (None, None, None);
             let mut items = items.into_iter().peekable();
             while let Some(item) = items.next() {
                 let Item::Side(axis, share) = item else {
@@ -1185,13 +1188,16 @@ pub fn place(cursor: &mut Cursor<'_>) -> Option<(Amount, Amount)> {
                 let slot = match axis {
                     'x' => &mut across,
                     'y' => &mut down,
-                    _ if across.is_none() && down.is_some() => &mut across,
-                    _ if across.is_some() => &mut down,
-                    _ => &mut across,
+                    _ => &mut middle,
                 };
                 if slot.replace(amount).is_some() {
                     return None;
                 }
+            }
+            if across.is_none() {
+                across = middle;
+            } else if down.is_none() {
+                down = middle;
             }
             Some((across?, down?))
         }
@@ -2141,9 +2147,9 @@ pub fn paint(cursor: &mut Cursor<'_>) -> Option<Paint<Color>> {
         return Some(Paint::Context);
     }
     if let Some(address) = values::address(cursor) {
-        Color::read(cursor);
+        let other = Color::read(cursor);
         cursor.eat_word("none");
-        return Some(Paint::Address(address));
+        return Some(Paint::Address(address, other));
     }
     Color::read(cursor).map(Paint::Color)
 }

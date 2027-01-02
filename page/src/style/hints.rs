@@ -2,11 +2,14 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use choscormobile_ui::Matrix;
+
 use crate::css::color;
 use crate::css::selectors::input_kind;
 use crate::css::sheet;
 use crate::css::shorthands::Declaration;
 use crate::dom::{Document, Element, NodeId, Space};
+use crate::svg::steps::transform;
 
 const SVG_PROPERTIES: &[&str] = &[
     "clip-path",
@@ -84,6 +87,17 @@ impl Hints<'_> {
             self.add(name, self.element.attribute(name).map(Into::into));
         }
         if *self.element.name == *"svg" {
+            let turned = self.element.attribute("transform").map(|text| {
+                let Matrix([x, y, _]) = transform(text);
+                format!(
+                    "matrix({},{},{},{},{},{})",
+                    x[0], y[0], x[1], y[1], x[2], y[2]
+                )
+            });
+            if turned.is_some() {
+                self.add("transform", turned);
+                self.add("transform-origin", Some(String::from("0 0")));
+            }
             self.sized("width", "width");
             self.sized("height", "height");
         }
