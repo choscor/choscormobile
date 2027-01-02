@@ -1,8 +1,3 @@
-#![no_std]
-#![expect(clippy::float_arithmetic)]
-
-extern crate alloc;
-
 use alloc::borrow::Cow;
 use alloc::format;
 use alloc::string::{String, ToString as _};
@@ -192,6 +187,12 @@ impl Desk {
                 self.tab = None;
                 self.canvas = Canvas::new(0, 0);
                 return None;
+            }
+            _ if self.tab.is_none() && kind != "page give" => {
+                return Some(Reply {
+                    parts: [b"gone".to_vec()].into(),
+                    has_drawn: false,
+                });
             }
             _ => self.change(order)?,
         }

@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 pub const MOST_HEAD_BYTES: usize = 32 << 10;
 pub const MOST_FIELDS: usize = 128;
 pub const MOST_BODY_BYTES: usize = 8 << 20;
+pub const MOST_BROWSED_BYTES: usize = 4 << 20;
 const END_OF_HEAD: &[u8] = b"\r\n\r\n";
 const MOST_EARLY_ANSWERS: usize = 8;
 
@@ -36,6 +37,7 @@ enum Stage {
 #[derive(Clone, Debug)]
 pub struct Reader {
     method: Method,
+    most: usize,
     stage: Stage,
     head: Vec<u8>,
     early: usize,
@@ -62,6 +64,7 @@ impl Reader {
     pub const fn new(method: Method) -> Self {
         Self {
             method,
+            most: MOST_BODY_BYTES,
             stage: Stage::Head,
             head: Vec::new(),
             early: 0,
@@ -71,6 +74,16 @@ impl Reader {
                 body: Vec::new(),
             },
         }
+    }
+
+    #[must_use]
+    pub(crate) const fn for_browsing(mut self) -> Self {
+        self.most = MOST_BROWSED_BYTES;
+        self
+    }
+
+    pub(crate) const fn held(&self) -> usize {
+        self.answer.body.len()
     }
 
     pub fn receive(&mut self, mut bytes: &[u8]) -> Result<bool, Damage> {
@@ -119,7 +132,7 @@ impl Reader {
     }
 
     fn keep(&mut self, bytes: &[u8]) -> Result<usize, Damage> {
-        if bytes.len() > MOST_BODY_BYTES - self.answer.body.len() {
+        if bytes.len() > self.most - self.answer.body.len() {
             return Err(Damage::TooLarge);
         }
         self.answer.body.extend_from_slice(bytes);
@@ -202,7 +215,7 @@ impl Reader {
         }
         match length.parse() {
             Ok(0) => Ok(Stage::Done),
-            Ok(left) if left <= MOST_BODY_BYTES => Ok(Stage::Counted { left }),
+            Ok(left) if left <= self.most => Ok(Stage::Counted { left }),
             _ => Err(Damage::TooLarge),
         }
     }

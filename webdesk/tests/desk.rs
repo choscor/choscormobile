@@ -1,4 +1,4 @@
-use choscormobile_webbox::{Desk, Order, Reply};
+use choscormobile_webdesk::{Desk, Order, Reply};
 
 const PAGE: &str = "<title>A</title><meta name=viewport content='width=device-width'>\
 <body style='margin:0;height:2000px;background:#00f'><a href=b>b</a><select><option>1<option>2</select><input name=q>";

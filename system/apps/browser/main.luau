@@ -19,6 +19,7 @@ local REASONS: { [string]: { en: string, vi: string } } = {
 	notEncrypted = { en = "The site has no secure connection.", vi = "Trang web không có kết nối an toàn." },
 	badRequest = { en = "This address is not right.", vi = "Địa chỉ này không đúng." },
 	unknownKind = { en = "This kind of file can't be shown.", vi = "Không thể hiển thị loại tệp này." },
+	stopped = { en = "The page needed too much memory or broke, and was closed.", vi = "Trang cần quá nhiều bộ nhớ hoặc bị lỗi nên đã đóng." },
 	damaged = { en = "The site sent an answer that can't be read.", vi = "Không đọc được câu trả lời của trang web." },
 }
 

@@ -42,6 +42,11 @@ impl SimulatedInternet {
     }
 }
 
+fn path_asked(asked: &[u8]) -> Option<&str> {
+    let end = asked.windows(2).position(|two| two == b"\r\n")?;
+    str::from_utf8(&asked[..end]).ok()?.split(' ').nth(1)
+}
+
 impl Internet for ForApp<'_> {
     fn access(&mut self, asks_person: bool) -> Access {
         match self.decision {
@@ -62,11 +67,18 @@ impl Internet for ForApp<'_> {
         if self.internet.servers.is_empty() {
             return Err(Failure::NoNetwork);
         }
-        let answer = self.internet.servers.get(host);
+        let folder = format!("{host}/");
+        let servers = &self.internet.servers;
+        if !servers
+            .keys()
+            .any(|place| place == host || place.starts_with(&folder))
+        {
+            return Err(Failure::NoSuchName);
+        }
         let open = Open {
             host: host.to_owned(),
             asked: Vec::new(),
-            answer: answer.ok_or(Failure::NoSuchName)?.clone(),
+            answer: servers.get(host).cloned().unwrap_or_default(),
         };
         self.internet.last_line += 1;
         self.internet.lines.insert(self.internet.last_line, open);
@@ -79,6 +91,12 @@ impl Internet for ForApp<'_> {
         };
         let count = bytes.len().min(PART_BYTES);
         open.asked.extend(&bytes[..count]);
+        if let Some(path) = path_asked(&open.asked) {
+            let place = format!("{}{path}", open.host);
+            if let Some(answer) = self.internet.servers.get(&place) {
+                open.answer.clone_from(answer);
+            }
+        }
         count
     }
 

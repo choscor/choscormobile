@@ -3,6 +3,7 @@ use super::tlsbox::{
     MANAGER_OF_INTERNET, PAGES_OF_PLACE, PLACES_OF_INTERNET, WINDOW_OF_INTERNET, call_tlsbox,
     tlsbox,
 };
+use super::webbox::{PLACES_OF_PAGES, place_of_pages, webbox};
 use super::{
     BUTTON_PROCESS, DISK_DATA, DISK_PROCESS, DISPLAY_PROCESS, DRAWING_TO_WRITE, Entry,
     NETWORK_PROCESS, OWNER_PROCESS, Region, SCREEN_PAGES, SERVICES, SHARED_BY_SERVICES,
@@ -19,7 +20,7 @@ use choscormobile_kcore::cores::Pace;
 use choscormobile_kcore::paging::PAGE_SIZE;
 use choscormobile_kcore::system::Urgency;
 
-pub const PROCESSES: usize = SERVICES + 6 + SURFACES + 1;
+pub const PROCESSES: usize = SERVICES + 7 + SURFACES + 1;
 
 const SURFACES: usize = 7;
 const APPS: u64 = SURFACES as u64 - 1;
@@ -40,6 +41,7 @@ const TEXTS_PROCESS: usize = SERVICES + 2;
 const MODEM_PROCESS: usize = SERVICES + 3;
 const NETBOX_PROCESS: usize = SERVICES + 4;
 const TLSBOX_PROCESS: usize = SERVICES + 5;
+const WEBBOX_PROCESS: usize = SERVICES + 6;
 const TEXTS_QUOTA: u16 = 160;
 const TEXTS_STACK_PAGES: usize = 16;
 const MODEM_ADDRESS: u64 = 0x6B00_0000;
@@ -58,13 +60,13 @@ const WINDOW_OF_KEEPER: usize = SURFACES - 1;
 const WINDOW_OF_TEXTS: usize = SURFACES;
 const WINDOW_COUNT: usize = SURFACES + 1;
 const MANAGER_OF_STORE: Badge = Badge(1 << 63 | (WINDOW_OF_KEEPER as u64) << 32);
-const WINDOWS: Region = Region::after(PLACES_OF_INTERNET, WINDOW_COUNT as u64 * PAGES_PER_WINDOW);
+const WINDOWS: Region = Region::after(PLACES_OF_PAGES, WINDOW_COUNT as u64 * PAGES_PER_WINDOW);
 const LIST_PAGES: u64 = 5 + 17 + 65 + 50;
 const PACKAGE_PAGES: u64 = 1 + (1 << 20) / PAGE_SIZE;
 const PACKAGES: Region = Region::after(DELIVERY_REGION, LIST_PAGES + APPS * PACKAGE_PAGES);
 const PACKAGE_ADDRESS: u64 = 0x6900_0000;
 const PACKAGES_ADDRESS: u64 = 0x6A00_0000;
-const OWN_REGIONS: usize = 6 + SURFACES;
+const OWN_REGIONS: usize = 7 + SURFACES;
 const DELIVERY_REGION: Region = Region::after(WINDOWS, 1 + MOST_DELIVERED_PAGES);
 const MOST_DELIVERED_PAGES: u64 = 256;
 const APP_PROGRAM: &Program = if cfg!(feature = "intruder") {
@@ -81,7 +83,13 @@ const ENCRYPTION_PROGRAM: &Program = &crate::programs::TLSBOX;
 #[cfg(feature = "online")]
 const ENCRYPTION_PROGRAM: &Program = &crate::programs::TLSBOX_ON_TRIAL;
 const WITH_KEEPER: u64 = 1;
-const TURNCOATS: [usize; 4] = [MODEM_PROCESS, TEXTS_PROCESS, NETBOX_PROCESS, TLSBOX_PROCESS];
+const TURNCOATS: [usize; 5] = [
+    MODEM_PROCESS,
+    TEXTS_PROCESS,
+    NETBOX_PROCESS,
+    TLSBOX_PROCESS,
+    WEBBOX_PROCESS,
+];
 const SURFACE_ADDRESS: u64 = 0x6700_0000;
 const SURFACES_TO_READ_ADDRESS: u64 = 0x6800_0000;
 
@@ -119,7 +127,7 @@ static VIEWS_OF_KEEPER: [View; 3] = [
         is_cleared_on_start: false,
     },
 ];
-static RIGHTS_OF_KEEPER: [Capability; 11] = [
+static RIGHTS_OF_KEEPER: [Capability; 12] = [
     receive_at(KEEPER_PROCESS),
     Capability::Send {
         endpoint: endpoint_of(SHELL_PROCESS),
@@ -140,6 +148,7 @@ static RIGHTS_OF_KEEPER: [Capability; 11] = [
     supervise(NETBOX_PROCESS),
     supervise(TLSBOX_PROCESS),
     call_tlsbox(TLSBOX_PROCESS, MANAGER_OF_INTERNET),
+    supervise(WEBBOX_PROCESS),
 ];
 static VIEWS_OF_TEXTS: [View; 2] = [window_of(WINDOW_OF_TEXTS), MODEM_VIEW];
 static VIEWS_OF_MODEM: [View; 1] = [MODEM_VIEW];
@@ -169,11 +178,12 @@ static RIGHTS_OF_NETBOX: [Capability; 3] = [
     send_to(NETWORK_PROCESS),
     send_to(TLSBOX_PROCESS),
 ];
+static RIGHTS_OF_WEBBOX: [Capability; SURFACES] = every_right_of_webbox();
 static RIGHTS_OF_TLSBOX: [Capability; RIGHTS_TO_ENCRYPT] = every_right_of_tlsbox();
 static VIEWS_OF_HOME: [View; 2] = [surface_to_draw(0), package_of(0)];
-static VIEWS_OF_APPS: [[View; 4]; SURFACES] = every_view_of_an_app();
+static VIEWS_OF_APPS: [[View; 5]; SURFACES] = every_view_of_an_app();
 static RIGHTS_OF_HOME: [Capability; 3] = rights_of_surface(0);
-static RIGHTS_OF_APPS: [[Capability; 5]; SURFACES] = every_right_of_an_app();
+static RIGHTS_OF_APPS: [[Capability; 6]; SURFACES] = every_right_of_an_app();
 static VIEWS_OF_SHELL: [View; SURFACES + 1] = every_view_of_the_shell();
 static RIGHTS_OF_SHELL: [Capability; SHELL_RIGHTS] = every_right_of_the_shell();
 
@@ -190,13 +200,13 @@ const fn region_of(surface: usize) -> Region {
 }
 
 const fn process_of(surface: usize) -> usize {
-    TLSBOX_PROCESS + 1 + surface
+    WEBBOX_PROCESS + 1 + surface
 }
 
 pub const fn reads_messages_from_strangers(process: usize) -> bool {
     matches!(
         process,
-        TEXTS_PROCESS | MODEM_PROCESS | NETBOX_PROCESS | TLSBOX_PROCESS
+        TEXTS_PROCESS | MODEM_PROCESS | NETBOX_PROCESS | TLSBOX_PROCESS | WEBBOX_PROCESS
     )
 }
 
@@ -211,9 +221,10 @@ const fn own_regions() -> [Region; OWN_REGIONS] {
     regions[3] = MODEM_PAGE;
     regions[4] = LINES;
     regions[5] = PLACES_OF_INTERNET;
+    regions[6] = PLACES_OF_PAGES;
     let mut surface = 0;
     while surface < SURFACES {
-        regions[6 + surface] = region_of(surface);
+        regions[7 + surface] = region_of(surface);
         surface += 1;
     }
     regions
@@ -276,8 +287,19 @@ const fn every_right_of_tlsbox() -> [Capability; RIGHTS_TO_ENCRYPT] {
     rights
 }
 
-const fn every_view_of_an_app() -> [[View; 4]; SURFACES] {
-    let mut views = [const { [DRAWING_TO_WRITE; 4] }; SURFACES];
+const fn every_right_of_webbox() -> [Capability; SURFACES] {
+    let mut rights = [Capability::Empty; SURFACES];
+    rights[0] = receive_at(WEBBOX_PROCESS);
+    let mut surface = 1;
+    while surface < SURFACES {
+        rights[surface] = send_to(process_of(surface));
+        surface += 1;
+    }
+    rights
+}
+
+const fn every_view_of_an_app() -> [[View; 5]; SURFACES] {
+    let mut views = [const { [DRAWING_TO_WRITE; 5] }; SURFACES];
     let mut surface = 0;
     while surface < SURFACES {
         let window = if surface == 0 { 0 } else { surface - 1 };
@@ -286,6 +308,7 @@ const fn every_view_of_an_app() -> [[View; 4]; SURFACES] {
             window_of(window),
             package_of(surface),
             place_of_internet(surface),
+            place_of_pages(window as u64),
         ];
         surface += 1;
     }
@@ -303,8 +326,8 @@ const fn rights_of_surface(surface: usize) -> [Capability; 3] {
     ]
 }
 
-const fn every_right_of_an_app() -> [[Capability; 5]; SURFACES] {
-    let mut rights = [[Capability::Empty; 5]; SURFACES];
+const fn every_right_of_an_app() -> [[Capability; 6]; SURFACES] {
+    let mut rights = [[Capability::Empty; 6]; SURFACES];
     let mut surface = 0;
     while surface < SURFACES {
         let [console, shell, own] = rights_of_surface(surface);
@@ -313,7 +336,11 @@ const fn every_right_of_an_app() -> [[Capability; 5]; SURFACES] {
             badge: Badge(surface as u64),
         };
         let internet = call_tlsbox(TLSBOX_PROCESS, Badge(surface as u64));
-        rights[surface] = [console, shell, own, keeper, internet];
+        let pages = Capability::Send {
+            endpoint: endpoint_of(WEBBOX_PROCESS),
+            badge: Badge(surface as u64),
+        };
+        rights[surface] = [console, shell, own, keeper, internet, pages];
         surface += 1;
     }
     rights
@@ -449,6 +476,10 @@ const fn every_entry() -> [Entry; PROCESSES] {
         urgency: URGENCY_OF_APPS,
         reports_to: Some(endpoint_of(KEEPER_PROCESS)),
         ..tlsbox(ENCRYPTION_PROGRAM, WITH_KEEPER, &RIGHTS_OF_TLSBOX)
+    };
+    entries[WEBBOX_PROCESS] = Entry {
+        reports_to: Some(endpoint_of(KEEPER_PROCESS)),
+        ..webbox(&RIGHTS_OF_WEBBOX)
     };
     entries[SHELL_PROCESS] = Entry {
         urgency: URGENCY_OF_SHELL,

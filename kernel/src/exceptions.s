@@ -1,5 +1,6 @@
 .equ CONTEXT_SIZE, 288
 .equ TABLES_OUTSIDE, 280
+.equ ADDRESS_BITS, 48
 .equ SYNCHRONOUS, 0
 .equ INTERRUPT, 1
 .equ UNEXPECTED, 2
@@ -17,8 +18,9 @@
 .macro use_kernel_tables
     .if KERNEL_HAS_OWN_TABLES
     msr     tpidrro_el0, x0
-    movz    x0, #:abs_g1:kernel_tables_physical
-    movk    x0, #:abs_g0_nc:kernel_tables_physical
+    mrs     x0, ttbr1_el1
+    ubfx    x0, x0, #0, #ADDRESS_BITS
+    sub     x0, x0, #(TABLE_OUTSIDE * 4096)
     msr     ttbr1_el1, x0
     isb
     mrs     x0, tpidrro_el0

@@ -34,7 +34,7 @@ const SIMULATED_SIZE: Size = Size {
 const SETTLED: u32 = 5000;
 const SCALE: f32 = 2.0;
 const HOME: &str = "system/home.luau";
-const BUILT_IN: [&str; 9] = [
+const BUILT_IN: [&str; 10] = [
     "calculator",
     "clock",
     "notes",
@@ -44,6 +44,7 @@ const BUILT_IN: [&str; 9] = [
     "photos",
     "files",
     "settings",
+    "browser",
 ];
 const HELP: &str = "Usage: ./app.sh APP [options]
        ./app.sh --phone [options]
@@ -63,6 +64,8 @@ running, and pull it sideways for the app before this one.
   --preview NAME       show one view from the folder's previews.luau instead of the app
   --deliver FILE       like --phone, and hand the phone this package to install, after
                        the taps before it; can be repeated
+  --serve PLACE=FILE   like --phone, and let apps read this whole answer from https://PLACE;
+                       can be repeated
   --widgets            show the app's widgets and live cards instead of the app
   --pack FILE          save the app in the form that the phone runs, and stop
   --key KEY            sign what --pack saves with this secret key, so that the phone installs it
@@ -96,6 +99,7 @@ struct Options {
     new_key: Option<String>,
     sign: Option<String>,
     deliver: Vec<(usize, String)>,
+    serve: Vec<String>,
     preview: Option<String>,
     is_simulated: bool,
     has_widgets: bool,
@@ -228,6 +232,10 @@ fn phone(options: &mut Options) -> Result<Phone, Box<dyn Error>> {
     let mut phone = Phone::start(&home()?, &built_in()?, look, now()?)?;
     if options.phone == Some(Start::AtLock) {
         phone.use_passcode();
+    }
+    for served in &options.serve {
+        let (place, file) = served.split_once('=').ok_or("--serve needs PLACE=FILE")?;
+        phone.internet.serve(place, &fs::read(file)?);
     }
     let mut done = 0;
     for (taps, file) in &options.deliver {
@@ -392,6 +400,7 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
         new_key: None,
         sign: None,
         deliver: Vec::new(),
+        serve: Vec::new(),
         preview: None,
         is_simulated: false,
         has_widgets: false,
@@ -413,6 +422,10 @@ fn options(mut words: impl Iterator<Item = String>) -> Result<Option<Options>, B
             "--after" => options.after = value()?.parse()?,
             "--speak" => options.speaks = true,
             "--give" => options.given.push(value()?),
+            "--serve" => {
+                options.phone.get_or_insert(Start::AtHome);
+                options.serve.push(value()?);
+            }
             "--preview" => options.preview = Some(value()?),
             "--pack" => options.pack = Some(value()?),
             "--key" => options.key = Some(value()?),

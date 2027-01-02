@@ -1,6 +1,6 @@
 use choscormobile_web::{
-    Address, Answer, Damage, Fetch, MOST_BODY_BYTES, MOST_FIELDS, MOST_HEAD_BYTES, MOST_MOVES,
-    Method, Next, Problem, Question, Reader, Refused, Unfit,
+    Address, Answer, Damage, Fetch, MOST_BODY_BYTES, MOST_BROWSED_BYTES, MOST_FIELDS,
+    MOST_HEAD_BYTES, MOST_MOVES, Method, Next, Problem, Question, Reader, Refused, Unfit,
 };
 
 fn read(method: Method, bytes: &[u8]) -> Result<Answer, Damage> {
@@ -323,6 +323,26 @@ fn a_browser_hears_of_every_move_and_takes_packed_answers() {
         panic!("the move itself is the answer");
     };
     assert_eq!(answer.field("location"), Some("http://other.vn/"));
+}
+
+#[test]
+fn a_browser_takes_smaller_answers_than_an_app() {
+    for (is_browsing, most) in [(false, MOST_BODY_BYTES), (true, MOST_BROWSED_BYTES)] {
+        for length in [most, most + 1] {
+            let asked = question(Method::Get, &[], b"").unwrap();
+            let asked = if is_browsing { asked.browsing() } else { asked };
+            let mut fetch = Fetch::new(address("https://example.vn/"), asked);
+            let mut bytes =
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n").into_bytes();
+            bytes.resize(bytes.len() + length, b'x');
+            let heard = fetch.receive(&bytes);
+            if length == most {
+                assert!(matches!(heard, Ok(Next::Answered(_))));
+            } else {
+                assert_eq!(heard, Err(Problem::Damaged(Damage::TooLarge)));
+            }
+        }
+    }
 }
 
 #[test]

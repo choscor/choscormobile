@@ -246,6 +246,29 @@ fn pages_scroll_and_glide_and_keep_their_place() {
 }
 
 #[test]
+fn a_page_comes_back_after_what_draws_it_stops() {
+    let mut phone = phone();
+    let blue = "<!DOCTYPE html><body style='margin:0;background:#00f'><div style='height:90px;background:#0f0'>";
+    serve(&mut phone, "blue.example", "200 OK", blue);
+    press(&mut phone, "Browser");
+    opens(&mut phone, "blue.example");
+    press(&mut phone, "Allow");
+    settle(&mut phone);
+    let middle = Point { x: 200.0, y: 400.0 };
+    let count = phone.internet.asked.len();
+    phone.stop_pages(false);
+    tap(&mut phone, middle);
+    assert_eq!(phone.internet.asked.len(), count + 1, "it was read again");
+    assert_eq!(color(&mut phone, 200, 400), BLUE);
+    phone.stop_pages(true);
+    tap(&mut phone, middle);
+    assert!(says(&phone, "The page needed too much memory or broke"));
+    press(&mut phone, "Try again");
+    assert_eq!(color(&mut phone, 200, 400), BLUE);
+    assert_eq!(phone.internet.asked.len(), count + 2);
+}
+
+#[test]
 fn what_cannot_be_opened_says_why() {
     let mut phone = phone();
     serve(

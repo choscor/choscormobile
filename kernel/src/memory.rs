@@ -15,12 +15,12 @@ use core::ptr::addr_of;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 const KERNEL_TABLES: usize = 16;
+pub const TABLE_OUTSIDE: usize = 2;
 const BYTES_OF_OTHER_STACK: usize = 4 * PAGE_BYTES;
 
 #[repr(C, align(4096))]
 struct TablePool([[u64; ENTRIES_PER_TABLE]; KERNEL_TABLES]);
 
-#[unsafe(export_name = "kernel_tables")]
 static mut TABLE_POOL: TablePool = TablePool([[0; ENTRIES_PER_TABLE]; KERNEL_TABLES]);
 
 unsafe extern "C" {
@@ -193,7 +193,7 @@ pub fn is_outside_kernel(address: u64) -> bool {
 }
 
 pub fn table_outside() -> PhysicalPage {
-    kernel_table(2)
+    kernel_table(TABLE_OUTSIDE)
 }
 
 fn stack_of(core: usize) -> Range<*const u8> {

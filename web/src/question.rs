@@ -1,4 +1,4 @@
-use crate::Address;
+use crate::{Address, Reader};
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -118,6 +118,15 @@ impl Question {
     pub const fn browsing(mut self) -> Self {
         self.is_browsing = true;
         self
+    }
+
+    pub(crate) const fn reader(&self) -> Reader {
+        let reader = Reader::new(self.method);
+        if self.is_browsing {
+            reader.for_browsing()
+        } else {
+            reader
+        }
     }
 
     pub(crate) const fn is_browsing(&self) -> bool {

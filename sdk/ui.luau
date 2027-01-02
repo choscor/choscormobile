@@ -469,7 +469,7 @@ export type WebPage = {
 	read address: State<string>,
 	read title: State<string>,
 	read isLoading: State<boolean>,
-	read failure: State<FetchFailure | "unknownKind" | false>,
+	read failure: State<FetchFailure | "unknownKind" | "stopped" | false>,
 	read canGoBack: State<boolean>,
 	read canGoForward: State<boolean>,
 	read load: (self: WebPage, address: string) -> (),

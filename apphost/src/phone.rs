@@ -16,7 +16,7 @@ use choscormobile_shell::{
 use choscormobile_ui::{
     Canvas, Insets, KeyPress, Language, PixelRect, Point, Screen, Size, Theme, Touch,
 };
-use choscormobile_webbox::{Desk, Order};
+use choscormobile_webdesk::{Desk, Order};
 
 use crate::app::{
     App, AppError, Bundle, Clock, Extent, Fetches, HOME_KIT, KIT, Package, Program,
@@ -93,6 +93,7 @@ struct Host {
     about_texts: Option<Asked>,
     fetches: Fetches,
     desk: Option<Desk>,
+    loses_order: bool,
     has_new_texts: bool,
 }
 
@@ -667,6 +668,13 @@ impl Phone {
         self.use_internet(surface)
     }
 
+    pub fn stop_pages(&mut self, is_busy: bool) {
+        for host in self.slots.iter_mut().flatten() {
+            host.desk = None;
+            host.loses_order = is_busy;
+        }
+    }
+
     fn use_pages(&mut self, surface: Surface, request: &Asked) -> Vec<Effect> {
         let order = Order {
             kind: &request.kind,
@@ -676,14 +684,16 @@ impl Phone {
         };
         self.ask(surface, |host| {
             host.unanswered.retain(|waiting| *waiting != request.number);
+            if take(&mut host.loses_order) {
+                return host.app.answer_with(request.number, &[b"lost".to_vec()]);
+            }
             let scale = host.app.scale();
             let desk = host.desk.get_or_insert_with(|| Desk::new(scale));
             let reply = desk.answer(&order).unwrap_or_default();
             if reply.has_drawn {
                 host.app.show_page(desk.canvas())?;
             }
-            let parts: Vec<&[u8]> = reply.parts.iter().map(Vec::as_slice).collect();
-            host.app.answer(request.number, &parts)
+            host.app.answer_with(request.number, &reply.parts)
         })
     }
 
@@ -1125,6 +1135,7 @@ impl Host {
             about_texts: None,
             fetches: Fetches::default(),
             desk: None,
+            loses_order: false,
             has_new_texts: true,
         }
     }

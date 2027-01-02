@@ -32,6 +32,7 @@ use core::mem::take;
 
 extern crate alloc;
 
+mod pages;
 mod texts;
 mod web;
 
@@ -39,6 +40,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::pages::Pages;
 use crate::texts::TextService;
 use crate::web::Web;
 
@@ -86,6 +88,7 @@ struct Running {
     texts: Option<TextService>,
     fetches: Fetches,
     web: Web,
+    pages: Pages,
     ticket: Option<Ticket>,
     new_widgets: [Option<Vec<u8>>; 2],
     opened_widget: Option<(u64, u64)>,
@@ -128,6 +131,7 @@ fn main(argument: u64) {
                 texts: opened.texts.filter(|_| !is_picking),
                 fetches: Fetches::default(),
                 web: Web::new(opened.ticket, is_picking),
+                pages: Pages::default(),
                 ticket: opened.ticket,
                 new_widgets: [None, None],
                 opened_widget: opened.widget,
@@ -389,6 +393,10 @@ impl Running {
                 self.fetches.add(&request, milliseconds());
                 continue;
             }
+            if request.is_about_pages() && self.ticket.is_some() {
+                self.pages.add(request);
+                continue;
+            }
             if matches!(request.kind.as_str(), "widgets" | "live") {
                 let are_live = request.kind == "live";
                 self.new_widgets[usize::from(are_live)] =
@@ -414,8 +422,11 @@ impl Running {
         self.open_widget()?;
         self.hand_over_widgets(false);
         self.hand_over_widgets(true);
-        let is_answered =
-            self.use_files()? | self.use_texts()? | self.use_internet()? | has_answered;
+        let is_answered = self.pages.step(&mut self.app)?
+            | self.use_files()?
+            | self.use_texts()?
+            | self.use_internet()?
+            | has_answered;
         let saves_in = self.keep_saved();
         let waits = match self.app.next_change() {
             _ if has_more || is_answered => 0,

@@ -22,6 +22,26 @@ impl Shared {
         }
     }
 
+    pub fn load_pixels(&self, into: &mut [u32]) {
+        assert!(self.holds_pixels(into.len()));
+        for (place, pixel) in into.iter_mut().enumerate() {
+            let address = self.start + place * size_of::<u32>();
+            *pixel = unsafe { (address as *const u32).read_volatile() };
+        }
+    }
+
+    pub fn store_pixels(&mut self, from: &[u32]) {
+        assert!(self.holds_pixels(from.len()));
+        for (place, pixel) in from.iter().enumerate() {
+            let address = self.start + place * size_of::<u32>();
+            unsafe { (address as *mut u32).write_volatile(*pixel) };
+        }
+    }
+
+    const fn holds_pixels(&self, count: usize) -> bool {
+        self.start.is_multiple_of(size_of::<u32>()) && count <= self.length / size_of::<u32>()
+    }
+
     pub fn clear(&mut self, length: usize) {
         assert!(length <= self.length);
         for place in 0..length {

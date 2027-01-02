@@ -50,7 +50,9 @@ const MODEM_SUPERVISION: Slot = Slot(7);
 const NETWORK_SUPERVISION: Slot = Slot(8);
 const ENCRYPTION_SUPERVISION: Slot = Slot(9);
 const ENCRYPTION: Slot = Slot(10);
+const PAGES_SUPERVISION: Slot = Slot(11);
 const MOST_RESTARTS: u8 = 8;
+const MOST_RESTARTS_OF_PAGES: u8 = 100;
 const WINDOW_OF_TEXTS: u8 = WINDOW + 1;
 const WINDOW: u8 = 6;
 const _: () = assert!(WINDOW as usize == APPS);
@@ -83,6 +85,7 @@ struct Keeper {
     live: Live,
     about_apps: String,
     restarts_left: u8,
+    restarts_of_pages_left: u8,
 }
 
 fn main(_: u64) {
@@ -103,6 +106,7 @@ fn main(_: u64) {
         live: Live::default(),
         about_apps: String::new(),
         restarts_left: MOST_RESTARTS,
+        restarts_of_pages_left: MOST_RESTARTS_OF_PAGES,
     };
     let _ = keeper.store.lock();
     keeper.list();
@@ -196,6 +200,10 @@ impl Keeper {
                 self.restarts_left -= 1;
                 restart(process, 0);
             }
+        }
+        if self.restarts_of_pages_left > 0 && is_stopped(PAGES_SUPERVISION) {
+            self.restarts_of_pages_left -= 1;
+            restart(PAGES_SUPERVISION, 0);
         }
     }
 
@@ -466,6 +474,7 @@ impl Keeper {
         let outcome = match answer {
             Ok(()) => {
                 self.restarts_left = MOST_RESTARTS;
+                self.restarts_of_pages_left = MOST_RESTARTS_OF_PAGES;
                 notify(TEXTS);
                 self.load_catalog();
                 self.load_connections();
