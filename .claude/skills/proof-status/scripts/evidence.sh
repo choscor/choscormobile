@@ -66,10 +66,10 @@ design_proofs() {
 
 probe_code() {
     awk 'FNR == 1 { probed = 0; name = "" }
-         /^    #\[cfg_attr\(verus_keep_ghost, verus_spec\(/ { probed = 1 }
+         /^(    )?#\[cfg_attr\(verus_keep_ghost, verus_spec\(/ { probed = 1 }
          /^    };$/ { probed = 0 }
          { print }
-         probed && /^    (pub )?(const )?fn / { name = $0; sub(/.*fn /, "", name); sub(/[(<].*/, "", name) }
+         probed && /^(    )?(pub(\(crate\))? )?(const )?fn / { name = $0; sub(/.*fn /, "", name); sub(/[(<].*/, "", name) }
          name != "" && /\{$/ { print "#[cfg(verus_keep_ghost)] proof! { assert(false); } // " name; name = ""; probed = 0 }' "$1"
 }
 
@@ -172,6 +172,8 @@ trusted() {
     [ ! -d third_party/luau ] || line ASSUMED 'the C++ Luau engine: its flaws stay inside one app only if process isolation holds'
     line ASSUMED 'processor, firmware, Rust compiler, Verus, Kani and their solvers'
     line ASSUMED 'the kernel picks the right messaging step for each kernel call, and the process that made it'
+    line ASSUMED 'the processor reads page tables as kcore/src/spaces.rs does, and forgets an address before its page is used again'
+    line ASSUMED 'nothing but kcore/src/spaces.rs writes into the page tables of a process, and the manifest shares the right pages'
     line NONE 'no result from a real phone'
 }
 

@@ -4,13 +4,32 @@ use vstd::prelude::*;
 
 verus! {
 
-pub trait FrameMemory: Sized {
-    spec fn holds_only_zeros(&self, frame: nat) -> bool;
+pub trait Contents: Sized {
+    spec fn start(&self) -> u64;
 
+    spec fn word(&self, frame: nat, index: int) -> u64;
+}
+
+pub trait FrameMemory: Contents {
     fn clear(&mut self, frame: FrameIndex)
         ensures
-            final(self).holds_only_zeros(frame.0 as nat),
+            holds_only_zeros(final(self), frame.0 as nat),
+            changes_only_one_frame(old(self), final(self), frame.0 as nat),
     ;
+}
+
+pub open spec fn holds_only_zeros<Memory: Contents>(memory: &Memory, frame: nat) -> bool {
+    forall|index: int| 0 <= index < 512 ==> #[trigger] memory.word(frame, index) == 0
+}
+
+pub open spec fn changes_only_one_frame<Memory: Contents>(
+    before: &Memory,
+    after: &Memory,
+    changed: nat,
+) -> bool {
+    &&& after.start() == before.start()
+    &&& forall|frame: nat, index: int|
+        frame != changed ==> #[trigger] after.word(frame, index) == before.word(frame, index)
 }
 
 pub struct Lists {

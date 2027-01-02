@@ -6,7 +6,7 @@ use crate::guessing::{Identity, Protection, protection_for};
 use crate::paging::{
     BLOCK_SIZE, Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelBlock, KernelPage,
     MapError, PhysicalPage, TableMemory, USER_END, UserAccess, UserPage, Visibility, index_at,
-    lookup, map_kernel, map_kernel_block, map_user, unmap_user,
+    lookup, map_kernel, map_kernel_block,
 };
 use crate::system::Urgency;
 
@@ -137,6 +137,12 @@ fn any_user_page() -> UserPage {
     page.unwrap()
 }
 
+fn any_kernel_page() -> KernelPage {
+    let page = KernelPage::new(kani::any());
+    kani::assume(page.is_some());
+    page.unwrap()
+}
+
 fn any_user_access() -> UserAccess {
     let index: usize = kani::any();
     kani::assume(index < UserAccess::ALL.len());
@@ -158,15 +164,15 @@ fn mapping_one_page_makes_only_that_page_reachable() {
         addresses,
         written: [const { None }; TABLES],
     };
-    let page = any_user_page();
+    let page = any_kernel_page();
     let target = any_physical_page();
     let mut used = 0;
-    let mapped = map_user(
+    let mapped = map_kernel(
         &mut memory,
         addresses[0],
         page,
         target,
-        any_user_access(),
+        (any_kernel_access(), kani::any()),
         |memory| {
             used += 1;
             Ok::<_, ()>(memory.addresses[used])
@@ -174,7 +180,7 @@ fn mapping_one_page_makes_only_that_page_reachable() {
     );
     assert!(mapped.is_ok());
     let probe: u64 = kani::any();
-    kani::assume(probe < USER_END);
+    kani::assume(probe >= KERNEL_START);
     let found = lookup(&memory, addresses[0], probe);
     let same_page = probe / 4096 == page.address() / 4096;
     assert!(found.is_some() == same_page);
@@ -410,9 +416,9 @@ fn mapping_a_page_into_any_tables_changes_no_other_page() {
     let mut memory = AnyTables::new();
     kani::assume(memory.unused[0] != memory.unused[1]);
     let root = table_at(any_table_number());
-    let page = any_user_page();
+    let page = any_kernel_page();
     let probe: u64 = kani::any();
-    kani::assume(probe < USER_END);
+    kani::assume(probe >= KERNEL_START);
     let page_way = tables_on_the_way(&memory, root, page.address());
     let probe_way = tables_on_the_way(&memory, root, probe);
     for (one, other) in [
@@ -424,11 +430,11 @@ fn mapping_a_page_into_any_tables_changes_no_other_page() {
         assume_each_table_has_one_place(&memory, one, other);
     }
     let target = table_at(any_table_number());
-    let access = any_user_access();
+    let access = (any_kernel_access(), kani::any());
     let before = lookup(&memory, root, probe);
     let available: usize = kani::any();
     let mut used = 0;
-    let mapped = map_user(&mut memory, root, page, target, access, |memory| {
+    let mapped = map_kernel(&mut memory, root, page, target, access, |memory| {
         if used == available {
             return Err(());
         }
@@ -447,38 +453,6 @@ fn mapping_a_page_into_any_tables_changes_no_other_page() {
     kani::cover!(mapped.is_ok() && !same_page && before.is_some());
     kani::cover!(mapped == Err(MapError::AlreadyMapped));
     kani::cover!(mapped == Err(MapError::NoTable(())) && used == 1);
-}
-
-#[kani::proof]
-#[kani::unwind(11)]
-#[kani::solver(cadical)]
-fn taking_a_page_out_of_any_tables_changes_no_other_page() {
-    let mut memory = AnyTables::new();
-    let root = table_at(any_table_number());
-    let page = any_user_page();
-    let probe: u64 = kani::any();
-    kani::assume(probe < USER_END);
-    let page_way = tables_on_the_way(&memory, root, page.address());
-    let probe_way = tables_on_the_way(&memory, root, probe);
-    for (one, other) in [
-        ((page.address(), page_way), (probe, probe_way)),
-        ((probe, probe_way), (page.address(), page_way)),
-        ((page.address(), page_way), (page.address(), page_way)),
-        ((probe, probe_way), (probe, probe_way)),
-    ] {
-        assume_each_table_has_one_place(&memory, one, other);
-    }
-    let before = lookup(&memory, root, probe);
-    let removed = unmap_user(&mut memory, root, page);
-    let after = lookup(&memory, root, probe);
-    let is_same_page = probe / 4096 == page.address() / 4096;
-    kani::cover!(removed.is_some() & is_same_page);
-    kani::cover!(removed.is_some() & !is_same_page & before.is_some());
-    if is_same_page && removed.is_some() {
-        assert!(before == removed && after.is_none());
-    } else {
-        assert!(after == before);
-    }
 }
 
 #[kani::proof]
