@@ -16,7 +16,8 @@ use choscormobile_kcore::system::{Message, Status};
 use choscormobile_package::{
     About, Extent, MOST_LIVE_BYTES, MOST_WIDGET_SET_BYTES, SIGNED_BYTES, Widget, split_sized,
 };
-use choscormobile_shell::{AppId, MESSAGES, Outcome, SETTINGS};
+use choscormobile_shell::{Allowance, AppId, MESSAGES, Outcome, SETTINGS};
+use choscormobile_user::clock::{ticks, ticks_to_ns};
 use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{
     Received, Slot, drop_right, is_stopped, notify, random_words, receive, reply, reply_with_right,
@@ -61,6 +62,9 @@ const RESTARTED_TOGETHER: [&[Slot]; 3] =
     [&[MODEM_SUPERVISION], &[TEXTS_SUPERVISION], INTERNET_GROUP];
 const MOST_RESTARTS: u8 = 8;
 const MOST_RESTARTS_OF_PAGES: u8 = 100;
+const FRESH_PAGES_IN_A_ROW: u8 = 8;
+const NANOSECONDS_PER_MILLISECOND: u64 = 1_000_000;
+const REST_BETWEEN_FRESH_PAGES: u64 = 2_000;
 const WINDOW_OF_TEXTS: u8 = WINDOW + 1;
 const WINDOW: u8 = 6;
 const _: () = assert!(WINDOW as usize == APPS);
@@ -95,6 +99,7 @@ struct Keeper {
     knows_open_words: bool,
     restarts_left: [u8; RESTARTED_TOGETHER.len()],
     restarts_of_pages_left: u8,
+    fresh_pages: Allowance,
 }
 
 fn main(_: u64) {
@@ -117,6 +122,7 @@ fn main(_: u64) {
         knows_open_words: false,
         restarts_left: [MOST_RESTARTS; RESTARTED_TOGETHER.len()],
         restarts_of_pages_left: MOST_RESTARTS_OF_PAGES,
+        fresh_pages: Allowance::full(FRESH_PAGES_IN_A_ROW, REST_BETWEEN_FRESH_PAGES),
     };
     let _ = keeper.store.lock();
     keeper.list();
@@ -234,7 +240,10 @@ impl Keeper {
             return;
         }
         if let Some(ticket) = wants_fresh_pages(request.message.0) {
-            let may_ask = self.owner(request.badge, ticket).is_some();
+            let may_ask = self.owner(request.badge, ticket).is_some()
+                && self
+                    .fresh_pages
+                    .may_go_on(ticks_to_ns(ticks()) / NANOSECONDS_PER_MILLISECOND);
             let is_fresh = may_ask && {
                 stop(PAGES_SUPERVISION);
                 restart(PAGES_SUPERVISION, 0) == Status::Completed

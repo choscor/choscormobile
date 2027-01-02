@@ -1,6 +1,7 @@
 #![no_std]
 
 mod alarms;
+mod allowance;
 mod area;
 mod background;
 mod care;
@@ -17,6 +18,7 @@ mod ringer;
 mod shell;
 
 pub use alarms::Alarms;
+pub use allowance::Allowance;
 pub use area::{Area, Edges};
 pub use background::{Background, TIME_TO_FINISH, Turn};
 pub use care::{Care, FIRST_PAUSE, LONGEST_PAUSE, TIME_TO_TRUST};

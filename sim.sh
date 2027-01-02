@@ -1674,7 +1674,7 @@ wait_for_count() {
         [ "$(grep -c "$2" "$3")" -lt "$1" ] || return 0
         sleep 0.1
     done
-    return 1
+    echo "never saw $1 lines with $2" >>"$3"
 }
 
 open_fifth_app() {
@@ -1796,7 +1796,7 @@ raider_test() {
     ! grep 'FAILED\|PANIC\|stopped [^aw]\|stopped webbox .*finished' "$log" ||
         die "an app that sends random messages harmed another part of the phone, see $log"
     [ "$(grep -c 'raider .* attacks' "$log")" -ge 5 ] || die 'the running apps could not be opened one after the other'
-    ! grep 'never saw' "$log" || die 'an app that the person left went on using the processor'
+    ! grep 'never saw' "$log" || die 'the phone did not go on as it should during or after the attack'
     grep 'a raider may use the internet' "$log" >/dev/null || die 'no raider was allowed to use the internet'
     grep 'opened with its passcode again' "$log" >/dev/null || die 'the phone did not lock and open again after the attack'
     say 'Raider test passed: apps that fill what they share with random bytes and send random messages to every service harmed nobody, and stopped using the processor soon after the person left them'
