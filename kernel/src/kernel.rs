@@ -134,6 +134,7 @@ pub struct Kernel {
     user_roots: [Option<PhysicalPage>; PROCESSES],
     log: Log,
     cores: Cores<MOST_CORES, PROCESSES>,
+    slow_cores: [bool; MOST_CORES],
     core: usize,
     current: ProcessId,
     is_loaded: bool,
@@ -162,6 +163,7 @@ impl Kernel {
             user_roots: [None; PROCESSES],
             log: Log::EMPTY,
             cores: Cores::none_started(),
+            slow_cores: [false; MOST_CORES],
             core: 0,
             current: ProcessId(0),
             is_loaded: false,
@@ -195,8 +197,12 @@ impl Kernel {
         }
     }
 
-    pub const fn start_core(&mut self) {
-        self.cores.start(self.core);
+    pub const fn set_slow_cores(&mut self, slow_cores: [bool; MOST_CORES]) {
+        self.slow_cores = slow_cores;
+    }
+
+    pub fn start_core(&mut self) {
+        self.cores.start(self.core, self.slow_cores[self.core]);
         if self.core != 0 {
             self.limits.together += self.limits.period;
         }
@@ -422,9 +428,9 @@ impl Kernel {
         Status::Completed
     }
 
-    fn next_to_run(&self) -> Option<ProcessId> {
+    fn next_to_run(&self, cores: &Cores<MOST_CORES, PROCESSES>) -> Option<ProcessId> {
         self.system
-            .next_to_run_after(self.current, &self.budgets.urgencies, self.cores.taken())
+            .next_to_run_after(self.current, &self.budgets.urgencies, cores.taken())
     }
 
     pub fn handle_synchronous(&mut self, context: &mut Context) -> Option<ProcessId> {
@@ -456,7 +462,7 @@ impl Kernel {
             Interrupt::Timer => slice_is_over = self.handle_timer(),
             other => woken = self.handle_device(other),
         });
-        let next = self.next_to_run();
+        let next = self.next_to_run(&self.cores);
         woken.or_else(|| next.filter(|_| slice_is_over))
     }
 
@@ -597,6 +603,13 @@ impl Kernel {
         let now = processor::clock_ticks();
         if self.is_loaded {
             let ran_for = now.saturating_sub(self.running_since[self.core]);
+            #[cfg(feature = "census")]
+            self.census.charge(
+                self.current,
+                ran_for,
+                self.core,
+                self.cores.is_slow(self.core),
+            );
             self.budgets
                 .charge(self.current, ran_for, now, self.limits, &URGENCIES);
         }
@@ -672,7 +685,7 @@ impl Kernel {
             }
             Some(KernelCall::Yield) => {
                 context.deliver(Delivery::status_only(Status::Completed));
-                self.next_to_run()
+                self.next_to_run(&self.cores)
             }
             Some(KernelCall::Exit) => self.stop_current(StopReason::Finished),
             Some(KernelCall::WaitForStop) => {
@@ -834,20 +847,53 @@ impl Kernel {
         })
     }
 
+    fn choose(
+        &self,
+        preferred: Option<ProcessId>,
+        cores: &Cores<MOST_CORES, PROCESSES>,
+    ) -> (Option<ProcessId>, bool) {
+        let may_run = |process: &ProcessId| {
+            let urgencies = &self.budgets.urgencies;
+            self.system.may_run(*process, urgencies, cores.taken())
+        };
+        let current = self.is_loaded.then_some(self.current);
+        let goes_on = preferred
+            .filter(may_run)
+            .or_else(|| current.filter(may_run));
+        let next = goes_on.or_else(|| self.next_to_run(cores));
+        (next, goes_on.is_none())
+    }
+
+    fn hand_over(
+        &self,
+        preferred: Option<ProcessId>,
+        planned: &mut Cores<MOST_CORES, PROCESSES>,
+    ) -> Option<ProcessId> {
+        loop {
+            let (next, is_just_starting) = self.choose(preferred, planned);
+            let next = next?;
+            let pace = MANIFEST[next.index()].pace;
+            let core = planned.core_to_run(self.core, pace, is_just_starting);
+            if core == self.core {
+                return Some(next);
+            }
+            planned.put(core, next);
+            interrupts::interrupt_core(core);
+        }
+    }
+
     pub fn resume(&mut self, context: &mut Context, preferred: Option<ProcessId>) -> bool {
         debug_assert_eq!(self.system.violation(), None);
         debug_assert!(self.stopped_processes_keep_nothing());
         debug_assert!(self.cores.is_consistent());
         self.print_between_lines();
-        let may_run = |process: &ProcessId| {
-            let urgencies = &self.budgets.urgencies;
-            self.system.may_run(*process, urgencies, self.cores.taken())
+        let mut planned = None;
+        let next = if self.cores.are_mixed() {
+            self.hand_over(preferred, planned.insert(self.cores.clone()))
+        } else {
+            self.choose(preferred, &self.cores).0
         };
         let current = self.is_loaded.then_some(self.current);
-        let next = preferred
-            .filter(may_run)
-            .or_else(|| current.filter(may_run))
-            .or_else(|| self.next_to_run());
         let Some(next) = next else {
             self.rest(context);
             return false;
@@ -865,7 +911,10 @@ impl Kernel {
             context.tables_outside = processor::tables_outside(next, table_outside());
         }
         self.cores.put(self.core, next);
-        self.share_work();
+        if let Some(planned) = &mut planned {
+            planned.put(self.core, next);
+        }
+        self.share_work(planned.as_ref().unwrap_or(&self.cores));
         debug_assert!(self.cores.wakes_by(self.waits.earliest_deadline()));
         true
     }
@@ -877,12 +926,13 @@ impl Kernel {
         }
     }
 
-    fn share_work(&self) {
-        if !self.cores.others_started(self.core) {
+    fn share_work(&self, cores: &Cores<MOST_CORES, PROCESSES>) {
+        if !cores.others_started(self.core) {
             return;
         }
-        if let Some(waiting) = self.next_to_run()
-            && let Some(core) = self.cores.core_for(waiting, &self.budgets.urgencies)
+        if let Some(waiting) = self.next_to_run(cores)
+            && let pace = MANIFEST[waiting.index()].pace
+            && let Some(core) = cores.core_for(waiting, pace, &self.budgets.urgencies)
         {
             interrupts::interrupt_core(core);
         }

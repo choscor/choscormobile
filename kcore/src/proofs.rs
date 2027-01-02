@@ -1,6 +1,6 @@
 use crate::budgets::{Budgets, LEAST_URGENT, Limits};
 use crate::capability::ProcessId;
-use crate::cores::Cores;
+use crate::cores::{Cores, Pace};
 use crate::frames::{FrameIndex, FramePool};
 use crate::guessing::{Identity, Protection, protection_for};
 use crate::paging::{
@@ -522,6 +522,7 @@ fn no_process_keeps_its_urgency_after_it_used_up_its_time() {
 fn some_core_always_wakes_up_by_the_earliest_deadline() {
     let mut cores = Cores::<3, 1>::none_started();
     cores.started = kani::any();
+    cores.slow = kani::any();
     cores.alarms = kani::any();
     let core: usize = kani::any();
     kani::assume(core < 3 && cores.started[core]);
@@ -537,10 +538,27 @@ fn some_core_always_wakes_up_by_the_earliest_deadline() {
 fn any_consistent_cores() -> Cores<3, 3> {
     let mut cores = Cores::none_started();
     cores.started = kani::any();
+    cores.slow = kani::any();
     cores.running = kani::any();
     cores.taken = kani::any();
     kani::assume(cores.is_consistent());
     cores
+}
+
+#[kani::proof]
+#[kani::unwind(5)]
+fn a_process_handed_to_another_core_is_never_handed_on() {
+    let cores = any_consistent_cores();
+    let own: usize = kani::any();
+    kani::assume(own < 3 && cores.started[own]);
+    let pace: Pace = kani::any();
+    let chosen = cores.core_to_run(own, pace, kani::any());
+    let has_moved = chosen != own;
+    assert!(cores.started[chosen]);
+    assert!(!has_moved || cores.running[chosen].is_none());
+    assert!(!has_moved || cores.core_to_run(chosen, pace, kani::any()) == chosen);
+    kani::cover!(has_moved & cores.slow[chosen]);
+    kani::cover!(has_moved & !cores.slow[chosen]);
 }
 
 #[kani::proof]
@@ -553,7 +571,7 @@ fn a_process_never_runs_on_two_cores() {
     let may_be_put =
         cores.started[core] && cores.running[core].is_none() && !cores.taken[process.index()];
     if kani::any() {
-        cores.start(core);
+        cores.start(core, kani::any());
     } else if kani::any() {
         cores.take(core);
         assert!(cores.running[core].is_none());
@@ -575,7 +593,7 @@ fn work_goes_to_a_started_core_with_something_less_urgent() {
     let urgencies: [Urgency; 3] = kani::any();
     let waiting: ProcessId = kani::any();
     kani::assume(waiting.index() < 3);
-    let chosen = cores.core_for(waiting, &urgencies);
+    let chosen = cores.core_for(waiting, kani::any(), &urgencies);
     let is_every_core_busy = chosen.is_none() & cores.started[1];
     kani::cover!(chosen.is_some());
     kani::cover!(is_every_core_busy);

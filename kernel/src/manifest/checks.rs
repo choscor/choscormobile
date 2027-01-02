@@ -7,6 +7,7 @@ use super::{
 };
 use crate::programs::{ATTACKER, ECHO, REFEREE};
 use choscormobile_kcore::capability::{Capability, ProcessId};
+use choscormobile_kcore::cores::Pace;
 use choscormobile_kcore::system::Urgency;
 
 pub const PROCESSES: usize = FIRST_ATTACKER_PROCESS + ATTACKERS + 1;
@@ -140,6 +141,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     };
     entries[REFEREE_PROCESS] = Entry {
         urgency: URGENCY_OF_REFEREE,
+        pace: Pace::Swift,
         guaranteed: REFEREE_QUOTA,
         quota: REFEREE_QUOTA,
         views: &VIEWS_OF_REFEREE,

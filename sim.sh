@@ -199,6 +199,8 @@ LONG_PICTURE_BEFORE=target/long-before.ppm
 LONG_LAST_PICTURE=target/long-last.ppm
 LONG_EXPECTED_PICTURE=target/long-expected.ppm
 LONG_ROUNDS=target/long-rounds
+PLAIN_DESCRIPTION=target/plain-description
+MIXED_DESCRIPTION=target/mixed-description
 SAVED_TEXT='written before the power went off'
 
 usage() {
@@ -214,6 +216,7 @@ Usage: ./sim.sh [command] [--yes]
   measure Report the kernel's size and boot speed
   storm   Attack the kernel with random calls, for STORMS boots (default 1)
   long    Use the phone for LONG_MINUTES (default 180) on LONG_CORES (default 1), look for leaks and slowdowns
+  cores   Use the phone on slow and fast cores, and report which work ran on which
   setup   Only install what is missing
 
   --yes   Install without asking first
@@ -566,6 +569,10 @@ processors_test() {
     say 'Starting where the first piece of memory is too small'
     FIRST_MEMORY_MIB=64 boot_logged target/machine-test.log -smp 4
     grep -q 'memory : from 0x44000000' target/machine-test.log || die 'the system did not move to the memory that has room'
+    say 'Starting with slow and fast cores'
+    describe_mixed_cores 4 2
+    boot_logged target/machine-test.log -smp 4 -dtb "$MIXED_DESCRIPTION"
+    grep -q 'cores : 4, slow : 2' target/machine-test.log || die 'the kernel does not know which cores are slow'
     say 'Starting the loader at another address'
     { head -c 8 "$LOADER"; printf '\0\0\200\2'; tail -c +13 "$LOADER"; } >target/moved-loader
     LOADER=target/moved-loader boot_logged target/machine-test.log -smp 4
@@ -1832,6 +1839,7 @@ nothing_grew() {
                 split($i, field, "=")
                 name = field[1]
                 if (name == "busy_us") { work[NR] = field[2] - busy; busy = field[2]; continue }
+                if (name ~ /(_us|moves)$/) continue
                 names[name]
                 value[NR, name] = field[2]
             }
@@ -1853,6 +1861,41 @@ nothing_grew() {
             if (timed && late * 100 > early * (100 + most)) { print "the phone got slower"; grew = 1 }
             exit grew
         }'
+}
+
+describe_mixed_cores() {
+    local cores=$1 slow=$2
+    rm -f "$PLAIN_DESCRIPTION"
+    (MACHINE="$MACHINE,dumpdtb=$PLAIN_DESCRIPTION" emulate -smp "$cores" -device virtio-multitouch-device \
+        -monitor none -serial null) >/dev/null 2>&1 || true
+    rustup run "$RUST_VERSION" cargo run --quiet --locked --target host-tuple --target-dir "$HOST_BUILD" \
+        --package choscormobile-kcore --example mixed_cores -- "$slow" <"$PLAIN_DESCRIPTION" >"$MIXED_DESCRIPTION"
+}
+
+show_work_on_cores() {
+    census_of_rounds "$1" | tail -n 1 | tr ' ' '\n' | awk -F '[.=]' '
+        $2 == "slow_us" { slow[$1] = $3; all += $3; all_slow += $3 }
+        $2 == "fast_us" { fast[$1] = $3; all += $3 }
+        $2 == "moves" { moves[$1] = $3; all_moves += $3 }
+        END {
+            printf "%-12s %12s %12s %10s\n", "process", "slow ms", "fast ms", "moves"
+            for (name in slow) if (slow[name] + fast[name] > 1000)
+                printf "%-12s %12d %12d %10d\n", name, slow[name] / 1000, fast[name] / 1000, moves[name]
+            printf "%d%% of the work ran on slow cores, with %d moves between cores\n", 100 * all_slow / all, all_moves
+        }'
+}
+
+measure_cores() {
+    local log=target/cores-test.log LONG_MINUTES=0
+    describe_mixed_cores 4 2
+    say "Using the phone for $FEWEST_LONG_ROUNDS rounds on 2 slow and 2 fast cores"
+    printf 'P6\n360 640\n255\n' >"$BLACK_PICTURE"
+    head -c $((360 * 640 * 3)) /dev/zero >>"$BLACK_PICTURE"
+    draw_expected
+    prepare_packages
+    DELIVER=$DOLLY run_phone "$log" use_phone_for_long -smp 4 -dtb "$MIXED_DESCRIPTION" >/dev/null
+    ! grep -a 'never saw\|PANIC\|stopped [^a]' "$log" || die "the phone did not keep working, see $log and $LONG_PICTURE"
+    show_work_on_cores "$log"
 }
 
 long_test() {
@@ -1888,6 +1931,7 @@ no_service_stopped() {
 storm() {
     local number seed log=target/storm.log cores_log=target/storm-on-cores.log
     case $STORMS in '' | 0* | *[!0-9]*) die 'STORMS must be a whole number above 0' ;; esac
+    describe_mixed_cores 4 2
     for number in $(seq "$STORMS"); do
         seed=${STORM_SEED:-$(od -An -tu4 -N4 /dev/urandom | tr -d ' ')}
         say "Storm $number of $STORMS. Repeat it with STORM_SEED=$seed ./sim.sh storm"
@@ -1897,6 +1941,9 @@ storm() {
         [ "$(nanoseconds "$log" late_in_storm max)" -le "$LATEST_WAKE_IN_STORM" ] ||
             die "a more urgent process waited for a whole turn, see $log"
         BOOT_TIMEOUT_SECONDS=$STORM_TIMEOUT_SECONDS boot_logged "$cores_log" -smp 4 -seed "$seed" -rtc base="$TEST_DATE"
+        no_service_stopped "$cores_log"
+        BOOT_TIMEOUT_SECONDS=$STORM_TIMEOUT_SECONDS boot_logged "$cores_log" -smp 4 -seed "$seed" -rtc base="$TEST_DATE" \
+            -dtb "$MIXED_DESCRIPTION"
         no_service_stopped "$cores_log"
     done
 }
@@ -2136,7 +2183,7 @@ for arg in "$@"; do
     case $arg in
         --yes) ASSUME_YES=1 ;;
         -h | --help | help) usage; exit ;;
-        run | test | boot | app | internet | storage | storm | long | measure | setup) [ -z "$COMMAND" ] || die 'give one command'; COMMAND=$arg ;;
+        run | test | boot | app | internet | storage | storm | long | cores | measure | setup) [ -z "$COMMAND" ] || die 'give one command'; COMMAND=$arg ;;
         *) usage >&2; exit 2 ;;
     esac
 done
@@ -2151,6 +2198,7 @@ case ${COMMAND:-run} in
     storage) build_with_storage; storage_test ;;
     storm) build_storm; storm ;;
     long) build_with_app census; long_test ;;
+    cores) build_with_app census; measure_cores ;;
     measure) build; measure ;;
     run) build; say 'Booting (Ctrl-C stops it)'; emulate -monitor none -serial stdio ;;
 esac

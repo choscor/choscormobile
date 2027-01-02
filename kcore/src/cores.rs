@@ -1,9 +1,27 @@
 use crate::capability::ProcessId;
 use crate::system::Urgency;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
+pub enum Pace {
+    Quiet,
+    Swift,
+}
+
+const MOST_PERCENT_OF_SLOW: u64 = 60;
+
+#[must_use]
+pub fn slow_cores<const CORES: usize>(capacities: &[Option<u32>; CORES]) -> [bool; CORES] {
+    let fastest = capacities.iter().flatten().max();
+    let limit = u64::from(fastest.copied().unwrap_or_default()) * MOST_PERCENT_OF_SLOW;
+    capacities.map(|capacity| capacity.is_some_and(|capacity| u64::from(capacity) * 100 < limit))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Cores<const CORES: usize, const PROCESSES: usize> {
     pub(crate) started: [bool; CORES],
+    pub(crate) slow: [bool; CORES],
+    mixed: bool,
     pub(crate) running: [Option<ProcessId>; CORES],
     pub(crate) taken: [bool; PROCESSES],
     pub(crate) alarms: [u64; CORES],
@@ -14,14 +32,23 @@ impl<const CORES: usize, const PROCESSES: usize> Cores<CORES, PROCESSES> {
     pub const fn none_started() -> Self {
         Self {
             started: [false; CORES],
+            slow: [false; CORES],
+            mixed: false,
             running: [None; CORES],
             taken: [false; PROCESSES],
             alarms: [u64::MAX; CORES],
         }
     }
 
-    pub const fn start(&mut self, core: usize) {
+    pub fn start(&mut self, core: usize, is_slow: bool) {
         self.started[core] = true;
+        self.slow[core] = is_slow;
+        let has = |slow| (0..CORES).any(|core| self.started[core] && self.slow[core] == slow);
+        self.mixed = has(true) && has(false);
+    }
+
+    pub const fn is_slow(&self, core: usize) -> bool {
+        self.slow[core]
     }
 
     pub const fn has_started(&self, core: usize) -> bool {
@@ -65,13 +92,36 @@ impl<const CORES: usize, const PROCESSES: usize> Cores<CORES, PROCESSES> {
         (0..CORES).any(|other| other != core && self.started[other])
     }
 
-    pub fn core_for(&self, waiting: ProcessId, urgencies: &[Urgency; PROCESSES]) -> Option<usize> {
+    pub const fn are_mixed(&self) -> bool {
+        self.mixed
+    }
+
+    const fn suits(&self, core: usize, pace: Pace) -> bool {
+        self.slow[core] == matches!(pace, Pace::Quiet)
+    }
+
+    pub fn core_to_run(&self, own: usize, pace: Pace, may_slow_down: bool) -> usize {
+        if self.suits(own, pace) || (pace == Pace::Quiet && !may_slow_down) {
+            return own;
+        }
+        (0..CORES)
+            .filter(|core| *core != own && self.started[*core] && self.running[*core].is_none())
+            .find(|core| self.suits(*core, pace))
+            .unwrap_or(own)
+    }
+
+    pub fn core_for(
+        &self,
+        waiting: ProcessId,
+        pace: Pace,
+        urgencies: &[Urgency; PROCESSES],
+    ) -> Option<usize> {
         let urgency_on = |core: usize| {
             self.running[core].map_or(0, |process| 1 + u16::from(urgencies[process.index()].0))
         };
         let least = (0..CORES)
             .filter(|core| self.started[*core])
-            .min_by_key(|core| urgency_on(*core))?;
+            .min_by_key(|core| (urgency_on(*core), !self.suits(*core, pace)))?;
         let wanted = 1 + u16::from(urgencies[waiting.index()].0);
         (urgency_on(least) < wanted).then_some(least)
     }

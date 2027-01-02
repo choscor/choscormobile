@@ -14,6 +14,7 @@ use crate::programs::{
     APPBOX, HOARDER, INTRUDER, KEEPER, MODEMBOX, Program, SHELL_SERVICE, STOREBOX, TEXTBOX,
 };
 use choscormobile_kcore::capability::{Badge, Capability};
+use choscormobile_kcore::cores::Pace;
 use choscormobile_kcore::paging::PAGE_SIZE;
 use choscormobile_kcore::system::Urgency;
 
@@ -348,6 +349,41 @@ const fn every_right_of_the_shell() -> [Capability; SHELL_RIGHTS] {
     rights
 }
 
+const fn app(surface: usize) -> Entry {
+    let is_home = surface == 0;
+    Entry {
+        urgency: if is_home {
+            URGENCY_OF_SHELL
+        } else {
+            URGENCY_OF_APPS
+        },
+        pace: Pace::Swift,
+        guaranteed: if is_home {
+            HOME_QUOTA
+        } else {
+            GUARANTEED_TO_AN_APP
+        },
+        quota: if is_home { HOME_QUOTA } else { APP_QUOTA },
+        stack_pages: APP_STACK_PAGES,
+        views: if is_home {
+            &VIEWS_OF_HOME
+        } else {
+            &VIEWS_OF_APPS[surface]
+        },
+        starts_stopped: !is_home,
+        reports_to: Some(endpoint_of(SHELL_PROCESS)),
+        ..service(
+            if is_home { "home" } else { "app" },
+            if is_home { &APPBOX } else { APP_PROGRAM },
+            if is_home {
+                &RIGHTS_OF_HOME
+            } else {
+                &RIGHTS_OF_APPS[surface]
+            },
+        )
+    }
+}
+
 const fn every_entry() -> [Entry; PROCESSES] {
     let mut entries = [const { console() }; PROCESSES];
     entries[DISPLAY_PROCESS] = display();
@@ -364,37 +400,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     };
     let mut surface = 0;
     while surface < SURFACES {
-        let is_home = surface == 0;
-        entries[process_of(surface)] = Entry {
-            urgency: if is_home {
-                URGENCY_OF_SHELL
-            } else {
-                URGENCY_OF_APPS
-            },
-            guaranteed: if is_home {
-                HOME_QUOTA
-            } else {
-                GUARANTEED_TO_AN_APP
-            },
-            quota: if is_home { HOME_QUOTA } else { APP_QUOTA },
-            stack_pages: APP_STACK_PAGES,
-            views: if is_home {
-                &VIEWS_OF_HOME
-            } else {
-                &VIEWS_OF_APPS[surface]
-            },
-            starts_stopped: !is_home,
-            reports_to: Some(endpoint_of(SHELL_PROCESS)),
-            ..service(
-                if is_home { "home" } else { "app" },
-                if is_home { &APPBOX } else { APP_PROGRAM },
-                if is_home {
-                    &RIGHTS_OF_HOME
-                } else {
-                    &RIGHTS_OF_APPS[surface]
-                },
-            )
-        };
+        entries[process_of(surface)] = app(surface);
         surface += 1;
     }
     entries[STORE_PROCESS] = Entry {
@@ -442,6 +448,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     };
     entries[SHELL_PROCESS] = Entry {
         urgency: URGENCY_OF_SHELL,
+        pace: Pace::Swift,
         guaranteed: SHELL_QUOTA,
         quota: SHELL_QUOTA,
         stack_pages: SHELL_STACK_PAGES,

@@ -1,5 +1,6 @@
 use choscormobile_kcore::device_tree::{
-    HEADER_BYTES, core_addresses, file_from_firmware, find_property, has_part, memory, taken_memory,
+    HEADER_BYTES, core_addresses, core_capacity, file_from_firmware, find_property, has_part,
+    memory, taken_memory,
 };
 use choscormobile_kcore::random::{Generator, SEED_BYTES, chacha20_block};
 
@@ -112,7 +113,7 @@ fn phone_tree() -> Vec<u8> {
 }
 
 fn phone_tree_with_file(file_start: &[u8], file_end: &[u8]) -> Vec<u8> {
-    let names = b"reg\0compatible\0linux,initrd-start\0linux,initrd-end\0";
+    let names = b"reg\0compatible\0linux,initrd-start\0linux,initrd-end\0capacity-dmips-mhz\0";
     let mut structure = Vec::new();
     let begin = |name: &[u8]| [&1_u32.to_be_bytes()[..], name, &[0; 4][name.len() % 4..]].concat();
     let property = |name: u32, value: &[u8]| {
@@ -132,6 +133,9 @@ fn phone_tree_with_file(file_start: &[u8], file_end: &[u8]) -> Vec<u8> {
     ] {
         structure.extend(begin(name));
         structure.extend(property(0, address));
+        if name == b"cpu@2" {
+            structure.extend(property(51, &[0, 0, 4, 0]));
+        }
         structure.extend(end);
     }
     structure.extend(end);
@@ -169,6 +173,9 @@ fn cores_and_parts_are_read_from_a_phone_with_nested_parts() {
     assert_eq!(cores, [0, 0x100, 0x1_0000_0702]);
     assert!(has_part(&tree, b"arm,gic-v3") && has_part(&tree, b"maker,chip"));
     assert!(!has_part(&tree, b"arm,gic") && !has_part(&tree, b"gic-v3"));
+    assert_eq!(core_capacity(&tree, 0x1_0000_0702), Some(1024));
+    assert_eq!(core_capacity(&tree, 0x100), None);
+    assert_eq!(core_capacity(&tree, 0x702), None);
     assert_eq!(core_addresses(&example_tree()).count(), 0);
 }
 
@@ -220,6 +227,7 @@ fn damaged_trees_never_crash_or_point_outside() {
             damaged[position] = value;
             assert!(core_addresses(&damaged).count() <= whole_phone.len());
             let _ = has_part(&damaged, b"arm,gic-v3");
+            let _ = core_capacity(&damaged, 0x1_0000_0702);
             let file = file_from_firmware(&damaged);
             assert!(file.is_none_or(|file| file.start < file.end));
             assert!(memory(&damaged).chain(taken_memory(&damaged)).count() <= whole_phone.len());
