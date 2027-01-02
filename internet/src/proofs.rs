@@ -14,6 +14,11 @@ const NAMES: usize = 6;
 const NEIGHBOR: usize = 24;
 const NEIGHBOR_OPTIONS: usize = 24;
 
+#[inline(never)]
+pub const fn is_reached(case: bool) -> bool {
+    case
+}
+
 fn up_to<const MOST: usize>(bytes: &[u8; MOST]) -> &[u8] {
     let length: usize = kani::any();
     kani::assume(length <= MOST);
@@ -29,10 +34,10 @@ fn any_frame_is_read_or_refused() {
     if let Some(frame) = frame {
         assert!(frame.contents.len() + 14 == bytes.len());
         let answer = arp::Packet::decode(frame.contents);
-        kani::cover!(frame.kind == Kind::Arp && answer.is_some());
-        kani::cover!(answer.is_none());
+        kani::cover!(is_reached(frame.kind == Kind::Arp && answer.is_some()));
+        kani::cover!(is_reached(answer.is_none()));
     }
-    kani::cover!(frame.is_none());
+    kani::cover!(is_reached(frame.is_none()));
 }
 
 #[kani::proof]
@@ -45,10 +50,10 @@ fn any_short_packet_of_version_4_is_read_or_refused() {
         assert!(packet.contents.len() + 20 <= bytes.len());
         assert!(packet.route.from.is_ipv4() && !packet.route.from.is_multicast());
         assert!(packet.route.protocol != Protocol::IcmpV6);
-        kani::cover!(packet.contents.len() == 6);
-        kani::cover!(packet.contents.is_empty());
+        kani::cover!(is_reached(packet.contents.len() == 6));
+        kani::cover!(is_reached(packet.contents.is_empty()));
     }
-    kani::cover!(packet.is_none());
+    kani::cover!(is_reached(packet.is_none()));
 }
 
 #[kani::proof]
@@ -60,9 +65,9 @@ fn any_short_packet_of_version_6_is_read_or_refused() {
     if let Some(packet) = packet {
         assert!(packet.contents.len() + 40 <= bytes.len());
         assert!(packet.route.from.is_ipv6() && !packet.route.from.is_multicast());
-        kani::cover!(packet.contents.len() == 6);
+        kani::cover!(is_reached(packet.contents.len() == 6));
     }
-    kani::cover!(packet.is_none());
+    kani::cover!(is_reached(packet.is_none()));
 }
 
 #[kani::proof]
@@ -70,8 +75,8 @@ fn any_short_packet_of_version_6_is_read_or_refused() {
 fn any_segment_options_end() {
     let bytes: [u8; OPTIONS] = kani::any();
     let most = most_in_segment(up_to(&bytes));
-    kani::cover!(most.is_some());
-    kani::cover!(most.is_none());
+    kani::cover!(is_reached(most.is_some()));
+    kani::cover!(is_reached(most.is_none()));
 }
 
 #[kani::proof]
@@ -79,8 +84,8 @@ fn any_segment_options_end() {
 fn any_lease_options_end() {
     let bytes: [u8; OPTIONS] = kani::any();
     let options = Options::decode(up_to(&bytes));
-    kani::cover!(options.is_some());
-    kani::cover!(options.is_none());
+    kani::cover!(is_reached(options.is_some()));
+    kani::cover!(is_reached(options.is_none()));
 }
 
 #[kani::proof]
@@ -90,9 +95,9 @@ fn a_mask_gives_its_number_of_bits() {
     if let Some(bits) = bits {
         assert!(u64::from(mask) == (1 << 32) - (1 << (32 - u32::from(bits))));
     }
-    kani::cover!(bits == Some(0));
-    kani::cover!(bits == Some(32));
-    kani::cover!(bits.is_none());
+    kani::cover!(is_reached(bits == Some(0)));
+    kani::cover!(is_reached(bits == Some(32)));
+    kani::cover!(is_reached(bits.is_none()));
 }
 
 #[kani::proof]
@@ -108,8 +113,8 @@ fn any_name_ends() {
     if let Some(end) = end {
         assert!(start < end && end <= message.len());
     }
-    kani::cover!(end.is_some());
-    kani::cover!(end.is_none());
+    kani::cover!(is_reached(end.is_some()));
+    kani::cover!(is_reached(end.is_none()));
 }
 
 #[kani::proof]
@@ -125,8 +130,8 @@ fn a_label_never_leaves_its_name() {
         assert!(name.octets().len() == before + 1 + label.len());
     }
     assert!(name.octets().len() <= LONGEST_NAME);
-    kani::cover!(pushed.is_some());
-    kani::cover!(pushed.is_none());
+    kani::cover!(is_reached(pushed.is_some()));
+    kani::cover!(is_reached(pushed.is_none()));
 }
 
 #[kani::proof]
@@ -139,8 +144,8 @@ fn any_options_of_neighbors_end() {
         count += 1;
     });
     assert!(count <= NEIGHBOR_OPTIONS / 8);
-    kani::cover!(read.is_some() && count == NEIGHBOR_OPTIONS / 8);
-    kani::cover!(read.is_none());
+    kani::cover!(is_reached(read.is_some() && count == NEIGHBOR_OPTIONS / 8));
+    kani::cover!(is_reached(read.is_none()));
 }
 
 #[kani::proof]
@@ -149,10 +154,10 @@ fn any_option_of_a_router_is_learned_or_ignored() {
     let value: [u8; 38] = kani::any();
     let mut router = Router::default();
     router.learn(kani::any(), up_to(&value));
-    kani::cover!(router.prefix.is_some());
-    kani::cover!(router.station.is_some());
-    kani::cover!(router.name_servers[1].is_some());
-    kani::cover!(router == Router::default());
+    kani::cover!(is_reached(router.prefix.is_some()));
+    kani::cover!(is_reached(router.station.is_some()));
+    kani::cover!(is_reached(router.name_servers[1].is_some()));
+    kani::cover!(is_reached(router == Router::default()));
 }
 
 #[kani::proof]
@@ -162,9 +167,9 @@ fn any_neighbor_message_without_options_is_read_or_refused() {
     let from = Ipv6Addr::from_bits(kani::any());
     let message = Message::decode_contents(from, &bytes);
     let kind = kind_of(message.as_ref());
-    kani::cover!(kind == 0);
-    kani::cover!(kind == 1);
-    kani::cover!(kind == 2);
+    kani::cover!(is_reached(kind == 0));
+    kani::cover!(is_reached(kind == 1));
+    kani::cover!(is_reached(kind == 2));
 }
 
 #[inline(never)]
@@ -178,6 +183,7 @@ const fn kind_of(message: Option<&Message>) -> u8 {
 }
 
 #[kani::proof]
+#[kani::unwind(2)]
 fn neighbor_messages_from_beyond_a_router_never_count() {
     let contents: [u8; 24] = kani::any();
     let hops: u8 = kani::any();
