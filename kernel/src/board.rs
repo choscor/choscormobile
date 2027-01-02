@@ -19,6 +19,7 @@ pub const DEVICE_MEMORY: [(u64, u64); 7] = [
     (FIRMWARE_SETTINGS, PAGE_SIZE),
     (FIRST_DEVICE_SLOT, 4 * PAGE_SIZE),
 ];
+pub const FLASH: u64 = 0x0400_0000;
 pub const DEVICE_TREE: u64 = 0x4000_0000;
 pub const MOST_DEVICE_TREE_BYTES: usize = 0x20_0000;
 pub const FRAME_POOL_START: u64 = 0x4100_0000;

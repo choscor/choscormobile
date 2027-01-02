@@ -13,14 +13,22 @@ const PROGRAM_HEADER_BYTES: usize = 56;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
-    let [kernel, age, key, public, image] = &arguments[..] else {
-        return Err("give KERNEL AGE SECRET_KEY PUBLIC_KEY IMAGE".into());
+    let [kernel, age, version, key, public, image] = &arguments[..] else {
+        return Err("give KERNEL AGE VERSION SECRET_KEY PUBLIC_KEY IMAGE".into());
     };
-    let age = age.to_str().ok_or("the age is not a number")?.parse()?;
+    let [age, version] =
+        [age, version].map(|number| number.to_str().and_then(|text| text.parse().ok()));
+    let (Some(age), Some(version)) = (age, version) else {
+        return Err("the age and the version must be numbers".into());
+    };
     let secret = read_or_make_key(Path::new(key))?;
     let kernel = fs::read(kernel)?;
     let bytes = flat(&kernel).ok_or("the kernel is not in the expected form")?;
-    let system = System { age, bytes: &bytes };
+    let system = System {
+        age,
+        version,
+        bytes: &bytes,
+    };
     let signed = sign(system, &secret).ok_or("the system can't be signed")?;
     let maker = Maker::from_bytes(&secret.maker().bytes());
     if trusted(&signed, &maker, age) != Ok(system) {

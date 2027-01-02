@@ -7,6 +7,7 @@ publish = false
 
 [dependencies]
 choscormobile-kcore = { path = "../kcore" }
+choscormobile-slots = { path = "../slots" }
 choscormobile-startup = { path = "../startup" }
 
 [[bin]]

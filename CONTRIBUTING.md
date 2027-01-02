@@ -573,10 +573,10 @@ phone's memory isn't cleared either. Code that forgets to clear its memory fails
 
 ## Starting only our own system
 
-The emulator doesn't start the kernel. It starts `loader/`, a small program that copies the system from
-where the firmware put it, checks its signature, and only then jumps to it. A system that is missing, unsigned,
-changed, too large or signed by someone else is never started: the loader says so and turns the phone
-off.
+The emulator doesn't start the kernel. It starts `loader/`, a small program that copies the system out of
+flash memory, checks its signature, and only then jumps to it. A system that is missing, unsigned,
+changed, too large or signed by someone else is never started. The flash memory has room for two copies of
+the system. When neither can be used, the loader says why and turns the phone off.
 
 - `sim.sh` makes a secret key in `target/` the first time and signs each system it builds. The public
   half is built into the loader. So each computer trusts only what it built itself, and there is no key
@@ -587,17 +587,29 @@ off.
 - The loader reads from the firmware's description which memory the phone has and which parts are taken. It
   puts the system at the first free 232 MiB, and the kernel runs from wherever it lands.
 - The loader has the image format that phones use for an ARM64 kernel, and runs at any address that is a
-  multiple of 4 KiB. The firmware hands over the signed system as the file that Linux phones use for their
-  first file system (`linux,initrd-start`). The loader checks its own copy, not the one in the firmware's hands.
+  multiple of 4 KiB. It checks its own copy of the system, not the one in flash memory.
 - Each system carries a number, its age, that the signature covers. The loader refuses a system that is
   older than the newest one that ran, so nobody can bring back an old fault by starting an old system.
   Raise `SYSTEM_AGE` in `sim.sh` by one when older systems must no longer start.
 - The newest age is kept in the emulator's flash memory, which stands in for the one-way fuses or the
   protected counter of a phone. The loader only ever clears bits there, up to 2,048 in all, so a power cut
   can't lower the age. The kernel gives no process access to it. Whoever can change
-  `target/counter` can still lower it. Deleting that file starts again from zero.
-- The age counts from the first start, before the new system has shown that it works. An update that can be undone
-  needs that step later.
+  `target/flash` can still lower it. The simulator makes a new flash memory for each new phone.
+- Each system also carries a version, which the signature covers too. The loader starts the copy with the
+  higher version. A copy that hasn't worked yet is on trial: the loader counts each start before it
+  happens, and after 3 it prefers the other copy. If the preferred copy is damaged, it takes the other.
+- A copy counts as working once the right passcode has opened the storage, because that takes the screen,
+  the touches, the disk and the services in between. Until then nothing new is saved, so the old system can still
+  read everything. Then the keeper starts `updater/`, which writes the mark.
+- The age counts from the next start of a copy that works, not during its trial. So a new system that
+  fails doesn't lock out the old one. Once it works and has a higher age, the old one is refused for good.
+- The marks only decide which copy goes first. A whole, signed and new enough copy is never refused because
+  of its marks, whatever anyone wrote there.
+- The updater is the only process that reaches the flash memory, and only the page with the marks of the
+  running copy. A hostile updater could erase those marks, which starts a new trial, or use up the tries, which
+  starts the other copy if that one is signed and new enough. It reaches neither the copies nor the age.
+- Nothing restarts a phone whose new system hangs or stops. The person turns it off and on again. A phone
+  doesn't receive updates yet: only `sim.sh` puts a second copy into the flash memory.
 - What the loader leaves out of the check: the files that the emulator hands to the kernel, and the
   device tree, which describes the hardware.
 
@@ -813,7 +825,8 @@ tools:
 |---|---|---|
 | Boot test | `./sim.sh test` | The real kernel in the emulator: messages, a file handed over at boot, one that is too large, refused requests, attacks, quotas, passing rights, shared memory, a picture on the screen, two fingers on the touch screen, the power button, the notes of both sounds as the device plays them, a disk, stopping a busy process, restarting a crashed process, deadlines, that a message and its answer take at most 3,000 instructions on one core, and that no process sees another's registers or memory |
 | Fixed permissions | `./check.sh`, and every build of the kernel | The list of processes compiled into each kernel, so the build fails when it breaks a rule. No two apps share memory, call each other or look the same to a service, and no app holds a device or can stop a process or turn the phone off. The services that read what strangers send are no more urgent than apps. Nobody receives another's messages, sees shared memory that wasn't cleared at boot, or can change where a device writes, and everything that is guaranteed fits the memory together. It covers the rights that processes start with, not those that a service gives out later |
-| Signed system | `cargo test --release -p choscormobile-startup --target <your computer>`, and `./sim.sh boot` | A change in any tried byte, another signer, and a file that is too short or too long are refused, and so is an older system. The counter reaches every age, never goes back, and a cut at any write leaves an age between the old and the new one. In the emulator, eight wrong systems don't start, and the right one does in every other test. It is tested, not proved |
+| Signed system | `cargo test --release -p choscormobile-startup -p choscormobile-slots --target <your computer>`, and `./sim.sh boot` | A change in any tried byte, another signer, and a file that is too short or too long are refused, and so is an older system. The counter reaches every age, never goes back, and a cut at any write leaves an age between the old and the new one. In the emulator, seven wrong systems don't start, and the right one does in every other test. It is tested, not proved |
+| Two copies of the system | `./prove.sh` (Kani), `cargo test --release -p choscormobile-slots --test every_order --target <your computer>`, `./sim.sh boot` and `./sim.sh app` | Proved for every version and everything that can stand in the marks: the loader looks at both copies, a copy that failed never goes before one that may work, and otherwise the newer goes first. Counting a try never makes a copy count as working. Tested in every order of starts, power cuts while a try or a mark is written, new copies and damage, for five systems of which two never work: a whole copy that is new enough always starts, an older age never comes back, and a good copy that may work is reached after at most 3 failed starts. In the emulator, a new system that fails three times gives way to the old one, one that works locks the old one out, and the phone counts as working after the passcode, not before. Writing to the flash chip itself is only tested |
 | Random attacks | `./sim.sh storm`, 40 boots every night and 1 for each change to what boots | Six programs make random kernel calls, with random rights, addresses and deadlines, and give memory back and check that what they get is empty and what they keep is unchanged, while a watcher stops and restarts them, 5,000 rounds for each boot, once on one core, once on four, and once on two slow and two fast ones. The kernel is built with its own checks on, so after every call it tests all its messaging rules, and that stopped programs keep no memory or deadline. `STORM_SEED` repeats the same random choices, but the timing can differ slightly, and on four cores it always differs. That an urgent program never waits for a whole turn is checked on one core only, because on four the emulator's own threads wait for this computer |
 | Long use | `./sim.sh long` and `LONG_CORES=2 ./sim.sh long`, each for three hours every night | The whole phone in the emulator, used again and again: six apps open, a seventh stops at once, and the button turns the screen off and on. Every screen has to appear, the first app has to count every tap, and no part of the phone may keep more rights, get more than 10% slower, or take more than 10% and two pages more memory in the second half than in the first. A slower leak goes unnoticed. The kernel is built with a counter that prints this at each press of the button. On 2 cores the time depends on what else the computer does, so there the test prints the time for each round but doesn't check it. It installs one app once, and doesn't restart the phone |
 | Days of use | `LONG_PARTS=15 LONG_PART=1 ./sim.sh long`, then the same with `LONG_PART=2` and so on, every Saturday for 75 hours | The test of the row above for three days on 2 cores, with one phone that is never restarted. GitHub stops a job after 6 hours, so each part saves the running phone with its memory, and the next part goes on with it. The phone stands still between two parts, and its clock then jumps. The emulator can't save a speaker, so this phone has none. Any part fails as soon as a screen doesn't appear, and growth is judged over all parts at the end |
@@ -927,6 +940,8 @@ What this leaves open:
 | `check.sh`, `deny.toml`, `tools/check` | The code checks and their rules |
 | `loader/` | Starts first, and starts the system only when its signature is right. `boot.s` is its handwritten assembly |
 | `startup/` | The form of a signed system and the check of its signature, without unsafe code |
+| `slots/` | Which of the two copies of the system starts, their marks, the counter for the age, and where each lies in flash memory. `flash.rs` writes to the chip |
+| `updater/` | The process that says that the running copy of the system works |
 | `signer/` | Signs the system on the computer that built it |
 | `settings/` | Reads the files that the emulator hands over to the kernel |
 | `notice/` | Draws the reason on the screen when the kernel has to stop |

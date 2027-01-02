@@ -1,0 +1,17 @@
+[package]
+name = "choscormobile-updater"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+choscormobile-kcore = { path = "../kcore" }
+choscormobile-slots = { path = "../slots" }
+choscormobile-user = { path = "../user" }
+
+[[bin]]
+name = "choscormobile-updater"
+path = "src/main.rs"
+test = false
+bench = false

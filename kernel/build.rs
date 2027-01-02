@@ -14,7 +14,7 @@ const SERVICES: [&str; 7] = [
     "touch-driver",
 ];
 const CHECKS: [&str; 3] = ["attacker", "echo", "referee"];
-const APP: [&str; 18] = [
+const APP: [&str; 19] = [
     "appbox",
     "hoarder",
     "intruder",
@@ -32,12 +32,13 @@ const APP: [&str; 18] = [
     "textbox",
     "tlsbox",
     "turncoat",
+    "updater",
     "webbox",
 ];
 const STORAGE: [&str; 2] = ["storebox", "store-checks"];
 const INTERNET: [&str; 2] = ["netbox", "net-checks"];
 const ENCRYPTION: [&str; 3] = ["netbox", "tlsbox-on-trial", "tls-checks"];
-const ONLINE: [&str; 19] = [
+const ONLINE: [&str; 20] = [
     "appbox",
     "hoarder",
     "intruder",
@@ -56,6 +57,7 @@ const ONLINE: [&str; 19] = [
     "tlsbox",
     "turncoat",
     "tlsbox-on-trial",
+    "updater",
     "webbox",
 ];
 const SOURCES: [&str; 9] = [
@@ -70,7 +72,7 @@ const SOURCES: [&str; 9] = [
     "touch/src",
 ];
 const STORM: [&str; 2] = ["watcher", "wild"];
-const SOURCES_OF_APP: [&str; 27] = [
+const SOURCES_OF_APP: [&str; 29] = [
     "app",
     "appbox",
     "apphost/src",
@@ -84,6 +86,7 @@ const SOURCES_OF_APP: [&str; 27] = [
     "package/src",
     "page/src",
     "sdk",
+    "slots/src",
     "sms/src",
     "store",
     "storebox",
@@ -94,6 +97,7 @@ const SOURCES_OF_APP: [&str; 27] = [
     "tlsbox",
     "ui",
     "unpack/src",
+    "updater",
     "web/src",
     "webbox",
     "webdesk/src",
@@ -134,7 +138,8 @@ fn main() {
                 &APP
             },
             &[
-                "user", "appbox", "keeper", "netbox", "storebox", "textbox", "tlsbox", "webbox",
+                "user", "appbox", "keeper", "netbox", "storebox", "textbox", "tlsbox", "updater",
+                "webbox",
             ],
             &SOURCES_OF_APP,
         )

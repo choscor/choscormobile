@@ -53,6 +53,7 @@ const ENCRYPTION_SUPERVISION: Slot = Slot(9);
 const ENCRYPTION: Slot = Slot(10);
 const PAGES_SUPERVISION: Slot = Slot(11);
 const DRIVER_SUPERVISION: Slot = Slot(12);
+const UPDATER_SUPERVISION: Slot = Slot(13);
 const INTERNET_GROUP: &[Slot] = &[
     DRIVER_SUPERVISION,
     NETWORK_SUPERVISION,
@@ -97,6 +98,7 @@ struct Keeper {
     live: Live,
     about_apps: String,
     knows_open_words: bool,
+    told_that_system_works: bool,
     restarts_left: [u8; RESTARTED_TOGETHER.len()],
     restarts_of_pages_left: u8,
     fresh_pages: Allowance,
@@ -120,6 +122,7 @@ fn main(_: u64) {
         live: Live::default(),
         about_apps: String::new(),
         knows_open_words: false,
+        told_that_system_works: false,
         restarts_left: [MOST_RESTARTS; RESTARTED_TOGETHER.len()],
         restarts_of_pages_left: MOST_RESTARTS_OF_PAGES,
         fresh_pages: Allowance::full(FRESH_PAGES_IN_A_ROW, REST_BETWEEN_FRESH_PAGES),
@@ -505,12 +508,19 @@ impl Keeper {
                 self.load_board();
                 self.show_board();
                 self.list();
+                self.tell_that_system_works();
                 Outcome::Opened
             }
             Err(Answer::WrongPasscode) => Outcome::Wrong,
             Err(problem) => outcome(problem),
         };
         self.report(outcome);
+    }
+
+    fn tell_that_system_works(&mut self) {
+        if !self.told_that_system_works {
+            self.told_that_system_works = restart(UPDATER_SUPERVISION, 0) == Status::Completed;
+        }
     }
 
     fn check(&mut self) {

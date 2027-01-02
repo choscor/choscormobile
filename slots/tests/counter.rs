@@ -1,4 +1,4 @@
-use choscormobile_startup::counter::{MOST_AGE, OneWayBits, WORDS, least_age, raise};
+use choscormobile_slots::counter::{MOST_AGE, OneWayBits, WORDS, least_age, raise};
 
 #[derive(Clone)]
 struct Fuses {

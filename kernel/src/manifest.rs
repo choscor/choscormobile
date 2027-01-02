@@ -119,6 +119,7 @@ const fn every_urgency() -> [Urgency; PROCESSES] {
 
 const CONSOLE_DEVICE_ADDRESS: u64 = 0x1000_0000;
 const BUTTON_DEVICE_ADDRESS: u64 = 0x1000_1000;
+pub const MARKS_ADDRESS: u64 = 0x1000_2000;
 const SMALL_QUOTA: u16 = 32;
 const SMALL_STACK_PAGES: usize = 4;
 
@@ -424,6 +425,7 @@ pub struct Entry {
     pub views: &'static [View],
     pub granted: &'static [Capability],
     pub drives: Option<Driven>,
+    pub marks_system: bool,
     pub starts_stopped: bool,
     pub reports_to: Option<EndpointId>,
 }
@@ -505,6 +507,7 @@ const fn service(
         views: &[],
         granted,
         drives: None,
+        marks_system: false,
         starts_stopped: false,
         reports_to: None,
     }

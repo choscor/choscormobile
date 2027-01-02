@@ -10,13 +10,17 @@ APP_TARGET=aarch64-unknown-none
 IMAGE=target/$TARGET/release/choscormobile-kernel
 LOADER=target/$TARGET/release/choscormobile-loader
 SYSTEM=target/system
-MOST_SYSTEM_BYTES=$((10 << 20))
 SYSTEM_AGE=1
+SYSTEM_VERSION=1
 AUTHORITY=target/test-authority
 SERVER_PORT=24433
 SYSTEM_KEY=target/system-secret-key
-COUNTER=target/counter
+FLASH=target/flash
+FLASH_MIB=64
 COUNTER_BYTES=256
+MIB_OF_SLOT=16
+KIB_ERASED_TOGETHER=256
+BYTES_BEFORE_LENGTH=7872
 SYSTEM_MAKER=target/system-public-key
 DIRTY_RAM=target/dirty-ram
 DISK=target/disk
@@ -205,7 +209,7 @@ CORES=${CORES:-2}
 PROCESSOR=${PROCESSOR:-cortex-a76}
 MACHINE=${MACHINE:-}
 FIRST_MEMORY_MIB=
-KEEPS_DISK=0
+KEEPS_PHONE=0
 HAS_SPEAKER=1
 STORE_KILLS=5
 MOST_SAVES_BEFORE_KILL=150
@@ -455,21 +459,43 @@ encryption_test() {
 }
 
 sign_with() {
-    local age=$1
-    shift
+    local age=$1 version=$2
+    shift 2
     rustup run "$RUST_VERSION" cargo run --quiet --release --locked --target host-tuple --target-dir "$HOST_BUILD" \
-        --package choscormobile-signer -- "$IMAGE" "$age" "$@"
+        --package choscormobile-signer -- "$IMAGE" "$age" "$version" "$@"
 }
 
 sign_system() {
-    sign_with "$SYSTEM_AGE" "$SYSTEM_KEY" "$SYSTEM_MAKER" "$SYSTEM"
+    sign_with "$SYSTEM_AGE" "$SYSTEM_VERSION" "$SYSTEM_KEY" "$SYSTEM_MAKER" "$SYSTEM"
     CHOSCORMOBILE_SYSTEM_MAKER=$PWD/$SYSTEM_MAKER rustup run "$RUST_VERSION" cargo build --release --locked \
         --package choscormobile-loader
 }
 
-create_counter() {
-    head -c "$COUNTER_BYTES" /dev/zero | LC_ALL=C tr '\0' '\377' >"$1"
-    dd if=/dev/zero of="$1" bs=1048576 count=0 seek=64 2>/dev/null
+create_flash() {
+    head -c $((3 * KIB_ERASED_TOGETHER * 1024)) /dev/zero | LC_ALL=C tr '\0' '\377' >"$FLASH"
+    dd if=/dev/zero of="$FLASH" bs=1048576 count=0 seek="$FLASH_MIB" 2>/dev/null
+    [ -z "$SYSTEM" ] || put_copy 1 "$SYSTEM"
+}
+
+put_copy() {
+    local copy=$1 system=$2
+    dd if=/dev/zero of="$FLASH" bs=1048576 seek=$((copy * MIB_OF_SLOT)) count="$MIB_OF_SLOT" conv=notrunc 2>/dev/null
+    dd if="$system" of="$FLASH" bs=1048576 seek=$((copy * MIB_OF_SLOT)) conv=notrunc 2>/dev/null
+    head -c $((KIB_ERASED_TOGETHER * 1024)) /dev/zero | LC_ALL=C tr '\0' '\377' |
+        dd of="$FLASH" bs=1024 seek=$((copy * KIB_ERASED_TOGETHER)) conv=notrunc 2>/dev/null
+}
+
+mark_copy_as_working() {
+    printf '\0\0\0\0' | dd of="$FLASH" bs=4 seek=$(($1 * KIB_ERASED_TOGETHER * 256 + 1)) conv=notrunc 2>/dev/null
+}
+
+copy_is_marked_as_working() {
+    [ "$(dd if="$FLASH" bs=4 skip=$(($1 * KIB_ERASED_TOGETHER * 256 + 1)) count=1 2>/dev/null | od -An -tx1 | tr -d ' ')" = 00000000 ]
+}
+
+create_phone() {
+    create_disk
+    create_flash
 }
 
 create_dirty_ram() {
@@ -509,19 +535,18 @@ emulate() {
     [ -z "$FIRST_MEMORY_MIB" ] || memory=(-machine "virt$MACHINE"
         -object "memory-backend-ram,id=first,size=${FIRST_MEMORY_MIB}M" -numa 'node,memdev=first'
         -object "memory-backend-ram,id=second,size=$((RAM_MIB - FIRST_MEMORY_MIB))M" -numa 'node,memdev=second')
-    [ "$KEEPS_DISK" = 1 ] || create_disk
-    [ -f "$COUNTER" ] || create_counter "$COUNTER"
+    [ "$KEEPS_PHONE" = 1 ] || create_phone
     local speaker=(-audiodev "${SOUND:-driver=none},id=sound" -device "virtio-sound-device,audiodev=sound")
     [ "$HAS_SPEAKER" = 1 ] || speaker=()
     exec qemu-system-aarch64 -global virtio-mmio.force-legacy=false \
         "${memory[@]}" -cpu "$PROCESSOR" -smp "$CORES" -m "${RAM_MIB}M" \
-        -drive "file=$COUNTER,if=pflash,unit=1,format=raw" \
+        -drive "file=$FLASH,if=pflash,unit=1,format=raw" \
         -drive "file=$DISK,if=none,id=disk,format=raw" -device virtio-blk-device,drive=disk \
         ${DELIVER:+-fw_cfg "name=opt/choscormobile/delivery,file=$DELIVER"} \
         ${speaker[@]+"${speaker[@]}"} \
         -netdev "${NETWORK:-user,restrict=on,ipv6=off},id=network" -device virtio-net-device,netdev=network \
         -device ramfb -display none -no-reboot \
-        ${SYSTEM:+-initrd "$SYSTEM"} -kernel "$LOADER" "$@"
+        -kernel "$LOADER" "$@"
 }
 
 run_until_off() {
@@ -861,6 +886,7 @@ run_phone() {
 use_phone() {
     local log=$1 touches=0 _
     wait_for_phone "$log"
+    ! copy_is_marked_as_working 1 || echo 'the system counted as working before anyone used it' >>"$log"
     choose_passcode
     wait_for_home "$APP_PICTURE"
     tap "$FIRST_APP"
@@ -1064,11 +1090,11 @@ online_test() {
     folder=$(mktemp -d)
     connect_to_servers "$folder"
     DELIVER=$READER run_phone "$refused_log" refuse_the_internet
-    create_disk
-    KEEPS_DISK=1
+    create_phone
+    KEEPS_PHONE=1
     DELIVER=$READER run_phone "$log" allow_the_internet
     run_phone "$second_log" read_after_restart
-    KEEPS_DISK=0
+    KEEPS_PHONE=0
     NETWORK=
     sleep 0.2
     rm -rf "$folder"
@@ -1232,14 +1258,14 @@ text_test() {
     local log=target/text-test.log second_log=target/text-after-restart.log
     say 'Sending texts to a number that answers'
     draw_text_steps
-    create_disk
-    KEEPS_DISK=1
+    create_phone
+    KEEPS_PHONE=1
     rm -f "$SOUND_HEARD"
     SOUND=$SOUND_TO_FILE run_phone "$log" write_texts
     only_tone_heard_is message "$LONGEST_MESSAGE_SOUNDS" ||
         die "the sound for a new text was not heard, or something else was, listen to $SOUND_HEARD"
     run_phone "$second_log" find_sent_texts
-    KEEPS_DISK=0
+    KEEPS_PHONE=0
     ! grep 'never saw\|PANIC\|stopped' "$log" "$second_log" || die "texting went wrong, see $log and $TEXT_PICTURE"
     grep 'texts: 1 waiting' "$log" >/dev/null || die 'no answer arrived'
     grep 'texts: 0 waiting, 2 delivered' "$log" >/dev/null || die 'Messages did not take both answers'
@@ -1341,8 +1367,8 @@ install_test() {
     local log=target/install-test.log part step package
     say 'Installing, using and removing apps that are not built in'
     prepare_packages
-    create_disk
-    KEEPS_DISK=1
+    create_phone
+    KEEPS_PHONE=1
     : >"$log"
     for step in "install_and_use $TALLY" "refuse_stolen $STOLEN_TALLY" \
         "update $NEWER_TALLY" use_after_restart_and_remove \
@@ -1351,7 +1377,7 @@ install_test() {
         echo "-- $part" >>"$log"
         DELIVER=$package run_phone "target/$part.log" "$part" >>"$log"
     done
-    KEEPS_DISK=0
+    KEEPS_PHONE=0
     ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app 0 stopped' "$log" ||
         die "installing or removing an app went wrong, see $log and $INSTALL_PICTURE"
     [ "$(grep -o 'app 100[0-9] [a-z]*' "$log" | uniq | tr '\n' ' ')" = \
@@ -1416,11 +1442,11 @@ settings_test() {
     draw_here "$ADDRESS_PICTURE" "${taps[@]}" --tap "$INTERNET_IN_SETTINGS"
     draw_here "$CHANGED_HOME_PICTURE" "${taps[@]}" --tap "$HOME_STRIP"
     ! cmp -s -i "$BYTES_ABOVE_ICONS" "$CHANGED_HOME_PICTURE" "$HOME_PICTURE" || die 'the settings changed nothing on this computer'
-    create_disk
-    KEEPS_DISK=1
+    create_phone
+    KEEPS_PHONE=1
     run_phone "$log" change_settings
     run_phone "$second_log" find_settings_again
-    KEEPS_DISK=0
+    KEEPS_PHONE=0
     ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped' "$log" "$second_log" ||
         die "the settings went wrong, see $log, $second_log and $INSTALL_PICTURE"
     say 'Settings test passed: dark colors and Vietnamese changed Settings and the home screen at once, and were there after a restart, and Settings showed the address that the network gave the phone'
@@ -1475,11 +1501,11 @@ widget_test() {
     done
     draw_here "$OFFERED_WIDGET_PICTURE" "${taps[@]}"
     draw_here "$WIDGET_PICTURE" "${taps[@]}" --tap "$SMALL_WIDGET"
-    create_disk
-    KEEPS_DISK=1
+    create_phone
+    KEEPS_PHONE=1
     run_phone "$log" place_widget
     run_phone "$second_log" open_widget_after_restart
-    KEEPS_DISK=0
+    KEEPS_PHONE=0
     ! grep 'never saw\|PANIC\|stopped \(home\|shell\|keeper\|store\)\|app [0-9]* stopped' "$log" "$second_log" ||
         die "a widget went wrong, see $log, $second_log and $INSTALL_PICTURE"
     grep 'app 5 is open' "$second_log" >/dev/null || die "the widget did not open its app, see $second_log"
@@ -1548,13 +1574,13 @@ stay_silent() {
 restart_before_alarm() {
     local part log=target/alarm-after-restart.log
     say 'A timer that ends after a restart'
-    create_disk
-    KEEPS_DISK=1
+    create_phone
+    KEEPS_PHONE=1
     : >"$log"
     for part in set_timer_and_turn_off ring_before_passcode stay_silent; do
         run_phone "target/$part.log" "$part" >>"$log"
     done
-    KEEPS_DISK=0
+    KEEPS_PHONE=0
     ! grep 'never saw\|PANIC\|stopped\|not saved' "$log" || die "the timer went wrong after a restart, see $log and $INSTALL_PICTURE"
 }
 
@@ -1885,14 +1911,18 @@ app_test() {
     rm -f "$APP_PICTURE" "$APP_PICTURE_AFTER_RESTART" "$EXPECTED_APP_PICTURE" \
         "$GUESSES_PICTURE" "$GUESSES_PICTURE_AFTER_RESTART"
     draw_expected
-    create_disk
-    KEEPS_DISK=1
+    create_phone
+    KEEPS_PHONE=1
     run_phone "$log" use_phone
     run_phone "$second_log" use_phone_again
     run_phone "$guess_log" guess_too_often
     run_phone "$last_log" guess_after_restart
-    KEEPS_DISK=0
+    KEEPS_PHONE=0
     ! grep 'stopped' "$log" "$second_log" "$guess_log" "$last_log" || die 'a part of the phone stopped'
+    ! grep 'counted as working before' "$log" || die 'the system counted as working before its storage was open'
+    copy_is_marked_as_working 1 || die 'the system did not count as working after its storage was open'
+    grep 'copy 1 of the system .* on trial' "$log" >/dev/null || die "the first start of the system was not a trial, see $log"
+    ! grep 'on trial' "$second_log" || die "a system that works was on trial again, see $second_log"
     [ "$(grep -c 'app [012] is open' "$log")" = 3 ] || die 'the home screen and two apps did not open once each'
     cmp -i "$BYTES_ABOVE_APP" "$APP_PICTURE" "$EXPECTED_APP_PICTURE" ||
         die "the phone and this computer draw the app differently, see $APP_PICTURE and $EXPECTED_APP_PICTURE"
@@ -1938,8 +1968,8 @@ found_every_finished_save() {
 
 storage_test() {
     local before=target/storage-0.log log number saves
-    create_disk
-    KEEPS_DISK=1
+    create_phone
+    KEEPS_PHONE=1
     boot_logged "$before"
     grep -v 'finished save' "$before"
     for number in $(seq "$STORE_KILLS"); do
@@ -1955,7 +1985,7 @@ storage_test() {
     grep -v 'finished save' "$log"
     found_every_finished_save "$before" "$log"
     ! grep -a "$SAVED_TEXT" "$DISK" >/dev/null || die 'saved text is readable on the disk'
-    KEEPS_DISK=0
+    KEEPS_PHONE=0
     say "Storage test passed: $STORE_KILLS kills while saving lost no finished save"
 }
 
@@ -2172,7 +2202,7 @@ long_test() {
         tar -xf "$LONG_STATE" || die "the phone of the part before is not in $LONG_STATE"
         more+=(-incoming "exec:cat $LONG_PHONE")
     fi
-    HAS_SPEAKER=$((LONG_PARTS == 1)) KEEPS_DISK=$((LONG_PART > 1)) MINUTES_FOR_A_PHONE=$((LONG_MINUTES + 60)) DELIVER=$DOLLY \
+    HAS_SPEAKER=$((LONG_PARTS == 1)) KEEPS_PHONE=$((LONG_PART > 1)) MINUTES_FOR_A_PHONE=$((LONG_MINUTES + 60)) DELIVER=$DOLLY \
         run_phone "$log" use_phone_for_long -smp "$LONG_CORES" ${more[@]+"${more[@]}"} >/dev/null
     cat "$log" >>"$LONG_LOG"
     ! grep -a 'never saw\|PANIC\|stopped [^a]' "$log" || die "the phone did not keep working, see $log and $LONG_PICTURE"
@@ -2180,7 +2210,7 @@ long_test() {
     [ "$(census_of_rounds "$LONG_LOG" | grep -c .)" = "$rounds" ] || die "a press of the power button was lost, see $LONG_LOG"
     if [ "$LONG_PART" != "$LONG_PARTS" ]; then
         grep '"status": "completed"' "${log%.log}-control.log" >/dev/null || die "the running phone was not put aside, see ${log%.log}-control.log"
-        tar -cSf "$LONG_STATE" "$LONG_PHONE" "$LONG_LOG" "$LONG_ROUNDS" "$LOADER" "$SYSTEM" "$DISK" "$COUNTER" "$DOLLY" \
+        tar -cSf "$LONG_STATE" "$LONG_PHONE" "$LONG_LOG" "$LONG_ROUNDS" "$LOADER" "$DISK" "$FLASH" "$DOLLY" \
             "$BLACK_PICTURE" "$LOCKED_PICTURE" "$INSTALLED_DOLLY_PICTURE" "$STOPPED_DOLLY_PICTURE"
         say "The phone is put aside after $rounds rounds, still running, in $LONG_STATE"
         return
@@ -2237,37 +2267,64 @@ wakes_on_time() {
     [ "$(uname -s)" = Darwin ] || [ "$asleep" -le "$LATEST_WAKE_AFTER_SLEEP" ]
 }
 
+loader_says() {
+    local name=$1 expected=$2 log=target/loader-test.log
+    run_until_off "$log" || die "the phone did not turn off by itself after $name, see $log"
+    [ "$(tr -d '\r' <"$log" | sed -n 's/^  \[loader\] //p')" = "$expected" ] ||
+        die "the loader did something else after $name, see $log. Expected: $expected"
+}
+
 is_refused() {
-    local name=$1 system=$2 expected=$3 log=target/loader-test.log
-    SYSTEM=$system run_until_off "$log" || die "the phone did not turn off by itself after $name, see $log"
-    [ "$(tr -d '\r' <"$log" | grep -a '\[loader\]\|ChoscorMobile')" = "  [loader] $expected, so nothing was started" ] ||
-        die "the loader did not refuse $name, see $log"
+    local name=$1 system=$2 expected=$3
+    SYSTEM=$system create_flash
+    loader_says "$name" "copy 1 of the system $expected"$'\n'"$NO_SECOND_COPY"$'\n'"$NOTHING_STARTED"
+    ! grep -a 'ChoscorMobile' target/loader-test.log >/dev/null || die "$name was started"
 }
 
 loader_test() {
-    local COUNTER=target/test-counter wrong=target/wrong-system bytes changed='the system was changed, or someone else signed it'
+    local KEEPS_PHONE=1 FLASH=target/test-flash wrong=target/wrong-system newer=target/newer-system bytes try
+    local changed='was changed, or someone else signed it' NO_SECOND_COPY='copy 2 of the system is empty'
+    local NOTHING_STARTED='no copy of the system can be used, so nothing was started'
+    local first_works='copy 1 of the system is signed by its maker' second_works='copy 2 of the system is signed by its maker'
     say 'Starting systems that must be refused'
+    create_disk
     bytes=$(wc -c <"$SYSTEM")
-    is_refused 'no system' '' 'there is no system'
+    is_refused 'no system' '' 'is empty'
     tail -c +2 "$SYSTEM" >"$wrong"
-    is_refused 'a system without a signature' "$wrong" 'the system is not signed'
+    is_refused 'a system without a signature' "$wrong" 'is empty'
     head -c "$((bytes - 1))" "$SYSTEM" >"$wrong"
+    [ "$(tail -c 1 "$SYSTEM" | od -An -tx1 | tr -d ' ')" != 00 ] || printf 'x' >>"$wrong"
     is_refused 'a system that lacks its last byte' "$wrong" "$changed"
     { head -c "$((bytes / 2))" "$SYSTEM"; printf 'changed'; tail -c +"$((bytes / 2 + 8))" "$SYSTEM"; } >"$wrong"
     is_refused 'a system with other bytes in the middle' "$wrong" "$changed"
-    sign_with "$SYSTEM_AGE" target/other-secret-key target/other-public-key "$wrong"
+    sign_with "$SYSTEM_AGE" "$SYSTEM_VERSION" target/other-secret-key target/other-public-key "$wrong"
     is_refused 'a system that someone else signed' "$wrong" "$changed"
-    head -c "$MOST_SYSTEM_BYTES" /dev/zero | cat "$SYSTEM" - >"$wrong"
-    is_refused 'a system that is larger than its room' "$wrong" 'the system is too large'
-    create_counter "$COUNTER"
-    sign_with "$((SYSTEM_AGE + 40))" "$SYSTEM_KEY" "$SYSTEM_MAKER" "$wrong"
-    SYSTEM=$wrong run_until_off target/loader-test.log || die 'a newer system did not start, see target/loader-test.log'
-    is_refused 'a system that is older than the last one' "$SYSTEM" 'the system is older than one that ran here'
-    SYSTEM=$wrong run_until_off target/loader-test.log || die 'the same system did not start twice, see target/loader-test.log'
-    sign_with "$((COUNTER_BYTES * 8 + 1))" "$SYSTEM_KEY" "$SYSTEM_MAKER" "$wrong"
-    is_refused 'a system whose age does not fit the counter' "$wrong" "the counter can't hold the age of the system"
-    sign_with "$((SYSTEM_AGE + 40))" "$SYSTEM_KEY" "$SYSTEM_MAKER" "$wrong"
-    SYSTEM=$wrong run_until_off target/loader-test.log || die 'a refused system used the counter up, see target/loader-test.log'
+    { head -c "$BYTES_BEFORE_LENGTH" "$SYSTEM"; printf '\1\0\340\0'; tail -c +"$((BYTES_BEFORE_LENGTH + 5))" "$SYSTEM"; } >"$wrong"
+    is_refused 'a system that is larger than its room' "$wrong" 'is too large'
+    sign_with "$((COUNTER_BYTES * 8 + 1))" "$SYSTEM_VERSION" "$SYSTEM_KEY" "$SYSTEM_MAKER" "$wrong"
+    is_refused 'a system whose age does not fit the counter' "$wrong" "has an age that the counter can't hold"
+
+    say 'Going back to the old system after a new one failed'
+    sign_with "$((SYSTEM_AGE + 40))" "$((SYSTEM_VERSION + 1))" "$SYSTEM_KEY" "$SYSTEM_MAKER" "$newer"
+    create_flash
+    loader_says 'a first start' "$first_works, and is on trial"
+    mark_copy_as_working 1
+    loader_says 'a confirmed start' "$first_works"
+    put_copy 2 "$newer"
+    for try in 1 2 3; do
+        loader_says "try $try of a new system" "$second_works, and is on trial"
+    done
+    loader_says 'three tries of a new system' "$first_works"
+
+    say 'Refusing the old system after the new one worked'
+    put_copy 2 "$newer"
+    mark_copy_as_working 2
+    loader_says 'a new system that works' "$second_works"
+    printf 'changed' | dd of="$FLASH" bs=4096 seek=$((2 * MIB_OF_SLOT * 256 + 20)) conv=notrunc 2>/dev/null
+    loader_says 'damage to the newer system' "copy 2 of the system $changed"$'\n''copy 1 of the system is older than one that worked here'$'\n'"$NOTHING_STARTED"
+    sign_with "$((SYSTEM_AGE + 40))" "$SYSTEM_VERSION" "$SYSTEM_KEY" "$SYSTEM_MAKER" "$wrong"
+    put_copy 1 "$wrong"
+    loader_says 'damage while the other copy is new enough' "copy 2 of the system $changed"$'\n'"$first_works, and is on trial"
 }
 
 boot_test() {

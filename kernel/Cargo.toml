@@ -29,6 +29,7 @@ choscormobile-lock = { path = "../lock" }
 choscormobile-settings = { path = "../settings" }
 choscormobile-netcard = { path = "../netcard" }
 choscormobile-notice = { path = "../notice" }
+choscormobile-slots = { path = "../slots" }
 choscormobile-sound = { path = "../sound" }
 choscormobile-touch = { path = "../touch" }
 

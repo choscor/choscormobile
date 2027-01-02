@@ -67,16 +67,6 @@ fn number(bytes: &[u8]) -> Option<u64> {
     }
 }
 
-pub fn file_from_firmware(tree: &[u8]) -> Option<Range<u64>> {
-    let [start, end] = [&b"linux,initrd-start"[..], b"linux,initrd-end"]
-        .map(|name| number(tree.get(find_property(tree, b"chosen", name)?)?));
-    let file = start?..end?;
-    memory(tree)
-        .any(|memory| memory.start <= file.start && file.end <= memory.end)
-        .then_some(file)
-        .filter(|file| !file.is_empty())
-}
-
 pub fn memory(tree: &[u8]) -> impl Iterator<Item = Range<u64>> + Clone + '_ {
     let is_memory = |found: &Property| {
         found.depth == NODE_BELOW_ROOT

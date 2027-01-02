@@ -23,6 +23,7 @@
 .global _start
 _start:
     isb
+    mov     x25, x0
     mrs     x19, cntvct_el0
     ldr     x21, =__stack_top
     ldr     x22, =kernel_main
@@ -153,6 +154,7 @@ at_kernel_address:
     mov     x0, x19
     lsr     x1, x20, #2
     mov     x2, x24
+    mov     x3, x25
     mov     x29, xzr
     mov     x30, xzr
     br      x22
