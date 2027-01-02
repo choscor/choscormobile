@@ -129,6 +129,7 @@ const fn addresses_overlap(one: &View, other: &View) -> bool {
 #[cfg(feature = "app")]
 mod apps {
     use super::{Capability, MANIFEST, PROCESSES, overlap};
+    use crate::manifest::URGENCY_OF_APPS;
     use crate::manifest::app::{is_app, reads_messages_from_strangers};
 
     const _: () = {
@@ -136,6 +137,10 @@ mod apps {
         while one < PROCESSES {
             if reads_messages_from_strangers(one) {
                 has_no_power(one);
+                assert!(
+                    MANIFEST[one].urgency.0 == URGENCY_OF_APPS.0,
+                    "a service that strangers reach can take time from apps"
+                );
             }
             if is_app(one) {
                 has_only_rights_of_an_app(one);

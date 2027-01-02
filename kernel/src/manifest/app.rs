@@ -12,6 +12,7 @@ use super::{
 };
 use crate::programs::{
     APPBOX, HOARDER, INTRUDER, KEEPER, MODEMBOX, Program, RAIDER, SHELL_SERVICE, STOREBOX, TEXTBOX,
+    TURNCOAT,
 };
 use choscormobile_kcore::capability::{Badge, Capability};
 use choscormobile_kcore::cores::Pace;
@@ -80,6 +81,7 @@ const ENCRYPTION_PROGRAM: &Program = &crate::programs::TLSBOX;
 #[cfg(feature = "online")]
 const ENCRYPTION_PROGRAM: &Program = &crate::programs::TLSBOX_ON_TRIAL;
 const WITH_KEEPER: u64 = 1;
+const TURNCOATS: [usize; 4] = [MODEM_PROCESS, TEXTS_PROCESS, NETBOX_PROCESS, TLSBOX_PROCESS];
 const SURFACE_ADDRESS: u64 = 0x6700_0000;
 const SURFACES_TO_READ_ADDRESS: u64 = 0x6800_0000;
 
@@ -424,7 +426,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
         ..service("keeper", &KEEPER, &RIGHTS_OF_KEEPER)
     };
     entries[TEXTS_PROCESS] = Entry {
-        urgency: URGENCY_OF_SHELL,
+        urgency: URGENCY_OF_APPS,
         guaranteed: TEXTS_QUOTA,
         quota: TEXTS_QUOTA,
         stack_pages: TEXTS_STACK_PAGES,
@@ -433,18 +435,18 @@ const fn every_entry() -> [Entry; PROCESSES] {
         ..service("texts", &TEXTBOX, &RIGHTS_OF_TEXTS)
     };
     entries[MODEM_PROCESS] = Entry {
-        urgency: URGENCY_OF_SHELL,
+        urgency: URGENCY_OF_APPS,
         views: &VIEWS_OF_MODEM,
         reports_to: Some(endpoint_of(KEEPER_PROCESS)),
         ..service("modem", &MODEMBOX, &RIGHTS_OF_MODEM)
     };
     entries[NETBOX_PROCESS] = Entry {
-        urgency: URGENCY_OF_SHELL,
+        urgency: URGENCY_OF_APPS,
         reports_to: Some(endpoint_of(KEEPER_PROCESS)),
         ..netbox(&RIGHTS_OF_NETBOX)
     };
     entries[TLSBOX_PROCESS] = Entry {
-        urgency: URGENCY_OF_SHELL,
+        urgency: URGENCY_OF_APPS,
         reports_to: Some(endpoint_of(KEEPER_PROCESS)),
         ..tlsbox(ENCRYPTION_PROGRAM, WITH_KEEPER, &RIGHTS_OF_TLSBOX)
     };
@@ -457,5 +459,12 @@ const fn every_entry() -> [Entry; PROCESSES] {
         views: &VIEWS_OF_SHELL,
         ..service("shell", &SHELL_SERVICE, &RIGHTS_OF_SHELL)
     };
+    if cfg!(feature = "turncoat") {
+        let mut role = 0;
+        while role < TURNCOATS.len() {
+            entries[TURNCOATS[role]].program = &TURNCOAT;
+            role += 1;
+        }
+    }
     entries
 }

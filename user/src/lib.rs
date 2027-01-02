@@ -7,6 +7,7 @@ pub mod dice;
 pub mod disk;
 pub mod echo;
 pub mod heap;
+pub mod hostile;
 pub mod kernel;
 pub mod layout;
 pub mod network;
