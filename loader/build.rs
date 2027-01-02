@@ -9,6 +9,10 @@ fn main() {
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets this"));
     let layout = folder.join("link.ld");
     println!("cargo:rustc-link-arg-bins=-T{}", layout.display());
+    for option in ["-pie", "--no-dynamic-linker", "-znotext", "-znorelro"] {
+        println!("cargo:rustc-link-arg-bins={option}");
+    }
+    println!("cargo:rustc-link-arg-bins=--oformat=binary");
     println!("cargo:rerun-if-changed={}", layout.display());
     println!("cargo:rerun-if-env-changed={MAKER}");
     println!("cargo:rerun-if-env-changed=CLIPPY_ARGS");

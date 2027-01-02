@@ -1,8 +1,9 @@
 #![no_std]
 #![no_main]
 
-use choscormobile_kcore::device_tree::{HEADER_BYTES, memory, taken_memory, total_size};
-use choscormobile_settings::Settings;
+use choscormobile_kcore::device_tree::{
+    HEADER_BYTES, file_from_firmware, memory, taken_memory, total_size,
+};
 use choscormobile_startup::counter::{OneWayBits, least_age, raise};
 use choscormobile_startup::place::place_for;
 use choscormobile_startup::{BYTES_BEFORE_SYSTEM, MAKER_BYTES, Maker, Refusal, trusted};
@@ -21,11 +22,9 @@ const BYTES_BEFORE_KERNEL: usize = 2 << 20;
 const MOST_SYSTEM_BYTES: usize = 6 << 20;
 const MEMORY_OF_SYSTEM: u64 = 232 << 20;
 const ALIGNMENT: u64 = 2 << 20;
-const SETTINGS: usize = 0x0902_0000;
 const SERIAL_DATA: usize = 0x0900_0000;
 const SERIAL_FLAGS: usize = 0x0900_0018;
 const SERIAL_TRANSMIT_FULL: u32 = 1 << 5;
-const SYSTEM_FILE: &[u8] = b"opt/choscormobile/system";
 const TRUSTED_MAKER: &[u8; MAKER_BYTES] = include_bytes!(concat!(env!("OUT_DIR"), "/maker"));
 const EL2: u64 = 2 << 2;
 const PSCI_SYSTEM_OFF: u64 = 0x8400_0008;
@@ -120,40 +119,39 @@ fn description_at(start: usize) -> Option<&'static [u8]> {
     Some(unsafe { slice::from_raw_parts(start, length) })
 }
 
-fn choose_place(description: &'static [u8]) -> Option<usize> {
+fn choose_place(description: &'static [u8], file: &Range<u64>) -> Option<usize> {
     let loader = addr_of!(__loader_start) as u64..addr_of!(__loader_end) as u64;
     let given = description.as_ptr_range();
     let given = given.start as u64..given.end as u64;
-    let room = |taken: [Range<u64>; 2]| {
+    let room = |taken: [Range<u64>; 3]| {
         let taken = taken_memory(description).chain(taken);
         place_for(MEMORY_OF_SYSTEM, ALIGNMENT, memory(description), &taken)
     };
     let can_be_filled = |place: &u64| {
         let filled = *place..*place + (BYTES_BEFORE_KERNEL + MOST_SYSTEM_BYTES) as u64;
         let is_apart = |other: &Range<u64>| other.end <= filled.start || filled.end <= other.start;
-        is_apart(&loader) && (given.start == *place || is_apart(&given))
+        is_apart(&loader) && is_apart(file) && (given.start == *place || is_apart(&given))
     };
-    let place = room([0..0, 0..0])
+    let place = room([0..0, 0..0, 0..0])
         .filter(can_be_filled)
-        .or_else(|| room([loader.clone(), given.clone()]))?;
+        .or_else(|| room([loader.clone(), given.clone(), file.clone()]))?;
     usize::try_from(place).ok()
 }
 
 fn load(description: usize) -> Result<usize, Problem> {
     let description = description_at(description).ok_or(Problem::NoDescription)?;
-    let place = choose_place(description).ok_or(Problem::NoRoom)?;
-    let registers = ptr::with_exposed_provenance_mut(SETTINGS);
-    let settings = unsafe { Settings::new(registers, |pointer| pointer as u64) };
-    let file = settings.find(SYSTEM_FILE).ok_or(Problem::Missing)?;
-    let size = usize::try_from(file.size()).map_err(|_| Problem::TooLarge)?;
+    let file = file_from_firmware(description).ok_or(Problem::Missing)?;
+    let size = usize::try_from(file.end - file.start).map_err(|_| Problem::TooLarge)?;
     if size > MOST_SYSTEM_BYTES + BYTES_BEFORE_SYSTEM {
         return Err(Problem::TooLarge);
     }
+    let place = choose_place(description, &file).ok_or(Problem::NoRoom)?;
     let start = place + BYTES_BEFORE_KERNEL;
-    let image_start = start - BYTES_BEFORE_SYSTEM;
+    let given = usize::try_from(file.start).map_err(|_| Problem::TooLarge)?;
     let image = unsafe {
-        file.read_into(image_start as u64);
-        slice::from_raw_parts(ptr::with_exposed_provenance(image_start), size)
+        let copy = ptr::with_exposed_provenance_mut::<u8>(start - BYTES_BEFORE_SYSTEM);
+        copy.copy_from_nonoverlapping(ptr::with_exposed_provenance(given), size);
+        slice::from_raw_parts(copy, size)
     };
     let maker = Maker::from_bytes(TRUSTED_MAKER);
     let system = trusted(image, &maker, least_age(&Flash)).map_err(Problem::Refused)?;
