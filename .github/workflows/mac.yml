@@ -1,0 +1,30 @@
+name: Mac
+
+on:
+  push:
+    branches: [main]
+    paths: [sim.sh, app.sh, .cargo/**, rust-toolchain.toml, .github/workflows/mac.yml]
+  schedule:
+    - cron: "23 19 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: true
+      - run: ./sim.sh test --yes
+      - if: github.event_name != 'push'
+        run: ./check.sh
+      - if: github.event_name != 'push'
+        run: TIMED_BOOTS=10 ./sim.sh measure
