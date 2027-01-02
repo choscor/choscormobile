@@ -60,6 +60,9 @@ mod storm;
 mod tlsbox;
 
 #[cfg(feature = "app")]
+mod webbox;
+
+#[cfg(feature = "app")]
 pub use app::{DELIVERY, MANIFEST, PROCESSES, SHARED_REGIONS};
 #[cfg(not(any(
     feature = "app",

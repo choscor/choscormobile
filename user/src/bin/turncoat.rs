@@ -9,7 +9,7 @@ use choscormobile_user::kernel::{
     Slot, call, call_with_right, drop_right, exit, notify, random_words, receive_until, reply,
 };
 use choscormobile_user::layout::{
-    MODEM_PAGE, NET_TO_SEND, STORE_WINDOW, TO_NETWORK, WINDOWS_OF_INTERNET,
+    MODEM_PAGE, NET_TO_SEND, STORE_WINDOW, TO_NETWORK, WINDOWS_OF_INTERNET, WINDOWS_OF_PAGES,
 };
 
 const REQUESTS: Slot = Slot(0);
@@ -25,7 +25,7 @@ struct Role {
     windows: &'static [(usize, u64)],
 }
 
-const ROLES: [Role; 4] = [
+const ROLES: [Role; 5] = [
     Role {
         services: &[],
         serves: &[Slot(1)],
@@ -45,6 +45,11 @@ const ROLES: [Role; 4] = [
         services: &[Slot(1), Slot(10)],
         serves: &[Slot(2), Slot(3), Slot(4), Slot(5), Slot(6), Slot(7)],
         windows: &[LINES, (WINDOWS_OF_INTERNET, 32 * WORDS_PER_PAGE)],
+    },
+    Role {
+        services: &[],
+        serves: &[Slot(1), Slot(2), Slot(3), Slot(4), Slot(5), Slot(6)],
+        windows: &[(WINDOWS_OF_PAGES, 198 * WORDS_PER_PAGE)],
     },
 ];
 
@@ -72,6 +77,8 @@ fn role() -> &'static Role {
     let has = |slot| notify(Slot(slot)) == Status::Completed;
     &ROLES[if has(10) {
         3
+    } else if has(6) {
+        4
     } else if has(3) {
         1
     } else if has(2) {

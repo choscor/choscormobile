@@ -71,6 +71,10 @@ impl Canvas {
         &self.pixels
     }
 
+    pub fn pixels_mut(&mut self) -> &mut [u32] {
+        &mut self.pixels
+    }
+
     pub fn paint(
         &mut self,
         scene: &Scene,

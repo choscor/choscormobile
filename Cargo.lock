@@ -152,6 +152,7 @@ dependencies = [
  "choscormobile-tlsbox",
  "choscormobile-ui",
  "choscormobile-user",
+ "choscormobile-webdesk",
 ]
 
 [[package]]
@@ -165,7 +166,7 @@ dependencies = [
  "choscormobile-shell",
  "choscormobile-sms",
  "choscormobile-ui",
- "choscormobile-webbox",
+ "choscormobile-webdesk",
 ]
 
 [[package]]
@@ -423,6 +424,15 @@ version = "0.0.0"
 
 [[package]]
 name = "choscormobile-webbox"
+version = "0.0.0"
+dependencies = [
+ "choscormobile-kcore",
+ "choscormobile-user",
+ "choscormobile-webdesk",
+]
+
+[[package]]
+name = "choscormobile-webdesk"
 version = "0.0.0"
 dependencies = [
  "choscormobile-page",

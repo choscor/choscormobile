@@ -549,13 +549,20 @@ impl App {
     }
 
     pub fn answer(&mut self, number: u32, parts: &[&[u8]]) -> Result<(), AppError> {
-        let mut answered = number.to_le_bytes().to_vec();
+        let whole: usize = parts.iter().map(|part| size_of::<u32>() + part.len()).sum();
+        let mut answered = Vec::with_capacity(size_of::<u32>() + whole);
+        answered.extend(number.to_le_bytes());
         for part in parts {
             answered.extend(u32::try_from(part.len()).unwrap_or(0).to_le_bytes());
             answered.extend(*part);
         }
         self.run("answer", &answered)?;
         self.settle()
+    }
+
+    pub fn answer_with(&mut self, number: u32, parts: &[Vec<u8>]) -> Result<(), AppError> {
+        let parts: Vec<&[u8]> = parts.iter().map(Vec::as_slice).collect();
+        self.answer(number, &parts)
     }
 
     pub fn answer_with_pictures(&mut self, number: u32, files: &[Vec<u8>]) -> Result<(), AppError> {

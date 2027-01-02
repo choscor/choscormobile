@@ -40,6 +40,7 @@ members = [
     "user",
     "web",
     "webbox",
+    "webdesk",
 ]
 default-members = ["kernel"]
 resolver = "3"

@@ -8,7 +8,7 @@ use choscormobile_user::kernel::{
     Received, Slot, call, call_with_right, drop_right, exit, random_words, receive, receive_until,
     reply,
 };
-use choscormobile_user::layout::{STORE_WINDOW, WINDOW_OF_INTERNET};
+use choscormobile_user::layout::{STORE_WINDOW, WINDOW_OF_INTERNET, WINDOW_OF_PAGES};
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
     CLOSE, Event, GO_HOME, MAKE_ROOM, Permission, ShellService, Ticket, ask_to_connect,
@@ -22,17 +22,19 @@ const SHELL: Slot = Slot(1);
 const OWN_REQUESTS: Slot = Slot(2);
 const KEEPER: Slot = Slot(3);
 const INTERNET: Slot = Slot(4);
+const PAGES: Slot = Slot(5);
 const WORDS_TO_REMEMBER: usize = 32;
 const PLACE_OF_TICKET: usize = WORDS_TO_REMEMBER - 1;
 const PLACE_OF_PASS: usize = PLACE_OF_TICKET - 1;
 const NO_SUCH_HOST: &[u8] = b"a.invalid";
-const SERVICES: usize = 5;
-const FIRST_CLAIMED: usize = 3;
+const SERVICES: usize = 6;
+const FIRST_CLAIMED: usize = 4;
 const REQUESTS_BETWEEN_REPORTS: u64 = 10_000;
 const REQUESTS_BETWEEN_PASSES: u64 = 500;
-const WINDOWS: [(usize, u64); 2] = [
+const WINDOWS: [(usize, u64); 3] = [
     (STORE_WINDOW, 16 * WORDS_PER_PAGE),
     (WINDOW_OF_INTERNET, 4 * WORDS_PER_PAGE),
+    (WINDOW_OF_PAGES, 33 * WORDS_PER_PAGE),
 ];
 
 choscormobile_user::program!(main);
@@ -53,7 +55,14 @@ fn main(_: u64) {
     let mut raider = Raider {
         dice: Dice::new(seed),
         known: [0; WORDS_TO_REMEMBER],
-        services: [Some(SHELL), Some(KEEPER), Some(INTERNET), None, None],
+        services: [
+            Some(SHELL),
+            Some(KEEPER),
+            Some(INTERNET),
+            Some(PAGES),
+            None,
+            None,
+        ],
         answered: [0; SERVICES],
     };
     while !raider.was_touched() {

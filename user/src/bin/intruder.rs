@@ -22,6 +22,7 @@ const SHELL: Slot = Slot(1);
 const OWN_REQUESTS: Slot = Slot(2);
 const KEEPER: Slot = Slot(3);
 const INTERNET: Slot = Slot(4);
+const PAGES: Slot = Slot(5);
 const CONNECT: u64 = 1;
 const GUESSES: u64 = 64;
 const SLOTS: u64 = 64;
@@ -120,7 +121,9 @@ fn freeze(console: &mut Console) {
         );
     }
     for slot in (0..SLOTS).map(Slot) {
-        let is_known = [CONSOLE.0, SHELL.0, OWN_REQUESTS.0, KEEPER.0, INTERNET.0].contains(&slot.0);
+        let is_known = [CONSOLE, SHELL, OWN_REQUESTS, KEEPER, INTERNET, PAGES]
+            .map(|known| known.0)
+            .contains(&slot.0);
         let answers = call(slot, Message([DESCRIBE, 0, 0, 0])).status != Status::Denied;
         if !is_known && answers || is_stopped(slot) || stop(slot) != Status::Denied {
             let _ = writeln!(console, "FAILED an app holds right {}", slot.0);

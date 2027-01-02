@@ -307,6 +307,12 @@ local function forget(page: any)
 	page.typing.value, page.choosing.value = false, false
 end
 
+local function fail(page: any, reason: string)
+	forget(page)
+	page.isShown.value, page.isLoading.value = false, false
+	page.failure.value = reason
+end
+
 local function open(page: any, address: string, sending: any, place: number?)
 	forget(page)
 	local turn = page.turn
@@ -343,10 +349,8 @@ local function open(page: any, address: string, sending: any, place: number?)
 			return
 		end
 	end
-	if not found then
-		page.isShown.value = false
-		page.isLoading.value = false
-		page.failure.value = if answer then "unknownKind" else reached
+	if not found or found[1] == "lost" then
+		fail(page, if found then "stopped" elseif answer then "unknownKind" else reached)
 		return
 	end
 	page.history[page.at] = { address = reached, place = place or 0 }
@@ -387,7 +391,15 @@ local function go(page: any, by: number)
 end
 
 function hear(page: any, found: { string }?)
-	if not found then
+	if not found or page.failure.value then
+		return
+	end
+	if found[1] == "lost" then
+		fail(page, "stopped")
+		return
+	end
+	if found[1] == "gone" then
+		go(page, 0)
 		return
 	end
 	page.glides = found[1] == "glides"

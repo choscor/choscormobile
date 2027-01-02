@@ -5,14 +5,13 @@ edition = "2024"
 license = "Apache-2.0"
 publish = false
 
-[lib]
-doctest = false
-bench = false
-
 [dependencies]
-choscormobile-page = { path = "../page" }
-choscormobile-ui = { path = "../ui" }
-choscormobile-unpack = { path = "../unpack" }
+choscormobile-kcore = { path = "../kcore" }
+choscormobile-user = { path = "../user" }
+choscormobile-webdesk = { path = "../webdesk" }
 
-[lints.rust]
-unsafe_code = "forbid"
+[[bin]]
+name = "choscormobile-webbox"
+path = "src/main.rs"
+test = false
+bench = false

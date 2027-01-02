@@ -10,7 +10,7 @@ APP_TARGET=aarch64-unknown-none
 IMAGE=target/$TARGET/release/choscormobile-kernel
 LOADER=target/$TARGET/release/choscormobile-loader
 SYSTEM=target/system
-MOST_SYSTEM_BYTES=$((6 << 20))
+MOST_SYSTEM_BYTES=$((10 << 20))
 SYSTEM_AGE=1
 AUTHORITY=target/test-authority
 SERVER_PORT=24433
@@ -84,7 +84,8 @@ WRONG_PASSCODE=('97,346' '97,346' '97,346' '97,346' '97,346' '97,346' '263,568')
 APP_PICTURE_AFTER_RESTART=target/app-after-restart.ppm
 APP_TAPS=3
 INTRUDERS=("$FIRST_APP" "$SECOND_APP" '222,340' '308,340' '52,442' '137,442')
-INSTALLED_APP=137,544
+INSTALLED_APP=222,544
+BROWSER_APP=137,544
 FIFTH_CARD=180,500
 CONTACTS_APP=308,340
 MESSAGES_APP=137,442
@@ -128,6 +129,20 @@ READ_BUTTON=180,63
 ANSWER_ALLOW=291,307
 ANSWER_REFUSE=188,307
 QUESTION_PICTURE=target/reader-asks.ppm
+ADDRESS=150,585
+NUMBERS=25,588
+GO=320,588
+DELETE=330,538
+KEY_OF_1=20,438
+KEY_OF_4=127,438
+PLACE_KEYS=("$NUMBERS" "$KEY_OF_1" '340,438' '267,588' '340,438' '267,588' '55,438' '267,588' "$KEY_OF_1" '340,438' "$KEY_OF_1" '93,588' "$KEY_OF_1" "$GO")
+LINK_ON_PAGE=100,190
+BACK_IN_BROWSER=30,585
+PAGE_ASKS_PICTURE=target/browser-asks.ppm
+PAGE_PICTURE=target/browser-page.ppm
+NEXT_PAGE_PICTURE=target/browser-next-page.ppm
+LOADING_PAGE_PICTURE=target/browser-loading.ppm
+BYTES_OF_HUNGRY_PAGE=4000000
 DAMAGED_BYTE=8000
 DAMAGED_TALLY=target/tally-damaged.pack
 POSTCARD=target/postcard.pack
@@ -181,7 +196,7 @@ SECONDS_STILL_LIT=20
 BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
-PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test settings_test intruder_test raider_test turncoat_test hoarder_test speaker_test online_test)
+PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test settings_test intruder_test raider_test turncoat_test hoarder_test speaker_test online_test browser_test)
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
 CORES=${CORES:-2}
@@ -906,7 +921,10 @@ prepare_packages() {
 
 shows() {
     wait_for_picture "$INSTALL_PICTURE" "$1" "${2:-$BYTES_ABOVE_APP}"
-    cmp -s -i "${2:-$BYTES_ABOVE_APP}" "$INSTALL_PICTURE" "$1" || echo "never saw $1" >>"$log"
+    if ! cmp -s -i "${2:-$BYTES_ABOVE_APP}" "$INSTALL_PICTURE" "$1"; then
+        echo "never saw $1" >>"$log"
+        [ -f "${1%.ppm}-instead.ppm" ] || cp "$INSTALL_PICTURE" "${1%.ppm}-instead.ppm"
+    fi
 }
 
 install_and_use() {
@@ -1693,7 +1711,7 @@ meet_turncoats() {
     wait_for_home "$APP_PICTURE"
     tap "$FIRST_APP"
     wait_for_picture "$APP_PICTURE" "$NEW_APP_PICTURE"
-    for name in modem texts netbox tlsbox; do
+    for name in modem texts netbox tlsbox webbox; do
         for _ in $(seq "$BOOT_TIMEOUT_SECONDS"); do
             ! grep "stopped $name \|PANIC" "$log" >/dev/null || break
             tap "$STATUS_BAR"
@@ -1722,14 +1740,14 @@ turncoat_test() {
     draw_expected
     run_phone "$log" meet_turncoats
     ! grep 'PANIC' "$log" || die "the kernel stopped while hostile services ran, see $log"
-    ! grep 'stopped' "$log" | grep -v 'stopped \(modem\|texts\|netbox\|tlsbox\) ' ||
+    ! grep 'stopped' "$log" | grep -v 'stopped \(modem\|texts\|netbox\|tlsbox\|webbox\) ' ||
         die "a service that was taken over harmed another part of the phone, see $log"
-    for name in modem texts netbox tlsbox; do
+    for name in modem texts netbox tlsbox webbox; do
         grep "stopped $name .*finished" "$log" >/dev/null || die "the hostile $name did not finish its attacks, see $log"
     done
     cmp -i "$BYTES_ABOVE_APP" "$APP_PICTURE" "$EXPECTED_APP_PICTURE" ||
         die "the open app did not come back after the attack, see $APP_PICTURE"
-    say 'Takeover test passed: with hostile programs in place of the modem, text, network and encryption services, the open app went on, and the phone locked and opened again'
+    say 'Takeover test passed: with hostile programs in place of the modem, text, network, encryption and web page services, the open app went on, and the phone locked and opened again'
 }
 
 raider_test() {
@@ -2236,6 +2254,91 @@ commit() {
     id=$(git rev-parse --short=12 HEAD 2>/dev/null) || { echo unknown; return; }
     [ -z "$(git status --porcelain 2>/dev/null)" ] || id="$id+changes"
     echo "$id"
+}
+
+write_page() {
+    local file=$1 kind=$2 body
+    body=$(cat)
+    printf 'HTTP/1.1 200 OK\r\nContent-Type: %s; charset=utf-8\r\nContent-Length: %s\r\n\r\n%s' \
+        "$kind" "$(printf %s "$body" | wc -c | tr -d ' ')" "$body" >"$file"
+}
+
+create_pages() {
+    local top='<!DOCTYPE html><meta name=viewport content="width=device-width">'
+    write_page "$1/1" text/html <<<"$top<title>Chợ</title><link rel=stylesheet href=/2>
+<h1>Chợ nhỏ</h1><p>Phở, bún và bánh mì <b>mỗi ngày</b>.</p>
+<a href=/3>Xem thêm</a><div><i></i><i></i><i></i></div>"
+    write_page "$1/2" text/css <<<'body { margin: 0; padding: 16px; background: linear-gradient(#fff, #bde) }
+a { display: block; margin: 20px 0; padding: 20px; background: #2f7f8c; color: white; border-radius: 12px }
+div { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px }
+i { height: 900px; background: #e8a33d }'
+    write_page "$1/3" text/html <<<"$top<h1>Trang thứ hai</h1><p>Đã mở từ một liên kết."
+    yes '<p>' 2>/dev/null | head -c "$BYTES_OF_HUNGRY_PAGE" | write_page "$1/4" text/html || true
+}
+
+draw_pages() {
+    local folder=$1 taps=() key number
+    for number in 1 2 3; do taps+=(--serve "10.0.2.101/$number=$folder/$number"); done
+    for key in "${PASSCODE[@]}" "${PASSCODE[@]}" "$BROWSER_APP" "$ADDRESS" "${PLACE_KEYS[@]}"; do taps+=(--tap "$key"); done
+    draw_here "$PAGE_ASKS_PICTURE" "${taps[@]}"
+    taps+=(--tap "$ANSWER_ALLOW")
+    draw_here "$PAGE_PICTURE" "${taps[@]}"
+    draw_here "$NEXT_PAGE_PICTURE" "${taps[@]}" --tap "$LINK_ON_PAGE"
+}
+
+wait_for_change() {
+    for _ in $(seq $((BOOT_TIMEOUT_SECONDS * 5))); do
+        take_picture "$1"
+        sleep 0.2
+        cmp -s -i "$BYTES_ABOVE_APP" "$1" "$2" || break
+    done
+    sleep "$SECONDS_TO_SETTLE"
+}
+
+read_pages() {
+    local log=$1 touches=0
+    wait_for_phone "$log"
+    choose_passcode
+    wait_for_home "$APP_PICTURE"
+    tap "$BROWSER_APP"
+    wait_for_line 'app 10 is open\|PANIC' "$log"
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$ADDRESS"
+    sleep "$SECONDS_TO_SETTLE"
+    enter "${PLACE_KEYS[@]}"
+    shows "$PAGE_ASKS_PICTURE" "$BYTES_ABOVE_CARD"
+    tap "$ANSWER_ALLOW"
+    shows "$PAGE_PICTURE"
+    tap "$LINK_ON_PAGE"
+    shows "$NEXT_PAGE_PICTURE"
+    tap "$BACK_IN_BROWSER"
+    shows "$PAGE_PICTURE"
+    tap "$ADDRESS"
+    sleep "$SECONDS_TO_SETTLE"
+    enter "$DELETE" "$NUMBERS" "$KEY_OF_4" "$GO"
+    take_picture "$LOADING_PAGE_PICTURE"
+    wait_for_line 'stopped webbox\|PANIC' "$log"
+    wait_for_change "$INSTALL_PICTURE" "$LOADING_PAGE_PICTURE"
+    tap "$BACK_IN_BROWSER"
+    shows "$PAGE_PICTURE"
+    echo '{"execute":"quit"}'
+}
+
+browser_test() {
+    local log=target/browser-test.log folder
+    build_with_app online
+    draw_expected
+    folder=$(mktemp -d)
+    connect_to_servers "$folder"
+    create_pages "$folder"
+    draw_pages "$folder"
+    run_phone "$log" read_pages
+    NETWORK=
+    sleep 0.2
+    rm -rf "$folder"
+    ! grep 'never saw\|PANIC\|stopped [^w]' "$log" || die "the browser went wrong, see $log and $INSTALL_PICTURE"
+    [ "$(grep -c 'stopped webbox' "$log")" = 1 ] || die "the page that needs too much memory was not stopped once, see $log"
+    say 'Browser test passed: the browser opened a page from OpenSSL with its styles, followed a link and went back, and after a page that needs too much memory only the part that draws pages was stopped and started again'
 }
 
 phone_tests() {

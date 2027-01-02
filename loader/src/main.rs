@@ -19,7 +19,7 @@ global_asm!(include_str!("boot.s"));
 const USUAL_DESCRIPTION: usize = 0x4000_0000;
 const MOST_DESCRIPTION_BYTES: usize = BYTES_BEFORE_KERNEL - BYTES_BEFORE_SYSTEM;
 const BYTES_BEFORE_KERNEL: usize = 2 << 20;
-const MOST_SYSTEM_BYTES: usize = 6 << 20;
+const MOST_SYSTEM_BYTES: usize = 10 << 20;
 const MEMORY_OF_SYSTEM: u64 = 232 << 20;
 const ALIGNMENT: u64 = 2 << 20;
 const SERIAL_DATA: usize = 0x0900_0000;

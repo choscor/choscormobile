@@ -15,6 +15,7 @@ choscormobile-tls = { path = "../tls" }
 choscormobile-tlsbox = { path = "../tlsbox" }
 choscormobile-ui = { path = "../ui" }
 choscormobile-user = { path = "../user" }
+choscormobile-webdesk = { path = "../webdesk" }
 
 [[bin]]
 name = "choscormobile-appbox"

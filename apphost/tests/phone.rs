@@ -1782,6 +1782,38 @@ fn settings_gives_and_takes_back_the_internet_and_removing_an_app_forgets_it() {
 }
 
 #[test]
+fn large_answers_that_arrive_together_take_turns() {
+    let source = r#"
+local ui = require("@choscormobile/ui")
+return function()
+	local isOn = ui.state(false)
+	return function()
+		local parts = { ui.Text("Large") }
+		for index = 2, if isOn.value then 5 else 1 do
+			parts[index] = ui.Text("Part"):task(function()
+				local answer, reason = ui.fetch("https://large.example/")
+				print(if answer then #answer.body else reason)
+			end)
+		end
+		return ui.Column(parts):frame({ maxWidth = math.huge, maxHeight = math.huge }):onTap(function()
+			isOn.value = true
+		end)
+	end
+end"#;
+    let mut phone = phone(&[("Large", source)]);
+    let mut answer = b"HTTP/1.1 200 Fine\r\nContent-Length: 6000000\r\n\r\n".to_vec();
+    answer.resize(answer.len() + 6_000_000, b'x');
+    phone.internet.serve("large.example", &answer);
+    press(&mut phone, "Large");
+    tap(&mut phone, MIDDLE);
+    press(&mut phone, "Allow");
+    for _ in 0..10 {
+        settle(&mut phone);
+    }
+    assert_eq!(phone.take_log(), "6000000\n".repeat(4));
+}
+
+#[test]
 fn every_way_to_fail_has_its_own_word() {
     let source = r#"
 local ui = require("@choscormobile/ui")

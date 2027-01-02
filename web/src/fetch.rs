@@ -31,7 +31,7 @@ impl Fetch {
     pub fn new(address: Address, question: Question) -> Self {
         Self {
             to_send: question.to_bytes(&address),
-            reader: Reader::new(question.method()),
+            reader: question.reader(),
             sent: 0,
             moves: 0,
             address,
@@ -49,6 +49,11 @@ impl Fetch {
         &self.to_send[self.sent..]
     }
 
+    #[must_use]
+    pub const fn held(&self) -> usize {
+        self.reader.held()
+    }
+
     pub fn sent(&mut self, count: usize) {
         self.sent = self.to_send.len().min(self.sent.saturating_add(count));
     }
@@ -62,7 +67,7 @@ impl Fetch {
     }
 
     pub fn ended(&mut self) -> Result<Next, Problem> {
-        let reader = core::mem::replace(&mut self.reader, Reader::new(self.question.method()));
+        let reader = core::mem::replace(&mut self.reader, self.question.reader());
         let answer = reader.finish().map_err(Problem::Damaged)?;
         let moves_to = match answer.status {
             301 | 302 | 303 | 307 | 308 if !self.question.is_browsing() => answer.field("location"),
@@ -88,7 +93,7 @@ impl Fetch {
         if matches!(answer.status, 301..=303) {
             self.question.only_get();
         }
-        self.reader = Reader::new(self.question.method());
+        self.reader = self.question.reader();
         self.to_send = self.question.to_bytes(&address);
         self.sent = 0;
         self.address = address;
