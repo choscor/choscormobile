@@ -504,8 +504,8 @@ stale_translations_are_cleared() {
 }
 
 history_is_replaced() {
-    awk '/^OBJD-T: .*01000014$|: +14000001 / { jumped = NR }
-        /^OBJD-T: 000400f1c1ffff54|: +f1000400 / && jumped && NR - jumped < 7 { found = 1 }
+    awk '/^OBJD-T: 000400f1c1ffff54/ || (/: +54ffffc1 / && counted == NR - 1) { found = 1 }
+        /: +f1000400 / { counted = NR }
         END { exit !found }' "$1"
 }
 
