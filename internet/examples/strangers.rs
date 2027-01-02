@@ -43,6 +43,10 @@ impl Phone for Nobody {
 
 fn main() -> io::Result<()> {
     let paths: Vec<_> = env::args_os().skip(1).collect();
+    if paths == ["now"] {
+        println!("{}", unix_milliseconds()?);
+        return Ok(());
+    }
     let [own, phone, log] = paths.as_slice() else {
         return Err(io::Error::other(
             "give the socket of this network, the socket of the phone, and a log",
@@ -56,10 +60,7 @@ fn main() -> io::Result<()> {
     let mut room = [0; LONGEST];
     loop {
         let used = socket.recv(&mut room)?;
-        let at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(io::Error::other)?;
-        writeln!(log, "{}", at.as_millis())?;
+        writeln!(log, "{}", unix_milliseconds()?)?;
         for answer in home.answers(&room[..used]) {
             let place = dice.below(FALSE_PACKETS_PER_ANSWER);
             for number in 0..FALSE_PACKETS_PER_ANSWER {
@@ -77,6 +78,11 @@ fn main() -> io::Result<()> {
         home.names.clear();
         home.received.clear();
     }
+}
+
+fn unix_milliseconds() -> io::Result<u128> {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map(|time| time.as_millis()).map_err(io::Error::other)
 }
 
 fn deliver(socket: &UnixDatagram, packet: &[u8], phone: &OsStr) -> io::Result<()> {

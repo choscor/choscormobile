@@ -34,6 +34,7 @@ members = [
     "touch",
     "ui",
     "user",
+    "web",
 ]
 default-members = ["kernel"]
 resolver = "3"
