@@ -26,6 +26,7 @@ const APP: [&str; 8] = [
 ];
 const STORAGE: [&str; 2] = ["storebox", "store-checks"];
 const INTERNET: [&str; 2] = ["netbox", "net-checks"];
+const ENCRYPTION: [&str; 3] = ["netbox", "tlsbox-on-trial", "tls-checks"];
 const SOURCES: [&str; 9] = [
     "user",
     "disk/src",
@@ -60,6 +61,8 @@ const SOURCES_OF_APP: [&str; 18] = [
 ];
 const SOURCES_OF_STORAGE: [&str; 3] = ["store", "storebox", "Cargo.lock"];
 const SOURCES_OF_INTERNET: [&str; 3] = ["internet/src", "netbox", "Cargo.lock"];
+const SOURCES_OF_ENCRYPTION: [&str; 5] =
+    ["internet/src", "netbox", "tls/src", "tlsbox", "Cargo.lock"];
 const USER_TARGET: &str = "aarch64-unknown-none";
 const LOADABLE: u32 = 1;
 const EXECUTABLE: u32 = 1;
@@ -88,6 +91,13 @@ fn main() {
         (&STORAGE, &["user", "storebox"], &SOURCES_OF_STORAGE)
     } else if env::var_os("CARGO_FEATURE_INTERNET").is_some() {
         (&INTERNET, &["user", "netbox"], &SOURCES_OF_INTERNET)
+    } else if env::var_os("CARGO_FEATURE_ENCRYPTION").is_some() {
+        println!("cargo:rerun-if-env-changed=CHOSCORMOBILE_TEST_AUTHORITY");
+        (
+            &ENCRYPTION,
+            &["user", "netbox", "tlsbox"],
+            &SOURCES_OF_ENCRYPTION,
+        )
     } else if env::var_os("CARGO_FEATURE_STORM").is_some() {
         (&STORM, &["user"], &[])
     } else {

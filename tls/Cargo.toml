@@ -6,6 +6,7 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+choscormobile-internet = { path = "../internet" }
 aes-gcm = { version = "0.11", default-features = false, features = ["aes"] }
 chacha20poly1305 = { version = "0.11", default-features = false }
 ed25519-dalek = { version = "3", default-features = false }
@@ -15,6 +16,7 @@ p256 = { version = "0.14", default-features = false, features = ["ecdsa", "ecdh"
 p384 = { version = "0.14", default-features = false, features = ["ecdsa"] }
 rsa = { version = "0.10", default-features = false, features = ["pkcs1v15"] }
 rustls = { version = "0.23.49", default-features = false }
+rustls-webpki = { version = "0.103", default-features = false, features = ["alloc"] }
 sha2 = { version = "0.11", default-features = false, features = ["oid"] }
 webpki-roots = "1"
 x25519-dalek = { version = "3", default-features = false, features = ["static_secrets", "zeroize"] }
@@ -22,7 +24,6 @@ zeroize = { version = "1", default-features = false }
 
 [dev-dependencies]
 rustls = { version = "0.23.49", default-features = false, features = ["std"] }
-rustls-webpki = { version = "0.103", default-features = false, features = ["alloc"] }
 
 [lib]
 doctest = false

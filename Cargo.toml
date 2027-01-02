@@ -30,6 +30,7 @@ members = [
     "storebox",
     "textbox",
     "tls",
+    "tlsbox",
     "touch",
     "ui",
     "user",

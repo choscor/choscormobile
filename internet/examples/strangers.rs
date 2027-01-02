@@ -14,14 +14,17 @@ use choscormobile_internet::udp::Datagram;
 use core::net::Ipv4Addr;
 use home::{Dice, Habits, Home, PHONE, Phone, ROUTER, datagram_to_phone, segment_to_phone};
 use std::env;
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Write as _};
 use std::os::unix::net::UnixDatagram;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::thread::sleep;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const FALSE_PACKETS_PER_ANSWER: usize = 30;
 const LONGEST: usize = 2048;
 const SMALLEST: usize = 60;
+const NO_BUFFER_SPACE_ON_MAC: i32 = 55;
 const SEED: u64 = 0x57A6_E255;
 
 struct Nobody;
@@ -61,18 +64,29 @@ fn main() -> io::Result<()> {
             let place = dice.below(FALSE_PACKETS_PER_ANSWER);
             for number in 0..FALSE_PACKETS_PER_ANSWER {
                 if number == place {
-                    socket.send_to(&answer, phone)?;
+                    deliver(&socket, &answer, phone)?;
                 }
                 let packet = false_packet(&answer, &mut dice);
                 if says_something_else(&answer, &packet) {
                     continue;
                 }
-                socket.send_to(&packet, phone)?;
+                deliver(&socket, &packet, phone)?;
             }
         }
         home.seen.clear();
         home.names.clear();
         home.received.clear();
+    }
+}
+
+fn deliver(socket: &UnixDatagram, packet: &[u8], phone: &OsStr) -> io::Result<()> {
+    loop {
+        match socket.send_to(packet, phone) {
+            Err(error) if error.raw_os_error() == Some(NO_BUFFER_SPACE_ON_MAC) => {
+                sleep(Duration::from_micros(200));
+            }
+            sent => return sent.map(drop),
+        }
     }
 }
 

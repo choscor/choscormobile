@@ -25,7 +25,7 @@ const OPENING: u64 = 1;
 const IS_OPEN: u64 = 2;
 const FAILED: u64 = 3;
 
-const PROBLEMS: [Problem; 7] = [
+pub const PROBLEMS: [Problem; 7] = [
     Problem::NoSuchName,
     Problem::NoNameServer,
     Problem::NoNetwork,
@@ -229,13 +229,15 @@ pub fn count_from_words([kind, count, ..]: Words) -> Option<usize> {
     (kind == DONE).then_some(count)
 }
 
-fn number_of<Value: PartialEq>(all: &[Value], wanted: &Value) -> u64 {
+#[must_use]
+pub fn number_of<Value: PartialEq>(all: &[Value], wanted: &Value) -> u64 {
     all.iter()
         .zip(0..)
         .find_map(|(value, number)| (value == wanted).then_some(number))
         .unwrap_or(u64::MAX)
 }
 
-fn named<Value: Copy>(all: &[Value], number: u64) -> Option<Value> {
+#[must_use]
+pub fn named<Value: Copy>(all: &[Value], number: u64) -> Option<Value> {
     all.get(usize::try_from(number).ok()?).copied()
 }

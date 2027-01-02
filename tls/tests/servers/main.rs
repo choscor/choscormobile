@@ -1,5 +1,7 @@
+mod lines;
 mod recorded;
 mod server;
+mod wire;
 
 use choscormobile_tls::channel::{
     Channel, Failure, MOST_INCOMING, MOST_TO_READ, MOST_TO_SEND, Read, Trust,

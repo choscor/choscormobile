@@ -355,15 +355,27 @@ impl Server {
         }
     }
 
-    pub fn connect(&self, trust: &Trust, host: &str) -> Line {
+    pub const fn port(&self) -> u16 {
+        self.port
+    }
+
+    pub fn wait_until_it_listens(&self) {
+        drop(self.reach());
+    }
+
+    fn reach(&self) -> TcpStream {
         let give_up = Instant::now() + MOST_WAITING;
-        let stream = loop {
+        loop {
             match TcpStream::connect(("127.0.0.1", self.port)) {
-                Ok(stream) => break stream,
+                Ok(stream) => return stream,
                 Err(error) => assert!(Instant::now() < give_up, "{error}"),
             }
             std::thread::sleep(Duration::from_millis(5));
-        };
+        }
+    }
+
+    pub fn connect(&self, trust: &Trust, host: &str) -> Line {
+        let stream = self.reach();
         stream.set_read_timeout(Some(MOST_WAITING)).unwrap();
         Line {
             stream,
