@@ -290,6 +290,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "choscormobile-script"
+version = "0.0.0"
+dependencies = [
+ "choscormobile-math",
+]
+
+[[package]]
 name = "choscormobile-settings"
 version = "0.0.0"
 
