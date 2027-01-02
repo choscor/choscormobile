@@ -7,14 +7,17 @@ use choscormobile_sms::client::{
     Request, WRITTEN_PER_REQUEST, heading_from, is_done, sent_from, state_from,
 };
 use choscormobile_sms::outbox::State;
-use choscormobile_user::kernel::{Slot, call, drop_right};
+use choscormobile_user::kernel::{Slot, call_within, drop_right};
 use choscormobile_user::texts::claim_texts;
+use core::cell::Cell;
 
 const WORD: usize = size_of::<u64>();
+const PATIENCE_IN_SECONDS: u64 = 15;
 
 pub struct TextService {
     right: Slot,
     pub has_changed: bool,
+    is_silent: Cell<bool>,
 }
 
 impl TextService {
@@ -22,11 +25,17 @@ impl TextService {
         claim_texts(keeper, ticket).map(|right| Self {
             right,
             has_changed: true,
+            is_silent: Cell::new(false),
         })
     }
 
     fn ask(&self, request: Request) -> Option<[u64; 4]> {
-        let answer = call(self.right, Message(request.to_words()));
+        if self.is_silent.get() {
+            return None;
+        }
+        let request = Message(request.to_words());
+        let answer = call_within(PATIENCE_IN_SECONDS, self.right, request);
+        self.is_silent.set(answer.status == Status::DeadlinePassed);
         (answer.status == Status::Completed).then_some(answer.message.0)
     }
 }

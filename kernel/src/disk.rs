@@ -72,3 +72,7 @@ pub fn look_at_requests() -> bool {
 pub fn take_interrupt(slot: usize) -> bool {
     DISK.take_interrupt(slot)
 }
+
+pub fn listen_again() {
+    DISK.listen_again();
+}

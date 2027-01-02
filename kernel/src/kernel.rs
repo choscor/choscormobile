@@ -153,6 +153,16 @@ pub struct Kernel {
     sound_interrupts: u32,
 }
 
+fn listen_again(endpoint: EndpointId) {
+    match endpoint {
+        TOUCH_ENDPOINT => touch::listen_again(),
+        DISK_ENDPOINT => disk::listen_again(),
+        NETWORK_ENDPOINT => netcard::listen_again(),
+        SPEAKER_ENDPOINT => sound::listen_again(),
+        _ => {}
+    }
+}
+
 impl Kernel {
     pub const fn new(frames: &'static mut Frames) -> Self {
         Self {
@@ -472,7 +482,7 @@ impl Kernel {
         interrupts::handle(|interrupt| {
             self.handle_device(interrupt);
         });
-        self.wake_receivers_past_their_deadline();
+        self.wake_whoever_is_past_a_deadline();
     }
 
     fn handle_device(&mut self, interrupt: Interrupt) -> Option<ProcessId> {
@@ -491,10 +501,11 @@ impl Kernel {
             Interrupt::Device { slot } if disk::take_interrupt(slot) => DISK_ENDPOINT,
             Interrupt::Device { slot } if netcard::take_interrupt(slot) => NETWORK_ENDPOINT,
             Interrupt::Device { slot } if sound::take_interrupt(slot) => SPEAKER_ENDPOINT,
-            Interrupt::Device { .. }
-            | Interrupt::Timer
-            | Interrupt::AnotherCore
-            | Interrupt::Unexpected => return None,
+            Interrupt::Device { slot } => {
+                interrupts::disable_device(slot);
+                return None;
+            }
+            Interrupt::Timer | Interrupt::AnotherCore | Interrupt::Unexpected => return None,
         };
         #[cfg(feature = "crash")]
         if endpoint == SPEAKER_ENDPOINT {
@@ -511,7 +522,7 @@ impl Kernel {
     }
 
     fn handle_timer(&mut self) -> bool {
-        self.wake_receivers_past_their_deadline();
+        self.wake_whoever_is_past_a_deadline();
         self.charge_current();
         let slice_is_over = processor::clock_ticks() >= self.slice_ends[self.core];
         if slice_is_over {
@@ -521,10 +532,13 @@ impl Kernel {
         slice_is_over
     }
 
-    fn wake_receivers_past_their_deadline(&mut self) {
+    fn wake_whoever_is_past_a_deadline(&mut self) {
         let now = processor::clock_ticks();
         while let Some(process) = self.waits.past_deadline(now) {
             self.waits.stop_waiting(process);
+            self.system
+                .stop_calling(process, Status::DeadlinePassed)
+                .expect(RIGHT_MOMENT);
             self.wake(process, Status::DeadlinePassed);
         }
     }
@@ -594,7 +608,13 @@ impl Kernel {
 
     fn take_notice(&mut self, server: ProcessId, slot: u64) -> bool {
         match self.system.capability(server, slot) {
-            Capability::Receive { endpoint } => self.waits.take_notice(endpoint),
+            Capability::Receive { endpoint } => {
+                let was_there = self.waits.take_notice(endpoint);
+                if !was_there {
+                    listen_again(endpoint);
+                }
+                was_there
+            }
             _ => false,
         }
     }
@@ -621,14 +641,17 @@ impl Kernel {
         processor::interrupt_at(self.cores.plan_alarm(self.core, latest, deadline));
     }
 
-    fn note_deadline(&mut self, receiver: ProcessId, deadline: u64) {
+    fn note_deadline(&mut self, waiter: ProcessId, deadline: u64) {
         let waiting = matches!(
-            self.system.processes[receiver.index()].activity,
-            Activity::Receiving { .. } | Activity::Paused
+            self.system.processes[waiter.index()].activity,
+            Activity::Receiving { .. }
+                | Activity::Paused
+                | Activity::Sending { .. }
+                | Activity::AwaitingReply { .. }
         );
         if waiting && deadline != 0 {
-            self.waits.wait_until(receiver, deadline);
-            self.wake_receivers_past_their_deadline();
+            self.waits.wait_until(waiter, deadline);
+            self.wake_whoever_is_past_a_deadline();
             self.set_timer(self.slice_ends[self.core]);
         }
     }
@@ -651,6 +674,7 @@ impl Kernel {
         match number {
             Some(KernelCall::Call) => {
                 self.system.call(caller, slot, parcel).expect(RIGHT_MOMENT);
+                self.note_deadline(caller, context.deadline());
                 match self.system.processes[caller.index()].activity {
                     Activity::AwaitingReply { server } => Some(server),
                     _ => None,

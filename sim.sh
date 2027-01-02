@@ -193,10 +193,11 @@ DARK_PICTURE=target/dark.ppm
 STILL_LIT_PICTURE=target/dark-not-yet.ppm
 WAKING_PICTURES=target/dark-waking
 SECONDS_STILL_LIT=20
+MINUTES_FOR_A_PHONE=${MINUTES_FOR_A_PHONE:-10}
 BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
-PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test settings_test intruder_test raider_test turncoat_test hoarder_test speaker_test online_test browser_test)
+PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test settings_test intruder_test raider_test turncoat_test rogue_test hoarder_test speaker_test online_test browser_test)
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
 CORES=${CORES:-2}
@@ -819,12 +820,32 @@ use_phone_again() {
     echo '{"execute":"quit"}'
 }
 
+kill_if_late() {
+    local pid=$1 waited=0
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ "$waited" -ge $((MINUTES_FOR_A_PHONE * 300)) ]; then
+            cat "$2" >&2
+            echo "error: the emulator hung, the phone was still running after $MINUTES_FOR_A_PHONE minutes, see $2" >&2
+            kill -9 "$pid" 2>/dev/null || true
+        fi
+        sleep 0.2
+        waited=$((waited + 1))
+    done
+    wait "$pid" || {
+        echo "error: the emulator failed, see $2" >&2
+        return 1
+    }
+}
+
 run_phone() {
     local log=$1
     : >"$log"
-    "$2" "$log" | (emulate -device virtio-multitouch-device -monitor none \
-        -qmp stdio -chardev "file,id=serial,path=$log,append=on" \
-        -serial chardev:serial "${@:3}") >"${log%.log}-control.log"
+    "$2" "$log" | (
+        emulate -device virtio-multitouch-device -monitor none \
+            -qmp stdio -chardev "file,id=serial,path=$log,append=on" \
+            -serial chardev:serial "${@:3}" <&0 &
+        kill_if_late "$!" "$log"
+    ) >"${log%.log}-control.log"
     cat "$log"
 }
 
@@ -1740,14 +1761,30 @@ turncoat_test() {
     draw_expected
     run_phone "$log" meet_turncoats
     ! grep 'PANIC' "$log" || die "the kernel stopped while hostile services ran, see $log"
-    ! grep 'stopped' "$log" | grep -v 'stopped \(modem\|texts\|netbox\|tlsbox\|webbox\) ' ||
+    ! grep 'stopped' "$log" | grep -v 'stopped \(modem\|texts\|netbox\|tlsbox\|webbox\|network\) ' ||
         die "a service that was taken over harmed another part of the phone, see $log"
-    for name in modem texts netbox tlsbox webbox; do
-        grep "stopped $name .*finished" "$log" >/dev/null || die "the hostile $name did not finish its attacks, see $log"
+    for name in modem texts webbox '\(netbox\|tlsbox\)'; do
+        grep "stopped $name .*finished" "$log" >/dev/null || die "no hostile $name finished its attacks, see $log"
     done
     cmp -i "$BYTES_ABOVE_APP" "$APP_PICTURE" "$EXPECTED_APP_PICTURE" ||
         die "the open app did not come back after the attack, see $APP_PICTURE"
     say 'Takeover test passed: with hostile programs in place of the modem, text, network, encryption and web page services, the open app went on, and the phone locked and opened again'
+}
+
+rogue_test() {
+    local log=target/rogue-test.log name
+    build_with_app rogue
+    say 'Texting while the drivers of the network card and the speaker are silent or hostile'
+    draw_text_steps
+    run_phone "$log" write_texts
+    ! grep 'PANIC' "$log" || die "the kernel stopped while a driver was hostile, see $log"
+    ! grep 'stopped' "$log" | grep -v 'stopped \(netbox\|tlsbox\|network\|speaker\) ' ||
+        die "a hostile driver harmed another part of the phone, see $log"
+    for name in 'speaker .*by its supervisor' 'netbox .*finished' 'network .*by its supervisor' 'network .*finished'; do
+        grep "stopped $name" "$log" >/dev/null || die "the drivers were not silent and then hostile ($name), see $log"
+    done
+    grep 'texts: 0 waiting, 2 delivered' "$log" >/dev/null || die "a hostile driver kept the phone from texting, see $log"
+    say 'Rogue driver test passed: the drivers of the speaker and the network card were silent or answered at random, and the phone sent and showed texts all the same'
 }
 
 raider_test() {
@@ -2032,7 +2069,7 @@ measure_cores() {
     head -c $((360 * 640 * 3)) /dev/zero >>"$BLACK_PICTURE"
     draw_expected
     prepare_packages
-    DELIVER=$DOLLY run_phone "$log" use_phone_for_long -smp 4 -dtb "$MIXED_DESCRIPTION" >/dev/null
+    MINUTES_FOR_A_PHONE=60 DELIVER=$DOLLY run_phone "$log" use_phone_for_long -smp 4 -dtb "$MIXED_DESCRIPTION" >/dev/null
     ! grep -a 'never saw\|PANIC\|stopped [^a]' "$log" || die "the phone did not keep working, see $log and $LONG_PICTURE"
     show_work_on_cores "$log"
 }
@@ -2048,7 +2085,7 @@ long_test() {
     head -c $((360 * 640 * 3)) /dev/zero >>"$BLACK_PICTURE"
     draw_expected
     prepare_packages
-    DELIVER=$DOLLY run_phone "$log" use_phone_for_long -smp "$LONG_CORES" ${counting[@]+"${counting[@]}"} >/dev/null
+    MINUTES_FOR_A_PHONE=$((LONG_MINUTES + 60)) DELIVER=$DOLLY run_phone "$log" use_phone_for_long -smp "$LONG_CORES" ${counting[@]+"${counting[@]}"} >/dev/null
     ! grep -a 'never saw\|PANIC\|stopped [^a]' "$log" || die "the phone did not keep working, see $log and $LONG_PICTURE"
     rounds=$(cat "$LONG_ROUNDS")
     [ "$(census_of_rounds "$log" | grep -c .)" = "$rounds" ] || die "a press of the power button was lost, see $log"

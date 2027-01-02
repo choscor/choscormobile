@@ -11,7 +11,7 @@ use choscormobile_user::echo::{
     SPIN_FOREVER,
 };
 use choscormobile_user::kernel::{
-    Slot, call, call_with_right, create_send_right, drop_right, enter_kernel, freeze,
+    Slot, call, call_until, call_with_right, create_send_right, drop_right, enter_kernel, freeze,
     give_pages_back, is_stopped, map_memory, map_pages, notify, power_off, random_words, receive,
     receive_until, reply, restart, start_device, stop, thaw, unix_time_ns, wait_for_notice,
     wait_for_stop, yield_now,
@@ -314,6 +314,17 @@ fn check_supervision(checks: &mut Checks) {
         "a service can wait and still answer its caller",
         late.status == Status::Completed && late.message.0[0] == Status::DeadlinePassed as u64,
     );
+    let soon = ticks() + ticks_per_second() / 200;
+    let gave_up = call_until(soon, SPARE, Message([ANSWER_LATE, 0, 0, 0]));
+    let came_back_at = ticks();
+    let next = argument_of_spare();
+    checks.record(
+        "a caller stops waiting at its deadline, and gets the right answer to its next call",
+        gave_up.status == Status::DeadlinePassed
+            && came_back_at >= soon
+            && next.status == Status::Completed
+            && next.message.0[0] == 41,
+    );
     checks.record(
         "nobody can wait for notices without the right to receive them",
         wait_for_notice(SPARE, long_ago) == Status::Denied,
@@ -547,7 +558,7 @@ fn check_sound(checks: &mut Checks) {
         receive_until(OWN_REQUESTS, end);
     };
     let was_silent = !speaker.is_playing();
-    let has_started = speaker.play(Tone::Alarm);
+    let has_started = speaker.play(Tone::Alarm) == Some(true);
     for _ in 0..LOOKS_AT_ALARM {
         wait(MILLISECONDS_BETWEEN_LOOKS);
     }
@@ -557,7 +568,7 @@ fn check_sound(checks: &mut Checks) {
         "an alarm sounds until it is silenced",
         was_silent && has_started && goes_on && !speaker.is_playing(),
     );
-    let has_started = speaker.play(Tone::Message);
+    let has_started = speaker.play(Tone::Message) == Some(true);
     let give_up = ticks() + SECONDS_OF_MESSAGE * ticks_per_second();
     while speaker.is_playing() && ticks() < give_up {
         wait(MILLISECONDS_BETWEEN_LOOKS);

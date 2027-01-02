@@ -19,6 +19,7 @@ const ACCEPT_EVERY_PRIORITY: u32 = 0xFF;
 const CONTROL: u64 = INTERRUPT_DISTRIBUTOR;
 const GROUPS: u64 = INTERRUPT_DISTRIBUTOR + 0x80;
 const ENABLE: u64 = INTERRUPT_DISTRIBUTOR + 0x100;
+const DISABLE: u64 = INTERRUPT_DISTRIBUTOR + 0x180;
 const PRIORITIES: u64 = INTERRUPT_DISTRIBUTOR + 0x400;
 const TARGETS: u64 = INTERRUPT_DISTRIBUTOR + 0x800;
 const TRIGGERS: u64 = INTERRUPT_DISTRIBUTOR + 0xC00;
@@ -177,6 +178,19 @@ pub fn interrupt_every_core() {
 pub fn enable_device(slot: usize) {
     assert!(slot < DEVICE_SLOTS);
     enable(FIRST_DEVICE_INTERRUPT + slot as u32);
+}
+
+#[expect(clippy::cast_possible_truncation)]
+pub fn disable_device(slot: usize) {
+    assert!(slot < DEVICE_SLOTS);
+    let number = FIRST_DEVICE_INTERRUPT + slot as u32;
+    write_register(DISABLE + u64::from(number / 32) * 4, 1 << (number % 32));
+}
+
+pub fn listen_to_device_again(slot: usize) {
+    assert!(slot < DEVICE_SLOTS);
+    let number = FIRST_DEVICE_INTERRUPT as usize + slot;
+    write_register(ENABLE + number as u64 / 32 * 4, 1 << (number % 32));
 }
 
 pub fn enable_button() {

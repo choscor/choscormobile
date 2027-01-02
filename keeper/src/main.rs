@@ -34,7 +34,7 @@ use choscormobile_user::shell::{
 };
 use choscormobile_user::store::{Answer, OPEN_WORDS, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
-use choscormobile_user::texts::wants_texts;
+use choscormobile_user::texts::{says_modem_is_silent, wants_texts};
 use core::fmt::Write as _;
 
 static BUILT_IN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/apps.pack"));
@@ -51,6 +51,14 @@ const NETWORK_SUPERVISION: Slot = Slot(8);
 const ENCRYPTION_SUPERVISION: Slot = Slot(9);
 const ENCRYPTION: Slot = Slot(10);
 const PAGES_SUPERVISION: Slot = Slot(11);
+const DRIVER_SUPERVISION: Slot = Slot(12);
+const INTERNET_GROUP: &[Slot] = &[
+    DRIVER_SUPERVISION,
+    NETWORK_SUPERVISION,
+    ENCRYPTION_SUPERVISION,
+];
+const RESTARTED_TOGETHER: [&[Slot]; 3] =
+    [&[MODEM_SUPERVISION], &[TEXTS_SUPERVISION], INTERNET_GROUP];
 const MOST_RESTARTS: u8 = 8;
 const MOST_RESTARTS_OF_PAGES: u8 = 100;
 const WINDOW_OF_TEXTS: u8 = WINDOW + 1;
@@ -84,7 +92,7 @@ struct Keeper {
     board: Board,
     live: Live,
     about_apps: String,
-    restarts_left: u8,
+    restarts_left: [u8; RESTARTED_TOGETHER.len()],
     restarts_of_pages_left: u8,
 }
 
@@ -105,7 +113,7 @@ fn main(_: u64) {
         board: Board::default(),
         live: Live::default(),
         about_apps: String::new(),
-        restarts_left: MOST_RESTARTS,
+        restarts_left: [MOST_RESTARTS; RESTARTED_TOGETHER.len()],
         restarts_of_pages_left: MOST_RESTARTS_OF_PAGES,
     };
     let _ = keeper.store.lock();
@@ -190,15 +198,15 @@ const fn area_of(app: u32) -> Option<u32> {
 
 impl Keeper {
     fn restart_stopped(&mut self) {
-        for process in [
-            MODEM_SUPERVISION,
-            TEXTS_SUPERVISION,
-            NETWORK_SUPERVISION,
-            ENCRYPTION_SUPERVISION,
-        ] {
-            if self.restarts_left > 0 && is_stopped(process) {
-                self.restarts_left -= 1;
-                restart(process, 0);
+        for (group, left) in RESTARTED_TOGETHER.into_iter().zip(&mut self.restarts_left) {
+            if *left > 0 && group.iter().any(|process| is_stopped(*process)) {
+                *left -= 1;
+                for process in group {
+                    stop(*process);
+                }
+                for process in group {
+                    restart(*process, 0);
+                }
             }
         }
         if self.restarts_of_pages_left > 0 && is_stopped(PAGES_SUPERVISION) {
@@ -248,6 +256,11 @@ impl Keeper {
                 Some(app) => self.learn_widgets(app),
                 None => {}
             }
+            return;
+        }
+        if request.badge == TEXTS_BADGE && says_modem_is_silent(request.message.0) {
+            stop(MODEM_SUPERVISION);
+            reply(Message::default());
             return;
         }
         if request.badge == TEXTS_BADGE {
@@ -482,7 +495,7 @@ impl Keeper {
     fn open(&mut self, answer: Result<(), Answer>) {
         let outcome = match answer {
             Ok(()) => {
-                self.restarts_left = MOST_RESTARTS;
+                self.restarts_left = [MOST_RESTARTS; RESTARTED_TOGETHER.len()];
                 self.restarts_of_pages_left = MOST_RESTARTS_OF_PAGES;
                 notify(TEXTS);
                 self.load_catalog();

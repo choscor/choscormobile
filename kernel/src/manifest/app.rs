@@ -12,8 +12,8 @@ use super::{
     speaker, touch, with_regions_of_services,
 };
 use crate::programs::{
-    APPBOX, HOARDER, INTRUDER, KEEPER, MODEMBOX, Program, RAIDER, SHELL_SERVICE, STOREBOX, TEXTBOX,
-    TURNCOAT,
+    APPBOX, HOARDER, INTRUDER, KEEPER, MODEMBOX, Program, RAIDER, ROGUE, SHELL_SERVICE, STOREBOX,
+    TEXTBOX, TURNCOAT,
 };
 use choscormobile_kcore::capability::{Badge, Capability};
 use choscormobile_kcore::cores::Pace;
@@ -83,13 +83,24 @@ const ENCRYPTION_PROGRAM: &Program = &crate::programs::TLSBOX;
 #[cfg(feature = "online")]
 const ENCRYPTION_PROGRAM: &Program = &crate::programs::TLSBOX_ON_TRIAL;
 const WITH_KEEPER: u64 = 1;
-const TURNCOATS: [usize; 5] = [
-    MODEM_PROCESS,
-    TEXTS_PROCESS,
-    NETBOX_PROCESS,
-    TLSBOX_PROCESS,
-    WEBBOX_PROCESS,
-];
+const TAKEN_OVER: &[usize] = if cfg!(feature = "turncoat") {
+    &[
+        MODEM_PROCESS,
+        TEXTS_PROCESS,
+        NETBOX_PROCESS,
+        TLSBOX_PROCESS,
+        WEBBOX_PROCESS,
+    ]
+} else if cfg!(feature = "rogue") {
+    &[NETWORK_PROCESS, SPEAKER_PROCESS]
+} else {
+    &[]
+};
+const WHO_TAKES_OVER: &Program = if cfg!(feature = "rogue") {
+    &ROGUE
+} else {
+    &TURNCOAT
+};
 const SURFACE_ADDRESS: u64 = 0x6700_0000;
 const SURFACES_TO_READ_ADDRESS: u64 = 0x6800_0000;
 
@@ -127,7 +138,7 @@ static VIEWS_OF_KEEPER: [View; 3] = [
         is_cleared_on_start: false,
     },
 ];
-static RIGHTS_OF_KEEPER: [Capability; 12] = [
+static RIGHTS_OF_KEEPER: [Capability; 13] = [
     receive_at(KEEPER_PROCESS),
     Capability::Send {
         endpoint: endpoint_of(SHELL_PROCESS),
@@ -149,6 +160,7 @@ static RIGHTS_OF_KEEPER: [Capability; 12] = [
     supervise(TLSBOX_PROCESS),
     call_tlsbox(TLSBOX_PROCESS, MANAGER_OF_INTERNET),
     supervise(WEBBOX_PROCESS),
+    supervise(NETWORK_PROCESS),
 ];
 static VIEWS_OF_TEXTS: [View; 2] = [window_of(WINDOW_OF_TEXTS), MODEM_VIEW];
 static VIEWS_OF_MODEM: [View; 1] = [MODEM_VIEW];
@@ -423,6 +435,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
     entries[DISK_PROCESS] = disk();
     entries[NETWORK_PROCESS] = Entry {
         granted: &RIGHTS_OF_DRIVER,
+        reports_to: Some(endpoint_of(KEEPER_PROCESS)),
         ..network()
     };
     entries[SPEAKER_PROCESS] = Entry {
@@ -490,12 +503,10 @@ const fn every_entry() -> [Entry; PROCESSES] {
         views: &VIEWS_OF_SHELL,
         ..service("shell", &SHELL_SERVICE, &RIGHTS_OF_SHELL)
     };
-    if cfg!(feature = "turncoat") {
-        let mut role = 0;
-        while role < TURNCOATS.len() {
-            entries[TURNCOATS[role]].program = &TURNCOAT;
-            role += 1;
-        }
+    let mut place = 0;
+    while place < TAKEN_OVER.len() {
+        entries[TAKEN_OVER[place]].program = WHO_TAKES_OVER;
+        place += 1;
     }
     entries
 }

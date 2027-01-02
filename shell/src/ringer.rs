@@ -1,5 +1,6 @@
 pub const LONGEST_RING: u32 = 600_000;
 pub const MOST_REVIVALS: u8 = 10;
+const PRICE_OF_SILENCE: u8 = MOST_REVIVALS / 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ringer {
@@ -33,6 +34,12 @@ impl Ringer {
         let may_revive = *revivals > 0;
         *revivals = revivals.saturating_sub(1);
         may_revive
+    }
+
+    pub const fn speaker_did_not_answer(&mut self) {
+        if let Self::Loud { revivals, .. } = self {
+            *revivals = revivals.saturating_sub(PRICE_OF_SILENCE);
+        }
     }
 
     #[must_use]

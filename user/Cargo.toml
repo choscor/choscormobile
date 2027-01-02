@@ -87,6 +87,12 @@ test = false
 bench = false
 
 [[bin]]
+name = "choscormobile-rogue"
+path = "src/bin/rogue.rs"
+test = false
+bench = false
+
+[[bin]]
 name = "choscormobile-turncoat"
 path = "src/bin/turncoat.rs"
 test = false

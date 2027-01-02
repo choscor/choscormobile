@@ -19,6 +19,7 @@ raider = ["app"]
 storage = []
 storm = []
 turncoat = ["app"]
+rogue = ["app"]
 
 [dependencies]
 choscormobile-disk = { path = "../disk" }

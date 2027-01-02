@@ -1,4 +1,4 @@
-use crate::kernel::{Slot, call};
+use crate::kernel::{Slot, call_or_exit};
 use crate::layout::{NET_RECEIVED, NET_TO_SEND};
 use choscormobile_kcore::system::{Message, Status};
 pub use choscormobile_netcard::frame::{LONGEST, SHORTEST};
@@ -9,6 +9,7 @@ pub const SEND: u64 = 2;
 pub const TAKE_RECEIVED: u64 = 3;
 pub const FIND_FREE: u64 = 4;
 pub const ADDRESS_BYTES: usize = 6;
+const PATIENCE_IN_SECONDS: u64 = 5;
 
 pub struct NetworkCard {
     driver: Slot,
@@ -60,7 +61,7 @@ impl NetworkCard {
     }
 
     fn ask(&self, request: [u64; 4]) -> Option<[u64; 4]> {
-        let answer = call(self.driver, Message(request));
+        let answer = call_or_exit(PATIENCE_IN_SECONDS, self.driver, Message(request));
         (answer.status == Status::Completed && answer.message.0[0] == 1).then_some(answer.message.0)
     }
 }
