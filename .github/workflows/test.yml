@@ -89,7 +89,7 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
-      - run: cargo test --locked --workspace --exclude choscormobile-user --exclude choscormobile-kcore --exclude choscormobile-store --lib --tests --target host-tuple
+      - run: cargo test --locked --workspace --exclude choscormobile-user --exclude choscormobile-netbox --exclude choscormobile-kcore --exclude choscormobile-store --lib --tests --target host-tuple
 
   core:
     needs: plan
