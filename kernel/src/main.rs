@@ -27,10 +27,12 @@ mod virtio;
 use board::KERNEL_HAS_OWN_TABLES;
 use choscormobile_kcore::capability::ProcessId;
 use choscormobile_kcore::guessing::{Protection, protection_for};
+use choscormobile_notice::SECONDS_TO_READ_A_FAILURE;
 use core::arch::global_asm;
 use core::fmt::Write as _;
 use core::panic::PanicInfo;
 use core::ptr::addr_of_mut;
+use core::sync::atomic::{AtomicBool, Ordering};
 use kernel::{Context, Frames, Kernel};
 use lock::{Guard, Locked, MOST_CORES};
 use phone::Description;
@@ -45,6 +47,8 @@ global_asm!(
 
 const SYNCHRONOUS: u64 = 0;
 const INTERRUPT: u64 = 1;
+
+static HAS_FAILED: AtomicBool = AtomicBool::new(false);
 
 static mut FRAMES: Frames = Frames::new();
 static KERNEL: Locked<Kernel> = Locked::new(Kernel::new(unsafe { &mut *addr_of_mut!(FRAMES) }));
@@ -181,5 +185,11 @@ extern "C" fn handle_kernel_fault(cause: u64, instruction: u64, address: u64) ->
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     let _ = writeln!(board::Serial, "\nKERNEL PANIC: {info}");
+    if !HAS_FAILED.swap(true, Ordering::Relaxed) {
+        interrupts::interrupt_every_core();
+        if screen::show_failure(info) {
+            processor::wait(SECONDS_TO_READ_A_FAILURE * 1000);
+        }
+    }
     board::power_off()
 }

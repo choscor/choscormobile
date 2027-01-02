@@ -17,6 +17,7 @@ members = [
     "modem",
     "netbox",
     "netcard",
+    "notice",
     "package",
     "settings",
     "shell",

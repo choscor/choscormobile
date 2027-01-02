@@ -167,6 +167,12 @@ pub fn interrupt_core(core: usize) {
     }
 }
 
+pub fn interrupt_every_core() {
+    for core in (0..MOST_CORES).filter(|core| CALLS[*core].load(Ordering::Relaxed) != 0) {
+        interrupt_core(core);
+    }
+}
+
 #[expect(clippy::cast_possible_truncation)]
 pub fn enable_device(slot: usize) {
     assert!(slot < DEVICE_SLOTS);

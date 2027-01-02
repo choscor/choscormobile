@@ -23,6 +23,7 @@ choscormobile-kcore = { path = "../kcore" }
 choscormobile-lock = { path = "../lock" }
 choscormobile-settings = { path = "../settings" }
 choscormobile-netcard = { path = "../netcard" }
+choscormobile-notice = { path = "../notice" }
 choscormobile-sound = { path = "../sound" }
 choscormobile-touch = { path = "../touch" }
 

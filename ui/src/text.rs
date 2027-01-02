@@ -2,7 +2,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use crate::font::{Face, GlyphId};
-use crate::geometry::{Point, Rect, Size};
+use crate::geometry::{PixelRect, Point, Rect, Size};
 use crate::icon::Icon;
 use crate::num::{count_to_f32, index, round, to_f32};
 use crate::path::{Mask, Path};
@@ -554,4 +554,34 @@ fn fitting<'a>(letters: impl Iterator<Item = &'a Letter>, room: f32) -> usize {
             used <= room
         })
         .count()
+}
+
+pub struct Dots {
+    pub advance: f32,
+    pub places: Vec<(i32, i32)>,
+}
+
+#[must_use]
+pub fn dots_of(letter: char, pixels_per_em: f32, least_ink: u8) -> Option<Dots> {
+    let face = Face::parse(SEMIBOLD)?;
+    let glyph = face.glyph(letter);
+    let mask = face.outline(glyph).rasterize(|point| Point {
+        x: point.x * pixels_per_em,
+        y: point.y * pixels_per_em,
+    });
+    let PixelRect {
+        left,
+        top,
+        right,
+        bottom,
+    } = mask.bounds;
+    let places = (top..bottom).flat_map(|y| (left..right).map(move |x| (x, y)));
+    Some(Dots {
+        advance: face.advance(glyph) * pixels_per_em,
+        places: places
+            .zip(&mask.coverage)
+            .filter(|(_, ink)| **ink >= least_ink)
+            .map(|(place, _)| place)
+            .collect(),
+    })
 }

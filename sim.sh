@@ -143,6 +143,8 @@ MOST_GUESSES=20
 RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
 BOOT_TIMEOUT_SECONDS=30
+SECONDS_TO_DRAW_A_FAILURE=3
+FAILURE_CONTROL=target/failure-control.log
 STORM_TIMEOUT_SECONDS=300
 LATEST_WAKE_IN_STORM=9999999
 STORMS=${STORMS:-1}
@@ -510,6 +512,30 @@ history_is_replaced() {
         END { exit !found }' "$1"
 }
 
+watch_the_failure() {
+    echo '{"execute":"qmp_capabilities"}'
+    wait_for_line PANIC "$1"
+    sleep "$SECONDS_TO_DRAW_A_FAILURE"
+    take_picture "$2"
+    wait_for_line SHUTDOWN "$FAILURE_CONTROL"
+    grep SHUTDOWN "$FAILURE_CONTROL" >/dev/null || echo '{"execute":"quit"}'
+}
+
+failure_is_on_the_screen() {
+    local log=$1 shown=$PWD/target/failure.ppm expected=target/failure-expected.ppm
+    say 'Showing on the screen why the phone stops'
+    : >"$log"
+    : >"$FAILURE_CONTROL"
+    rm -f "$shown"
+    watch_the_failure "$log" "$shown" |
+        (PROCESSOR=cortex-a57 emulate -monitor none -qmp stdio -serial "file:$log") >"$FAILURE_CONTROL"
+    grep '"guest-shutdown"' "$FAILURE_CONTROL" >/dev/null || die 'the phone did not turn off after it stopped'
+    tr -d '\r' <"$log" | sed -n '/^KERNEL PANIC: /,$ { s/^KERNEL PANIC: //; p; }' |
+        rustup run "$RUST_VERSION" cargo run --quiet --locked --target host-tuple --target-dir "$HOST_BUILD" \
+            --package choscormobile-notice --example failure >"$expected"
+    cmp "$shown" "$expected" || die "the screen does not say why the phone stopped, see $shown"
+}
+
 processors_test() {
     say 'Starting on processors that guess in other ways'
     history_is_replaced "$INSTRUCTIONS_RUN" ||
@@ -525,7 +551,7 @@ processors_test() {
     say 'Starting where the first piece of memory is too small'
     FIRST_MEMORY_MIB=64 boot_logged target/machine-test.log -smp 4
     grep -q 'memory : from 0x44000000' target/machine-test.log || die 'the system did not move to the memory that has room'
-    PROCESSOR=cortex-a57 run_until_off target/processor-test.log || true
+    failure_is_on_the_screen target/processor-test.log
     grep -q "apps could learn what the kernel knows on this processor" target/processor-test.log ||
         die 'the kernel started on a processor where it cannot protect itself'
     ! grep -q 'BOOT OK' target/processor-test.log ||
