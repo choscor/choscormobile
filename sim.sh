@@ -85,6 +85,7 @@ APP_PICTURE_AFTER_RESTART=target/app-after-restart.ppm
 APP_TAPS=3
 INTRUDERS=("$FIRST_APP" "$SECOND_APP" '222,340' '308,340' '52,442' '137,442')
 INSTALLED_APP=137,544
+FIFTH_CARD=180,500
 CONTACTS_APP=308,340
 MESSAGES_APP=137,442
 PLUS=325,70
@@ -150,6 +151,7 @@ MOST_GUESSES=20
 RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
 BOOT_TIMEOUT_SECONDS=30
+SECONDS_TO_RAID=3
 SECONDS_TO_DRAW_A_FAILURE=3
 FAILURE_CONTROL=target/failure-control.log
 STORM_TIMEOUT_SECONDS=300
@@ -177,7 +179,7 @@ SECONDS_STILL_LIT=20
 BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
-PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test settings_test intruder_test hoarder_test speaker_test online_test)
+PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test settings_test intruder_test raider_test hoarder_test speaker_test online_test)
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
 CORES=${CORES:-2}
@@ -1625,6 +1627,72 @@ intruder_test() {
     say 'Intruder test passed: an app that only asks for more and 5 spies were stopped, and the home screen opened the next one each time'
 }
 
+wait_for_count() {
+    for _ in $(seq $((BOOT_TIMEOUT_SECONDS * 10))); do
+        [ "$(grep -c "$2" "$3")" -lt "$1" ] || return 0
+        sleep 0.1
+    done
+    return 1
+}
+
+open_fifth_app() {
+    touches=$((touches + 1))
+    touch_screen "$(finger 0 begin "$touches" $((180 * 32768 / 360)) $((630 * 32768 / 640)))"
+    sleep "$SECONDS_BETWEEN_TAPS"
+    touch_screen "$(finger 0 update "$touches" $((180 * 32768 / 360)) $((300 * 32768 / 640)))"
+    sleep "$SECONDS_BETWEEN_TAPS"
+    lift_finger 0
+    sleep "$SECONDS_TO_SETTLE"
+    tap "$FIFTH_CARD"
+    sleep "$SECONDS_TO_SETTLE"
+}
+
+meet_raiders() {
+    local log=$1 touches=0 icon number=0
+    wait_for_phone "$log"
+    choose_passcode
+    wait_for_home "$APP_PICTURE"
+    for icon in "${INTRUDERS[@]}"; do
+        number=$((number + 1))
+        tap "$icon"
+        wait_for_count "$number" 'raider .* is open' "$log"
+        sleep "$SECONDS_TO_SETTLE"
+        tap "$HOME_STRIP"
+        sleep "$SECONDS_TO_SETTLE"
+    done
+    for _ in "${INTRUDERS[@]}"; do
+        open_fifth_app
+        tap "$ANSWER_ALLOW"
+        sleep "$SECONDS_TO_SETTLE"
+        tap "$ANSWER_ALLOW"
+        sleep "$SECONDS_TO_RAID"
+        tap "$HOME_STRIP"
+        sleep "$SECONDS_TO_SETTLE"
+    done
+    number=$(grep -c '^texts: ' "$log")
+    press_button
+    wait_for_count $((number + 1)) '^texts: ' "$log"
+    press_button
+    sleep "$SECONDS_TO_SETTLE"
+    enter "${PASSCODE[@]}"
+    wait_for_count $((number + 2)) '^texts: ' "$log"
+    echo 'the phone opened with its passcode again' >>"$log"
+    echo '{"execute":"quit"}'
+}
+
+raider_test() {
+    local log=target/raider-test.log
+    build_with_app raider
+    draw_expected
+    run_phone "$log" meet_raiders
+    ! grep 'FAILED\|PANIC\|stopped [^a]' "$log" ||
+        die "an app that sends random messages harmed another part of the phone, see $log"
+    [ "$(grep -c 'raider .* attacks' "$log")" -ge 5 ] || die 'the running apps could not be opened one after the other'
+    grep 'a raider may use the internet' "$log" >/dev/null || die 'no raider was allowed to use the internet'
+    grep 'opened with its passcode again' "$log" >/dev/null || die 'the phone did not lock and open again after the attack'
+    say 'Raider test passed: apps that fill what they share with random bytes and send random messages to every service harmed nobody'
+}
+
 meet_hoarders() {
     local log=$1 touches=0 number
     wait_for_phone "$log"
@@ -1924,6 +1992,8 @@ long_test() {
 
 no_service_stopped() {
     ! grep -aE 'stopped (console|display|touch|button|speaker|disk|watcher) ' "$1" || die "a service stopped, see $1"
+    ! grep -a 'data access at 0xbad00000' "$1" ||
+        die "a program got memory that was not empty, lost what it wrote, or got a wrong answer about its memory, see $1"
     printf '%s' "$(grep -a 'cores :' "$1" | tr -d '\r')"
     grep -a 'storm:' "$1"
 }

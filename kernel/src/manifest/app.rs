@@ -11,7 +11,7 @@ use super::{
     speaker, touch, with_regions_of_services,
 };
 use crate::programs::{
-    APPBOX, HOARDER, INTRUDER, KEEPER, MODEMBOX, Program, SHELL_SERVICE, STOREBOX, TEXTBOX,
+    APPBOX, HOARDER, INTRUDER, KEEPER, MODEMBOX, Program, RAIDER, SHELL_SERVICE, STOREBOX, TEXTBOX,
 };
 use choscormobile_kcore::capability::{Badge, Capability};
 use choscormobile_kcore::cores::Pace;
@@ -68,6 +68,8 @@ const DELIVERY_REGION: Region = Region::after(WINDOWS, 1 + MOST_DELIVERED_PAGES)
 const MOST_DELIVERED_PAGES: u64 = 256;
 const APP_PROGRAM: &Program = if cfg!(feature = "intruder") {
     &INTRUDER
+} else if cfg!(feature = "raider") {
+    &RAIDER
 } else if cfg!(feature = "hoarder") {
     &HOARDER
 } else {

@@ -21,7 +21,10 @@ impl Dice {
     }
 
     pub fn pick<Item: Copy>(&mut self, items: &[Item]) -> Item {
-        let last = items.len() as u64;
-        items[usize::try_from(self.below(last)).unwrap_or(0)]
+        items[self.place_below(items.len())]
+    }
+
+    pub fn place_below(&mut self, limit: usize) -> usize {
+        usize::try_from(self.below(limit as u64)).unwrap_or(0)
     }
 }

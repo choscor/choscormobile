@@ -103,7 +103,10 @@ fn apply(shell: &mut Small, input: Input) -> Vec<Effect> {
             let is_allowed = shell.request(from, request, &mut effect);
             let is_picker = matches!(from, Surface::App(slot) if before.picks_for(slot).is_some());
             let may_ask = match request {
-                Request::Pick(_) => from != Surface::Home && !is_picker,
+                Request::Pick(_) => {
+                    let is_wanted = matches!(from, Surface::App(slot) if before.was_tapped(slot));
+                    is_wanted && !is_picker
+                }
                 Request::EndPick => is_picker,
                 Request::MakeRoom => from != Surface::Home,
                 _ => from == Surface::Home,
@@ -276,6 +279,7 @@ fn check_valid(before: &World, input: Input, after: &World, held: &Held, effects
         );
     }
     check_return(before, input, shell);
+    check_taps(before, input, after, effects);
     if shell.is_locked() {
         assert_eq!(shell.view(), View::Home, "a locked phone shows no app");
         assert_eq!(shell.motion(), None, "a locked phone shows no app");
@@ -305,6 +309,26 @@ fn check_valid(before: &World, input: Input, after: &World, held: &Held, effects
     if shell.view() != before.shell.view() {
         assert!(effects.contains(&Effect::Report));
         assert!(effects.contains(&Effect::Draw(EDGES.screen)));
+    }
+}
+
+fn check_taps(before: &World, input: Input, after: &World, effects: &[Effect]) {
+    for slot in (0..).map(Slot).take(SLOTS) {
+        let surface = Surface::App(slot);
+        let is_tap = effects.iter().any(|effect| {
+            matches!(effect, Effect::Touch(to, touch) if *to == surface && touch.phase == Phase::Up)
+        });
+        let was_tapped = before.shell.was_tapped(slot);
+        if after.shell.was_tapped(slot) {
+            assert!(was_tapped || is_tap, "only the person's tap counts");
+            assert_eq!(after.shell.in_front(), surface, "a tap is not kept");
+        } else {
+            assert!(!is_tap || after.live[usize::from(slot.0)].is_none());
+        }
+    }
+    if let Input::Request(Surface::App(slot), Request::Pick(_)) = input {
+        let is_picking = after.shell.view() != before.shell.view();
+        assert!(!is_picking || before.shell.was_tapped(slot));
     }
 }
 
