@@ -323,6 +323,9 @@ impl Desk {
             unpacked(packing, data)
         };
         tab.set_time(now);
+        if lines.next() == Some("own") {
+            tab.trust(address);
+        }
         tab.give(kind_named(kind)?, address, data.as_deref());
         let wishes = tab.wishes();
         (!wishes.is_empty()).then(|| Reply {

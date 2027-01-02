@@ -3,6 +3,7 @@ mod effects;
 mod statements;
 mod targets;
 mod values;
+mod withs;
 
 use crate::atoms::Atom;
 use crate::code::{Handler, Op, Source, Template, Traits};

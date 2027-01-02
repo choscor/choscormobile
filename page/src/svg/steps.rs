@@ -341,7 +341,7 @@ pub fn rectangle(at: Point, width: f32, height: f32, radii: (f32, f32)) -> Vec<S
 
 const SAME: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
 
-const fn flat(parts: [f32; 6]) -> Matrix {
+pub const fn flat(parts: [f32; 6]) -> Matrix {
     Matrix([
         [parts[0], parts[2], parts[4]],
         [parts[1], parts[3], parts[5]],

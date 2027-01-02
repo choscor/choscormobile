@@ -763,15 +763,23 @@ impl Engine {
     }
 
     pub fn byte_array(&mut self, bytes: Vec<u8>) -> Value {
+        self.array_of(bytes, Number::U8, Known::U8)
+    }
+
+    pub fn clamped_array(&mut self, bytes: Vec<u8>) -> Value {
+        self.array_of(bytes, Number::Clamped, Known::Clamped)
+    }
+
+    fn array_of(&mut self, bytes: Vec<u8>, number: Number, known: Known) -> Value {
         let length = Some(bytes.len());
         let buffer = self.buffer(bytes);
         let view = View {
             buffer,
-            number: Number::U8,
+            number,
             start: 0,
             length,
         };
-        let prototype = self.known(Known::U8);
+        let prototype = self.known(known);
         let view = self.heap.plain(Some(prototype), Kind::View(Box::new(view)));
         Value::Object(view)
     }

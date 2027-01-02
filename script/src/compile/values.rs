@@ -69,7 +69,7 @@ impl Compiler<'_> {
                     return Ok(());
                 }
                 self.mark(id);
-                self.load(name);
+                self.load_name(name, false);
             }
             Node::This => {
                 self.mark(id);
@@ -330,11 +330,7 @@ impl Compiler<'_> {
             && let Node::Name(name) = *self.tree.node(inside)
         {
             self.mark(inside);
-            self.load(name);
-            if let Some(Op::Captured(place)) = self.ops.last().copied() {
-                self.ops.pop();
-                self.ops.push(Op::CapturedType(place));
-            }
+            self.load_name(name, true);
             self.emit(Op::TypeOf);
             return Ok(());
         }
@@ -374,12 +370,28 @@ impl Compiler<'_> {
             }
             Node::Chain(inner) => return self.chain(value, inner, true),
             Node::Name(name) => {
+                let holder = self.holder_of(name);
+                let (held, end) = (self.label(), self.label());
+                if let Some(holder) = holder {
+                    self.emit(Op::Local(holder));
+                    self.jump(Op::JumpIfPresent, held);
+                }
                 let found = self.find(name);
                 match found.place {
                     Place::Outside(_) if found.declared.is_none() => {
                         self.emit(Op::DeleteGlobal(name));
                     }
                     _ => self.emit(Op::False),
+                }
+                if let Some(holder) = holder {
+                    self.jump(Op::Jump, end);
+                    self.here(held);
+                    self.emit(Op::Text(name));
+                    self.height -= 1;
+                    self.emit(Op::Delete);
+                    self.height += 1;
+                    self.here(end);
+                    self.release(holder);
                 }
             }
             Node::SuperMember(_) | Node::SuperItem(_) => {
@@ -721,6 +733,12 @@ impl Compiler<'_> {
                 self.emit(Op::Undefined);
                 self.emit(Op::Undefined);
                 self.here(end);
+            }
+            Node::Name(name) if name != names::UNDEFINED => {
+                self.mark(id);
+                let holder = self.holder_of(name);
+                self.load_from(holder, name, false);
+                self.emit(holder.map_or(Op::Undefined, Op::Local));
             }
             Node::Maybe(inner) => {
                 self.callee(inner)?;

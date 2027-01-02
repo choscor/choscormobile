@@ -2,7 +2,7 @@ use super::steps::Here;
 use super::{Done, Engine, Known, Mistake, Thrown};
 use crate::atoms::Atom;
 use crate::code::Op;
-use crate::heap::{CellRef, Value};
+use crate::heap::{CellRef, ObjectRef, Value};
 use crate::names;
 use crate::object::Kind;
 use crate::shape::Flags;
@@ -470,10 +470,32 @@ impl Engine {
                 }
                 return Ok(());
             }
+            Op::WithObject => Value::Object(self.to_object(self.top())?),
+            Op::Holding(name) => {
+                let Value::Object(object) = self.top() else {
+                    return Ok(());
+                };
+                if self.is_held(object, name)? {
+                    return Ok(());
+                }
+                Value::Undefined
+            }
             _ => return self.pairs(here, op),
         };
         self.replace(1, value);
         Ok(())
+    }
+
+    fn is_held(&mut self, object: ObjectRef, name: Atom) -> Done<bool> {
+        if !self.has(object, name)? {
+            return Ok(false);
+        }
+        let hidden = self.get(Value::Object(object), names::UNSCOPABLES)?;
+        if !matches!(hidden, Value::Object(_)) {
+            return Ok(true);
+        }
+        let is_hidden = self.get(hidden, name)?;
+        Ok(!self.is_true(is_hidden))
     }
 
     fn pairs(&mut self, here: &mut Here, op: Op) -> Done<()> {

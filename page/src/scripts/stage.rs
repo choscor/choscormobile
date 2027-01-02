@@ -51,6 +51,7 @@ pub struct Loader {
     has_told_content: bool,
     has_told_load: bool,
     has_drawn: bool,
+    has_found_all: bool,
     writing: u8,
     blocked: Option<Job>,
     deferred: VecDeque<Job>,
@@ -66,6 +67,10 @@ pub struct Loader {
 }
 
 impl Loader {
+    pub const fn has_drawn(&self) -> bool {
+        self.has_drawn
+    }
+
     pub fn nodes(&self) -> impl Iterator<Item = NodeId> {
         let jobs = self.deferred.iter().chain(&self.in_order);
         let jobs = jobs.chain(&self.soon).chain(&self.blocked);
@@ -534,6 +539,8 @@ pub fn close_writing(engine: &mut Engine) -> Done<()> {
 
 fn settle(engine: &mut Engine) -> Done<()> {
     parse(engine)?;
+    window::tell_faces(engine)?;
+    finish_task(engine)?;
     loop {
         finish_imports(engine)?;
         if let Some(job) = take_ready(engine) {
@@ -563,6 +570,10 @@ fn settle(engine: &mut Engine) -> Done<()> {
             events::fire_at(engine, Document::ROOT, "DOMContentLoaded", true)?;
             finish_task(engine)?;
             continue;
+        }
+        if world.loader.has_drawn && !world.loader.has_found_all {
+            world.loader.has_found_all = true;
+            world.page.drawn();
         }
         let loader = &world.loader;
         let is_busy = !loader.has_drawn
@@ -847,8 +858,12 @@ impl Stage {
             last_load: 0,
             secrets: Secrets::new(start.secret),
             media: Vec::new(),
+            face_waits: Vec::new(),
             selection: None,
             silenced: BTreeSet::new(),
+            boards: BTreeMap::new(),
+            tracks: BTreeMap::new(),
+            dyes: BTreeMap::new(),
             picked: BTreeMap::new(),
             typed: None,
             touched: None,
@@ -981,6 +996,10 @@ impl Stage {
 
     pub fn wanted(&mut self) -> Vec<String> {
         core::mem::take(&mut world(&mut self.engine).loader.wanted)
+    }
+
+    pub fn show_boards(&mut self) {
+        world(&mut self.engine).show_boards();
     }
 
     pub fn logs(&mut self) -> Vec<String> {

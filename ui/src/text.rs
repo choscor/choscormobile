@@ -165,17 +165,21 @@ impl Typesetter {
     pub fn path(&self, block: &TextBlock, place: impl Fn(Point) -> Point) -> Path {
         let mut path = Path::default();
         for glyph in &block.glyphs {
-            let size = to_f32(glyph.key.pixels_per_em);
-            if let Some(outline) = self.outline(glyph.key) {
-                path.append(&outline, |point| {
-                    place(Point {
-                        x: glyph.origin.x * self.scale + point.x * size,
-                        y: glyph.origin.y * self.scale + point.y * size,
-                    })
-                });
-            }
+            self.trace(glyph, &mut path, &place);
         }
         path
+    }
+
+    pub fn trace(&self, glyph: &Glyph, path: &mut Path, place: impl Fn(Point) -> Point) {
+        let size = to_f32(glyph.key.pixels_per_em);
+        if let Some(outline) = self.outline(glyph.key) {
+            path.append(&outline, |point| {
+                place(Point {
+                    x: glyph.origin.x * self.scale + point.x * size,
+                    y: glyph.origin.y * self.scale + point.y * size,
+                })
+            });
+        }
     }
 
     fn outline(&self, key: GlyphKey) -> Option<Path> {

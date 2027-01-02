@@ -314,6 +314,10 @@ impl Tab {
         self.with_stage(|stage, now| stage.give(kind, address, file, now));
     }
 
+    pub fn trust(&mut self, address: &str) {
+        self.page.trust(address);
+    }
+
     pub fn answer(&mut self, id: u32, cookies: &str, answer: Option<Answer>) {
         self.with_stage(|stage, now| stage.answered(id, cookies, answer, now));
     }
@@ -467,6 +471,8 @@ impl Tab {
     }
 
     fn arrange_once(&mut self) {
+        self.with_stage(|stage, _| stage.show_boards());
+        self.has_moved_inside |= self.page.has_new_picture();
         let fragment = self.seeks.take();
         let sought = fragment.as_deref().and_then(|name| self.named(name));
         if sought.is_some() {

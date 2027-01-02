@@ -519,3 +519,140 @@ fn scripts_are_told_when_parts_come_into_view_or_change_size() {
     trial.tab.draw(&mut trial.canvas);
     assert_eq!(says(&mut trial, "log.sort().join()"), "60,true");
 }
+
+const GREEN: &[u8] = b"<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'>\
+    <rect width='9' height='9' fill='#0f0'/></svg>";
+
+const DRAWS: &str = "<canvas id=c width=100 height=60></canvas>\
+    <script>const x = c.getContext('2d');\
+    const at = (left, top) => x.getImageData(left, top, 1, 1).data.join();</script>";
+
+#[test]
+fn a_canvas_shows_what_scripts_draw() {
+    let mut trial = page(&format!(
+        "<style>canvas {{ display: block }}</style>{DRAWS}"
+    ));
+    let steps = [
+        (
+            "x.fillStyle = '#f00'; x.fillRect(0, 0, 50, 60); at(10, 10)",
+            "255,0,0,255",
+        ),
+        (
+            "x.fillStyle = 'rgb(0 255 0 / 50%)'; x.fillRect(0, 0, 10, 10); at(5, 5)",
+            "127,128,0,255",
+        ),
+        (
+            "x.save(); x.translate(60, 10); x.scale(2, 2); x.beginPath(); x.rect(0, 0, 5, 5);\
+            x.clip(); x.fillStyle = '#00f'; x.fillRect(-50, -50, 99, 99); x.restore();\
+            [at(65, 15), at(75, 15)].join(' ')",
+            "0,0,255,255 0,0,0,0",
+        ),
+        (
+            "x.globalCompositeOperation = 'destination-out'; x.fillRect(0, 50, 9, 9);\
+            x.globalCompositeOperation = 'source-over'; at(5, 55)",
+            "255,0,0,127",
+        ),
+        (
+            "const g = x.createLinearGradient(0, 0, 100, 0); g.addColorStop(0, '#000');\
+            g.addColorStop(1, '#fff'); x.fillStyle = g; x.fillRect(0, 30, 100, 10); at(50, 35)",
+            "129,129,129,255",
+        ),
+        (
+            "const dot = new OffscreenCanvas(2, 1); const d = dot.getContext('2d');\
+            d.fillStyle = '#0ff'; d.fillRect(0, 0, 1, 1); x.clearRect(0, 40, 100, 20);\
+            x.fillStyle = x.createPattern(dot, 'repeat'); x.fillRect(0, 40, 100, 20);\
+            [at(40, 45), at(41, 45)].join(' ')",
+            "0,255,255,255 0,0,0,0",
+        ),
+        (
+            "x.clearRect(0, 0, 100, 60); x.fillStyle = '#f00'; x.shadowColor = '#0f0';\
+            x.shadowOffsetX = 20; x.fillRect(0, 0, 10, 10); x.shadowOffsetX = 0;\
+            [at(5, 5), at(25, 5), at(15, 5)].join(' ')",
+            "255,0,0,255 0,255,0,255 0,0,0,0",
+        ),
+        (
+            "x.font = 'bold 20px Arial, sans-serif'; [x.font, x.measureText('mm').width > 20].join()",
+            "bold 20px Arial, sans-serif,true",
+        ),
+        ("c.toDataURL().slice(0, 22)", "data:image/png;base64,"),
+        ("c.width = 100; at(5, 5)", "0,0,0,0"),
+        (
+            "x.fillStyle = '#f0f'; x.fillRect(0, 0, 100, 60); c.getContext('webgl')",
+            "null",
+        ),
+    ];
+    for (source, wanted) in steps {
+        assert_eq!(says(&mut trial, source), wanted, "{source}");
+    }
+    trial.tab.draw(&mut trial.canvas);
+    assert_eq!(trial.color(50, 30), 0xFF_00FF);
+}
+
+#[test]
+fn a_canvas_with_a_picture_from_another_site_can_not_be_read() {
+    let (own, other) = ("https://example.test/own.png", "https://other.test/p.png");
+    let text = format!("<img id=own src={own}><img id=other src={other}>{DRAWS}");
+    let tries = "const tries = { at: () => at(5, 5), text: () => c.toDataURL().slice(0, 5),\
+        file: () => c.toBlob(() => {}) };\
+        const all = () => Object.values(tries).map((work) => {\
+        try { return String(work()) } catch (error) { return error.name } }).join(' ');\
+        const over = (way) => { c.width = 100; x.fillStyle = '#00f'; x.fillRect(0, 0, 9, 9);\
+        way(); return all() }; ''";
+    let closed = "SecurityError SecurityError SecurityError";
+    let mut trial = page(&text);
+    trial.tab.trust(own);
+    for address in [own, other] {
+        trial.tab.give(Kind::Picture, address, Some(GREEN));
+    }
+    trial.tab.draw(&mut trial.canvas);
+    says(&mut trial, tries);
+    let ways = [
+        (
+            "x.drawImage(own, 0, 0, 9, 9)",
+            "0,255,0,255 data: undefined",
+        ),
+        ("x.drawImage(other, 0, 0, 9, 9)", closed),
+        ("x.drawImage(other, 0, 0, 1, 1)", closed),
+        (
+            "x.fillStyle = x.createPattern(other, 'repeat'); x.fillRect(0, 0, 9, 9)",
+            closed,
+        ),
+        (
+            "const two = new OffscreenCanvas(9, 9); two.getContext('2d').drawImage(other, 0, 0);\
+            x.drawImage(two, 0, 0)",
+            closed,
+        ),
+    ];
+    for (way, wanted) in ways {
+        let source = format!("over(() => {{ {way} }})");
+        assert_eq!(says(&mut trial, &source), wanted, "{way}");
+    }
+    says(
+        &mut trial,
+        "let heard = ''; c.width = 100; createImageBitmap(other).then((copy) =>\
+        { x.drawImage(copy, 0, 0); heard = all() }); ''",
+    );
+    trial.now += 50;
+    trial.tab.set_time(trial.now);
+    trial.tab.tick();
+    assert_eq!(says(&mut trial, "heard"), closed);
+    assert_eq!(
+        says(&mut trial, "over(() => x.drawImage(own, 0, 0, 9, 9))"),
+        ways[0].1
+    );
+}
+
+#[test]
+fn the_page_has_loaded_only_when_its_last_picture_is_there() {
+    let source = "https://example.test/late.png";
+    let mut trial = page(&format!(
+        "<script>let heard = ''; onload = () => heard = late.naturalWidth</script>\
+        <script src=slow.js></script><img id=late src={source}>"
+    ));
+    let slow = "https://example.test/a/slow.js";
+    trial.tab.give(Kind::Script, slow, Some(b"heard = 'slow'"));
+    trial.tab.draw(&mut trial.canvas);
+    assert_eq!(says(&mut trial, "heard"), "slow");
+    trial.tab.give(Kind::Picture, source, Some(GREEN));
+    assert_eq!(says(&mut trial, "heard"), "9");
+}

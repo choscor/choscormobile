@@ -696,6 +696,7 @@ impl Reader<'_> {
             width,
             cap,
             join,
+            miter: Stroke::LONGEST_MITER,
             dashes,
             phase: self.signed(0)?,
         }))
