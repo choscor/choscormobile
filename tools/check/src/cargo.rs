@@ -4,7 +4,8 @@ use crate::{fail_with, lints};
 use std::process::Command;
 
 const BARE_METAL: &str = "aarch64-unknown-none-softfloat";
-const SETUPS: [&str; 3] = [
+const SETUPS: [&str; 4] = [
+    "choscormobile-kernel/encryption",
     "choscormobile-kernel/internet",
     "choscormobile-kernel/storage",
     "choscormobile-kernel/storm",

@@ -12,6 +12,8 @@ LOADER=target/$TARGET/release/choscormobile-loader
 SYSTEM=target/system
 MOST_BYTES_BEFORE_LOADER=$((6 << 20))
 SYSTEM_AGE=1
+AUTHORITY=target/test-authority
+SERVER_PORT=24433
 SYSTEM_KEY=target/system-secret-key
 COUNTER=target/counter
 COUNTER_BYTES=256
@@ -334,6 +336,72 @@ build_with_internet() {
     rustup run "$RUST_VERSION" cargo build --release --locked --features internet
     sign_system
     create_dirty_ram
+}
+
+build_with_encryption() {
+    say 'Building with the encryption between apps and the network'
+    create_authority
+    CHOSCORMOBILE_TEST_AUTHORITY=$PWD/$AUTHORITY/certificate.der \
+        rustup run "$RUST_VERSION" cargo build --release --locked --features encryption
+    sign_system
+    create_dirty_ram
+}
+
+create_key() { openssl ecparam -genkey -name prime256v1 -noout -out "$1" 2>/dev/null; }
+
+create_authority() {
+    [ ! -f "$AUTHORITY/certificate.der" ] || return 0
+    mkdir -p "$AUTHORITY"
+    create_key "$AUTHORITY/key"
+    printf '[req]\ndistinguished_name=name\n[name]\n[own]\nbasicConstraints=critical,CA:true\nkeyUsage=critical,keyCertSign\n' \
+        >"$AUTHORITY/config"
+    openssl req -x509 -new -key "$AUTHORITY/key" -config "$AUTHORITY/config" -extensions own -sha256 \
+        -subj '/CN=Test authority' -days 3650 -out "$AUTHORITY/certificate.pem"
+    openssl x509 -in "$AUTHORITY/certificate.pem" -outform DER -out "$AUTHORITY/certificate.der"
+}
+
+create_servers() {
+    local folder=$1
+    create_key "$folder/key"
+    openssl req -new -key "$folder/key" -config "$AUTHORITY/config" -subj '/CN=server' -out "$folder/asked"
+    printf 'subjectAltName=IP:10.0.2.101,IP:10.0.2.103\nextendedKeyUsage=serverAuth\n' >"$folder/about"
+    openssl x509 -req -in "$folder/asked" -CA "$AUTHORITY/certificate.pem" -CAkey "$AUTHORITY/key" \
+        -set_serial 1 -days 30 -sha256 -extfile "$folder/about" -out "$folder/known" 2>/dev/null
+    openssl x509 -req -in "$folder/asked" -signkey "$folder/key" \
+        -set_serial 2 -days 30 -sha256 -extfile "$folder/about" -out "$folder/unknown" 2>/dev/null
+    yes 'The phone reads this over an encrypted line.' 2>/dev/null | head -c 1048576 >"$folder/file" || true
+}
+
+answer_once() {
+    local folder=$1 certificate=$2 number=0 port server reader
+    cd "$folder" || exit
+    until mkdir "answer-$number" 2>/dev/null; do number=$((number + 1)); done
+    port=$((SERVER_PORT + number))
+    openssl s_server -quiet -accept "$port" -naccept 1 -cert "$certificate" -key key -HTTP \
+        >/dev/null 2>&1 </dev/null &
+    server=$!
+    until exec 3<>"/dev/tcp/127.0.0.1/$port"; do sleep 0.02; done 2>/dev/null
+    cat <&3 &
+    reader=$!
+    cat >&3
+    kill "$server" "$reader"
+}
+
+encryption_test() {
+    local log=target/encryption.log folder status=0
+    folder=$(mktemp -d)
+    create_servers "$folder"
+    { declare -p SERVER_PORT; declare -f answer_once; printf 'answer_once "$@"\n'; } >"$folder/answer"
+    NETWORK="user,restrict=on,ipv6=off,guestfwd=tcp:10.0.2.101:443-cmd:bash $folder/answer $folder known"
+    NETWORK+=",guestfwd=tcp:10.0.2.102:443-cmd:bash $folder/answer $folder known"
+    NETWORK+=",guestfwd=tcp:10.0.2.103:443-cmd:bash $folder/answer $folder unknown"
+    (boot_logged "$log") || status=$?
+    NETWORK=
+    sleep 0.2
+    rm -rf "$folder"
+    cat "$log"
+    [ "$status" = 0 ] || die "the phone did not finish, see $log"
+    say "Encryption test passed: the phone read a file from OpenSSL over TLS 1.3, and refused the servers it can't trust"
 }
 
 sign_with() {
@@ -1906,10 +1974,10 @@ done
 setup
 case ${COMMAND:-run} in
     setup) say 'Everything is installed. Start with ./sim.sh' ;;
-    test) build; boot_test; build hide; hidden_test; build_with_storage; storage_test; build_with_internet; internet_test; phone_tests ;;
+    test) build; boot_test; build hide; hidden_test; build_with_storage; storage_test; build_with_internet; internet_test; build_with_encryption; encryption_test; phone_tests ;;
     boot) build; boot_test; build hide; hidden_test ;;
     app) phone_tests ;;
-    internet) build_with_internet; internet_test ;;
+    internet) build_with_internet; internet_test; build_with_encryption; encryption_test ;;
     storage) build_with_storage; storage_test ;;
     storm) build_storm; storm ;;
     long) build_with_app census; long_test ;;

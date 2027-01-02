@@ -5,11 +5,12 @@ use alloc::vec::Vec;
 use core::fmt::{self, Debug, Formatter};
 use core::time::Duration;
 use rustls::client::{Resumption, UnbufferedClientConnection};
-use rustls::pki_types::{ServerName, TrustAnchor, UnixTime};
+use rustls::pki_types::{CertificateDer, ServerName, TrustAnchor, UnixTime};
 use rustls::time_provider::TimeProvider;
 use rustls::unbuffered::{ConnectionState, EncodeError, EncryptError, UnbufferedStatus};
 use rustls::version::TLS13;
 use rustls::{AlertDescription, CertificateError, ClientConfig, Error, RootCertStore};
+use webpki::anchor_from_trusted_cert;
 
 pub const MOST_INCOMING: usize = 80 << 10;
 pub const MOST_TO_SEND: usize = 40 << 10;
@@ -66,6 +67,21 @@ impl Trust {
     #[must_use]
     pub fn in_known_authorities(fill: Fill, unix_seconds: fn() -> u64) -> Option<Self> {
         Self::in_authorities(webpki_roots::TLS_SERVER_ROOTS.to_vec(), fill, unix_seconds)
+    }
+
+    #[must_use]
+    pub fn in_known_authorities_and(
+        certificate: &[u8],
+        fill: Fill,
+        unix_seconds: fn() -> u64,
+    ) -> Option<Self> {
+        let mut roots = webpki_roots::TLS_SERVER_ROOTS.to_vec();
+        if !certificate.is_empty() {
+            let certificate = CertificateDer::from(certificate);
+            let root = anchor_from_trusted_cert(&certificate).ok()?;
+            roots.push(root.to_owned());
+        }
+        Self::in_authorities(roots, fill, unix_seconds)
     }
 
     #[must_use]

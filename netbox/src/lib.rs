@@ -5,16 +5,20 @@ use choscormobile_internet::connection::Read;
 use choscormobile_internet::internet::{Addresses, Reach};
 use choscormobile_internet::lines::{Problem, State, Wanted};
 use choscormobile_internet::places::Ticket;
+use choscormobile_internet::time::{Milliseconds, Moment};
 use choscormobile_internet::wire::{
     LONGEST_HOST, MOST_BYTES_AT_ONCE, Request, Words, count_from_words, opened_from_words,
     read_from_words, state_from_words,
 };
 use choscormobile_kcore::system::{Message, Status};
+use choscormobile_user::clock::{ticks, ticks_per_second};
 use choscormobile_user::kernel::{Slot, call};
 use choscormobile_user::layout::{FROM_NETWORK, TO_NETWORK};
 use choscormobile_user::shared::Shared;
 use core::net::{Ipv4Addr, Ipv6Addr};
 
+const MILLISECONDS_PER_SECOND: Milliseconds = 1_000;
+pub const LONGEST_SLEEP: Milliseconds = 24 * 60 * 60 * MILLISECONDS_PER_SECOND;
 const HAS_V4: u64 = 1;
 const HAS_V6: u64 = 2;
 
@@ -124,4 +128,16 @@ pub const fn on_the_internet(host: &str, port: u16) -> Wanted<'_> {
         port,
         reach: Reach::Internet,
     }
+}
+
+#[must_use]
+pub fn now() -> Moment {
+    let per_millisecond = (ticks_per_second() / MILLISECONDS_PER_SECOND).max(1);
+    Moment(ticks() / per_millisecond)
+}
+
+#[must_use]
+pub fn ticks_at(moment: Moment) -> u64 {
+    let per_millisecond = (ticks_per_second() / MILLISECONDS_PER_SECOND).max(1);
+    moment.0.saturating_mul(per_millisecond)
 }

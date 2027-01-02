@@ -16,14 +16,30 @@ mod app;
     feature = "app",
     feature = "storage",
     feature = "storm",
-    feature = "internet"
+    feature = "internet",
+    feature = "encryption"
 )))]
 mod checks;
+#[cfg(all(
+    feature = "encryption",
+    not(any(
+        feature = "app",
+        feature = "storage",
+        feature = "storm",
+        feature = "internet"
+    ))
+))]
+mod encryption;
 #[cfg(all(
     feature = "internet",
     not(any(feature = "app", feature = "storage", feature = "storm"))
 ))]
 mod internet;
+#[cfg(all(
+    any(feature = "internet", feature = "encryption"),
+    not(any(feature = "app", feature = "storage", feature = "storm"))
+))]
+mod netbox;
 mod rules;
 #[cfg(all(feature = "storage", not(feature = "app")))]
 mod storage;
@@ -36,9 +52,20 @@ pub use app::{DELIVERY, MANIFEST, PROCESSES, SHARED_REGIONS};
     feature = "app",
     feature = "storage",
     feature = "storm",
-    feature = "internet"
+    feature = "internet",
+    feature = "encryption"
 )))]
 pub use checks::{DELIVERY, MANIFEST, PROCESSES, SHARED_REGIONS};
+#[cfg(all(
+    feature = "encryption",
+    not(any(
+        feature = "app",
+        feature = "storage",
+        feature = "storm",
+        feature = "internet"
+    ))
+))]
+pub use encryption::{DELIVERY, MANIFEST, PROCESSES, SHARED_REGIONS};
 #[cfg(all(
     feature = "internet",
     not(any(feature = "app", feature = "storage", feature = "storm"))
@@ -233,7 +260,12 @@ const SOUND_RESULTS_ADDRESS: u64 = 0x6480_1000;
 const SOUND_SAMPLES_ADDRESS: u64 = 0x6490_0000;
 #[cfg(any(
     feature = "app",
-    not(any(feature = "storage", feature = "storm", feature = "internet"))
+    not(any(
+        feature = "storage",
+        feature = "storm",
+        feature = "internet",
+        feature = "encryption"
+    ))
 ))]
 const DELIVERY_ADDRESS: u64 = 0x6030_0000;
 const DRAWING_ADDRESS: u64 = 0x6100_0000;
@@ -241,7 +273,12 @@ const SCREEN_PIXELS_ADDRESS: u64 = 0x6200_0000;
 
 #[cfg(any(
     feature = "app",
-    not(any(feature = "storage", feature = "storm", feature = "internet"))
+    not(any(
+        feature = "storage",
+        feature = "storm",
+        feature = "internet",
+        feature = "encryption"
+    ))
 ))]
 const DRAWING_TO_WRITE: View = View {
     address: DRAWING_ADDRESS,
@@ -251,7 +288,12 @@ const DRAWING_TO_WRITE: View = View {
 };
 #[cfg(any(
     feature = "app",
-    not(any(feature = "storage", feature = "storm", feature = "internet"))
+    not(any(
+        feature = "storage",
+        feature = "storm",
+        feature = "internet",
+        feature = "encryption"
+    ))
 ))]
 const fn delivery_in(region: Region) -> View {
     View {

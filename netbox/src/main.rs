@@ -5,14 +5,13 @@ use choscormobile_internet::connection::Read;
 use choscormobile_internet::ethernet::Station;
 use choscormobile_internet::lines::{Lines, Problem, Wanted};
 use choscormobile_internet::random::Random;
-use choscormobile_internet::time::Moment;
 use choscormobile_internet::wire::{
     LONGEST_HOST, MOST_BYTES_AT_ONCE, Request, Words, count_to_words, opened_to_words,
     read_to_words, state_to_words,
 };
 use choscormobile_kcore::system::{Message, Status};
-use choscormobile_netbox::addresses_to_words;
-use choscormobile_user::clock::{ticks, ticks_per_second};
+use choscormobile_netbox::{LONGEST_SLEEP, addresses_to_words, now, ticks_at};
+use choscormobile_user::clock::ticks;
 use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{Slot, exit, notify, random_words, receive_until, reply};
 use choscormobile_user::layout::{FROM_NETWORK, TO_NETWORK};
@@ -24,8 +23,6 @@ const CARD: Slot = Slot(1);
 const CLIENT: Slot = Slot(2);
 const BADGE_OF_CLIENT: u64 = 1;
 const MOST_FRAMES_AT_ONCE: usize = 64;
-const MILLISECONDS_PER_SECOND: u64 = 1_000;
-const LONGEST_SLEEP: u64 = 24 * 60 * 60 * MILLISECONDS_PER_SECOND;
 
 #[global_allocator]
 static HEAP: Heap = Heap::new();
@@ -184,14 +181,4 @@ fn send_all(lines: &mut Lines<Dice>, card: &mut NetworkCard, next_buffer: &mut u
             }
         }
     }
-}
-
-fn now() -> Moment {
-    let per_millisecond = (ticks_per_second() / MILLISECONDS_PER_SECOND).max(1);
-    Moment(ticks() / per_millisecond)
-}
-
-fn ticks_at(moment: Moment) -> u64 {
-    let per_millisecond = (ticks_per_second() / MILLISECONDS_PER_SECOND).max(1);
-    moment.0.saturating_mul(per_millisecond)
 }
