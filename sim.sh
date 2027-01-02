@@ -294,8 +294,8 @@ setup() {
 }
 
 build() {
-    say 'Building'
-    rustup run "$RUST_VERSION" cargo build --release --locked
+    say "Building${1:+ (feature $1)}"
+    rustup run "$RUST_VERSION" cargo build --release --locked --features "${1:-}"
     sign_system
     create_dirty_ram
 }
@@ -1696,6 +1696,11 @@ boot_test() {
     say 'Boot test passed'
 }
 
+hidden_test() {
+    boot_logged target/hidden-test.log -smp 4
+    say 'The kernel also starts with its own page tables, and processes see none of its memory'
+}
+
 metric() {
     local value
     value=$(tr -d '\r' <"$1" | awk -v name="$2" '$1 == "METRIC" && $2 == name { print $3 }')
@@ -1856,8 +1861,8 @@ done
 setup
 case ${COMMAND:-run} in
     setup) say 'Everything is installed. Start with ./sim.sh' ;;
-    test) build; boot_test; build_with_storage; storage_test; phone_tests ;;
-    boot) build; boot_test ;;
+    test) build; boot_test; build hide; hidden_test; build_with_storage; storage_test; phone_tests ;;
+    boot) build; boot_test; build hide; hidden_test ;;
     app) phone_tests ;;
     storage) build_with_storage; storage_test ;;
     storm) build_storm; storm ;;

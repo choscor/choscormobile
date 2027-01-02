@@ -57,14 +57,17 @@ impl Identity {
 }
 
 #[must_use]
-pub const fn protection_for(processor: Identity) -> Option<Protection> {
+pub const fn protection_for(
+    processor: Identity,
+    kernel_has_own_tables: bool,
+) -> Option<Protection> {
     let model = processor.model();
     if let Some(CORTEX_A53 | CORTEX_A55) = model {
         return Some(Protection::NotNeeded);
     }
-    if !processor.never_shows_kernel_memory_to_users()
-        || !processor.keeps_guesses_of_programs_apart()
-    {
+    let hides_kernel_memory =
+        kernel_has_own_tables || processor.never_shows_kernel_memory_to_users();
+    if !hides_kernel_memory || !processor.keeps_guesses_of_programs_apart() {
         return None;
     }
     if processor.forgets_history_on_entry() {

@@ -2,8 +2,8 @@ use choscormobile_kcore::capability::ProcessId;
 use choscormobile_kcore::frames::{FrameError, FrameIndex, FrameMemory, FramePool};
 use choscormobile_kcore::paging::{
     Descriptor, ENTRIES_PER_TABLE, KERNEL_START, KernelAccess, KernelPage, MapError, PAGE_SIZE,
-    PhysicalPage, TableMemory, USER_END, USER_START, UserAccess, UserPage, lookup, map_kernel,
-    map_user,
+    PhysicalPage, TableMemory, USER_END, USER_START, UserAccess, UserPage, Visibility, lookup,
+    map_kernel, map_user,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -225,7 +225,7 @@ fn running_out_of_tables_is_reported() {
         root,
         page,
         target,
-        KernelAccess::ReadWrite,
+        (KernelAccess::ReadWrite, Visibility::InEveryTable),
         |_| Err("none left"),
     );
     assert_eq!(result, Err(MapError::NoTable("none left")));
@@ -241,7 +241,7 @@ fn no_access_kind_is_both_writable_and_executable() {
         assert_eq!(page.target(), target);
     }
     for access in KernelAccess::ALL {
-        let page = access.descriptor(target);
+        let page = access.descriptor(target, Visibility::InEveryTable);
         assert!(!page.user_may_access());
         assert!(!(page.anyone_may_write() && page.kernel_may_execute()));
     }

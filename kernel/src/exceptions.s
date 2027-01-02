@@ -1,4 +1,5 @@
 .equ CONTEXT_SIZE, 288
+.equ TABLES_OUTSIDE, 280
 .equ SYNCHRONOUS, 0
 .equ INTERRUPT, 1
 .equ UNEXPECTED, 2
@@ -13,8 +14,21 @@
 .equ CLEAR_HISTORY, 2
 .equ HISTORY_ROUNDS_SHIFT, 8
 
+.macro use_kernel_tables
+    .if KERNEL_HAS_OWN_TABLES
+    msr     tpidrro_el0, x0
+    movz    x0, #:abs_g1:kernel_tables_physical
+    movk    x0, #:abs_g0_nc:kernel_tables_physical
+    msr     ttbr1_el1, x0
+    isb
+    mrs     x0, tpidrro_el0
+    msr     tpidrro_el0, xzr
+    .endif
+.endm
+
 .macro from_user reason, history
     .balign 0x80
+    use_kernel_tables
     sub     sp, sp, #CONTEXT_SIZE
     stp     x0, x1, [sp, #0]
     .if \history == REPLACE_HISTORY
@@ -37,6 +51,13 @@
 .arch_extension simd
 
 .section .text.exceptions, "ax"
+.if KERNEL_HAS_OWN_TABLES
+.balign 4096
+.else
+.balign 0x800
+.endif
+.global seen_by_processes_start
+seen_by_processes_start:
 .macro vectors history
     .rept 8
     from_kernel
@@ -112,9 +133,34 @@ restore_user_context:
     ldp     x6, x7, [sp, #48]
     ldp     x4, x5, [sp, #32]
     ldp     x2, x3, [sp, #16]
+    .if KERNEL_HAS_OWN_TABLES
+    ldp     x0, x1, [sp, #0]
+    msr     tpidrro_el0, x1
+    ldr     x1, [sp, #TABLES_OUTSIDE]
+    add     sp, sp, #CONTEXT_SIZE
+    msr     ttbr1_el1, x1
+    isb
+    mrs     x1, tpidrro_el0
+    msr     tpidrro_el0, xzr
+    .else
     ldp     x0, x1, [sp, #0]
     add     sp, sp, #CONTEXT_SIZE
+    .endif
     eret
+
+.if KERNEL_HAS_OWN_TABLES
+.global look_with_tables
+look_with_tables:
+    mrs     x2, ttbr1_el1
+    msr     ttbr1_el1, x1
+    isb
+    at      s1e1r, x0
+    isb
+    mrs     x0, par_el1
+    msr     ttbr1_el1, x2
+    isb
+    ret
+.endif
 
 .global enter_first_process
 enter_first_process:
@@ -186,6 +232,13 @@ kernel_fault:
     mov     x29, xzr
     mov     x30, xzr
     b       handle_kernel_fault
+
+.if KERNEL_HAS_OWN_TABLES
+.ltorg
+.balign 4096
+.endif
+.global seen_by_processes_end
+seen_by_processes_end:
 
 .section .bss.fault_stack, "aw", @nobits
 .balign 16
