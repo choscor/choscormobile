@@ -1573,16 +1573,16 @@ internet_test() {
 }
 
 strangers_test() {
-    local log=target/internet-strangers.log sent=target/internet-sent.log folder pid ended last status=0
+    local log=target/internet-strangers.log sent=target/internet-sent.log folder strangers pid ended last status=0
     folder=$(mktemp -d)
     rustup run "$RUST_VERSION" cargo build --quiet --release --locked --target host-tuple --target-dir "$HOST_BUILD" \
         --package choscormobile-internet --example strangers
-    "$(find "$HOST_BUILD" -path '*/release/examples/strangers' -type f | head -n 1)" \
-        "$folder/network" "$folder/phone" "$sent" &
+    strangers=$(find "$HOST_BUILD" -path '*/release/examples/strangers' -type f | head -n 1)
+    "$strangers" "$folder/network" "$folder/phone" "$sent" &
     pid=$!
     NETWORK="dgram,local.type=unix,local.path=$folder/phone,remote.type=unix,remote.path=$folder/network"
     (boot_logged "$log") || status=$?
-    ended=$(date +%s%3N)
+    ended=$("$strangers" now)
     NETWORK=
     kill "$pid" 2>/dev/null || status=1
     wait "$pid" 2>/dev/null || true
