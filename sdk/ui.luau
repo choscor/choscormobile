@@ -13,6 +13,7 @@ local saved = require("@choscormobile/saved")
 local steps = require("@choscormobile/steps")
 local system = require("@choscormobile/system") :: any
 local view = require("@choscormobile/view")
+local web = require("@choscormobile/web")
 local widgets = require("@choscormobile/widgets")
 
 export type State<T> = reactive.State<T>
@@ -175,8 +176,9 @@ export type FetchOptions = {
 	read method: ("GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE")?,
 	read headers: { [string]: string }?,
 	read body: string?,
+	read browse: boolean?,
 }
-export type FetchAnswer = { read status: number, read headers: { [string]: string }, read body: string }
+export type FetchAnswer = { read status: number, read headers: { [string]: string }, read cookies: { string }, read body: string }
 export type FetchFailure =
 	"notAllowed"
 	| "noNetwork"
@@ -462,6 +464,21 @@ export type ChartOptions = {
 	over: ((place: (x: any, y: number) -> Point, Size) -> View)?,
 }
 export type ChartParts = { plot: View, legend: { { name: string, color: Color, opacity: number } } }
+export type Cookie = { read site: string, read onlyHere: boolean, read path: string, read name: string, read value: string, read ends: number? }
+export type WebPage = {
+	read address: State<string>,
+	read title: State<string>,
+	read isLoading: State<boolean>,
+	read failure: State<FetchFailure | "unknownKind" | false>,
+	read canGoBack: State<boolean>,
+	read canGoForward: State<boolean>,
+	read load: (self: WebPage, address: string) -> (),
+	read reload: (self: WebPage) -> (),
+	read stop: (self: WebPage) -> (),
+	read back: (self: WebPage) -> (),
+	read forward: (self: WebPage) -> (),
+	read goToTop: (self: WebPage) -> (),
+}
 export type Finder = {
 	read shown: State<boolean>,
 	read query: State<string>,
@@ -644,6 +661,8 @@ type Ui = {
 	Menu: (string | View, { Action }, { indicator: boolean?, nearestFirst: boolean? }?) -> View,
 	DatesPicker: (State<{ Date }>) -> View,
 	finder: () -> Finder,
+	webPage: ({ cookies: State<{ Cookie }>? }?) -> WebPage,
+	WebView: (WebPage) -> View,
 	RichText: (string, { marks: boolean?, links: (false | { "link" | "email" | "phone" })?, show: (() -> ())? }?) -> View,
 	Chart: ({ Mark }, ChartOptions?) -> View,
 	Table: <T>({ Column<T> }, { read T }, key: (T) -> string | number, { order: State<Order?>?, selection: State<any>? }?) -> View,
@@ -729,7 +748,7 @@ local ui: { [string]: any } = {
 	end,
 }
 
-for _, group in { charts, controls, dates, drops, menus, more, panels, rich, steps } :: { any } do
+for _, group in { charts, controls, dates, drops, menus, more, panels, rich, steps, web } :: { any } do
 	for name, control in group do
 		ui[name] = control
 	end

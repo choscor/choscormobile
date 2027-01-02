@@ -8,7 +8,7 @@ const HALF_STROKE: f32 = 1.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Icon(usize);
 
-const ICONS: [(&str, &str); 52] = [
+const ICONS: [(&str, &str); 53] = [
     ("add", "M12 5 L12 19 M5 12 L19 12"),
     (
         "archive",
@@ -63,6 +63,10 @@ const ICONS: [(&str, &str); 52] = [
     ("file", "M6 3 L14 3 L19 8 L19 21 L6 21 Z M14 3 L14 8 L19 8"),
     ("folder", "M3 6 L9 6 L11 8 L21 8 L21 19 L3 19 Z"),
     ("forward", "M9 5 L16 12 L9 19"),
+    (
+        "globe",
+        "O12 12 8.5 M3.5 12 L20.5 12 M12 3.5 Q4.5 12 12 20.5 M12 3.5 Q19.5 12 12 20.5",
+    ),
     (
         "heart",
         "M12 20 L4.5 12.5 Q2 9.5 4 7 Q6.5 4 10 6 L12 8 L14 6 Q17.5 4 20 7 Q22 9.5 19.5 12.5 Z",

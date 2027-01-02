@@ -1,4 +1,4 @@
-pub const ICONS: [&str; 52] = [
+pub const ICONS: [&str; 53] = [
     "add",
     "archive",
     "back",
@@ -20,6 +20,7 @@ pub const ICONS: [&str; 52] = [
     "file",
     "folder",
     "forward",
+    "globe",
     "heart",
     "home",
     "info",

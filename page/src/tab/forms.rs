@@ -81,6 +81,12 @@ impl Tab {
         self.is_stale = true;
     }
 
+    pub const fn stop_typing(&mut self) {
+        if self.page.situation.focused.take().is_some() {
+            self.is_stale = true;
+        }
+    }
+
     pub(super) fn unfocus(&mut self) {
         if self.page.situation.focused.take().is_some() {
             self.wishes.push(Wish::StopTyping);

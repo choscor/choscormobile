@@ -282,6 +282,11 @@ impl Screen {
         self.pictures.insert(name.into(), picture);
     }
 
+    pub fn change_picture(&mut self, name: &str, picture: Picture) {
+        self.add_picture(name, picture);
+        self.refresh();
+    }
+
     #[must_use]
     pub fn render(&self, view: View, size: Size) -> Option<Picture> {
         let area = size.width * size.height * self.scale * self.scale;

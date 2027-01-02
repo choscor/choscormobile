@@ -22,6 +22,7 @@ use choscormobile_ui::{
 mod fetches;
 mod files;
 mod hand;
+mod pages;
 mod preferences;
 mod program;
 mod shown;
@@ -46,10 +47,11 @@ const MOST_GIVEN: usize = 64;
 const ROOM_FOR_PICTURES: usize = 40 << 20;
 const MOST_PICTURE_PIXELS: usize = 1 << 21;
 const MOST_REQUEST_BYTES: usize = 4 << 20;
+const MOST_PAGE_BYTES: usize = 9 << 20;
 const MOST_ROUNDS: usize = 8;
 const RUNTIME: &str = "@choscormobile/runtime";
 pub const HOME_KIT: (&str, &str) = ("@choscormobile/home", include_str!("../../sdk/home.luau"));
-pub const KIT: [(&str, &str); 22] = [
+pub const KIT: [(&str, &str); 23] = [
     (
         "@choscormobile/motion",
         include_str!("../../sdk/motion.luau"),
@@ -94,6 +96,7 @@ pub const KIT: [(&str, &str); 22] = [
         "@choscormobile/widgets",
         include_str!("../../sdk/widgets.luau"),
     ),
+    ("@choscormobile/web", include_str!("../../sdk/web.luau")),
     ("@choscormobile/ui", include_str!("../../sdk/ui.luau")),
     (RUNTIME, include_str!("../../sdk/runtime.luau")),
 ];
@@ -518,7 +521,12 @@ impl App {
         let bytes: usize = held
             .map(|request| request.kind.len() + request.text.len() + request.data.len())
             .sum();
-        self.requests.len() < MOST_REQUESTS && bytes <= MOST_REQUEST_BYTES
+        let most = if request.is_about_pages() {
+            MOST_PAGE_BYTES
+        } else {
+            MOST_REQUEST_BYTES
+        };
+        self.requests.len() < MOST_REQUESTS && bytes <= most
     }
 
     fn keep(&mut self, mut changes: &[u8]) -> Result<(), AppError> {

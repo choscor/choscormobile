@@ -212,7 +212,7 @@ function system.fetch(address: string, options: any): (any, string?)
 	if type(address) ~= "string" or type(method) ~= "string" or type(body) ~= "string" or type(headers) ~= "table" then
 		error("fetch needs an address, and if you like a method, headers and a body", 2)
 	end
-	local parts = { string.pack("<s4s4", method, body) }
+	local parts = { string.pack("<s4s4s4", method, body, if wanted.browse then "browse" else "") }
 	for name, value in headers do
 		if type(name) ~= "string" or type(value) ~= "string" then
 			error("the headers of fetch are names and values in text", 2)
@@ -223,13 +223,20 @@ function system.fetch(address: string, options: any): (any, string?)
 	if not found or found[1] ~= "answered" then
 		return nil, found and found[2] or "noNetwork"
 	end
-	local answer = { status = tonumber(found[2]), body = found[3], headers = {} :: { [string]: string } }
+	local answer = { status = tonumber(found[2]), body = found[3], headers = {} :: { [string]: string }, cookies = {} :: { string } }
 	for index = 4, #found, 2 do
 		local name = string.lower(found[index])
+		if name == "set-cookie" then
+			table.insert(answer.cookies, found[index + 1])
+		end
 		local before = answer.headers[name]
 		answer.headers[name] = if before then `{before}, {found[index + 1]}` else found[index + 1]
 	end
 	return table.freeze(answer), nil
+end
+
+function system.orderPage(kind: string, text: string, data: string?): { string }?
+	return request(`page {kind}`, text, data)
 end
 
 local settings = {

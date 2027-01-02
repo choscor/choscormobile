@@ -1,0 +1,117 @@
+use choscormobile_webbox::{Desk, Order, Reply};
+
+const PAGE: &str = "<title>A</title><meta name=viewport content='width=device-width'>\
+<body style='margin:0;height:2000px;background:#00f'><a href=b>b</a><select><option>1<option>2</select><input name=q>";
+
+fn order(desk: &mut Desk, kind: &str, text: &str, data: &[u8], now: u64) -> Option<Reply> {
+    desk.answer(&Order {
+        kind,
+        text,
+        data,
+        now,
+    })
+}
+
+fn open(kind: &str, packing: &str, data: &[u8]) -> (Desk, Option<Vec<String>>) {
+    let mut desk = Desk::new(1.0);
+    let text = format!("100 200\nlight\n0\n{kind}\n{packing}\nhttps://a.example/");
+    let reply = order(&mut desk, "page open", &text, data, 0);
+    (desk, reply.map(words))
+}
+
+fn words(reply: Reply) -> Vec<String> {
+    let parts = reply.parts.into_iter();
+    parts.map(|part| String::from_utf8(part).unwrap()).collect()
+}
+
+#[test]
+fn a_page_opens_plain_or_packed() {
+    let (desk, reply) = open("text/html", "", PAGE.as_bytes());
+    assert_eq!(reply.unwrap(), ["rests", "drawn", "0", "A"]);
+    assert_eq!(desk.canvas().pixel(50, 150), 0xFF00_00FF);
+    let packed = [
+        31, 139, 8, 0, 0, 0, 0, 0, 0, 3, 75, 76, 74, 6, 0, 194, 65, 36, 53, 3, 0, 0, 0,
+    ];
+    let (_, reply) = open("text/plain; charset=utf-8", "gzip", &packed);
+    assert!(reply.is_some());
+    assert_eq!(open("text/plain", "gzip", b"abc").1, None, "not packed");
+    assert_eq!(open("text/plain", "zstd", b"abc").1, None);
+    assert_eq!(open("application/zip", "", b"PK").1, None);
+}
+
+#[test]
+fn styles_come_before_the_first_picture() {
+    let page = "<link rel=stylesheet href=s.css><body>Hello";
+    let (mut desk, reply) = open("text/html", "", page.as_bytes());
+    let asked = ["fetch", "sheet", "https://a.example/s.css"];
+    let reply = reply.unwrap();
+    assert_eq!(reply[1], "kept");
+    assert_eq!(reply[4..], asked);
+    let sheet = b"body { background: #0f0 }";
+    let text = "sheet\n\nhttps://a.example/s.css";
+    assert_eq!(order(&mut desk, "page give", text, sheet, 0), None);
+    let reply = order(&mut desk, "page draw", "", b"", 0).unwrap();
+    assert!(reply.has_drawn);
+    assert_eq!(desk.canvas().pixel(50, 150), 0xFF00_FF00);
+}
+
+#[test]
+fn strange_orders_never_stop_the_desk() {
+    let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut dice = |most: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        usize::try_from(state % 1_000_003).unwrap() % most
+    };
+    let kinds = [
+        "open",
+        "join",
+        "close",
+        "size",
+        "give",
+        "drag",
+        "lift",
+        "tap",
+        "glide",
+        "write",
+        "enter",
+        "stop typing",
+        "choose",
+        "top",
+        "draw",
+        "",
+        "other",
+    ];
+    let texts = [
+        "",
+        "\n",
+        "NaN inf",
+        "-1 1e30",
+        "50 50",
+        "10 10 10 -900",
+        "1e38 -1e38 1e38 inf",
+        "NaN NaN NaN NaN",
+        "0",
+        "2",
+        "99999999999999999999999",
+        "120 90",
+        "picture\n\nhttps://a.example/p",
+        "face\ngzip\nhttps://a.example/f",
+        "sheet\nbr\n",
+        "https://a.example/\n../x#y",
+        "100 200\ndark\nNaN\ntext/html\n\nhttps://a.example/",
+        "100 200\nlight\n1e38\nimage/png\n\nhttps://a.example/",
+        "4096 1\nlight\n-5\n\n\n",
+    ];
+    let (mut desk, _) = open("text/html", "", PAGE.as_bytes());
+    for turn in 0..4000_u64 {
+        let kind = format!("page {}", kinds[dice(kinds.len())]);
+        let text = texts[dice(texts.len())];
+        let data = [PAGE.as_bytes(), b"", b"\xFF\x00"][dice(3)];
+        order(&mut desk, &kind, text, data, turn * 7);
+        if dice(40) == 0 {
+            (desk, _) = open("text/html", "", PAGE.as_bytes());
+        }
+    }
+}

@@ -16,6 +16,7 @@ use choscormobile_shell::{
 use choscormobile_ui::{
     Canvas, Insets, KeyPress, Language, PixelRect, Point, Screen, Size, Theme, Touch,
 };
+use choscormobile_webbox::{Desk, Order};
 
 use crate::app::{
     App, AppError, Bundle, Clock, Extent, Fetches, HOME_KIT, KIT, Package, Program,
@@ -91,6 +92,7 @@ struct Host {
     picking: Option<Asked>,
     about_texts: Option<Asked>,
     fetches: Fetches,
+    desk: Option<Desk>,
     has_new_texts: bool,
 }
 
@@ -460,6 +462,7 @@ impl Phone {
         for request in requests {
             let more = match request.kind.as_str() {
                 _ if request.is_about_files() => self.use_files(surface, &request),
+                _ if request.is_about_pages() => self.use_pages(surface, &request),
                 _ if request.is_about_texts() => self.use_texts(surface, &request),
                 _ if request.is_fetch() => self.fetch(surface, &request),
                 "widgets" | "live" => {
@@ -662,6 +665,26 @@ impl Phone {
             host.fetches.add(request, now);
         }
         self.use_internet(surface)
+    }
+
+    fn use_pages(&mut self, surface: Surface, request: &Asked) -> Vec<Effect> {
+        let order = Order {
+            kind: &request.kind,
+            text: &request.text,
+            data: &request.data,
+            now: self.clock.milliseconds,
+        };
+        self.ask(surface, |host| {
+            host.unanswered.retain(|waiting| *waiting != request.number);
+            let scale = host.app.scale();
+            let desk = host.desk.get_or_insert_with(|| Desk::new(scale));
+            let reply = desk.answer(&order).unwrap_or_default();
+            if reply.has_drawn {
+                host.app.show_page(desk.canvas())?;
+            }
+            let parts: Vec<&[u8]> = reply.parts.iter().map(Vec::as_slice).collect();
+            host.app.answer(request.number, &parts)
+        })
     }
 
     fn use_internet(&mut self, surface: Surface) -> Vec<Effect> {
@@ -1101,6 +1124,7 @@ impl Host {
             picking: None,
             about_texts: None,
             fetches: Fetches::default(),
+            desk: None,
             has_new_texts: true,
         }
     }

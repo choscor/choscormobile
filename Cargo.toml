@@ -39,6 +39,7 @@ members = [
     "unpack",
     "user",
     "web",
+    "webbox",
 ]
 default-members = ["kernel"]
 resolver = "3"

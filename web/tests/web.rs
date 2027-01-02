@@ -315,6 +315,17 @@ fn what_was_posted_is_sent_again_only_when_the_server_says_so() {
 }
 
 #[test]
+fn a_browser_hears_of_every_move_and_takes_packed_answers() {
+    let asked = question(Method::Get, &[], b"").unwrap().browsing();
+    let mut fetch = Fetch::new(address("https://example.vn/"), asked);
+    assert!(sent(&mut fetch).contains("\r\nAccept-Encoding: gzip, br\r\n"));
+    let Ok(Next::Answered(answer)) = fetch.receive(&moved(302, "http://other.vn/")) else {
+        panic!("the move itself is the answer");
+    };
+    assert_eq!(answer.field("location"), Some("http://other.vn/"));
+}
+
+#[test]
 fn endless_moves_end() {
     let asked = question(Method::Get, &[], b"").unwrap();
     let mut fetch = Fetch::new(address("https://example.vn/"), asked);

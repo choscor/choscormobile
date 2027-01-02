@@ -141,11 +141,17 @@ impl Request {
         let mut rest = self.data.as_slice();
         let method = Method::from_name(&take_text(&mut rest)?)?;
         let body = take_part(&mut rest)?.to_vec();
+        let is_browsing = take_text(&mut rest)? == "browse";
         let mut fields = Vec::new();
         while !rest.is_empty() {
             fields.push((take_text(&mut rest)?, take_text(&mut rest)?));
         }
-        Question::new(method, fields, body).ok()
+        let question = Question::new(method, fields, body).ok()?;
+        Some(if is_browsing {
+            question.browsing()
+        } else {
+            question
+        })
     }
 }
 

@@ -19,6 +19,7 @@ const WEAVE: [[usize; 4]; 7] = [
     [1, 0, 2, 2],
     [0, 1, 1, 2],
 ];
+const NEAR: f32 = 0.01;
 const LARGEST_SIDE: u32 = 8192;
 const MOST_PIXELS: usize = 1 << 24;
 
@@ -74,6 +75,7 @@ pub struct Sampler {
     origin: Point,
     across: Point,
     down: Point,
+    whole: Option<(i32, i32)>,
 }
 
 struct Header {
@@ -189,16 +191,12 @@ impl Picture {
 
     #[must_use]
     pub fn drawn(canvas: &Canvas) -> Self {
-        let bounds = canvas.bounds();
-        let pixels = canvas.pixels().iter().map(|pixel| {
-            let [alpha, red, green, blue] = pixel.to_be_bytes();
-            [red, green, blue, alpha]
-        });
-        Self::of(Level {
-            width: bounds.width(),
-            height: bounds.height(),
-            pixels: pixels.collect(),
-        })
+        Self::of(Level::copied(canvas))
+    }
+
+    #[must_use]
+    pub fn live(canvas: &Canvas) -> Self {
+        Self([Level::copied(canvas)].into())
     }
 
     fn of(first: Level) -> Self {
@@ -233,7 +231,9 @@ impl Picture {
             origin,
             across,
             down,
+            whole: None,
         }
+        .settled()
     }
 }
 
@@ -443,6 +443,19 @@ fn unfilter(filter: u8, row: &mut [u8], above: &[u8], step: usize) -> Option<()>
 }
 
 impl Level {
+    fn copied(canvas: &Canvas) -> Self {
+        let bounds = canvas.bounds();
+        let pixels = canvas.pixels().iter().map(|pixel| {
+            let [alpha, red, green, blue] = pixel.to_be_bytes();
+            [red, green, blue, alpha]
+        });
+        Self {
+            width: bounds.width(),
+            height: bounds.height(),
+            pixels: pixels.collect(),
+        }
+    }
+
     fn at(&self, x: i32, y: i32) -> [u8; 4] {
         let (x, y) = (x.clamp(0, self.width - 1), y.clamp(0, self.height - 1));
         let place = usize::try_from(y * self.width + x);
@@ -522,9 +535,33 @@ impl Sampler {
             down: longer(self.down),
             ..self.clone()
         }
+        .settled()
+    }
+
+    fn settled(mut self) -> Self {
+        let close = |value: f32, wanted: f32| (value - wanted).abs() < NEAR;
+        let (left, top) = (round(self.origin.x), round(self.origin.y));
+        let fits = self.picture.0.get(self.level).is_some_and(|level| {
+            close(self.across.x, to_f32(level.width)) && close(self.down.y, to_f32(level.height))
+        });
+        let is_upright = close(self.across.y, 0.0) && close(self.down.x, 0.0);
+        let is_whole = close(self.origin.x, to_f32(left)) && close(self.origin.y, to_f32(top));
+        self.whole = (fits && is_upright && is_whole).then_some((left, top));
+        self
     }
 
     pub fn at(&self, x: i32, y: i32) -> Rgba {
+        if let Some((left, top)) = self.whole
+            && let Some(level) = self.picture.0.get(self.level)
+        {
+            let [red, green, blue, alpha] = level.at(x - left, y - top);
+            return Rgba {
+                red,
+                green,
+                blue,
+                alpha,
+            };
+        }
         let away = Point {
             x: to_f32(x) + 0.5 - self.origin.x,
             y: to_f32(y) + 0.5 - self.origin.y,
