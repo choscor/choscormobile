@@ -144,6 +144,13 @@ pub fn ticks_in(milliseconds: u64) -> u64 {
     ticks_per_second() / 1000 * milliseconds
 }
 
+pub fn wait(milliseconds: u64) {
+    let end = clock_ticks() + ticks_in(milliseconds);
+    while clock_ticks() < end {
+        core::hint::spin_loop();
+    }
+}
+
 pub fn end_of_time_slice() -> u64 {
     clock_ticks() + ticks_per_second() / TIME_SLICES_PER_SECOND
 }

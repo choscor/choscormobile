@@ -209,6 +209,7 @@ dependencies = [
  "choscormobile-kcore",
  "choscormobile-lock",
  "choscormobile-netcard",
+ "choscormobile-notice",
  "choscormobile-settings",
  "choscormobile-sound",
  "choscormobile-touch",
@@ -253,6 +254,13 @@ dependencies = [
 [[package]]
 name = "choscormobile-netcard"
 version = "0.0.0"
+
+[[package]]
+name = "choscormobile-notice"
+version = "0.0.0"
+dependencies = [
+ "choscormobile-ui",
+]
 
 [[package]]
 name = "choscormobile-package"

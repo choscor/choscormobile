@@ -45,6 +45,7 @@ pub use paint::{Gradient, Spread};
 pub use picture::{Picture, PictureError, PictureLimits};
 pub use screen::{Clip, Event, Pace, Press, Screen, Touch};
 pub use spoken::Spoken;
+pub use text::{Dots, dots_of};
 pub use view::{
     Align, Axis, Border, Capitals, Field, Font, Key, Keyboard, Kind, Limits, Role, Style, Submit,
     TouchUse, View, Weight,
