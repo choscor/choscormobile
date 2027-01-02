@@ -1,33 +1,111 @@
+use crate::cargo;
 use crate::files::Repository;
 use std::collections::BTreeSet;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Purpose {
     Encryption,
     NetworkProtocol,
+    NeverBuilt,
 }
 
-const APPROVED: [(&str, Purpose); 21] = [
+const APPROVED: [(&str, Purpose); 97] = [
     ("aead", Purpose::Encryption),
+    ("aes", Purpose::Encryption),
+    ("aes-gcm", Purpose::Encryption),
     ("argon2", Purpose::Encryption),
+    ("autocfg", Purpose::Encryption),
+    ("base16ct", Purpose::Encryption),
     ("base64ct", Purpose::Encryption),
     ("blake2", Purpose::Encryption),
     ("block-buffer", Purpose::Encryption),
+    ("cc", Purpose::NeverBuilt),
     ("cfg-if", Purpose::Encryption),
     ("chacha20", Purpose::Encryption),
     ("chacha20poly1305", Purpose::Encryption),
     ("cipher", Purpose::Encryption),
     ("cmov", Purpose::Encryption),
+    ("const-oid", Purpose::Encryption),
+    ("cpubits", Purpose::Encryption),
     ("cpufeatures", Purpose::Encryption),
+    ("crypto-bigint", Purpose::Encryption),
     ("crypto-common", Purpose::Encryption),
+    ("crypto-primes", Purpose::Encryption),
+    ("ctr", Purpose::Encryption),
     ("ctutils", Purpose::Encryption),
+    ("curve25519-dalek", Purpose::Encryption),
+    ("curve25519-dalek-derive", Purpose::Encryption),
+    ("der", Purpose::Encryption),
     ("digest", Purpose::Encryption),
+    ("ecdsa", Purpose::Encryption),
+    ("ed25519", Purpose::Encryption),
+    ("ed25519-dalek", Purpose::Encryption),
+    ("elliptic-curve", Purpose::Encryption),
+    ("ff", Purpose::Encryption),
+    ("fiat-crypto", Purpose::Encryption),
+    ("find-msvc-tools", Purpose::NeverBuilt),
+    ("getrandom", Purpose::NeverBuilt),
+    ("ghash", Purpose::Encryption),
+    ("group", Purpose::Encryption),
+    ("hkdf", Purpose::Encryption),
+    ("hmac", Purpose::Encryption),
     ("hybrid-array", Purpose::Encryption),
     ("inout", Purpose::Encryption),
+    ("keccak", Purpose::Encryption),
+    ("kem", Purpose::Encryption),
     ("libc", Purpose::Encryption),
+    ("ml-kem", Purpose::Encryption),
+    ("module-lattice", Purpose::Encryption),
+    ("num-traits", Purpose::Encryption),
+    ("once_cell", Purpose::Encryption),
+    ("p256", Purpose::Encryption),
+    ("p384", Purpose::Encryption),
     ("poly1305", Purpose::Encryption),
+    ("polyval", Purpose::Encryption),
+    ("primefield", Purpose::Encryption),
+    ("primeorder", Purpose::Encryption),
+    ("proc-macro2", Purpose::Encryption),
+    ("quote", Purpose::Encryption),
+    ("rand_core", Purpose::Encryption),
+    ("rfc6979", Purpose::Encryption),
+    ("ring", Purpose::NeverBuilt),
+    ("rsa", Purpose::Encryption),
+    ("rustc_version", Purpose::Encryption),
+    ("rustls", Purpose::NetworkProtocol),
+    ("rustls-pki-types", Purpose::NetworkProtocol),
+    ("rustls-webpki", Purpose::NetworkProtocol),
+    ("sec1", Purpose::Encryption),
+    ("semver", Purpose::Encryption),
+    ("serde", Purpose::NeverBuilt),
+    ("serde_core", Purpose::NeverBuilt),
+    ("serde_derive", Purpose::NeverBuilt),
+    ("serdect", Purpose::NeverBuilt),
+    ("sha2", Purpose::Encryption),
+    ("sha3", Purpose::Encryption),
+    ("shake", Purpose::Encryption),
+    ("shlex", Purpose::NeverBuilt),
+    ("signature", Purpose::Encryption),
+    ("sponge-cursor", Purpose::Encryption),
+    ("subtle", Purpose::Encryption),
+    ("syn", Purpose::Encryption),
     ("typenum", Purpose::Encryption),
+    ("unicode-ident", Purpose::Encryption),
     ("universal-hash", Purpose::Encryption),
+    ("untrusted", Purpose::NetworkProtocol),
+    ("wasi", Purpose::NeverBuilt),
+    ("webpki-roots", Purpose::NetworkProtocol),
+    ("windows-sys", Purpose::NeverBuilt),
+    ("windows-targets", Purpose::NeverBuilt),
+    ("windows_aarch64_gnullvm", Purpose::NeverBuilt),
+    ("windows_aarch64_msvc", Purpose::NeverBuilt),
+    ("windows_i686_gnu", Purpose::NeverBuilt),
+    ("windows_i686_gnullvm", Purpose::NeverBuilt),
+    ("windows_i686_msvc", Purpose::NeverBuilt),
+    ("windows_x86_64_gnu", Purpose::NeverBuilt),
+    ("windows_x86_64_gnullvm", Purpose::NeverBuilt),
+    ("windows_x86_64_msvc", Purpose::NeverBuilt),
+    ("wnaf", Purpose::Encryption),
+    ("x25519-dalek", Purpose::Encryption),
     ("zeroize", Purpose::Encryption),
 ];
 const OUR_LICENCE: &str = "license = \"Apache-2.0\"";
@@ -51,6 +129,13 @@ pub fn check(repository: &Repository) -> Result<(), String> {
             .iter()
             .any(|package| package.name == "choscormobile-kernel");
         problems.extend(problems_in(&lock, &packages, &APPROVED));
+        let is_named = |(name, purpose): &&(&str, Purpose)| {
+            *purpose == Purpose::NeverBuilt && packages.iter().any(|package| package.name == *name)
+        };
+        if problems.is_empty() && APPROVED.iter().any(|approved| is_named(&approved)) {
+            let built = cargo::built(repository, &format!("{directory}Cargo.toml"))?;
+            problems.extend(built_by_mistake(&lock, &built, &APPROVED));
+        }
     }
     if !kernel_seen {
         problems.push("no Cargo.lock contains the kernel crate, so its dependencies cannot be checked. Update KERNEL_CRATES in tools/check/src/dependencies.rs".to_owned());
@@ -93,6 +178,22 @@ fn problems_in(lock: &str, packages: &[Package], approved: &[(&str, Purpose)]) -
                     Purpose::NetworkProtocol
                 ))
             }
+        })
+        .collect()
+}
+
+fn built_by_mistake(lock: &str, built: &str, approved: &[(&str, Purpose)]) -> Vec<String> {
+    let built: BTreeSet<&str> = built
+        .lines()
+        .filter_map(|line| line.split(' ').next())
+        .collect();
+    approved
+        .iter()
+        .filter(|(name, purpose)| *purpose == Purpose::NeverBuilt && built.contains(name))
+        .map(|(name, _)| {
+            format!(
+                "{lock}: {name} is built, but tools/check/src/dependencies.rs approves it only as a crate that is named and never built"
+            )
         })
         .collect()
 }

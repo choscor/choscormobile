@@ -60,7 +60,7 @@ jobs:
           echo 'code=true' | tee -a "$GITHUB_OUTPUT"
           needs planted check.sh deny.toml tools rust-toolchain.toml .github
           needs tests "${built[@]}" ':!kernel' ':!sim.sh' ':!user'
-          needs core "${built[@]}" "${only_apps[@]}" ':!kernel' ':!shell' ':!sim.sh' ':!storebox' ':!user'
+          needs core "${built[@]}" "${only_apps[@]}" ':!tls' ':!kernel' ':!shell' ':!sim.sh' ':!storebox' ':!user'
           needs kernel "${built[@]}" "${only_apps[@]}"
           needs phone "${built[@]}"
           needs proofs disk internet kcore netcard sms sound store store-api touch proofs prove.sh Cargo.lock rust-toolchain.toml .github

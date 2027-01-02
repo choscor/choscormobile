@@ -29,6 +29,7 @@ members = [
     "store-api",
     "storebox",
     "textbox",
+    "tls",
     "touch",
     "ui",
     "user",
@@ -58,6 +59,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.choscormobile-store]
+opt-level = 2
+
+[profile.dev.package.choscormobile-tls]
 opt-level = 2
 
 [profile.dev.package.choscormobile-touch]

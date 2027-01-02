@@ -27,7 +27,7 @@ const LINTS: &str = "lints";
 const DENY: &str = "vulnerabilities, licences, sources";
 const KERNEL: &str = "kernel/src/main.rs";
 
-const PLANTS: [Plant; 46] = [
+const PLANTS: [Plant; 47] = [
     plant(COMMENTS, Append(KERNEL, "// note\n"), "main.rs:"),
     plant(COMMENTS, Append(KERNEL, "/// note\nfn a() {}\n"), "comment"),
     plant(
@@ -150,6 +150,11 @@ const PLANTS: [Plant; 46] = [
             "\n[[package]]\nname = \"itoa\"\nversion = \"0.2.0\"\nsource = \"registry+x\"\n",
         ),
         "not an approved outside crate",
+    ),
+    plant(
+        OUTSIDE,
+        Crate("getrandom = \"0.2\""),
+        "getrandom is built, but",
     ),
     plant(
         WORKFLOWS,
