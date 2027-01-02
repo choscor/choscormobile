@@ -276,12 +276,15 @@ local function troubled(place: home.Place): ui.View | false
 		:transition("fade")
 end
 
-local function ringing(place: home.Place): ui.View | false
+local function ringing(place: home.Place, most: number): ui.View | false
 	if #place.rings == 0 then
 		return false
 	end
 	local rows: { ui.Child } = {}
-	for _, id in place.rings do
+	for number, id in place.rings do
+		if number > most then
+			break
+		end
 		local app = appWith(id)
 		local name = alarmed(id)
 		table.insert(
@@ -517,7 +520,7 @@ local function launchers(place: home.Place): ui.View
 			:padding({ top = 28 }),
 		ui.Spacer(),
 		ui.Group(liveCards(1, place)),
-		ringing(place),
+		ringing(place, math.huge),
 		arrived(place),
 		troubled(place),
 		asked(),
@@ -759,8 +762,9 @@ local function dots(): ui.View
 end
 
 local function locked(place: home.Place): ui.View
-	local rings, texts = ringing(place), arrived(place)
-	local most = if rings then 0 elseif texts or ui.env.height < 700 then 1 else 2
+	local isLow = ui.env.height < 700
+	local rings, texts = ringing(place, if isLow then 1 else 3), arrived(place)
+	local most = if rings then 0 elseif texts or isLow then 1 else 2
 	return ui.Column {
 		ui.Text(clock(now.value)):font(56):evenDigits():lineLimit(1):shrinkText(0.5),
 		ui.Spacer(),

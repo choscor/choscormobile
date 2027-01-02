@@ -7,7 +7,7 @@ use choscormobile_apphost::phone::{Look, Phone};
 use choscormobile_apphost::png;
 use choscormobile_package::{Secret, sign};
 use choscormobile_shell::{Slot, Surface, View};
-use choscormobile_ui::{Language, Point, Size, Theme, Touch};
+use choscormobile_ui::{Language, Point, Rect, Size, Theme, Touch};
 
 const SIZE: Size = Size {
     width: 360.0,
@@ -1881,4 +1881,38 @@ end"#;
         asked.starts_with("POST / ") && asked.ends_with("Content-Length: 5\r\n\r\nhello")
     });
     assert_eq!(posted.count(), 1);
+}
+
+fn area_of(phone: &Phone, label: &str) -> Option<Rect> {
+    let home = phone.app(Surface::Home)?;
+    let mut spoken = home.spoken().into_iter();
+    Some(spoken.find(|item| item.label == label)?.area)
+}
+
+#[test]
+fn ringing_apps_cannot_push_the_passcode_keys_away() {
+    let names = [
+        "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight",
+    ];
+    let mut phone = phone(&names.map(|name| (name, SLEEPER)));
+    for name in names {
+        press(&mut phone, name);
+        tap(&mut phone, PICK);
+        tap(&mut phone, STRIP);
+    }
+    phone.use_passcode();
+    settle(&mut phone);
+    let key = area_of(&phone, "1");
+    assert!(key.is_some());
+    for _ in 0..3 {
+        phone.advance(30_000).expect("time");
+        settle(&mut phone);
+    }
+    save(&mut phone, "rings-lock.png");
+    assert!(says(&phone, "Time is up"));
+    assert_eq!(area_of(&phone, "1"), key);
+    for name in names {
+        press(&mut phone, &format!("Stop, {name}"));
+    }
+    assert!(!says(&phone, "Time is up"));
 }
