@@ -33,6 +33,7 @@ pub enum Method {
     Put,
     Patch,
     Delete,
+    Options,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,13 +51,14 @@ pub struct Question {
 }
 
 impl Method {
-    const ALL: [(Self, &str); 6] = [
+    const ALL: [(Self, &str); 7] = [
         (Self::Get, "GET"),
         (Self::Head, "HEAD"),
         (Self::Post, "POST"),
         (Self::Put, "PUT"),
         (Self::Patch, "PATCH"),
         (Self::Delete, "DELETE"),
+        (Self::Options, "OPTIONS"),
     ];
 
     #[must_use]

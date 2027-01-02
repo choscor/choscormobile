@@ -22,5 +22,5 @@ pub mod shape;
 mod table;
 mod tree;
 
-pub use library::{class, method};
+pub use library::{class, composed, method};
 pub use run::{Call, Done, Engine, Found, Hint, Known, Mistake, Naming, Native, Own, Stop, Thrown};

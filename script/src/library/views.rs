@@ -793,6 +793,25 @@ impl Engine {
         Ok(bytes[view.start..view.start + size].to_vec())
     }
 
+    pub fn write_bytes(&mut self, value: Value, bytes: &[u8]) -> Done<()> {
+        let Value::Object(object) = value else {
+            return Err(self.wrong("This is not a view"));
+        };
+        let view = match &self.heap.object(object).kind {
+            Kind::View(view) | Kind::Data(view) => **view,
+            _ => return Err(self.wrong("This is not a view")),
+        };
+        let end = view.start + bytes.len();
+        let place = self.bytes_mut(view.buffer);
+        match place.and_then(|all| all.get_mut(view.start..end)) {
+            Some(place) => {
+                place.copy_from_slice(bytes);
+                Ok(())
+            }
+            None => Err(self.out_of_range("The bytes don't fit")),
+        }
+    }
+
     fn room_for(&mut self, length: usize) -> Done<()> {
         if !self.heap.has_room(length) {
             self.sweep();

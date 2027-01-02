@@ -812,7 +812,7 @@ pub fn full_name(attribute: &Attribute) -> Rc<str> {
     Rc::from(format!("{prefix}{}", attribute.name))
 }
 
-fn this_element(engine: &mut Engine, id: NodeId) -> &Element {
+pub fn this_element(engine: &mut Engine, id: NodeId) -> &Element {
     let World { page, nothing, .. } = world(engine);
     page.document.element(id).unwrap_or(nothing)
 }
@@ -939,6 +939,9 @@ fn change(
             }),
             (None, None) => {}
         }
+    }
+    if &*name == "href" && this_element(engine, id).is("base") {
+        page(engine).rebase();
     }
     observers::attribute(engine, id, &name, old.as_deref());
     events::attribute_changed(engine, id, &name);

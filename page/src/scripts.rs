@@ -1,20 +1,28 @@
+mod bytes;
 mod classes;
 mod collections;
+mod copies;
 mod documents;
 mod elements;
 mod events;
 mod fields;
 mod forms;
+mod links;
+mod loads;
 mod markup;
 mod names;
 mod nodes;
 mod observers;
+mod pairs;
 mod places;
 mod reflected;
+mod secrets;
 mod stage;
+mod streams;
 mod styles;
 mod text;
 mod timers;
+mod watchers;
 mod window;
 
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -34,13 +42,18 @@ use crate::layout::Point;
 use crate::page::{Drawn, Page};
 use crate::paint::Scrolls;
 use classes::Sort;
+use loads::Load;
+pub use loads::{Answer, Question};
 use names::Names;
 use observers::Watch;
 use places::Places;
+use secrets::Secrets;
 use stage::Loader;
 use timers::Timer;
+use watchers::Sight;
 
 pub use stage::{Stage, Start, Touching, has_scripts, is_typed};
+pub use window::base64;
 
 const NODE: u32 = 1;
 const OBJECT_STEPS: u64 = 50;
@@ -79,6 +92,9 @@ pub enum Action {
     Go(i32),
     Show(String),
     Rename(String, bool),
+    Ask(Question),
+    Keep(usize, Vec<u8>),
+    Cookie(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -118,6 +134,11 @@ pub struct World {
     nothing: Element,
     current_script: Option<NodeId>,
     observers: Vec<Watch>,
+    sights: Vec<Sight>,
+    watched: Option<(u64, u64, u64)>,
+    loads: Vec<Load>,
+    last_load: u32,
+    secrets: Secrets,
     media: Vec<ObjectRef>,
     selection: Option<ObjectRef>,
     silenced: BTreeSet<(NodeId, String)>,
@@ -132,6 +153,7 @@ pub struct World {
     entries: Vec<(String, Value)>,
     entry: usize,
     storage: [BTreeMap<String, String>; 2],
+    has_stored: [bool; 2],
     cookies: Vec<String>,
     seen: Vec<u64>,
     bytes: usize,
@@ -148,6 +170,7 @@ impl Host for World {
         let extra = self.loader.nodes().chain(self.page.adopted.iter().copied());
         let extra: Vec<NodeId> = extra
             .chain(self.observers.iter().map(|watch| watch.node))
+            .chain(self.sights.iter().map(|sight| sight.node))
             .chain(self.current_script)
             .chain(self.touched)
             .collect();
@@ -160,6 +183,8 @@ impl Host for World {
                 .iter()
                 .map(|watch| Value::Object(watch.observer)),
         );
+        found.extend(self.sights.iter().map(|sight| Value::Object(sight.watcher)));
+        found.extend(self.loads.iter().map(|load| Value::Object(load.target)));
         found.extend(self.media.iter().map(|object| Value::Object(*object)));
         found.extend(self.selection.map(Value::Object));
         found.extend(self.entries.iter().map(|(_, state)| *state));

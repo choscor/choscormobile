@@ -4,7 +4,7 @@ use alloc::string::{String, ToString as _};
 use alloc::vec::Vec;
 
 use choscormobile_page::page::Kind;
-use choscormobile_page::tab::{Opening, Tab, Wish};
+use choscormobile_page::tab::{Answer, Opening, Tab, Wish};
 use choscormobile_ui::{Canvas, Rect, Size};
 use choscormobile_unpack::{brotli, gzip};
 
@@ -23,6 +23,7 @@ pub struct Moment {
     pub now: u64,
     pub unix: u64,
     pub seed: u64,
+    pub secret: [u32; 8],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -156,6 +157,35 @@ fn tell(wish: Wish, parts: &mut Vec<Vec<u8>>) {
             add(&address);
             add(yes_or_no(is_new));
         }
+        Wish::Ask(question) => {
+            let headers: Vec<String> = question
+                .headers
+                .iter()
+                .map(|(name, value)| format!("{name}: {value}"))
+                .collect();
+            for part in [
+                "ask",
+                &question.id.to_string(),
+                &question.method,
+                &question.address,
+                &question.mode,
+                &question.credentials,
+                &question.redirect,
+                &headers.join("\n"),
+            ] {
+                add(part);
+            }
+            parts.push(question.body);
+        }
+        Wish::Keep { is_session, data } => {
+            add("keep");
+            add(if is_session { "session" } else { "local" });
+            parts.push(data);
+        }
+        Wish::Cookie(text) => {
+            add("cookie");
+            add(&text);
+        }
         Wish::Reload => add("reload"),
         Wish::Go(by) => {
             add("go");
@@ -208,6 +238,7 @@ impl Desk {
                 });
             }
             "page give" => return self.give(text, data, moment.now),
+            "page answer" => self.take(text, data, moment.now)?,
             _ => self.change(text, kind, moment.now)?,
         }
         self.show()
@@ -227,6 +258,9 @@ impl Desk {
         let mut line = || lines.next();
         let (size, look, place) = (size(line()?)?, line()?, line()?.parse().ok()?);
         let (kind, packing, address) = (line()?, line()?, line()?);
+        let (cookies, (local, session)) = (line()?, line()?.split_once(' ')?);
+        let (local, data) = data.split_at_checked(local.parse().ok()?)?;
+        let (session, data) = data.split_at_checked(session.parse().ok()?)?;
         let mut looks = look.split(' ');
         let is_dark = looks.next() == Some("dark");
         let zone_minutes = looks.next().and_then(|zone| zone.parse().ok());
@@ -247,6 +281,9 @@ impl Desk {
                 now: moment.now,
                 unix: moment.unix,
                 seed: moment.seed,
+                secret: moment.secret,
+                cookies,
+                stored: [local, session],
                 ..Opening::default()
             })
         };
@@ -292,6 +329,32 @@ impl Desk {
             parts: told(tab, false, wishes),
             has_drawn: false,
         })
+    }
+
+    fn take(&mut self, text: &str, data: &[u8], now: u64) -> Option<()> {
+        let tab = self.tab.as_mut()?;
+        let mut lines = text.split('\n');
+        let (id, status) = (lines.next()?.parse().ok()?, lines.next()?.parse().ok()?);
+        let (reason, address, kind) = (lines.next()?, lines.next()?, lines.next()?);
+        let was_moved = lines.next()? == "yes";
+        let (cookies, packing) = (lines.next()?, lines.next()?);
+        let headers = lines
+            .filter_map(|line| line.split_once(": "))
+            .map(|(name, value)| (name.into(), value.into()))
+            .collect();
+        let body = unpacked(packing, data).filter(|_| status != 0);
+        let answer = body.map(|body| Answer {
+            status,
+            reason: reason.into(),
+            address: address.into(),
+            kind: kind.into(),
+            was_moved,
+            headers,
+            body: body.into_owned(),
+        });
+        tab.set_time(now);
+        tab.answer(id, cookies, answer);
+        Some(())
     }
 
     fn change(&mut self, text: &str, kind: &str, now: u64) -> Option<()> {

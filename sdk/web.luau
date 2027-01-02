@@ -16,6 +16,13 @@ local WHOLE = { maxWidth = math.huge, maxHeight = math.huge }
 local MOST_MOVES = 10
 local MOST_AT_ONCE = 6
 local MOST_COOKIES = 500
+local MOST_COOKIES_OF_SITE = 80
+local MOST_COOKIE_BYTES = 300000
+local MOST_STORED_BYTES = 640000
+local MOST_BYTES_OF_ORIGIN = 300000
+local MOST_ORIGINS = 100
+local MOST_SESSIONS = 20
+local MOST_ASKS = 1000
 local LONGEST_COOKIE = 4096
 local LONGEST_HISTORY = 100
 local FRAME = 0.016
@@ -27,7 +34,75 @@ local WANTED = {
 }
 local MONTHS = { jan = 1, feb = 2, mar = 3, apr = 4, may = 5, jun = 6, jul = 7, aug = 8, sep = 9, oct = 10, nov = 11, dec = 12 }
 
-type Cookie = { site: string, onlyHere: boolean, path: string, name: string, value: string, ends: number?, sharing: string? }
+type Cookie = { site: string, onlyHere: boolean, path: string, name: string, value: string, ends: number?, sharing: string?, isHidden: boolean? }
+type Ask = {
+	id: string,
+	method: string,
+	address: string,
+	mode: string,
+	credentials: string,
+	redirect: string,
+	headers: { [string]: string },
+	body: string,
+}
+type Taken = { status: number, address: string, kind: string, isMoved: boolean, headers: { [string]: string }, body: string }
+
+local SHARED_HOSTS = {
+	["appspot.com"] = true,
+	["azurewebsites.net"] = true,
+	["blogspot.com"] = true,
+	["cloudfront.net"] = true,
+	["firebaseapp.com"] = true,
+	["fly.dev"] = true,
+	["github.io"] = true,
+	["gitlab.io"] = true,
+	["herokuapp.com"] = true,
+	["myshopify.com"] = true,
+	["netlify.app"] = true,
+	["onrender.com"] = true,
+	["pages.dev"] = true,
+	["vercel.app"] = true,
+	["web.app"] = true,
+	["workers.dev"] = true,
+}
+local METHODS = { GET = true, HEAD = true, POST = true, PUT = true, PATCH = true, DELETE = true, OPTIONS = true }
+local SIMPLE_METHODS = { GET = true, HEAD = true, POST = true }
+local SIMPLE_HEADERS = { accept = true, ["accept-language"] = true, ["content-language"] = true, ["content-type"] = true }
+local SIMPLE_KINDS = { ["application/x-www-form-urlencoded"] = true, ["multipart/form-data"] = true, ["text/plain"] = true }
+local OWN_HEADERS = {
+	["accept-charset"] = true,
+	["accept-encoding"] = true,
+	["access-control-request-headers"] = true,
+	["access-control-request-method"] = true,
+	connection = true,
+	["content-length"] = true,
+	cookie = true,
+	cookie2 = true,
+	date = true,
+	dnt = true,
+	expect = true,
+	host = true,
+	["keep-alive"] = true,
+	origin = true,
+	referer = true,
+	["set-cookie"] = true,
+	te = true,
+	trailer = true,
+	["transfer-encoding"] = true,
+	upgrade = true,
+	["user-agent"] = true,
+	via = true,
+}
+local OPEN_HEADERS = {
+	["cache-control"] = true,
+	["content-encoding"] = true,
+	["content-language"] = true,
+	["content-length"] = true,
+	["content-type"] = true,
+	expires = true,
+	["last-modified"] = true,
+	pragma = true,
+}
 
 local held: any = nil
 
@@ -43,7 +118,8 @@ local function siteOf(host: string): string
 	end
 	local labels = string.split(host, ".")
 	local count = #labels
-	local isNational = count > 2 and #labels[count] == 2 and #labels[count - 1] <= 3
+	local isShared = count > 2 and SHARED_HOSTS[`{labels[count - 1]}.{labels[count]}`]
+	local isNational = isShared or (count > 2 and #labels[count] == 2 and #labels[count - 1] <= 3)
 	return table.concat(labels, ".", math.max(1, count - if isNational then 2 else 1))
 end
 
@@ -52,7 +128,8 @@ local function isWithin(host: string, site: string): boolean
 end
 
 local function originOf(address: string): string
-	local place = string.match(address, "^https://([^/?#]+)") or ""
+	local place = string.match(address, "^https://([^/?#\\]+)") or ""
+	place = string.gsub(place, "^.*@", "")
 	return (string.gsub(string.lower(place), ":443$", ""))
 end
 
@@ -78,11 +155,11 @@ local function readTime(text: string): number?
 	return days * 86400 + tonumber(hour) :: number * 3600 + tonumber(minute) :: number * 60 + tonumber(second) :: number
 end
 
-local function readCookie(text: string, address: string): Cookie?
+local function readCookie(text: string, address: string, isFromScript: boolean): Cookie?
 	local host, path = split(address)
 	local parts = string.split(text, ";")
 	local name, value = string.match(parts[1], "^%s*([^=]-)%s*=%s*(.-)%s*$")
-	if not name or name == "" or #text > LONGEST_COOKIE then
+	if not name or name == "" or #text > LONGEST_COOKIE or string.find(text, "%c") then
 		return nil
 	end
 	local made: Cookie = {
@@ -94,8 +171,15 @@ local function readCookie(text: string, address: string): Cookie?
 	}
 	for index = 2, #parts do
 		local key, given = string.match(parts[index], "^%s*([^=]-)%s*=%s*(.-)%s*$")
-		key = string.lower(key or "")
-		if key == "domain" and given ~= "" then
+		key = string.lower(key or string.match(parts[index], "^%s*(.-)%s*$") or "")
+		if key == "httponly" then
+			if isFromScript then
+				return nil
+			end
+			made.isHidden = true
+		elseif given == nil then
+			continue
+		elseif key == "domain" and given ~= "" then
 			local site = string.lower((string.gsub(given, "^%.", "")))
 			if not isWithin(host, site) or not isWithin(site, siteOf(host)) then
 				return nil
@@ -115,7 +199,29 @@ local function readCookie(text: string, address: string): Cookie?
 	return if isSafe then made else nil
 end
 
-local function keepCookies(jar: any, address: string, given: { string })
+local function trim(cookies: { Cookie }): { Cookie }
+	local counts: { [string]: number } = {}
+	local kept: { Cookie } = {}
+	local bytes = 0
+	for index = #cookies, 1, -1 do
+		local cookie = cookies[index]
+		local site = siteOf(cookie.site)
+		local count = (counts[site] or 0) + 1
+		local size = #cookie.name + #cookie.value + #cookie.path + #cookie.site + 100
+		if count <= MOST_COOKIES_OF_SITE and bytes + size <= MOST_COOKIE_BYTES and #kept < MOST_COOKIES then
+			counts[site] = count
+			bytes += size
+			table.insert(kept, cookie)
+		end
+	end
+	for index = 1, #kept // 2 do
+		local other = #kept + 1 - index
+		kept[index], kept[other] = kept[other], kept[index]
+	end
+	return kept
+end
+
+local function keepCookies(jar: any, address: string, given: { string }, isFromScript: boolean)
 	if #given == 0 then
 		return
 	end
@@ -123,9 +229,20 @@ local function keepCookies(jar: any, address: string, given: { string })
 	local kept: { Cookie } = {}
 	local new: { Cookie } = {}
 	for _, text in given do
-		local cookie = readCookie(text, address)
+		local cookie = readCookie(text, address, isFromScript)
 		if cookie then
 			table.insert(new, cookie)
+		end
+	end
+	if isFromScript then
+		for _, old in jar.value :: { Cookie } do
+			if old.isHidden then
+				for index = #new, 1, -1 do
+					if new[index].name == old.name and isWithin(old.site, siteOf(new[index].site)) then
+						table.remove(new, index)
+					end
+				end
+			end
 		end
 	end
 	local function isReplaced(old: Cookie, from: number): boolean
@@ -147,17 +264,14 @@ local function keepCookies(jar: any, address: string, given: { string })
 			table.insert(kept, cookie)
 		end
 	end
-	while #kept > MOST_COOKIES do
-		table.remove(kept, 1)
-	end
-	jar.value = kept
+	jar.value = trim(kept)
 end
 
 local function isShared(cookie: Cookie, isForm: boolean): boolean
 	return cookie.sharing == "none" or (not isForm and cookie.sharing ~= "strict")
 end
 
-local function cookiesFor(jar: any, address: string, isFromElsewhere: boolean, isForm: boolean): string?
+local function cookiesFor(jar: any, address: string, isFromElsewhere: boolean, isForm: boolean, isForScript: boolean?): string?
 	local host, path = split(address)
 	local now = seconds()
 	local found: { Cookie } = {}
@@ -166,7 +280,7 @@ local function cookiesFor(jar: any, address: string, isFromElsewhere: boolean, i
 		local folder = if string.sub(cookie.path, -1) == "/" then cookie.path else `{cookie.path}/`
 		local isInside = path == cookie.path or string.sub(path, 1, #folder) == folder
 		local isGiven = not isFromElsewhere or isShared(cookie, isForm)
-		if isHere and isInside and isGiven and (not cookie.ends or cookie.ends > now) then
+		if isHere and isInside and isGiven and not (isForScript and cookie.isHidden) and (not cookie.ends or cookie.ends > now) then
 			table.insert(found, cookie)
 		end
 	end
@@ -224,7 +338,7 @@ local function browse(page: any, address: string, kind: string, sending: any, fr
 			return nil, reason or "noNetwork"
 		end
 		if isOurs then
-			keepCookies(page.cookies, address, answer.cookies)
+			keepCookies(page.cookies, address, answer.cookies, false)
 		end
 		local target = answer.headers.location
 		if answer.status < 300 or answer.status > 308 or not target then
@@ -241,6 +355,242 @@ local function browse(page: any, address: string, kind: string, sending: any, fr
 		address = if kind == "page" and isLeaving then clean(moved) else moved
 	end
 	return nil, "damaged"
+end
+
+local function isSimpleHeader(name: string, value: string): boolean
+	if not SIMPLE_HEADERS[name] or #value > 128 or string.find(value, '[%c"():<>?@%[%]{}\\]') then
+		return false
+	end
+	local kind = string.lower(string.match(value, "^%s*([^;%s]*)") or "")
+	return name ~= "content-type" or SIMPLE_KINDS[kind] == true
+end
+
+local function isSimple(ask: Ask): boolean
+	if not SIMPLE_METHODS[ask.method] then
+		return false
+	end
+	for name, value in ask.headers do
+		if not isSimpleHeader(name, value) then
+			return false
+		end
+	end
+	return true
+end
+
+local function listed(text: string?): { [string]: boolean }
+	local found: { [string]: boolean } = {}
+	for name in string.gmatch(text or "", "[^,%s]+") do
+		found[string.lower(name)] = true
+	end
+	return found
+end
+
+local function isAllowed(answer: any, origin: string, isSigned: boolean): boolean
+	local allowed = answer.headers["access-control-allow-origin"]
+	if isSigned then
+		return allowed == origin and answer.headers["access-control-allow-credentials"] == "true"
+	end
+	return allowed == origin or allowed == "*"
+end
+
+local function mayAsk(page: any, ask: Ask, address: string, origin: string, isSigned: boolean): boolean
+	local names: { string } = {}
+	for name, value in ask.headers do
+		if not isSimpleHeader(name, value) then
+			table.insert(names, name)
+		end
+	end
+	table.sort(names)
+	local headers: { [string]: string } = {
+		Accept = "*/*",
+		Origin = origin,
+		["Access-Control-Request-Method"] = ask.method,
+	}
+	if #names > 0 then
+		headers["Access-Control-Request-Headers"] = table.concat(names, ",")
+	end
+	local answer = system.fetch(address, { method = "OPTIONS", headers = headers, purpose = "browse part" })
+	if not answer or answer.status < 200 or answer.status > 299 or not isAllowed(answer, origin, isSigned) then
+		return false
+	end
+	local methods = listed(answer.headers["access-control-allow-methods"])
+	local allowed = listed(answer.headers["access-control-allow-headers"])
+	local isAnyMethod = methods["*"] and not isSigned
+	if not SIMPLE_METHODS[ask.method] and not isAnyMethod and not methods[string.lower(ask.method)] then
+		return false
+	end
+	for _, name in names do
+		local isAny = allowed["*"] and not isSigned and name ~= "authorization"
+		if not isAny and not allowed[name] then
+			return false
+		end
+	end
+	return true
+end
+
+local function shown(answer: any, isOpen: boolean, isSigned: boolean): { [string]: string }
+	local also = listed(answer.headers["access-control-expose-headers"])
+	local found: { [string]: string } = {}
+	for name, value in answer.headers do
+		local isShown = isOpen or OPEN_HEADERS[name] or also[name] or (also["*"] and not isSigned)
+		if isShown and name ~= "set-cookie" and name ~= "set-cookie2" then
+			found[name] = value
+		end
+	end
+	return found
+end
+
+local function carryOut(page: any, home: string, ask: Ask): Taken?
+	if not METHODS[ask.method] then
+		return nil
+	end
+	local owner = `https://{home}`
+	local address = clean(ask.address)
+	local isSpoiled, isMoved = false, false
+	local headers: { [string]: string } = {}
+	for name, value in ask.headers do
+		if not OWN_HEADERS[name] and not string.find(name, "^sec%-") and not string.find(name, "^proxy%-") then
+			headers[name] = value
+		end
+	end
+	ask.headers = headers
+	for _ = 1, MOST_MOVES do
+		address = string.gsub(address, "^[hH][tT][tT][pP]://", "https://")
+		local place = originOf(address)
+		local isCross = isSpoiled or place ~= home
+		if place == "" or (isCross and (ask.mode == "same-origin" or string.find(address, "^https://[^/?#]*@"))) then
+			return nil
+		end
+		local isPlain = isCross and ask.mode == "no-cors"
+		local isSigned = ask.credentials == "include" or (ask.credentials == "same-origin" and not isCross)
+		local origin = if isSpoiled then "null" else owner
+		if isPlain and not isSimple(ask) then
+			return nil
+		end
+		if isCross and not isPlain and not isSimple(ask) and not mayAsk(page, ask, address, origin, isSigned) then
+			return nil
+		end
+		local sent: { [string]: string } = table.clone(ask.headers)
+		sent["accept-language"] = sent["accept-language"]
+			or (if env.values.locale == "en" then "en" else `{env.values.locale},en;q=0.8`)
+		sent.referer = `{owner}/`
+		if (isCross and not isPlain) or (ask.method ~= "GET" and ask.method ~= "HEAD") then
+			sent.origin = origin
+		end
+		local isOurs = isSigned and siteOf((split(address))) == siteOf((split(`{owner}/`)))
+		if isOurs then
+			sent.cookie = cookiesFor(page.cookies, address, isSpoiled, ask.method == "POST") :: any
+		end
+		local hasBody = ask.method == "POST" or ask.method == "PUT" or ask.method == "PATCH"
+		local answer = system.fetch(address, {
+			method = ask.method,
+			headers = sent,
+			body = if hasBody then ask.body else nil,
+			purpose = "browse part",
+		})
+		if not answer then
+			return nil
+		end
+		if isOurs then
+			keepCookies(page.cookies, address, answer.cookies, false)
+		end
+		if isCross and not isPlain and not isAllowed(answer, origin, isSigned) then
+			return nil
+		end
+		local status, target = answer.status, answer.headers.location
+		if status < 301 or (status > 303 and status ~= 307 and status ~= 308) or not target then
+			if isPlain then
+				return { status = 200, address = "", kind = "opaque", isMoved = false, headers = {}, body = "" }
+			end
+			return {
+				status = status,
+				address = address,
+				kind = if isCross then "cors" else "basic",
+				isMoved = isMoved,
+				headers = shown(answer, not isCross, isSigned),
+				body = answer.body,
+			}
+		end
+		local moved = ask.redirect == "follow" and join(address, target)
+		if not moved then
+			return nil
+		end
+		if (status == 303 and ask.method ~= "HEAD") or (status < 303 and ask.method == "POST") then
+			ask.method = "GET"
+			for name in ask.headers do
+				if string.find(name, "^content%-") then
+					ask.headers[name] = nil
+				end
+			end
+		end
+		if originOf(moved) ~= place then
+			isSpoiled = isSpoiled or isCross
+			ask.headers.authorization = nil
+		end
+		address, isMoved = moved, true
+	end
+	return nil
+end
+
+local function visible(page: any): string
+	return cookiesFor(page.cookies, page.address.value, false, false, true) or ""
+end
+
+local function storedFor(page: any, origin: string): string
+	for _, known in page.stored.value do
+		if known.origin == origin then
+			return known.data
+		end
+	end
+	return ""
+end
+
+local function store(page: any, origin: string, data: string)
+	local kept = {}
+	local bytes = #data
+	for index = #page.stored.value, 1, -1 do
+		local known = page.stored.value[index]
+		bytes += #known.data + #known.origin
+		if known.origin ~= origin then
+			if bytes > MOST_STORED_BYTES or #kept >= MOST_ORIGINS then
+				break
+			end
+			table.insert(kept, 1, known)
+		else
+			bytes -= #known.data + #known.origin
+		end
+	end
+	if data ~= "" then
+		table.insert(kept, { origin = origin, data = data })
+	end
+	page.stored.value = kept
+end
+
+local function storeSession(page: any, origin: string, data: string)
+	local sessions = page.sessions
+	for index, known in sessions do
+		if known.origin == origin then
+			table.remove(sessions, index)
+			break
+		end
+	end
+	table.insert(sessions, { origin = origin, data = data })
+	if #sessions > MOST_SESSIONS then
+		table.remove(sessions, 1)
+	end
+end
+
+local function sessionFor(page: any, origin: string): string
+	for _, known in page.sessions do
+		if known.origin == origin then
+			return known.data
+		end
+	end
+	return ""
+end
+
+local function plainLine(text: string): string
+	return (string.gsub(text, "%c", " "))
 end
 
 local hear: (any, { string }?) -> ()
@@ -306,6 +656,38 @@ local function work(page: any)
 	end
 end
 
+local function answerAsks(page: any)
+	local turn, home = page.turn, originOf(page.address.value)
+	page.asking += 1
+	while page.turn == turn and #page.asks > 0 do
+		local ask = table.remove(page.asks, 1) :: Ask
+		local found = carryOut(page, home, ask)
+		if page.turn ~= turn then
+			return
+		end
+		local taken: Taken = found or { status = 0, address = "", kind = "error", isMoved = false, headers = {}, body = "" }
+		local lines = {
+			ask.id,
+			tostring(taken.status),
+			"",
+			plainLine(taken.address),
+			taken.kind,
+			if taken.isMoved then "yes" else "no",
+			plainLine(visible(page)),
+			plainLine(taken.headers["content-encoding"] or ""),
+		}
+		for name, value in taken.headers do
+			if name ~= "content-encoding" then
+				table.insert(lines, plainLine(`{name}: {value}`))
+			end
+		end
+		order(page, "answer", table.concat(lines, "\n"), taken.body)
+	end
+	if page.turn == turn then
+		page.asking -= 1
+	end
+end
+
 local function glide(page: any)
 	if page.isGliding then
 		return
@@ -338,6 +720,7 @@ local function forget(page: any)
 	page.turn += 1
 	page.alarm += 1
 	page.jobs, page.working, page.sheets = {}, 0, 0
+	page.asks, page.asking = {}, 0
 	page.isDrawing, page.hasDrawn, page.glides = false, false, false
 	page.latest, page.isLifted = nil, false
 	page.typing.value, page.choosing.value = false, false
@@ -373,6 +756,8 @@ local function open(page: any, address: string, sending: any, place: number?, fr
 		local site = siteOf((split(reached)))
 		local isSame = site == page.site
 		page.site = site
+		local origin = originOf(reached)
+		local stored, session = storedFor(page, origin), sessionFor(page, origin)
 		found = system.orderPage(
 			if isSame then "open" else "open elsewhere",
 			table.concat({
@@ -381,9 +766,11 @@ local function open(page: any, address: string, sending: any, place: number?, fr
 				string.format("%.1f", place or 0),
 				(string.gsub(answer.headers["content-type"] or "", "%c", " ")),
 				(string.gsub(answer.headers["content-encoding"] or "", "%c", " ")),
-				reached,
+				plainLine(reached),
+				plainLine(visible(page)),
+				`{#stored} {#session}`,
 			}, "\n"),
-			answer.body
+			stored .. session .. answer.body
 		)
 		if page.turn ~= turn then
 			return
@@ -497,8 +884,41 @@ function hear(page: any, found: { string }?)
 			page.isFocused.value = true
 		elseif wish == "stop typing" then
 			page.typing.value = false
+		elseif wish == "ask" then
+			local ask: Ask = {
+				id = take(),
+				method = take(),
+				address = take(),
+				mode = take(),
+				credentials = take(),
+				redirect = take(),
+				headers = {},
+				body = "",
+			}
+			for name, value in string.gmatch(take(), "([^:\n]+): ([^\n]*)") do
+				ask.headers[string.lower(name)] = value
+			end
+			ask.body = take()
+			if #page.asks >= MOST_ASKS then
+				fail(page, "stopped")
+				return
+			end
+			table.insert(page.asks, ask)
+		elseif wish == "keep" then
+			local shelf, data = take(), take()
+			local origin = originOf(page.address.value)
+			if #data > MOST_BYTES_OF_ORIGIN or origin == "" then
+				continue
+			end
+			if shelf == "local" then
+				store(page, origin, data)
+			else
+				storeSession(page, origin, data)
+			end
+		elseif wish == "cookie" then
+			keepCookies(page.cookies, page.address.value, { take() }, true)
 		elseif wish == "rename" then
-			local address, isNew = take(), take() == "yes"
+			local address, isNew = clean(take()), take() == "yes"
 			if originOf(address) ~= originOf(page.address.value) then
 				fail(page, "stopped")
 				return
@@ -536,6 +956,15 @@ function hear(page: any, found: { string }?)
 			break
 		end
 	end
+	while page.asking < MOST_AT_ONCE and #page.asks > 0 do
+		local before = page.asking
+		task.start(function()
+			answerAsks(page)
+		end)
+		if page.asking == before then
+			break
+		end
+	end
 	if page.glides then
 		glide(page)
 	end
@@ -560,6 +989,7 @@ end
 function methods.stop(self: any)
 	self.turn += 1
 	self.jobs, self.working, self.sheets, self.isDrawing = {}, 0, 0, false
+	self.asks, self.asking = {}, 0
 	self.isLoading.value = false
 end
 
@@ -587,6 +1017,10 @@ function web.webPage(options: any): any
 		canGoBack = reactive.state(false),
 		canGoForward = reactive.state(false),
 		cookies = given.cookies or reactive.state({}),
+		stored = given.stored or reactive.state({}),
+		sessions = {},
+		asks = {},
+		asking = 0,
 		isShown = reactive.state(false),
 		typing = reactive.state(false :: any),
 		choosing = reactive.state(false),

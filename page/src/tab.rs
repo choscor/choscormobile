@@ -1,5 +1,5 @@
 mod forms;
-mod reading;
+pub(crate) mod reading;
 
 use alloc::boxed::Box;
 use alloc::rc::Rc;
@@ -18,6 +18,7 @@ use crate::layout::{Fragment, Piece, Point, hides};
 use crate::page::{Drawn, Kind, Page};
 use crate::paint::{Hit, Scrolls};
 use crate::scripts::{Action, Stage, Start, Touching, has_scripts};
+pub use crate::scripts::{Answer, Question};
 
 pub use reading::read;
 
@@ -56,6 +57,12 @@ pub enum Wish {
     },
     Reload,
     Go(i32),
+    Ask(Question),
+    Keep {
+        is_session: bool,
+        data: Vec<u8>,
+    },
+    Cookie(String),
     Choose {
         options: Vec<String>,
         chosen: usize,
@@ -75,6 +82,9 @@ pub struct Opening<'a> {
     pub now: u64,
     pub unix: u64,
     pub seed: u64,
+    pub secret: [u32; 8],
+    pub cookies: &'a str,
+    pub stored: [&'a [u8]; 2],
     pub most_bytes: usize,
     pub most_steps: u64,
 }
@@ -93,6 +103,9 @@ impl Default for Opening<'_> {
             now: 0,
             unix: 0,
             seed: 0,
+            secret: [0; 8],
+            cookies: "",
+            stored: [b"", b""],
             most_bytes: SCRIPT_BYTES,
             most_steps: SCRIPT_STEPS,
         }
@@ -235,6 +248,9 @@ impl Tab {
                 now: unix,
                 zone: opening.zone_minutes * 60_000.0,
                 seed: opening.seed,
+                secret: opening.secret,
+                cookies: opening.cookies,
+                stored: opening.stored,
                 most_bytes: opening.most_bytes,
                 most_steps: opening.most_steps,
             };
@@ -291,10 +307,15 @@ impl Tab {
     }
 
     pub fn give(&mut self, kind: Kind, address: &str, file: Option<&[u8]>) {
+        let file = file.filter(|data| self.page.is_intact(address, data));
         if kind != Kind::Script {
             self.page.give(kind, address, file);
         }
         self.with_stage(|stage, now| stage.give(kind, address, file, now));
+    }
+
+    pub fn answer(&mut self, id: u32, cookies: &str, answer: Option<Answer>) {
+        self.with_stage(|stage, now| stage.answered(id, cookies, answer, now));
     }
 
     fn most(&self, holder: Option<NodeId>) -> Point {
@@ -439,6 +460,10 @@ impl Tab {
             self.with_stage(Stage::has_drawn);
             self.arrange_once();
         }
+        if self.with_stage(|stage, _| stage.watches()) == Some(true) {
+            self.with_stage(Stage::watch);
+            self.arrange_once();
+        }
     }
 
     fn arrange_once(&mut self) {
@@ -537,7 +562,12 @@ impl Tab {
     #[inline(never)]
     fn leave_stage(&mut self, mut stage: Box<Stage>) {
         stage.swap(&mut self.page, &mut self.scroll, &mut self.scrolls);
+        let mut made = Vec::new();
         for address in stage.wanted() {
+            if let Some((_, file)) = self.page.files.get(&address).cloned() {
+                made.push((address, file));
+                continue;
+            }
             self.wishes.push(Wish::Fetch {
                 kind: Kind::Script,
                 address: Rc::from(address),
@@ -548,6 +578,9 @@ impl Tab {
         self.stage = Some(stage).filter(|stage| !stage.is_over());
         for action in actions {
             self.perform(action);
+        }
+        for (address, file) in made {
+            self.give(Kind::Script, &address, Some(&file));
         }
     }
 
@@ -581,6 +614,12 @@ impl Tab {
             Action::Go(by) => self.wishes.push(Wish::Go(by)),
             Action::Show(fragment) => self.show(&fragment),
             Action::Rename(address, is_new) => self.rename(address, is_new),
+            Action::Ask(question) => self.wishes.push(Wish::Ask(question)),
+            Action::Keep(place, packed) => self.wishes.push(Wish::Keep {
+                is_session: place == 1,
+                data: packed,
+            }),
+            Action::Cookie(text) => self.wishes.push(Wish::Cookie(text)),
         }
     }
 

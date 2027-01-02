@@ -280,6 +280,124 @@ fn scripts_change_pages_and_their_history() {
     assert_eq!(color(&mut phone, 100, 400), 0xFFFF_FF00, "the page stayed");
 }
 
+fn script(text: &str) -> String {
+    format!(
+        "<!DOCTYPE html><body><script>\
+        const tell = (word) => history.replaceState({{}}, '', '/told/' + word);\
+        {text}</script>"
+    )
+}
+
+#[test]
+fn scripts_read_what_other_sites_allow() {
+    let mut phone = phone();
+    let page = script(
+        "const one = (place, options) => fetch(place, options)\
+        .then((answer) => answer.text().then((text) => text + (answer.headers.get('x-more') || '')), () => 'no');\
+        (async () => {\
+        const found = [await one('/data', { headers: { Cookie: 'fake=1', Origin: 'x', 'Sec-X': 'y', 'X-Own': 'z' } })];\
+        found.push(await one('https://open.test/'));\
+        found.push(await one('https://open.test/', { credentials: 'include' }));\
+        found.push(await one('https://closed.test/'));\
+        found.push(await one('https://careful.test/', { method: 'PUT', body: 'new' }));\
+        found.push(await one('https://careful.test/', { method: 'DELETE' }));\
+        found.push(await one('https://moves.test/'));\
+        found.push(await one('https://closed.test/', { mode: 'no-cors', method: 'POST', body: 'plain' }));\
+        found.push(await one('https://closed.test/', { mode: 'no-cors', method: 'PUT' }));\
+        tell(found.join()) })();",
+    );
+    serve(
+        &mut phone,
+        "app.example",
+        "200 OK\r\nSet-Cookie: in=1",
+        &page,
+    );
+    serve(&mut phone, "app.example/data", "200 OK\r\nX-More: !", "own");
+    let open = "200 OK\r\nAccess-Control-Allow-Origin: *\r\nX-More: !\r\nSet-Cookie: follow=1";
+    serve(&mut phone, "open.test", open, "open");
+    serve(&mut phone, "closed.test", "200 OK", "closed");
+    let careful = "200 OK\r\nAccess-Control-Allow-Origin: https://app.example\r\n\
+        Access-Control-Allow-Methods: PUT\r\nAccess-Control-Expose-Headers: X-More\r\nX-More: !";
+    serve(&mut phone, "careful.test", careful, "put");
+    let moves = "302 Found\r\nAccess-Control-Allow-Origin: *\r\nLocation: https://careful.test/";
+    serve(&mut phone, "moves.test", moves, "");
+    press(&mut phone, "Browser");
+    opens(&mut phone, "app.example");
+    press(&mut phone, "Allow");
+    for _ in 0..4 {
+        settle(&mut phone);
+    }
+    assert_eq!(
+        address(&phone),
+        "https://app.example/told/own!,open,no,no,put!,no,no,,no"
+    );
+    let all = &phone.internet.asked;
+    let of = |host: &str| -> Vec<&str> {
+        let to_host = all.iter().filter(|(asked, _)| asked == host);
+        to_host.map(|(_, text)| text.as_str()).collect()
+    };
+    let own = of("app.example")[1];
+    assert!(
+        own.contains("cookie: in=1\r\n") && own.contains("x-own: z\r\n"),
+        "{own}"
+    );
+    assert!(!own.contains("fake") && !own.contains("sec-x") && !own.contains("origin:"));
+    for asked in of("open.test") {
+        assert!(asked.contains("origin: https://app.example\r\n"), "{asked}");
+        assert!(!asked.contains("cookie"), "{asked}");
+    }
+    let lines: Vec<&str> = of("careful.test")
+        .iter()
+        .filter_map(|text| text.lines().next())
+        .collect();
+    let wanted = [
+        "OPTIONS / HTTP/1.1",
+        "PUT / HTTP/1.1",
+        "OPTIONS / HTTP/1.1",
+        "GET / HTTP/1.1",
+    ];
+    assert_eq!(lines, wanted);
+    assert!(of("careful.test")[3].contains("origin: null\r\n"));
+    assert_eq!(of("closed.test").len(), 2);
+}
+
+#[test]
+fn cookies_and_storage_stay_with_their_site() {
+    let mut phone = phone();
+    let page = script(
+        "const before = [localStorage.length, sessionStorage.length, document.cookie];\
+        localStorage.setItem('a', 'b'); sessionStorage.setItem('a', 'b');\
+        document.cookie = 'mine=1'; document.cookie = 'hidden=0'; document.cookie = 'wide=1; domain=example';\
+        document.cookie = 'quiet=1; httponly';\
+        fetch('/data').then(() => tell([...before, document.cookie].join()));",
+    );
+    let head = "200 OK\r\nSet-Cookie: hidden=1; HttpOnly\r\nSet-Cookie: seen=1";
+    for host in ["one.example", "two.test"] {
+        serve(&mut phone, host, head, &page);
+        serve(&mut phone, &format!("{host}/data"), "200 OK", "");
+    }
+    press(&mut phone, "Browser");
+    opens(&mut phone, "one.example");
+    press(&mut phone, "Allow");
+    settle(&mut phone);
+    let first = "told/0,0,seen=1,seen=1;%20mine=1";
+    assert_eq!(address(&phone), format!("https://one.example/{first}"));
+    let sent = asked(&phone, "one.example");
+    assert!(
+        sent.contains("cookie: hidden=1; seen=1; mine=1\r\n"),
+        "{sent}"
+    );
+    opens(&mut phone, "two.test");
+    assert_eq!(address(&phone), format!("https://two.test/{first}"));
+    opens(&mut phone, "one.example");
+    let second = "told/1,1,mine=1;%20seen=1,seen=1;%20mine=1";
+    assert!(
+        address(&phone).starts_with("https://one.example/told/1,1,"),
+        "{} {second}",
+        address(&phone)
+    );
+}
+
 #[test]
 fn sites_are_kept_apart() {
     let mut phone = phone();

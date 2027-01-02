@@ -5,8 +5,8 @@ use choscormobile_script::object::Kind;
 use choscormobile_script::{Call, Done, Engine, Known, Native, class};
 
 use super::{
-    collections, documents, elements, events, fields, forms, nodes, observers, places, reflected,
-    styles, text, window, world,
+    bytes, collections, copies, documents, elements, events, fields, forms, links, loads, nodes,
+    observers, pairs, places, reflected, secrets, streams, styles, text, watchers, window, world,
 };
 use crate::dom::{Content, Document, NodeId, Space};
 
@@ -22,6 +22,7 @@ pub struct Class {
 macro_rules! classes {
     ($($name:ident $(< $parent:ident)? $tags:literal $details:literal
         $statics:expr, [$($methods:expr),*];)*) => {
+        #[expect(clippy::upper_case_acronyms)]
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
         pub enum Sort { $($name,)* }
 
@@ -42,7 +43,7 @@ macro_rules! classes {
 
 classes! {
     EventTarget "" "" &[], [events::TARGET];
-    Window < EventTarget "" "" &[], [window::WINDOW];
+    Window < EventTarget "" "" &[], [window::WINDOW, loads::FETCH, copies::CLONE];
     Node < EventTarget "" "ELEMENT_NODE:1 ATTRIBUTE_NODE:2 TEXT_NODE:3 CDATA_SECTION_NODE:4 ENTITY_REFERENCE_NODE:5 ENTITY_NODE:6 PROCESSING_INSTRUCTION_NODE:7 COMMENT_NODE:8 DOCUMENT_NODE:9 DOCUMENT_TYPE_NODE:10 DOCUMENT_FRAGMENT_NODE:11 NOTATION_NODE:12 DOCUMENT_POSITION_DISCONNECTED:1 DOCUMENT_POSITION_PRECEDING:2 DOCUMENT_POSITION_FOLLOWING:4 DOCUMENT_POSITION_CONTAINS:8 DOCUMENT_POSITION_CONTAINED_BY:16 DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC:32" &[], [nodes::NODE];
     Document < Node "" "" &[], [documents::DOCUMENT, nodes::PARENT];
     HTMLDocument < Document "" "" &[], [];
@@ -163,6 +164,33 @@ classes! {
     Performance < EventTarget "" "" &[], [window::PERFORMANCE];
     MediaQueryList < EventTarget "" "" &[], [window::MEDIA];
     Storage "" "" &[], [window::STORAGE];
+    Crypto "" "" &[], [secrets::CRYPTO];
+    SubtleCrypto "" "" &[], [secrets::SUBTLE];
+    URL "" "" links::STATICS, [links::PARTS, links::LINK];
+    URLSearchParams "" "" &[], [pairs::PAIRS, pairs::ALL, pairs::PARAMETERS];
+    Headers "" "" &[], [pairs::PAIRS, pairs::HEADERS];
+    FormData "" "" &[], [pairs::PAIRS, pairs::ALL];
+    PairIterator "" "" &[], [pairs::WALK];
+    Request "" "method:text url:text mode:text credentials:text redirect:text cache:text referrer:text referrerPolicy:text integrity:text keepalive destination:text" &[], [loads::BODY, loads::REQUEST];
+    Response "" "status:0 statusText:text ok redirected type:text url:text" loads::RESPONSES, [loads::BODY];
+    XMLHttpRequestEventTarget < EventTarget "" "" &[], [];
+    XMLHttpRequestUpload < XMLHttpRequestEventTarget "" "" &[], [];
+    XMLHttpRequest < XMLHttpRequestEventTarget "" "UNSENT:0 OPENED:1 HEADERS_RECEIVED:2 LOADING:3 DONE:4" &[], [loads::LOADER];
+    Blob "" "size:0 type:text" &[], [bytes::BLOB];
+    File < Blob "" "name:text lastModified:0 webkitRelativePath:text" &[], [];
+    FileReader < EventTarget "" "EMPTY:0 LOADING:1 DONE:2 readyState:0 result:null error:null" &[], [bytes::READER];
+    TextEncoder "" "" &[], [bytes::ENCODER];
+    TextDecoder "" "encoding:text fatal ignoreBOM" &[], [bytes::DECODER];
+    ReadableStream "" "" &[], [streams::STREAM];
+    ReadableStreamDefaultReader "" "" &[], [streams::STREAM_READER];
+    ReadableStreamDefaultController "" "" &[], [streams::STREAM_CONTROLLER];
+    MessageChannel "" "port1:null port2:null" &[], [];
+    MessagePort < EventTarget "" "" &[], [copies::PORT];
+    IntersectionObserver "" "" &[], [watchers::WATCHER, watchers::SIGHTS];
+    IntersectionObserverEntry "" "boundingClientRect:null intersectionRect:null rootBounds:null intersectionRatio:0 isIntersecting target:null time:0" &[], [];
+    ResizeObserver "" "" &[], [watchers::WATCHER];
+    ResizeObserverEntry "" "target:null contentRect:null borderBoxSize:null contentBoxSize:null devicePixelContentBoxSize:null" &[], [];
+    ResizeObserverSize "" "inlineSize:0 blockSize:0" &[], [];
     AbortController "" "" &[], [events::CONTROLLER];
     AbortSignal < EventTarget "" "" events::SIGNALS, [events::SIGNAL];
     MutationObserver "" "" &[], [observers::OBSERVER];
@@ -304,10 +332,10 @@ pub fn prepare(engine: &mut Engine) -> Vec<ObjectRef> {
     for (sort, class) in ALL.iter().zip(CLASSES) {
         let above = class.parent.map(|parent| prototypes[parent as usize]);
         let above = above.unwrap_or_else(|| {
-            engine.known(if *sort == Sort::DOMException {
-                Known::Error
-            } else {
-                Known::Object
+            engine.known(match sort {
+                Sort::DOMException => Known::Error,
+                Sort::PairIterator => Known::Iterator,
+                _ => Known::Object,
             })
         });
         let prototype = engine.heap.plain(Some(above), Kind::Plain);
@@ -319,7 +347,9 @@ pub fn prepare(engine: &mut Engine) -> Vec<ObjectRef> {
         if let Some(parent) = class.parent {
             engine.set_prototype(own, Some(made[parent as usize])).ok();
         }
-        engine.add_global(class.native.name, Value::Object(own));
+        if *sort != Sort::PairIterator {
+            engine.add_global(class.native.name, Value::Object(own));
+        }
         if sort.is_a(Sort::Element) {
             reflected::add(engine, prototype, class.details);
         } else {
@@ -357,6 +387,31 @@ fn make(engine: &mut Engine, call: &Call) -> Done<Value> {
             Sort::AbortController => events::new_controller(engine),
             Sort::MutationObserver => observers::construct(engine, call)?,
             Sort::CSSStyleSheet => styles::new_sheet(engine),
+            Sort::URL => links::construct(engine, call)?,
+            Sort::URLSearchParams => {
+                let init = engine.argument(call, 0);
+                Value::Object(pairs::new_parameters(engine, init)?)
+            }
+            Sort::Headers => {
+                let init = engine.argument(call, 0);
+                Value::Object(pairs::new_headers(engine, init)?)
+            }
+            Sort::FormData => Value::Object(pairs::new_form_data(engine, call)?),
+            Sort::Request => Value::Object(loads::new_request(engine, call)?),
+            Sort::Response => {
+                let (body, options) = (engine.argument(call, 0), engine.argument(call, 1));
+                loads::new_response(engine, body, options)?
+            }
+            Sort::XMLHttpRequest => loads::new_loader(engine),
+            Sort::Blob | Sort::File => bytes::construct(engine, call, sort)?,
+            Sort::FileReader => bytes::new_reader(engine),
+            Sort::TextEncoder => Value::Object(super::held(engine, sort, Vec::new())),
+            Sort::TextDecoder => bytes::new_decoder(engine, call)?,
+            Sort::ReadableStream => streams::construct(engine, call)?,
+            Sort::MessageChannel => copies::new_channel(engine),
+            Sort::IntersectionObserver | Sort::ResizeObserver => {
+                watchers::construct(engine, call, sort)?
+            }
             _ => return Err(engine.wrong("Illegal constructor")),
         }
     };

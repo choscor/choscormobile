@@ -692,6 +692,7 @@ impl Phone {
                 now: self.clock.milliseconds,
                 unix: self.clock.milliseconds,
                 seed: self.clock.milliseconds,
+                secret: [u32::try_from(self.clock.milliseconds % 1_000_003).unwrap_or(0); 8],
             },
         };
         self.ask(surface, |host| {
