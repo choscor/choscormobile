@@ -66,8 +66,9 @@ pub const PICKING: u64 = 1 << 32;
 pub const KEEPER: u64 = SURFACES as u64;
 pub const TEXTS: u64 = KEEPER + 1;
 pub const INTERNET: u64 = TEXTS + 1;
+pub const INSTALLER: u64 = INTERNET + 1;
 pub const NO_PASS: u64 = 0;
-pub const STORE_WINDOWS_IN_USE: u64 = SURFACES as u64 + 1;
+pub const STORE_WINDOWS_IN_USE: u64 = SURFACES as u64 + 2;
 pub const NO_APP: u64 = u64::MAX;
 
 const ABOUT_APPS: u64 = 2;

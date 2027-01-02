@@ -8,7 +8,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use choscormobile_catalog::{
     Access, App, Board, Catalog, Connections, Live, Offer, Permission as Decided, Refusal, Shelf,
-    Spot, Stopped, describe_addresses, free_file_name,
+    Spot, Stopped, describe_addresses, describe_system, free_file_name,
 };
 use choscormobile_internet::internet::Addresses;
 use choscormobile_internet::wire::addresses_from_words;
@@ -17,6 +17,7 @@ use choscormobile_package::{
     About, Extent, MOST_LIVE_BYTES, MOST_WIDGET_SET_BYTES, SIGNED_BYTES, Widget, split_sized,
 };
 use choscormobile_shell::{Allowance, AppId, MESSAGES, Outcome, SETTINGS};
+use choscormobile_slots::running::Running;
 use choscormobile_user::clock::{ticks, ticks_to_ns};
 use choscormobile_user::heap::Heap;
 use choscormobile_user::kernel::{
@@ -29,13 +30,16 @@ use choscormobile_user::layout::{
 };
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
-    APPS, FILE, GIVEN, Grant, INTERNET, KeeperService, LIVE, Order, Permission,
-    STORE_WINDOWS_IN_USE, TAKEN, TEXTS as TEXTS_BADGE, Ticket, WIDGETS, asked_about_apps,
-    asked_to_connect, has_new_widgets, part_of, passes_from, wants_fresh_pages,
+    APPS, FILE, GIVEN, Grant, INSTALLER as INSTALLER_BADGE, INTERNET, KeeperService, LIVE, Order,
+    Permission, STORE_WINDOWS_IN_USE, TAKEN, TEXTS as TEXTS_BADGE, Ticket, WIDGETS,
+    asked_about_apps, asked_to_connect, has_new_widgets, part_of, passes_from, wants_fresh_pages,
 };
 use choscormobile_user::store::{Answer, OPEN_WORDS, StoreService, WINDOW_BYTES};
 use choscormobile_user::text::Console;
 use choscormobile_user::texts::{says_modem_is_silent, wants_texts};
+use choscormobile_user::updates::{
+    Progress, Wish, answer_about_update, asked_to_update, told_progress,
+};
 use core::fmt::Write as _;
 
 static BUILT_IN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/apps.pack"));
@@ -54,6 +58,9 @@ const ENCRYPTION: Slot = Slot(10);
 const PAGES_SUPERVISION: Slot = Slot(11);
 const DRIVER_SUPERVISION: Slot = Slot(12);
 const UPDATER_SUPERVISION: Slot = Slot(13);
+const INSTALLER_SUPERVISION: Slot = Slot(14);
+const INSTALLER: Slot = Slot(15);
+const ADDRESS_OF_UPDATES: Option<&str> = option_env!("CHOSCORMOBILE_UPDATES");
 const INTERNET_GROUP: &[Slot] = &[
     DRIVER_SUPERVISION,
     NETWORK_SUPERVISION,
@@ -68,6 +75,7 @@ const NANOSECONDS_PER_MILLISECOND: u64 = 1_000_000;
 const REST_BETWEEN_FRESH_PAGES: u64 = 2_000;
 const WINDOW_OF_TEXTS: u8 = WINDOW + 1;
 const WINDOW: u8 = 6;
+const WINDOW_OF_INSTALLER: u8 = WINDOW_OF_TEXTS + 1;
 const _: () = assert!(WINDOW as usize == APPS);
 const SETTINGS_WORD: u64 = 0;
 const FIRST_ALARM_WORD: u64 = 1;
@@ -99,12 +107,15 @@ struct Keeper {
     about_apps: String,
     knows_open_words: bool,
     told_that_system_works: bool,
+    version: u32,
+    update: Progress,
+    wish: Option<Wish>,
     restarts_left: [u8; RESTARTED_TOGETHER.len()],
     restarts_of_pages_left: u8,
     fresh_pages: Allowance,
 }
 
-fn main(_: u64) {
+fn main(running: u64) {
     let built_in = built_in_packages();
     let mut keeper = Keeper {
         shell: KeeperService(SHELL),
@@ -123,6 +134,9 @@ fn main(_: u64) {
         about_apps: String::new(),
         knows_open_words: false,
         told_that_system_works: false,
+        version: Running::from_word(running).map_or(0, |running| running.version),
+        update: Progress::Idle,
+        wish: None,
         restarts_left: [MOST_RESTARTS; RESTARTED_TOGETHER.len()],
         restarts_of_pages_left: MOST_RESTARTS_OF_PAGES,
         fresh_pages: Allowance::full(FRESH_PAGES_IN_A_ROW, REST_BETWEEN_FRESH_PAGES),
@@ -211,6 +225,9 @@ impl Keeper {
                 }
             }
         }
+        if self.update == Progress::Working && is_stopped(INSTALLER_SUPERVISION) {
+            self.update = Progress::Failed;
+        }
         if self.restarts_of_pages_left > 0 && is_stopped(PAGES_SUPERVISION) {
             self.restarts_of_pages_left -= 1;
             restart(PAGES_SUPERVISION, 0);
@@ -230,6 +247,10 @@ impl Keeper {
             reply(passes_from(&self.access.passes(), first));
             return;
         }
+        if request.badge == INSTALLER_BADGE {
+            self.answer_installer(request);
+            return;
+        }
         if wants_texts(request.message.0) {
             self.answer_about_texts(request);
             return;
@@ -240,6 +261,13 @@ impl Keeper {
         }
         if let Some((ticket, asks_person)) = asked_to_connect(request.message.0) {
             self.answer_about_connection(request.badge, ticket, asks_person);
+            return;
+        }
+        if let Some((ticket, wish)) = asked_to_update(request.message.0) {
+            self.carry_out_orders();
+            let is_settings = self.owner(request.badge, ticket).map(AppId) == Some(SETTINGS);
+            let wish = wish.filter(|_| is_settings);
+            reply(answer_about_update(wish.map(|wish| self.update(wish))));
             return;
         }
         if let Some(ticket) = wants_fresh_pages(request.message.0) {
@@ -280,6 +308,42 @@ impl Keeper {
             .claimed(request)
             .and_then(|(slot, app)| self.store.grant(area_of(app)?, slot).ok());
         reply_once(right);
+    }
+
+    fn update(&mut self, wish: Wish) -> Progress {
+        match wish {
+            Wish::Start => {
+                stop(INSTALLER_SUPERVISION);
+                self.wish = None;
+                let has_started = restart(INSTALLER_SUPERVISION, 0) == Status::Completed;
+                self.update = if has_started {
+                    Progress::Working
+                } else {
+                    Progress::Failed
+                };
+            }
+            Wish::Add | Wish::Finish if self.update == Progress::Ready => {
+                self.wish = Some(wish);
+                self.update = Progress::Working;
+                notify(INSTALLER);
+            }
+            Wish::Look | Wish::Add | Wish::Finish => {}
+        }
+        self.update
+    }
+
+    fn answer_installer(&mut self, request: &Received) {
+        let Some(progress) = told_progress(request.message.0) else {
+            let right = area_of(SETTINGS.0)
+                .and_then(|area| self.store.grant(area, WINDOW_OF_INSTALLER).ok());
+            reply_once(right);
+            return;
+        };
+        let wish = self.wish.take();
+        if wish.is_none() {
+            self.update = progress;
+        }
+        reply(Message([wish.map_or(0, |wish| wish as u64), 0, 0, 0]));
     }
 
     fn answer_about_texts(&mut self, request: &Received) {
@@ -390,7 +454,8 @@ impl Keeper {
         let connections = self.access.connections().unwrap_or(&unknown);
         let Addresses { v4, v6 } = self.addresses;
         let about = self.catalog.describe_space(space, used, connections);
-        Some(about + &describe_addresses(v4, v6))
+        let about = about + &describe_addresses(v4, v6);
+        Some(about + &describe_system(self.version, ADDRESS_OF_UPDATES))
     }
 
     fn claimed(&mut self, request: &Received) -> Option<(u8, u32)> {

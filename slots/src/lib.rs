@@ -1,5 +1,6 @@
 #![no_std]
 
+pub mod chip;
 pub mod counter;
 pub mod flash;
 pub mod layout;
@@ -7,6 +8,7 @@ pub mod marks;
 pub mod order;
 #[cfg(kani)]
 mod proofs;
+pub mod running;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Slot {

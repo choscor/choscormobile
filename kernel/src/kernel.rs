@@ -6,8 +6,8 @@ use crate::lock::{self, MOST_CORES};
 use crate::log::Log;
 use crate::manifest::{
     BUTTON_ENDPOINT, CONSOLE_PROCESS, DISK_ENDPOINT, Driven, MANIFEST, MARKS_ADDRESS,
-    NETWORK_ENDPOINT, PROCESSES, Region, SCREEN_PIXELS, SHARED_REGIONS, SPEAKER_ENDPOINT,
-    TOUCH_ENDPOINT, URGENCIES,
+    NETWORK_ENDPOINT, OTHER_MARKS_ADDRESS, OTHER_SYSTEM_ADDRESS, PROCESSES, RUNNING_VERSION,
+    Region, SCREEN_PIXELS, SHARED_REGIONS, SPEAKER_ENDPOINT, TOUCH_ENDPOINT, URGENCIES,
 };
 use crate::memory::{
     PhysicalMemory, clear_page, constant_page, empty_user_root, is_outside_kernel, table_outside,
@@ -309,9 +309,25 @@ impl Kernel {
             self.share(
                 process,
                 MARKS_ADDRESS,
-                systems::marks_of_running(),
+                systems::page_of_marks(systems::running().slot),
                 UserAccess::Device,
             );
+        }
+        if entry.replaces_other_system {
+            let other = systems::running().slot.other();
+            let marks = systems::page_of_marks(other);
+            self.share(process, OTHER_MARKS_ADDRESS, marks, UserAccess::Device);
+            for (offset, page) in (0..)
+                .step_by(PAGE_BYTES)
+                .zip(systems::pages_of_system(other))
+            {
+                self.share(
+                    process,
+                    OTHER_SYSTEM_ADDRESS + offset,
+                    page,
+                    UserAccess::Device,
+                );
+            }
         }
         for view in entry.views {
             if view.is_cleared_on_start {
@@ -336,7 +352,11 @@ impl Kernel {
         self.vectors[process.index()] = VectorRegisters::EMPTY;
         let context = &mut self.contexts[process.index()];
         *context = Context::EMPTY;
-        context.registers[0] = argument;
+        context.registers[0] = if entry.argument == RUNNING_VERSION {
+            systems::running().to_word()
+        } else {
+            argument
+        };
         context.stack_pointer = USER_STACK_TOP;
         context.program_counter = entry.program.entry;
     }

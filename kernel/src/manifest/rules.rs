@@ -160,7 +160,10 @@ mod apps {
     const fn has_no_power(process: usize) {
         let entry = &MANIFEST[process];
         assert!(
-            entry.device.is_none() && entry.drives.is_none() && !entry.marks_system,
+            entry.device.is_none()
+                && entry.drives.is_none()
+                && !entry.marks_system
+                && !entry.replaces_other_system,
             "a process that strangers can reach has a device"
         );
         let mut slot = 0;

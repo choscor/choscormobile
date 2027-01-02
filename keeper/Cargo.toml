@@ -11,6 +11,7 @@ choscormobile-internet = { path = "../internet" }
 choscormobile-kcore = { path = "../kcore" }
 choscormobile-package = { path = "../package" }
 choscormobile-shell = { path = "../shell" }
+choscormobile-slots = { path = "../slots" }
 choscormobile-user = { path = "../user" }
 
 [[bin]]

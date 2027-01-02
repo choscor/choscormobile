@@ -219,7 +219,9 @@ export type StoredApp = {
 	read internet: boolean?,
 }
 export type Addresses = { read v4: string?, read v6: string? }
+export type StoredSystem = { read version: number, read updates: string? }
 export type Storage = {
+	read system: StoredSystem?,
 	read free: number,
 	read total: number,
 	read version: string,
@@ -230,6 +232,7 @@ export type SystemSettings = {
 	read storage: () -> Storage?,
 	read removeApp: (id: number) -> boolean,
 	read allowInternet: (id: number, isAllowed: boolean) -> boolean,
+	read updateSystem: (step: string, piece: string?) -> string?,
 	read textSizes: { number },
 	read screenTimes: { number },
 	read read: () -> Settings?,

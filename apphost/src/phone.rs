@@ -1,11 +1,13 @@
 use core::mem::take;
 use std::collections::{BTreeMap, VecDeque};
+use std::env;
 use std::fmt::{Arguments, Write as _};
 use std::io;
 use std::net::Ipv4Addr;
 
 use choscormobile_catalog::{
-    Board, Catalog, Connections, Live, Offer, Refusal, describe_addresses, free_file_name,
+    Board, Catalog, Connections, Live, Offer, Refusal, describe_addresses, describe_system,
+    free_file_name,
 };
 use choscormobile_package::Signed;
 use choscormobile_shell::{
@@ -31,6 +33,7 @@ const ALARMS: usize = 16;
 const BAR: f32 = 32.0;
 const STRIP: f32 = 24.0;
 const DISK_BYTES: u64 = 64 << 20;
+const SYSTEM_BUILD: u32 = 1;
 const ADDRESS: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
 const PICKERS: [AppId; 3] = [CONTACTS, PHOTOS, FILES];
 
@@ -578,7 +581,8 @@ impl Phone {
             used,
             &self.connections,
         );
-        about + &describe_addresses(v4, v6)
+        let updates = env::var("CHOSCORMOBILE_UPDATES").ok();
+        about + &describe_addresses(v4, v6) + &describe_system(SYSTEM_BUILD, updates.as_deref())
     }
 
     fn use_settings(&mut self, surface: Surface, request: &Asked) -> Vec<Effect> {

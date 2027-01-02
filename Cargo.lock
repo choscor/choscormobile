@@ -206,6 +206,7 @@ dependencies = [
  "choscormobile-kcore",
  "choscormobile-package",
  "choscormobile-shell",
+ "choscormobile-slots",
  "choscormobile-user",
 ]
 
@@ -335,6 +336,7 @@ name = "choscormobile-startup"
 version = "0.0.0"
 dependencies = [
  "choscormobile-signature",
+ "choscormobile-slots",
 ]
 
 [[package]]
@@ -425,6 +427,7 @@ version = "0.0.0"
 dependencies = [
  "choscormobile-kcore",
  "choscormobile-slots",
+ "choscormobile-startup",
  "choscormobile-user",
 ]
 

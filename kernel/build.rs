@@ -14,9 +14,10 @@ const SERVICES: [&str; 7] = [
     "touch-driver",
 ];
 const CHECKS: [&str; 3] = ["attacker", "echo", "referee"];
-const APP: [&str; 19] = [
+const APP: [&str; 20] = [
     "appbox",
     "hoarder",
+    "installer",
     "intruder",
     "keeper",
     "modembox",
@@ -38,9 +39,10 @@ const APP: [&str; 19] = [
 const STORAGE: [&str; 2] = ["storebox", "store-checks"];
 const INTERNET: [&str; 2] = ["netbox", "net-checks"];
 const ENCRYPTION: [&str; 3] = ["netbox", "tlsbox-on-trial", "tls-checks"];
-const ONLINE: [&str; 20] = [
+const ONLINE: [&str; 21] = [
     "appbox",
     "hoarder",
+    "installer",
     "intruder",
     "keeper",
     "modembox",
@@ -72,7 +74,7 @@ const SOURCES: [&str; 9] = [
     "touch/src",
 ];
 const STORM: [&str; 2] = ["watcher", "wild"];
-const SOURCES_OF_APP: [&str; 29] = [
+const SOURCES_OF_APP: [&str; 31] = [
     "app",
     "appbox",
     "apphost/src",
@@ -86,8 +88,10 @@ const SOURCES_OF_APP: [&str; 29] = [
     "package/src",
     "page/src",
     "sdk",
+    "signature/src",
     "slots/src",
     "sms/src",
+    "startup/src",
     "store",
     "storebox",
     "system",
@@ -107,6 +111,7 @@ const SOURCES_OF_STORAGE: [&str; 3] = ["store", "storebox", "Cargo.lock"];
 const SOURCES_OF_INTERNET: [&str; 3] = ["internet/src", "netbox", "Cargo.lock"];
 const SOURCES_OF_ENCRYPTION: [&str; 5] =
     ["internet/src", "netbox", "tls/src", "tlsbox", "Cargo.lock"];
+const MAKER: &str = "CHOSCORMOBILE_SYSTEM_MAKER";
 const USER_TARGET: &str = "aarch64-unknown-none";
 const LOADABLE: u32 = 1;
 const EXECUTABLE: u32 = 1;
@@ -166,6 +171,13 @@ fn main() {
     }
 
     println!("cargo:rerun-if-env-changed=CLIPPY_ARGS");
+    if runs_app {
+        println!("cargo:rerun-if-env-changed=CHOSCORMOBILE_UPDATES");
+        println!("cargo:rerun-if-env-changed={MAKER}");
+        if let Some(maker) = env::var_os(MAKER) {
+            println!("cargo:rerun-if-changed={}", maker.display());
+        }
+    }
     let only_linting = env::var_os("CLIPPY_ARGS").is_some();
     let programs = if only_linting {
         PathBuf::new()

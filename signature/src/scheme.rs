@@ -1,6 +1,11 @@
 use alloc::vec::Vec;
+use core::mem;
 
-use crate::hashes::{CHOICE_BYTES, Hashes, NODE_BYTES, Node, Place, Purpose, choices, salt};
+use crate::hashes::{
+    CHOICE_BYTES, Hashes, NODE_BYTES, Node, Place, Purpose, choices, chosen_by, salt,
+    start_choosing,
+};
+use crate::sha256::Sha256;
 
 const LAYERS: u8 = 7;
 const LAYER_HEIGHT: u32 = 9;
@@ -24,6 +29,12 @@ pub const SIGNATURE_BYTES: usize = NODES * NODE_BYTES;
 pub struct Maker {
     seed: Node,
     root: Node,
+}
+
+pub struct Check {
+    maker: Maker,
+    salt: Node,
+    message: Sha256,
 }
 
 pub struct Secret {
@@ -54,6 +65,32 @@ impl Maker {
 
     #[must_use]
     pub fn signed(&self, context: &str, message: &[u8], signature: &[u8]) -> bool {
+        self.check(context, signature).is_some_and(|mut check| {
+            check.add(message);
+            check.finish(signature)
+        })
+    }
+
+    #[must_use]
+    pub fn check(&self, context: &str, signature: &[u8]) -> Option<Check> {
+        let salt = *signature.first_chunk()?;
+        let framed = frame(context)?;
+        let message = start_choosing(&salt, &self.seed, &self.root);
+        Some(Check {
+            maker: *self,
+            salt,
+            message: message.with(&[&framed, context.as_bytes()]),
+        })
+    }
+}
+
+impl Check {
+    pub fn add(&mut self, part: &[u8]) {
+        self.message = mem::take(&mut self.message).with(&[part]);
+    }
+
+    #[must_use]
+    pub fn finish(self, signature: &[u8]) -> bool {
         let (parts, []) = signature.as_chunks::<NODE_BYTES>() else {
             return false;
         };
@@ -63,15 +100,12 @@ impl Maker {
         else {
             return false;
         };
-        let Some(framed) = frame(context) else {
-            return false;
-        };
-        if layers.len() != usize::from(LAYERS) * LAYER_NODES {
+        if *salt != self.salt || layers.len() != usize::from(LAYERS) * LAYER_NODES {
             return false;
         }
-        let message = [&framed, context.as_bytes(), message];
-        let choice = Choice::read(&choices(salt, &self.seed, &self.root, &message));
-        let hashes = Hashes::new(&self.seed);
+        let Maker { seed, root } = self.maker;
+        let choice = Choice::read(&chosen_by(salt, &seed, self.message));
+        let hashes = Hashes::new(&seed);
         let mut place = choice.place;
         let mut node = forest_root(&hashes, &choice, forest);
         for layer in layers.as_chunks::<LAYER_NODES>().0 {
@@ -87,7 +121,7 @@ impl Maker {
             );
             place = place.above();
         }
-        node == self.root
+        node == root
     }
 }
 

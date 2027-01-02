@@ -282,6 +282,8 @@ function settings.storage(): any
 		local kind, first, second, third, color, name, vietnamese, internet = table.unpack(string.split(line, "\t"))
 		if kind == "space" then
 			storage.free, storage.total, storage.version = tonumber(first), tonumber(second), third
+		elseif kind == "system" then
+			storage.system = { version = tonumber(first), updates = if second == "" then nil else second }
 		elseif kind == "addresses" then
 			storage.addresses = { v4 = if first == "" then nil else first, v6 = if second == "" then nil else second }
 		else
@@ -305,6 +307,10 @@ function settings.removeApp(id: number): boolean
 end
 function settings.allowInternet(id: number, isAllowed: boolean): boolean
 	return request("settings internet", `{id} {if isAllowed then 1 else 0}`) ~= nil
+end
+function settings.updateSystem(step: string, piece: string?): string?
+	local found = request("settings update", step, piece)
+	return found and found[1]
 end
 system.settings = table.freeze(settings)
 

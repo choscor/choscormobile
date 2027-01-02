@@ -8,6 +8,8 @@ use choscormobile_slots::flash::Flash;
 use choscormobile_slots::layout::{BYTES_OF_SLOT, COUNTER, marks_of, system_in};
 use choscormobile_slots::marks::{Marks, count_try};
 use choscormobile_slots::order::{Copy, order_to_try};
+use choscormobile_slots::running::Running;
+use choscormobile_startup::install::MOST_SYSTEM_BYTES;
 use choscormobile_startup::place::place_for;
 use choscormobile_startup::{BYTES_BEFORE_SYSTEM, Claim, MAKER_BYTES, Maker, Refusal, trusted};
 use core::alloc::{GlobalAlloc, Layout};
@@ -22,8 +24,6 @@ global_asm!(include_str!("boot.s"));
 const USUAL_DESCRIPTION: usize = 0x4000_0000;
 const MOST_DESCRIPTION_BYTES: usize = BYTES_BEFORE_KERNEL - BYTES_BEFORE_SYSTEM;
 const BYTES_BEFORE_KERNEL: usize = 2 << 20;
-const MOST_SYSTEM_BYTES: usize = 14 << 20;
-const _: () = assert!(BYTES_BEFORE_SYSTEM + MOST_SYSTEM_BYTES <= BYTES_OF_SLOT);
 const MEMORY_OF_SYSTEM: u64 = 232 << 20;
 const ALIGNMENT: u64 = 2 << 20;
 const SERIAL_DATA: usize = 0x0900_0000;
@@ -56,7 +56,7 @@ static HEAP: NoHeap = NoHeap;
 #[repr(C)]
 struct Choice {
     start: usize,
-    slot: usize,
+    running: u64,
 }
 
 #[unsafe(no_mangle)]
@@ -75,13 +75,13 @@ extern "C" fn choose_system(description: usize) -> Choice {
     flash_at(0).make_readable();
     for slot in order_to_try(Slot::EVERY.map(copy_in)) {
         let problem = match load(slot, place) {
-            Ok(works) => {
+            Ok((running, works)) => {
                 say_about(slot, "is signed by its maker");
                 write(if works { "\n" } else { ", and is on trial\n" });
                 move_description(description, place);
                 return Choice {
                     start: place + BYTES_BEFORE_KERNEL,
-                    slot: slot.number(),
+                    running: running.to_word(),
                 };
             }
             Err(Problem::Missing) => "is empty",
@@ -122,7 +122,7 @@ fn copy_in(slot: Slot) -> Option<Copy> {
     })
 }
 
-fn load(slot: Slot, place: usize) -> Result<bool, Problem> {
+fn load(slot: Slot, place: usize) -> Result<(Running, bool), Problem> {
     let claim = Claim::read(system_at(slot, BYTES_BEFORE_SYSTEM)).ok_or(Problem::Missing)?;
     let length = usize::try_from(claim.image_bytes())
         .ok()
@@ -139,13 +139,22 @@ fn load(slot: Slot, place: usize) -> Result<bool, Problem> {
     let system = trusted(image, &maker, least_age(&counter)).map_err(Problem::Refused)?;
     let mut marks = flash_at(marks_of(slot));
     let Marks { works, .. } = Marks::read(&marks);
-    if system.age > MOST_AGE || works && !raise(&mut counter, system.age) {
+    let age = u16::try_from(system.age)
+        .ok()
+        .filter(|_| system.age <= MOST_AGE)
+        .ok_or(Problem::CounterFull)?;
+    if works && !raise(&mut counter, system.age) {
         return Err(Problem::CounterFull);
     }
     if !works {
         count_try(&mut marks);
     }
-    Ok(works)
+    let running = Running {
+        slot,
+        age,
+        version: system.version,
+    };
+    Ok((running, works))
 }
 
 fn description_at(start: usize) -> Option<&'static [u8]> {

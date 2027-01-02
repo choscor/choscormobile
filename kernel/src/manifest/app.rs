@@ -6,21 +6,22 @@ use super::tlsbox::{
 use super::webbox::{PLACES_OF_PAGES, place_of_pages, webbox};
 use super::{
     BUTTON_PROCESS, DISK_DATA, DISK_PROCESS, DISPLAY_PROCESS, DRAWING_TO_WRITE, Entry,
-    NETWORK_PROCESS, OWNER_PROCESS, Region, SCREEN_PAGES, SERVICES, SHARED_BY_SERVICES,
-    SPEAKER_PROCESS, TOUCH_PROCESS, URGENCY_OF_APPS, View, ViewAccess, button, console,
-    delivery_in, disk, display, endpoint_of, network, print_as, receive_at, send_to, service,
-    speaker, touch, with_regions_of_services,
+    NETWORK_PROCESS, OWNER_PROCESS, RUNNING_VERSION, Region, SCREEN_PAGES, SERVICES,
+    SHARED_BY_SERVICES, SPEAKER_PROCESS, TOUCH_PROCESS, URGENCY_OF_APPS, View, ViewAccess, button,
+    console, delivery_in, disk, display, endpoint_of, network, print_as, receive_at, send_to,
+    service, speaker, touch, with_regions_of_services,
 };
 use crate::programs::{
-    APPBOX, HOARDER, INTRUDER, KEEPER, MODEMBOX, MUTINOUS_BUTTON, MUTINOUS_DISK, MUTINOUS_DISPLAY,
-    MUTINOUS_TOUCH, Program, RAIDER, ROGUE, SHELL_SERVICE, STOREBOX, TEXTBOX, TURNCOAT, UPDATER,
+    APPBOX, HOARDER, INSTALLER, INTRUDER, KEEPER, MODEMBOX, MUTINOUS_BUTTON, MUTINOUS_DISK,
+    MUTINOUS_DISPLAY, MUTINOUS_TOUCH, Program, RAIDER, ROGUE, SHELL_SERVICE, STOREBOX, TEXTBOX,
+    TURNCOAT, UPDATER,
 };
 use choscormobile_kcore::capability::{Badge, Capability};
 use choscormobile_kcore::cores::Pace;
 use choscormobile_kcore::paging::PAGE_SIZE;
 use choscormobile_kcore::system::Urgency;
 
-pub const PROCESSES: usize = SERVICES + 8 + SURFACES + 1;
+pub const PROCESSES: usize = SERVICES + 9 + SURFACES + 1;
 
 const SURFACES: usize = 7;
 const APPS: u64 = SURFACES as u64 - 1;
@@ -43,6 +44,11 @@ const NETBOX_PROCESS: usize = SERVICES + 4;
 const TLSBOX_PROCESS: usize = SERVICES + 5;
 const WEBBOX_PROCESS: usize = SERVICES + 6;
 const UPDATER_PROCESS: usize = SERVICES + 7;
+const INSTALLER_PROCESS: usize = SERVICES + 8;
+const INSTALLER_QUOTA: u16 = 192;
+const INSTALLER_STACK_PAGES: usize = 16;
+const BADGE_OF_INSTALLER: Badge = Badge(SURFACES as u64 + 3);
+const WINDOW_OF_INSTALLER: usize = SURFACES + 1;
 const TEXTS_QUOTA: u16 = 160;
 const TEXTS_STACK_PAGES: usize = 16;
 const MODEM_ADDRESS: u64 = 0x6B00_0000;
@@ -59,7 +65,7 @@ const WINDOWS_ADDRESS_IN_STORE: u64 = 0x6600_0000;
 const PAGES_PER_WINDOW: u64 = 16;
 const WINDOW_OF_KEEPER: usize = SURFACES - 1;
 const WINDOW_OF_TEXTS: usize = SURFACES;
-const WINDOW_COUNT: usize = SURFACES + 1;
+const WINDOW_COUNT: usize = SURFACES + 2;
 const MANAGER_OF_STORE: Badge = Badge(1 << 63 | (WINDOW_OF_KEEPER as u64) << 32);
 const WINDOWS: Region = Region::after(PLACES_OF_PAGES, WINDOW_COUNT as u64 * PAGES_PER_WINDOW);
 const LIST_PAGES: u64 = 5 + 17 + 65 + 50;
@@ -141,7 +147,7 @@ static VIEWS_OF_KEEPER: [View; 3] = [
         is_cleared_on_start: false,
     },
 ];
-static RIGHTS_OF_KEEPER: [Capability; 14] = [
+static RIGHTS_OF_KEEPER: [Capability; 16] = [
     receive_at(KEEPER_PROCESS),
     Capability::Send {
         endpoint: endpoint_of(SHELL_PROCESS),
@@ -165,6 +171,8 @@ static RIGHTS_OF_KEEPER: [Capability; 14] = [
     supervise(WEBBOX_PROCESS),
     supervise(NETWORK_PROCESS),
     supervise(UPDATER_PROCESS),
+    supervise(INSTALLER_PROCESS),
+    send_to(INSTALLER_PROCESS),
 ];
 static VIEWS_OF_TEXTS: [View; 2] = [window_of(WINDOW_OF_TEXTS), MODEM_VIEW];
 static VIEWS_OF_MODEM: [View; 1] = [MODEM_VIEW];
@@ -196,6 +204,15 @@ static RIGHTS_OF_NETBOX: [Capability; 3] = [
 ];
 static RIGHTS_OF_UPDATER: [Capability; 2] =
     [receive_at(UPDATER_PROCESS), print_as(UPDATER_PROCESS)];
+static VIEWS_OF_INSTALLER: [View; 1] = [window_of(WINDOW_OF_INSTALLER)];
+static RIGHTS_OF_INSTALLER: [Capability; 3] = [
+    receive_at(INSTALLER_PROCESS),
+    print_as(INSTALLER_PROCESS),
+    Capability::Send {
+        endpoint: endpoint_of(KEEPER_PROCESS),
+        badge: BADGE_OF_INSTALLER,
+    },
+];
 static RIGHTS_OF_WEBBOX: [Capability; SURFACES] = every_right_of_webbox();
 static RIGHTS_OF_TLSBOX: [Capability; RIGHTS_TO_ENCRYPT] = every_right_of_tlsbox();
 static VIEWS_OF_HOME: [View; 2] = [surface_to_draw(0), package_of(0)];
@@ -218,7 +235,7 @@ const fn region_of(surface: usize) -> Region {
 }
 
 const fn process_of(surface: usize) -> usize {
-    UPDATER_PROCESS + 1 + surface
+    INSTALLER_PROCESS + 1 + surface
 }
 
 pub const fn reads_messages_from_strangers(process: usize) -> bool {
@@ -436,6 +453,30 @@ const fn app(surface: usize) -> Entry {
     }
 }
 
+const fn updater() -> Entry {
+    Entry {
+        urgency: URGENCY_OF_APPS,
+        marks_system: true,
+        starts_stopped: true,
+        ..service("updater", &UPDATER, &RIGHTS_OF_UPDATER)
+    }
+}
+
+const fn installer() -> Entry {
+    Entry {
+        urgency: URGENCY_OF_APPS,
+        guaranteed: INSTALLER_QUOTA,
+        quota: INSTALLER_QUOTA,
+        stack_pages: INSTALLER_STACK_PAGES,
+        views: &VIEWS_OF_INSTALLER,
+        replaces_other_system: true,
+        argument: RUNNING_VERSION,
+        starts_stopped: true,
+        reports_to: Some(endpoint_of(KEEPER_PROCESS)),
+        ..service("installer", &INSTALLER, &RIGHTS_OF_INSTALLER)
+    }
+}
+
 const fn every_entry() -> [Entry; PROCESSES] {
     let mut entries = [const { console() }; PROCESSES];
     entries[DISPLAY_PROCESS] = Entry {
@@ -480,6 +521,7 @@ const fn every_entry() -> [Entry; PROCESSES] {
         quota: KEEPER_QUOTA,
         stack_pages: KEEPER_STACK_PAGES,
         views: &VIEWS_OF_KEEPER,
+        argument: RUNNING_VERSION,
         reports_to: Some(endpoint_of(SHELL_PROCESS)),
         ..service("keeper", &KEEPER, &RIGHTS_OF_KEEPER)
     };
@@ -512,12 +554,8 @@ const fn every_entry() -> [Entry; PROCESSES] {
         reports_to: Some(endpoint_of(KEEPER_PROCESS)),
         ..webbox(&RIGHTS_OF_WEBBOX)
     };
-    entries[UPDATER_PROCESS] = Entry {
-        urgency: URGENCY_OF_APPS,
-        marks_system: true,
-        starts_stopped: true,
-        ..service("updater", &UPDATER, &RIGHTS_OF_UPDATER)
-    };
+    entries[UPDATER_PROCESS] = updater();
+    entries[INSTALLER_PROCESS] = installer();
     entries[SHELL_PROCESS] = Entry {
         urgency: URGENCY_OF_SHELL,
         pace: Pace::Swift,
