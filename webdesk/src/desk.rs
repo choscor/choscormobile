@@ -3,8 +3,9 @@ use alloc::format;
 use alloc::string::{String, ToString as _};
 use alloc::vec::Vec;
 
+use choscormobile_page::family::TOP;
 use choscormobile_page::page::Kind;
-use choscormobile_page::tab::{Answer, Opening, Tab, Wish};
+use choscormobile_page::tab::{Answer, Opening, Question, Tab, Wish};
 use choscormobile_ui::{Canvas, Rect, Size};
 use choscormobile_unpack::{brotli, gzip};
 
@@ -89,6 +90,34 @@ fn shape(kind: &str) -> Option<Shape> {
     }
 }
 
+impl Shape {
+    const fn charset<'a>(&self, given: Option<&'a str>) -> Option<&'a str> {
+        match self {
+            Self::Page => given,
+            Self::Words | Self::Picture => Some("utf-8"),
+        }
+    }
+}
+
+fn shaped<'a>(
+    shape: &Shape,
+    data: &'a [u8],
+    (charset, address): (Option<&str>, &str),
+) -> Cow<'a, [u8]> {
+    let inside = match shape {
+        Shape::Page => return Cow::Borrowed(data),
+        Shape::Words => format!(
+            "<pre style=\"white-space:pre-wrap;overflow-wrap:anywhere\">{}</pre>",
+            escaped(&choscormobile_page::tab::read(data, charset))
+        ),
+        Shape::Picture => format!(
+            "<body style=\"margin:0\"><img style=\"max-width:100%\" src=\"{}\">",
+            escaped(address)
+        ),
+    };
+    Cow::Owned(around(&inside).into_bytes())
+}
+
 fn charset(kind: &str) -> Option<&str> {
     kind.split(';').find_map(|part| {
         let (name, value) = part.split_once('=')?;
@@ -114,6 +143,38 @@ fn size(text: &str) -> Option<(f32, f32)> {
         (1.0..=LARGEST_SIDE).contains(&side).then_some(side)
     };
     Some((side(width)?, side(height)?))
+}
+
+fn tell_ask(question: Question, parts: &mut Vec<Vec<u8>>) {
+    let headers: Vec<String> = question
+        .headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {value}"))
+        .collect();
+    for part in [
+        "ask",
+        &question.id.to_string(),
+        &question.method,
+        &question.address,
+        &question.mode,
+        &question.credentials,
+        &question.redirect,
+        &headers.join("\n"),
+    ] {
+        parts.push(part.as_bytes().to_vec());
+    }
+    parts.push(question.body);
+}
+
+fn tell_choice(options: &[String], chosen: usize, parts: &mut Vec<Vec<u8>>) {
+    let counts = [(chosen + 1).to_string(), options.len().to_string()];
+    parts.push(b"choose".to_vec());
+    parts.extend(
+        counts
+            .iter()
+            .chain(options)
+            .map(|part| part.clone().into_bytes()),
+    );
 }
 
 fn tell(wish: Wish, parts: &mut Vec<Vec<u8>>) {
@@ -157,26 +218,7 @@ fn tell(wish: Wish, parts: &mut Vec<Vec<u8>>) {
             add(&address);
             add(yes_or_no(is_new));
         }
-        Wish::Ask(question) => {
-            let headers: Vec<String> = question
-                .headers
-                .iter()
-                .map(|(name, value)| format!("{name}: {value}"))
-                .collect();
-            for part in [
-                "ask",
-                &question.id.to_string(),
-                &question.method,
-                &question.address,
-                &question.mode,
-                &question.credentials,
-                &question.redirect,
-                &headers.join("\n"),
-            ] {
-                add(part);
-            }
-            parts.push(question.body);
-        }
+        Wish::Ask(question) => tell_ask(question, parts),
         Wish::Keep { is_session, data } => {
             add("keep");
             add(if is_session { "session" } else { "local" });
@@ -186,19 +228,52 @@ fn tell(wish: Wish, parts: &mut Vec<Vec<u8>>) {
             add("cookie");
             add(&text);
         }
+        Wish::Leave(wish) => {
+            add("leave");
+            tell(*wish, parts);
+        }
+        Wish::Load {
+            frame,
+            speaker,
+            is_opaque,
+            address,
+            sending,
+        } => {
+            add("load");
+            for part in [
+                &frame.to_string(),
+                &speaker.to_string(),
+                yes_or_no(is_opaque),
+            ] {
+                add(part);
+            }
+            add(&address);
+            let (kind, body) = sending.unwrap_or_default();
+            add(&kind);
+            parts.push(body);
+        }
+        Wish::Inside {
+            document,
+            speaker,
+            is_opaque,
+            wish,
+        } => {
+            add("inside");
+            for part in [
+                &document.to_string(),
+                &speaker.to_string(),
+                yes_or_no(is_opaque),
+            ] {
+                add(part);
+            }
+            tell(*wish, parts);
+        }
         Wish::Reload => add("reload"),
         Wish::Go(by) => {
             add("go");
             add(&by.to_string());
         }
-        Wish::Choose { options, chosen } => {
-            add("choose");
-            add(&(chosen + 1).to_string());
-            add(&options.len().to_string());
-            for option in &options {
-                add(option);
-            }
-        }
+        Wish::Choose { options, chosen } => tell_choice(&options, chosen, parts),
     }
 }
 
@@ -239,6 +314,7 @@ impl Desk {
             }
             "page give" => return self.give(text, data, moment.now),
             "page answer" => self.take(text, data, moment.now)?,
+            "page frame" => self.open_frame(text, data, moment)?,
             _ => self.change(text, kind, moment.now)?,
         }
         self.show()
@@ -268,53 +344,78 @@ impl Desk {
         let size = self.pixels(size);
         let data = unpacked(packing, data)?;
         let (shape, charset) = (shape(kind)?, charset(kind));
-        let begin = |file: &[u8], charset: Option<&str>| {
-            Tab::open(Opening {
-                address,
-                file,
-                charset,
-                size,
-                scale: self.scale,
-                is_dark,
-                language,
-                zone_minutes: zone_minutes.unwrap_or(0.0),
-                now: moment.now,
-                unix: moment.unix,
-                seed: moment.seed,
-                secret: moment.secret,
-                cookies,
-                stored: [local, session],
-                ..Opening::default()
-            })
+        let opening = Opening {
+            address,
+            size,
+            scale: self.scale,
+            is_dark,
+            language,
+            zone_minutes: zone_minutes.unwrap_or(0.0),
+            now: moment.now,
+            unix: moment.unix,
+            seed: moment.seed,
+            secret: moment.secret,
+            cookies,
+            stored: [local, session],
+            ..Opening::default()
         };
-        let mut tab = match shape {
-            Shape::Page => begin(&data, charset),
-            Shape::Words => {
-                let words = choscormobile_page::tab::read(&data, charset);
-                let inside = format!(
-                    "<pre style=\"white-space:pre-wrap;overflow-wrap:anywhere\">{}</pre>",
-                    escaped(&words)
-                );
-                begin(around(&inside).as_bytes(), Some("utf-8"))
-            }
-            Shape::Picture => {
-                let inside = format!(
-                    "<body style=\"margin:0\"><img style=\"max-width:100%\" src=\"{}\">",
-                    escaped(address)
-                );
-                let mut tab = begin(around(&inside).as_bytes(), Some("utf-8"));
-                tab.give(Kind::Picture, address, Some(&data));
-                tab
-            }
-        };
+        let mut tab = Tab::open(Opening {
+            file: &shaped(&shape, &data, (charset, address)),
+            charset: shape.charset(charset),
+            ..opening
+        });
+        if matches!(shape, Shape::Picture) {
+            tab.give(Kind::Picture, address, Some(&data));
+        }
         tab.return_to(place);
         self.canvas = Canvas::new(size.0, size.1);
         self.tab = Some(tab);
         Some(())
     }
 
+    fn open_frame(&mut self, text: &str, data: &[u8], moment: Moment) -> Option<()> {
+        let tab = self.tab.as_mut()?;
+        tab.set_time(moment.now);
+        let mut lines = text.split('\n');
+        let mut line = || lines.next();
+        let (frame, document) = (line()?.parse().ok()?, line()?.parse().ok()?);
+        let (kind, packing, address) = (line()?, line()?, line()?);
+        let (cookies, (local, session)) = (line()?, line()?.split_once(' ')?);
+        let (local, data) = data.split_at_checked(local.parse().ok()?)?;
+        let (session, data) = data.split_at_checked(session.parse().ok()?)?;
+        let shape = shape(kind).filter(|_| packing != "failed");
+        let (Some(shape), Some(data)) = (shape, unpacked(packing, data)) else {
+            tab.fail_frame(frame);
+            return Some(());
+        };
+        let charset = charset(kind);
+        let opening = Opening {
+            address,
+            file: &shaped(&shape, &data, (charset, address)),
+            charset: shape.charset(charset),
+            now: moment.now,
+            unix: moment.unix,
+            seed: moment.seed,
+            secret: moment.secret,
+            cookies,
+            stored: [local, session],
+            ..Opening::default()
+        };
+        tab.open_frame(frame, document, opening);
+        if matches!(shape, Shape::Picture)
+            && let Some(tab) = tab.at_document(document)
+        {
+            tab.give(Kind::Picture, address, Some(&data));
+        }
+        Some(())
+    }
+
     fn give(&mut self, text: &str, data: &[u8], now: u64) -> Option<Reply> {
         let tab = self.tab.as_mut()?;
+        let (document, text) = text.split_once('\n')?;
+        let document: u32 = document.parse().ok()?;
+        tab.set_time(now);
+        let tab = tab.at_document(document)?;
         let mut lines = text.split('\n');
         let (kind, packing, address) = (lines.next()?, lines.next()?, lines.next()?);
         let data = if packing == "failed" {
@@ -327,6 +428,9 @@ impl Desk {
             tab.trust(address);
         }
         tab.give(kind_named(kind)?, address, data.as_deref());
+        if document != TOP {
+            return None;
+        }
         let wishes = tab.wishes();
         (!wishes.is_empty()).then(|| Reply {
             parts: told(tab, false, wishes),
@@ -337,6 +441,7 @@ impl Desk {
     fn take(&mut self, text: &str, data: &[u8], now: u64) -> Option<()> {
         let tab = self.tab.as_mut()?;
         let mut lines = text.split('\n');
+        let document = lines.next()?.parse().ok()?;
         let (id, status) = (lines.next()?.parse().ok()?, lines.next()?.parse().ok()?);
         let (reason, address, kind) = (lines.next()?, lines.next()?, lines.next()?);
         let was_moved = lines.next()? == "yes";
@@ -356,7 +461,10 @@ impl Desk {
             body: body.into_owned(),
         });
         tab.set_time(now);
-        tab.answer(id, cookies, answer);
+        if let Some(tab) = tab.at_document(document) {
+            tab.set_time(now);
+            tab.answer(id, cookies, answer);
+        }
         Some(())
     }
 

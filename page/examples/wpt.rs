@@ -91,6 +91,55 @@ fn answer(root: &Path, question: &Question) -> Option<Answer> {
     })
 }
 
+fn fulfil(root: &Path, tab: &mut Tab, wish: Wish, now: u64, documents: &mut u32) -> bool {
+    let shows = env::var("SHOW").is_ok();
+    match wish {
+        Wish::Inside { document, wish, .. } => {
+            let found = tab.at_document(document);
+            found.is_some_and(|tab| fulfil(root, tab, *wish, now, documents))
+        }
+        Wish::Load { frame, address, .. } => {
+            let Some(file) = read(root, &address) else {
+                if shows {
+                    println!("missing frame {address:.120}");
+                }
+                tab.fail_frame(frame);
+                return true;
+            };
+            *documents += 1;
+            let opening = Opening {
+                address: &address,
+                file: &file,
+                charset: Some("utf-8"),
+                now,
+                unix: 1_790_000_000_000 + now,
+                ..Opening::default()
+            };
+            tab.open_frame(frame, *documents, opening)
+        }
+        Wish::Ask(question) => {
+            let answer = answer(root, &question);
+            if answer.is_none() && shows {
+                println!("unanswered {} {:.120}", question.method, question.address);
+            }
+            tab.answer(question.id, "", answer);
+            true
+        }
+        Wish::Fetch { kind, address } => {
+            let data = read(root, &address);
+            if data.is_none() && shows {
+                println!("missing {kind:?} {address:.120}");
+            }
+            if address.starts_with(SITE) {
+                tab.trust(&address);
+            }
+            tab.give(kind, &address, data.as_deref());
+            true
+        }
+        _ => false,
+    }
+}
+
 fn run(root: &Path, name: &str) -> Vec<String> {
     let address = format!("{SITE}{name}");
     let Some(file) = read(root, &address) else {
@@ -107,31 +156,14 @@ fn run(root: &Path, name: &str) -> Vec<String> {
         ..Opening::default()
     });
     let mut now = 0;
+    let mut documents = 0;
     let shows = env::var("SHOW").is_ok();
     loop {
         tab.arrange();
         let wishes = tab.wishes();
         let mut has_given = false;
         for wish in wishes {
-            if let Wish::Ask(question) = &wish {
-                let answer = answer(root, question);
-                if answer.is_none() && shows {
-                    println!("unanswered {} {:.120}", question.method, question.address);
-                }
-                tab.answer(question.id, "", answer);
-                has_given = true;
-            }
-            if let Wish::Fetch { kind, address } = wish {
-                let data = read(root, &address);
-                if data.is_none() && shows {
-                    println!("missing {kind:?} {address:.120}");
-                }
-                if address.starts_with(SITE) {
-                    tab.trust(&address);
-                }
-                tab.give(kind, &address, data.as_deref());
-                has_given = true;
-            }
+            has_given |= fulfil(root, &mut tab, wish, now, &mut documents);
         }
         if shows {
             for line in tab.logs() {

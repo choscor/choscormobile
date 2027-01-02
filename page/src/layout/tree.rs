@@ -553,19 +553,17 @@ impl<'b> Builder<'b> {
                 if let Some(source) = self.situation.sources.get(&id)
                     && let Some(natural) = (self.pictures)(source)
                 {
+                    let natural = if element.is("iframe") {
+                        frame_size(element)
+                    } else {
+                        natural
+                    };
                     return Some((Replaced::Picture(Rc::clone(source)), natural));
                 }
                 if element.is("object") && self.document.node(id).first.is_some() {
                     return None;
                 }
-                let size = |name| element.attribute(name)?.trim().parse::<f32>().ok();
-                let (width, height) = (size("width"), size("height"));
-                let (width, height) = (width.unwrap_or(300.0), height.unwrap_or(150.0));
-                let mut natural = Natural::of(width, height);
-                if element.is("iframe") {
-                    natural.ratio = None;
-                }
-                Some((Replaced::Blank, natural))
+                Some((Replaced::Blank, frame_size(element)))
             }
             _ => None,
         }
@@ -949,4 +947,15 @@ const fn is_table_part(display: Display) -> bool {
             | Display::ColumnGroup
             | Display::Caption
     )
+}
+
+fn frame_size(element: &Element) -> Natural {
+    let size = |name| element.attribute(name)?.trim().parse::<f32>().ok();
+    let (width, height) = (size("width"), size("height"));
+    let (width, height) = (width.unwrap_or(300.0), height.unwrap_or(150.0));
+    let mut natural = Natural::of(width, height);
+    if element.is("iframe") {
+        natural.ratio = None;
+    }
+    natural
 }

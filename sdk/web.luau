@@ -25,17 +25,22 @@ local MOST_SESSIONS = 20
 local MOST_ASKS = 1000
 local LONGEST_COOKIE = 4096
 local LONGEST_HISTORY = 100
+local ELSEWHERE = "https://frame.invalid/"
 local FRAME = 0.016
 local REDRAW = 0.15
 local WANTED = {
 	sheet = "text/css,*/*;q=0.1",
 	picture = "image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5",
 	page = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+	frame = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 }
 local MONTHS = { jan = 1, feb = 2, mar = 3, apr = 4, may = 5, jun = 6, jul = 7, aug = 8, sep = 9, oct = 10, nov = 11, dec = 12 }
 
 type Cookie = { site: string, onlyHere: boolean, path: string, name: string, value: string, ends: number?, sharing: string?, isHidden: boolean? }
+type Holder = { address: string, origin: string, isOurs: boolean, above: Holder? }
 type Ask = {
+	document: number,
+	holder: Holder,
 	id: string,
 	method: string,
 	address: string,
@@ -307,13 +312,74 @@ local function clean(address: string): string
 	return if found then found[1] else address
 end
 
-local function browse(page: any, address: string, kind: string, sending: any, from: string?): (any, string)
-	local site = siteOf((split(page.address.value)))
+local function holderOf(page: any, speaker: string, isOpaque: boolean): Holder?
+	local found: Holder? = page.documents[tonumber(speaker)]
+	if speaker == "0" then
+		local address = page.address.value
+		found = { address = address, origin = originOf(address), isOurs = true }
+	end
+	if found and isOpaque then
+		return { address = found.address, origin = "null", isOurs = false, above = found.above }
+	end
+	return found
+end
+
+local function isMatch(source: string, origin: string, own: string): boolean
+	source = string.lower(source)
+	if source == "*" or source == "https:" then
+		return true
+	elseif source == "'self'" then
+		return origin == own
+	end
+	local scheme, rest = string.match(source, "^(%a+)://(.*)$")
+	local host, port = string.match(rest or source, "^([^/:]+):?([%d*]*)")
+	local here, number = string.match(origin, "^([^:]+):?(%d*)$")
+	if not host or not here or (scheme and scheme ~= "https" and scheme ~= "http") then
+		return false
+	end
+	if port ~= "*" and (if port == "443" then "" else port) ~= number then
+		return false
+	end
+	if string.sub(host, 1, 2) == "*." then
+		return here ~= string.sub(host, 3) and isWithin(here, string.sub(host, 3))
+	end
+	return here == host
+end
+
+local function mayBeFramed(answer: any, own: string, above: Holder?): boolean
+	local policy = string.lower(answer.headers["content-security-policy"] or "")
+	local rules = {}
+	for rule in string.gmatch(policy, "frame%-ancestors([^;,]*)") do
+		table.insert(rules, rule)
+	end
+	local options = string.lower(answer.headers["x-frame-options"] or "")
+	if #rules == 0 and string.find(options, "deny", 1, true) then
+		return false
+	elseif #rules == 0 and string.find(options, "sameorigin", 1, true) then
+		rules = { "'self'" }
+	end
+	while above do
+		for _, rule in rules do
+			local isAllowed = false
+			for source in string.gmatch(rule, "%S+") do
+				isAllowed = isAllowed or isMatch(source, above.origin, own)
+			end
+			if not isAllowed then
+				return false
+			end
+		end
+		above = above.above
+	end
+	return true
+end
+
+local function browse(page: any, address: string, kind: string, sending: any, from: string?, holder: Holder?): (any, string)
+	local site = if holder then siteOf((split(holder.address))) else ""
 	local method, body = if sending then "POST" else "GET", sending and sending.body
 	local language = env.values.locale
 	for _ = 1, MOST_MOVES do
 		address = string.gsub(address, "^[hH][tT][tT][pP]://", "https://")
-		local isOurs = kind == "page" or siteOf((split(address))) == site
+		local isOurs = holder == nil or (holder.isOurs and siteOf((split(address))) == site)
 		local headers: { [string]: string } = {
 			Accept = (WANTED :: any)[kind] or "*/*",
 			["Accept-Language"] = if language == "en" then "en" else `{language},en;q=0.8`,
@@ -321,8 +387,8 @@ local function browse(page: any, address: string, kind: string, sending: any, fr
 		if sending and method == "POST" then
 			headers["Content-Type"] = sending.kind
 		end
-		if kind ~= "page" then
-			headers.Referer = `https://{split(page.address.value)}/`
+		if holder and holder.origin ~= "null" then
+			headers.Referer = `https://{split(holder.address)}/`
 		end
 		local isFromElsewhere = from ~= nil and siteOf((split(from))) ~= siteOf((split(address)))
 		if isOurs then
@@ -440,11 +506,13 @@ local function shown(answer: any, isOpen: boolean, isSigned: boolean): { [string
 	return found
 end
 
-local function carryOut(page: any, home: string, ask: Ask): Taken?
+local function carryOut(page: any, ask: Ask): Taken?
+	local holder = ask.holder
+	local home = holder.origin
 	if not METHODS[ask.method] then
 		return nil
 	end
-	local owner = `https://{home}`
+	local owner = if home == "null" then home else `https://{home}`
 	local address = clean(ask.address)
 	local isSpoiled, isMoved = false, false
 	local headers: { [string]: string } = {}
@@ -473,11 +541,13 @@ local function carryOut(page: any, home: string, ask: Ask): Taken?
 		local sent: { [string]: string } = table.clone(ask.headers)
 		sent["accept-language"] = sent["accept-language"]
 			or (if env.values.locale == "en" then "en" else `{env.values.locale},en;q=0.8`)
-		sent.referer = `{owner}/`
+		if home ~= "null" then
+			sent.referer = `{owner}/`
+		end
 		if (isCross and not isPlain) or (ask.method ~= "GET" and ask.method ~= "HEAD") then
 			sent.origin = origin
 		end
-		local isOurs = isSigned and siteOf((split(address))) == siteOf((split(`{owner}/`)))
+		local isOurs = isSigned and holder.isOurs and siteOf((split(address))) == siteOf((split(`{owner}/`)))
 		if isOurs then
 			sent.cookie = cookiesFor(page.cookies, address, isSpoiled, ask.method == "POST") :: any
 		end
@@ -532,8 +602,11 @@ local function carryOut(page: any, home: string, ask: Ask): Taken?
 	return nil
 end
 
-local function visible(page: any): string
-	return cookiesFor(page.cookies, page.address.value, false, false, true) or ""
+local function visible(page: any, holder: Holder?): string
+	if holder and not holder.isOurs then
+		return ""
+	end
+	return cookiesFor(page.cookies, if holder then holder.address else page.address.value, false, false, true) or ""
 end
 
 local function storedFor(page: any, origin: string): string
@@ -626,23 +699,73 @@ local function redraw(page: any)
 	end)
 end
 
+local function openFrame(page: any, job: any)
+	local turn = page.turn
+	local above: Holder = job.holder
+	local asker = if job.isOpaque then table.clone(above) else above
+	asker.isOurs = asker.isOurs and not job.isOpaque
+	local answer, reached = browse(page, job.address, "frame", job.sending, above.address, asker)
+	if page.turn ~= turn then
+		return
+	end
+	local origin = if answer then originOf(reached) else ""
+	if not answer or origin == "" or not mayBeFramed(answer, origin, above) then
+		order(page, "frame", `{job.frame}\n0\n\nfailed\n\n\n0 0`)
+		return
+	end
+	local isOurs = asker.isOurs and siteOf((split(reached))) == siteOf((split(above.address)))
+	local holder: Holder = {
+		address = reached,
+		origin = if job.isOpaque then "null" else origin,
+		isOurs = isOurs,
+		above = above,
+	}
+	page.lastDocument += 1
+	page.documents[page.lastDocument] = holder
+	local stored = if isOurs then storedFor(page, origin) else ""
+	local session = if isOurs then sessionFor(page, origin) else ""
+	order(
+		page,
+		"frame",
+		table.concat({
+			tostring(job.frame),
+			tostring(page.lastDocument),
+			plainLine(answer.headers["content-type"] or ""),
+			plainLine(answer.headers["content-encoding"] or ""),
+			plainLine(reached),
+			plainLine(visible(page, holder)),
+			`{#stored} {#session}`,
+		}, "\n"),
+		stored .. session .. answer.body
+	)
+end
+
 local function work(page: any)
 	local turn = page.turn
 	page.working += 1
 	while page.turn == turn and #page.jobs > 0 do
 		local job = table.remove(page.jobs, 1) :: any
-		local answer, reached = browse(page, job.address, job.kind)
+		if job.kind == "frame" then
+			openFrame(page, job)
+			if page.turn ~= turn then
+				return
+			end
+			redraw(page)
+			continue
+		end
+		local holder: Holder = job.holder
+		local answer, reached = browse(page, job.address, job.kind, nil, nil, holder)
 		if page.turn ~= turn then
 			return
 		end
 		local isGood = answer and answer.status >= 200 and answer.status < 300
 		local packing = if isGood then answer.headers["content-encoding"] or "" else "failed"
-		local owner = if isGood and originOf(reached) == originOf(page.address.value) then "own" else "other"
-		order(page, "give", `{job.kind}\n{packing}\n{job.address}\n{owner}`, if isGood then answer.body else "")
+		local owner = if isGood and originOf(reached) == holder.origin then "own" else "other"
+		order(page, "give", `{job.document}\n{job.kind}\n{packing}\n{job.address}\n{owner}`, if isGood then answer.body else "")
 		if page.turn ~= turn then
 			return
 		end
-		if job.kind == "sheet" then
+		if job.kind == "sheet" and job.document == 0 then
 			page.sheets -= 1
 		end
 		if #page.jobs > 0 or page.working > 1 then
@@ -658,23 +781,24 @@ local function work(page: any)
 end
 
 local function answerAsks(page: any)
-	local turn, home = page.turn, originOf(page.address.value)
+	local turn = page.turn
 	page.asking += 1
 	while page.turn == turn and #page.asks > 0 do
 		local ask = table.remove(page.asks, 1) :: Ask
-		local found = carryOut(page, home, ask)
+		local found = carryOut(page, ask)
 		if page.turn ~= turn then
 			return
 		end
 		local taken: Taken = found or { status = 0, address = "", kind = "error", isMoved = false, headers = {}, body = "" }
 		local lines = {
+			tostring(ask.document),
 			ask.id,
 			tostring(taken.status),
 			"",
 			plainLine(taken.address),
 			taken.kind,
 			if taken.isMoved then "yes" else "no",
-			plainLine(visible(page)),
+			plainLine(visible(page, ask.holder)),
 			plainLine(taken.headers["content-encoding"] or ""),
 		}
 		for name, value in taken.headers do
@@ -722,6 +846,7 @@ local function forget(page: any)
 	page.alarm += 1
 	page.jobs, page.working, page.sheets = {}, 0, 0
 	page.asks, page.asking = {}, 0
+	page.documents, page.lastDocument = {}, 0
 	page.isDrawing, page.hasDrawn, page.glides = false, false, false
 	page.latest, page.isLifted = nil, false
 	page.typing.value, page.choosing.value = false, false
@@ -861,24 +986,57 @@ function hear(page: any, found: { string }?)
 	end
 	while at <= #found do
 		local wish = take()
+		local document, holder = 0, holderOf(page, "0", false)
+		local from = page.address.value
+		if wish == "inside" then
+			document = tonumber(take()) or 0
+			holder = holderOf(page, take(), take() == "yes")
+			wish = take()
+		elseif wish == "leave" then
+			from = ELSEWHERE
+			wish = take()
+		end
+		if not holder then
+			fail(page, "stopped")
+			return
+		end
 		if wish == "fetch" then
-			local job = { kind = take(), address = take() }
-			if job.kind == "sheet" then
+			local job = { kind = take(), address = take(), document = document, holder = holder }
+			if job.kind == "frame" then
+				fail(page, "stopped")
+				return
+			elseif job.kind == "sheet" and document == 0 then
 				page.sheets += 1
 				table.insert(page.jobs, 1, job)
 			else
 				table.insert(page.jobs, job)
 			end
+		elseif wish == "load" then
+			local frame, speaker, isOpaque = tonumber(take()) or 0, take(), take() == "yes"
+			local above = holderOf(page, speaker, false)
+			local address, kind, body = take(), take(), take()
+			if not above or #page.jobs >= MOST_ASKS then
+				fail(page, "stopped")
+				return
+			end
+			table.insert(page.jobs, {
+				kind = "frame",
+				frame = frame,
+				holder = above,
+				isOpaque = isOpaque,
+				address = address,
+				sending = if kind == "" then nil else { kind = kind, body = body },
+			})
 		elseif wish == "open" then
 			local address = take()
 			if string.find(address, "^https?:") then
-				visit(page, address, nil, page.address.value)
+				visit(page, address, nil, from)
 				return
 			end
 			system.openLink(address)
 		elseif wish == "send" then
 			local address = take()
-			visit(page, address, { kind = take(), body = take() }, page.address.value)
+			visit(page, address, { kind = take(), body = take() }, from)
 			return
 		elseif wish == "type" then
 			page.words.value = take()
@@ -888,6 +1046,8 @@ function hear(page: any, found: { string }?)
 			page.typing.value = false
 		elseif wish == "ask" then
 			local ask: Ask = {
+				document = document,
+				holder = holder,
 				id = take(),
 				method = take(),
 				address = take(),
@@ -908,8 +1068,9 @@ function hear(page: any, found: { string }?)
 			table.insert(page.asks, ask)
 		elseif wish == "keep" then
 			local shelf, data = take(), take()
-			local origin = originOf(page.address.value)
-			if #data > MOST_BYTES_OF_ORIGIN or origin == "" then
+			local origin = holder.origin
+			local isTwin = document ~= 0 and origin == originOf(page.address.value)
+			if #data > MOST_BYTES_OF_ORIGIN or origin == "" or isTwin or not holder.isOurs then
 				continue
 			end
 			if shelf == "local" then
@@ -918,7 +1079,13 @@ function hear(page: any, found: { string }?)
 				storeSession(page, origin, data)
 			end
 		elseif wish == "cookie" then
-			keepCookies(page.cookies, page.address.value, { take() }, true)
+			local text = take()
+			if holder.isOurs then
+				keepCookies(page.cookies, holder.address, { text }, true)
+			end
+		elseif document ~= 0 then
+			fail(page, "stopped")
+			return
 		elseif wish == "rename" then
 			local address, isNew = clean(take()), take() == "yes"
 			if originOf(address) ~= originOf(page.address.value) then
@@ -1022,6 +1189,8 @@ function web.webPage(options: any): any
 		stored = given.stored or reactive.state({}),
 		sessions = {},
 		asks = {},
+		documents = {},
+		lastDocument = 0,
 		asking = 0,
 		isShown = reactive.state(false),
 		typing = reactive.state(false :: any),
@@ -1127,7 +1296,9 @@ local WebView = view.component(function(props)
 				:task(function()
 					resize(size)
 					if env.values.phase == "active" and page.isShown.value then
-						order(page, "tick", "")
+						task.start(function()
+							order(page, "tick", "")
+						end)
 					end
 				end, `{size.width} {size.height} {env.values.phase}`)
 				:onDrag(function(now, ended)

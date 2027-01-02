@@ -16,8 +16,10 @@ mod names;
 mod nodes;
 mod observers;
 mod pairs;
+mod parcels;
 mod places;
 mod reflected;
+mod relatives;
 mod searches;
 mod secrets;
 mod shadows;
@@ -51,6 +53,7 @@ use loads::Load;
 pub use loads::{Answer, Question};
 use names::Names;
 use observers::Watch;
+pub use parcels::Parcel;
 use places::Places;
 use secrets::Secrets;
 use stage::Loader;
@@ -87,6 +90,8 @@ const KEYS: usize = Key::Registry as usize + 1;
 pub enum Action {
     Follow(NodeId),
     Open(String),
+    Leave(String),
+    Navigate(u32, String),
     Submit(NodeId, NodeId),
     Focus(NodeId),
     Blur,
@@ -150,6 +155,8 @@ pub struct World {
     selection: Option<ObjectRef>,
     customs: customs::Customs,
     slots: shadows::Slots,
+    relatives: BTreeMap<u32, ObjectRef>,
+    far_ports: BTreeMap<u32, (ObjectRef, u32)>,
     silenced: BTreeSet<(NodeId, String)>,
     boards: BTreeMap<NodeId, boards::Canvas>,
     tracks: BTreeMap<ObjectRef, Track>,
@@ -209,6 +216,9 @@ impl Host for World {
         found.extend(self.media.iter().map(|object| Value::Object(*object)));
         found.extend(self.selection.map(Value::Object));
         self.customs.values(found);
+        let windows = self.relatives.values().copied();
+        let ports = self.far_ports.values().map(|(port, _)| *port);
+        found.extend(windows.chain(ports).map(Value::Object));
         found.extend(self.entries.iter().map(|(_, state)| *state));
         found.extend(self.loader.values());
         for (target, event) in &self.tasks {

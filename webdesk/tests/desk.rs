@@ -53,7 +53,7 @@ fn styles_come_before_the_first_picture() {
     assert_eq!(reply[1], "kept");
     assert_eq!(reply[4..], asked);
     let sheet = b"body { background: #0f0 }";
-    let text = "sheet\n\nhttps://a.example/s.css";
+    let text = "0\nsheet\n\nhttps://a.example/s.css";
     assert_eq!(order(&mut desk, "page give", text, sheet, 0), None);
     let reply = order(&mut desk, "page draw", "", b"", 0).unwrap();
     assert!(reply.has_drawn);
@@ -93,7 +93,7 @@ fn loads_cookies_and_storage_pass_through() {
     let keep = "keep\nlocal\n\u{1}\0\0\0a\u{1}\0\0\0e";
     assert!(reply.join("\n").contains(keep));
     let text = format!(
-        "{}\n201\n\nhttps://a.example/x\nbasic\nno\nk=w\n\nb: c",
+        "0\n{}\n201\n\nhttps://a.example/x\nbasic\nno\nk=w\n\nb: c",
         reply[place + 1]
     );
     let reply = words(order(&mut desk, "page answer", &text, b"yes", 5).unwrap());
@@ -117,7 +117,7 @@ fn only_pictures_of_the_site_itself_can_be_read() {
     ] {
         let (mut desk, _) = open("text/html", "", page.as_bytes());
         order(&mut desk, "page draw", "", b"", 0);
-        let text = format!("picture\n\nhttps://a.example/p.svg{owner}");
+        let text = format!("0\npicture\n\nhttps://a.example/p.svg{owner}");
         order(&mut desk, "page give", &text, picture, 5);
         let reply = words(order(&mut desk, "page draw", "", b"", 9).unwrap());
         assert_eq!(reply[3], title, "{owner}");
@@ -138,6 +138,7 @@ fn strange_orders_never_stop_the_desk() {
         "join",
         "answer",
         "close",
+        "frame",
         "size",
         "give",
         "drag",
@@ -168,14 +169,17 @@ fn strange_orders_never_stop_the_desk() {
         "2",
         "99999999999999999999999",
         "120 90",
-        "picture\n\nhttps://a.example/p",
-        "face\ngzip\nhttps://a.example/f",
-        "sheet\nbr\n",
+        "0\npicture\n\nhttps://a.example/p",
+        "0\nface\ngzip\nhttps://a.example/f",
+        "0\nsheet\nbr\n",
         "https://a.example/\n../x#y",
         "100 200\ndark\nNaN\ntext/html\n\nhttps://a.example/\na=b\n3 1",
-        "1\n200\nOK\nhttps://a.example/\nbasic\nno\na=b\ngzip\nx: y",
+        "0\n1\n200\nOK\nhttps://a.example/\nbasic\nno\na=b\ngzip\nx: y",
         "100 200\nlight\n0\ntext/html\n\nhttps://a.example/\n\n9999999999999 9",
         "100 200\nlight\n1e38\nimage/png\n\nhttps://a.example/\n\n0 0",
+        "1\n1\ntext/html\n\nhttps://b.example/\n\n0 0",
+        "1\n2\n\nfailed\n\n\n0 0",
+        "1\ntext\n\n0",
         "4096 1\nlight\n-5\n\n\n",
     ];
     let (mut desk, _) = open("text/html", "", PAGE.as_bytes());

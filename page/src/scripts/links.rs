@@ -7,7 +7,7 @@ use choscormobile_script::{Call, Done, Engine, Native, method};
 
 use super::classes::Sort;
 use super::{
-    bytes, held, inside, page, pairs, set_inside, string, text_argument, text_of, this_held, world,
+    bytes, held, inside, page, pairs, set_inside, string, text_argument, text_of, this_held,
 };
 use crate::address::Parts;
 
@@ -131,7 +131,7 @@ pub static STATICS: &[Native] = &[
         let Some((data, kind)) = bytes::of_blob(e, value) else {
             return Err(e.wrong("The argument is not a Blob"));
         };
-        let origin = Parts::of(&world(e).address).origin();
+        let origin = page(e).origin();
         let address = format!("blob:{origin}/{}", super::secrets::name(e));
         e.heap.count(data.len());
         page(e).files.insert(address.clone(), (kind, data.into()));

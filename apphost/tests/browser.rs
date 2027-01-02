@@ -595,3 +595,83 @@ fn asked(phone: &Phone, host: &str) -> String {
     let found = all.find(|(asked, _)| asked == host);
     found.map_or_default(|(_, text)| text.clone())
 }
+
+#[test]
+fn frames_of_other_sites_know_nothing_about_the_reader() {
+    let mut phone = phone();
+    let cookies = "200 OK\r\nSet-Cookie: who=me; SameSite=None";
+    let inside = "<!DOCTYPE html><body style='margin:0;background:#0f0'><script>\
+        let taps = 0; onclick = () => { taps++; document.body.style.background = '#00f' };\
+        localStorage.setItem('a', 'b'); document.cookie = 'mine=1';\
+        fetch('/data').then((answer) => answer.text()).then((text) =>\
+        parent.postMessage([text, localStorage.length, document.cookie].join(), 'https://shop.test'));\
+        parent.postMessage('not for you', 'https://other.test');</script>";
+    serve(&mut phone, "pay.example", cookies, inside);
+    serve(&mut phone, "pay.example/data", "200 OK", "own");
+    let no = "200 OK\r\nX-Frame-Options: DENY";
+    serve(&mut phone, "never.test", no, inside);
+    let some =
+        "200 OK\r\nContent-Security-Policy: default-src *; frame-ancestors 'self' *.friend.test";
+    serve(&mut phone, "picky.test", some, inside);
+    serve(&mut phone, "www.shop.test", cookies, inside);
+    serve(&mut phone, "www.shop.test/data", "200 OK", "sister");
+    let page = script(
+        "document.body.style.margin = 0; document.cookie = 'top=1; domain=shop.test'; const found = [];\
+        onmessage = (event) => { found.push(event.origin.slice(8) + '=' + event.data); tell(found.sort().join(';')) };\
+        setTimeout(() => { for (const place of ['pay.example', 'never.test', 'picky.test', 'www.shop.test'])\
+        document.body.insertAdjacentHTML('beforeend',\
+        `<iframe src='https://${place}/' style='display:block;border:0;width:200px;height:60px'></iframe>`) }, 300);",
+    );
+    let page = format!("<meta name=viewport content='width=device-width'>{page}");
+    serve(&mut phone, "shop.test", "200 OK", &page);
+    press(&mut phone, "Browser");
+    opens(&mut phone, "pay.example");
+    press(&mut phone, "Allow");
+    settle(&mut phone);
+    opens(&mut phone, "shop.test");
+    for _ in 0..4 {
+        settle(&mut phone);
+    }
+    assert_eq!(
+        address(&phone),
+        "https://shop.test/told/pay.example=own,1,;www.shop.test=sister,1,top=1;%20who=me;%20mine=1"
+    );
+    let all = &phone.internet.asked;
+    let of = |host: &str| -> Vec<&str> {
+        let to_host = all.iter().filter(|(asked, _)| asked == host);
+        to_host.map(|(_, text)| text.as_str()).collect()
+    };
+    let paid = of("pay.example");
+    assert!(
+        paid[1].to_lowercase().contains("cookie: who=me"),
+        "{}",
+        paid[1]
+    );
+    assert_eq!(paid.len(), 4);
+    for asked in &paid[2..] {
+        assert!(!asked.to_lowercase().contains("cookie"), "{asked}");
+    }
+    assert!(
+        paid[2].contains("Referer: https://shop.test/\r\n"),
+        "{}",
+        paid[2]
+    );
+    assert!(
+        paid[3].contains("referer: https://pay.example/\r\n"),
+        "{}",
+        paid[3]
+    );
+    assert!(of("www.shop.test")[0].contains("Cookie: top=1\r\n"));
+    assert_eq!((of("never.test").len(), of("picky.test").len()), (1, 1));
+    save(&mut phone, "browser-frames.png");
+    let first = Point { x: 50.0, y: 60.0 };
+    assert_eq!(color(&mut phone, 50, 60), GREEN);
+    tap(&mut phone, first);
+    assert_eq!(color(&mut phone, 50, 60), BLUE);
+    assert_eq!(
+        color(&mut phone, 50, 120),
+        0xFFFF_FFFF,
+        "a refused frame stays empty"
+    );
+    opens(&mut phone, "pay.example");
+}
