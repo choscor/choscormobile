@@ -152,6 +152,7 @@ RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
 BOOT_TIMEOUT_SECONDS=30
 SECONDS_TO_RAID=3
+SECONDS_TO_FREEZE=12
 SECONDS_TO_DRAW_A_FAILURE=3
 FAILURE_CONTROL=target/failure-control.log
 STORM_TIMEOUT_SECONDS=300
@@ -1573,7 +1574,7 @@ use_dark_phone() {
     press_button
     wait_for_picture "$DARK_PICTURE" "$BLACK_PICTURE" "$BYTES_OF_HEADER"
     tap "${PASSCODE[0]}"
-    sleep "$SECONDS_TO_SETTLE"
+    sleep "$SECONDS_TO_FREEZE"
     before=$(entries_into_kernel "$DARK_RECORD")
     sleep "$IDLE_SECONDS"
     echo $(($(entries_into_kernel "$DARK_RECORD") - before)) >"$DARK_ENTRIES"
@@ -1669,6 +1670,10 @@ meet_raiders() {
         tap "$HOME_STRIP"
         sleep "$SECONDS_TO_SETTLE"
     done
+    sleep "$SECONDS_TO_FREEZE"
+    number=$(grep -c 'raider .* sent' "$log")
+    sleep "$SECONDS_TO_RAID"
+    [ "$(grep -c 'raider .* sent' "$log")" = "$number" ] || echo 'never saw the raiders freeze' >>"$log"
     number=$(grep -c '^texts: ' "$log")
     press_button
     wait_for_count $((number + 1)) '^texts: ' "$log"
@@ -1688,9 +1693,10 @@ raider_test() {
     ! grep 'FAILED\|PANIC\|stopped [^a]' "$log" ||
         die "an app that sends random messages harmed another part of the phone, see $log"
     [ "$(grep -c 'raider .* attacks' "$log")" -ge 5 ] || die 'the running apps could not be opened one after the other'
+    ! grep 'never saw' "$log" || die 'an app that the person left went on using the processor'
     grep 'a raider may use the internet' "$log" >/dev/null || die 'no raider was allowed to use the internet'
     grep 'opened with its passcode again' "$log" >/dev/null || die 'the phone did not lock and open again after the attack'
-    say 'Raider test passed: apps that fill what they share with random bytes and send random messages to every service harmed nobody'
+    say 'Raider test passed: apps that fill what they share with random bytes and send random messages to every service harmed nobody, and stopped using the processor soon after the person left them'
 }
 
 meet_hoarders() {

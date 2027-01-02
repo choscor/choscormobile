@@ -747,6 +747,9 @@ impl Kernel {
             KernelCall::DropRight => self.system.drop_right(caller, slot).expect(RIGHT_MOMENT),
             KernelCall::Restart => self.restart(caller, slot, message.0[0]),
             KernelCall::Stop => self.stop_supervised(caller, slot),
+            KernelCall::Freeze | KernelCall::Thaw => {
+                self.freeze_supervised(caller, slot, call == KernelCall::Freeze)
+            }
             KernelCall::IsStopped => match self.system.may_restart(caller, slot) {
                 Ok(_) => Status::Completed,
                 Err(refused) => refused,
@@ -801,6 +804,22 @@ impl Kernel {
         Status::Completed
     }
 
+    fn freeze_supervised(&mut self, supervisor: ProcessId, slot: u64, is_frozen: bool) -> Status {
+        let process = match self.system.supervised(supervisor, slot) {
+            Ok(process) => process,
+            Err(refused) => return refused,
+        };
+        if !is_frozen {
+            self.cores.thaw(process);
+        } else if self.system.processes[process.index()].is_live() {
+            self.cores.freeze(process);
+            if let Some(core) = self.cores.core_of(process) {
+                interrupts::interrupt_core(core);
+            }
+        }
+        Status::Completed
+    }
+
     fn stop_current(&mut self, reason: StopReason) -> Option<ProcessId> {
         self.stop(self.current, reason);
         None
@@ -818,6 +837,7 @@ impl Kernel {
             lock::wait_until_parked(core);
             self.cores.take(core);
         }
+        self.cores.thaw(stopped);
         self.is_loaded &= stopped != self.current;
         match entry.drives {
             Some(Driven::Disk) => disk::stop(),

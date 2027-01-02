@@ -6,7 +6,8 @@ use choscormobile_user::clock::{ticks, ticks_per_second};
 use choscormobile_user::dice::Dice;
 use choscormobile_user::disk::Disk;
 use choscormobile_user::kernel::{
-    Slot, is_stopped, map_pages, power_off, random_words, receive_until, reply, restart, stop,
+    Slot, freeze, is_stopped, map_pages, power_off, random_words, receive_until, reply, restart,
+    stop, thaw,
 };
 use choscormobile_user::layout::{PAGE_SIZE, SECRET_PAGE};
 use choscormobile_user::screen::{HEIGHT, Screen, WIDTH};
@@ -51,8 +52,12 @@ fn main(_: u64) {
         let wild = Slot(FIRST_SUPERVISED + dice.below(WILD_PROCESSES));
         if is_stopped(wild) {
             restarts += u64::from(restart(wild, dice.word()) == Status::Completed);
-        } else if dice.is_one_in(4) {
-            stops += u64::from(stop(wild) == Status::Completed && is_stopped(wild));
+        } else {
+            match dice.below(16) {
+                0..4 => stops += u64::from(stop(wild) == Status::Completed && is_stopped(wild)),
+                4..7 => services_answer &= freeze(wild) == Status::Completed,
+                _ => services_answer &= thaw(wild) == Status::Completed,
+            }
         }
         if round % ROUNDS_BETWEEN_CHECKS == 0 {
             services_answer &= every_service_answers();

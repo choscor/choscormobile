@@ -139,6 +139,14 @@ pub fn restart(process: Slot, argument: u64) -> Status {
     enter_kernel(KernelCall::Restart as u64, process.0, message).status
 }
 
+pub fn freeze(process: Slot) -> Status {
+    enter_kernel(KernelCall::Freeze as u64, process.0, Message::default()).status
+}
+
+pub fn thaw(process: Slot) -> Status {
+    enter_kernel(KernelCall::Thaw as u64, process.0, Message::default()).status
+}
+
 pub fn stop(process: Slot) -> Status {
     enter_kernel(KernelCall::Stop as u64, process.0, Message::default()).status
 }
