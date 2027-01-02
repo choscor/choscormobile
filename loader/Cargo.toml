@@ -6,6 +6,7 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+choscormobile-kcore = { path = "../kcore" }
 choscormobile-settings = { path = "../settings" }
 choscormobile-startup = { path = "../startup" }
 

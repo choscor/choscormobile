@@ -9,7 +9,12 @@
 .equ SCTLR_MMU_AND_CACHES_ON, (1 << 0) | (1 << 2) | (1 << 12)
 .equ BOOT_DEVICE_BLOCK_LOW, 0x401
 .equ BOOT_MEMORY_BLOCK_LOW, 0x705
-.equ BOOT_MEMORY_BLOCK_BASE, 0x40000000
+.equ BLOCK_SHIFT, 21
+.equ GIB_SHIFT, 30
+.equ ENTRIES, 512
+.equ BOOT_TABLE, 0b11
+.equ TABLE_OF_THIS_PLACE, 4096
+.equ TABLE_OF_BLOCKS, 2 * 4096
 .equ MEMORY_ATTRIBUTES, 0xff04
 .equ TCR_39_BIT_4K, 0x0000000280000000 | 25 | (25 << 16)
 .equ TCR_CACHED_WALKS, (0x35 << 8) | (0x35 << 24)
@@ -22,6 +27,10 @@ _start:
     ldr     x21, =__stack_top
     ldr     x22, =kernel_main
     adr     x23, clear_memory
+    adrp    x24, _start
+    add     x24, x24, :lo12:_start
+    ldr     x0, =_start_physical
+    sub     x24, x24, x0
     b       drop_to_el1
 
 .global _start_other_core
@@ -88,11 +97,30 @@ clear_bss:
 build_boot_table:
     adrp    x0, boot_table
     add     x0, x0, :lo12:boot_table
+    mov     x3, #BOOT_MEMORY_BLOCK_LOW
+
+    add     x4, x0, #TABLE_OF_THIS_PLACE
+    lsr     x5, x0, #GIB_SHIFT
+    lsl     x6, x5, #GIB_SHIFT
+    orr     x6, x6, x3
+    str     x6, [x4, x5, lsl #3]
+
     mov     x1, #BOOT_DEVICE_BLOCK_LOW
     movk    x1, #0x60, lsl #48
-    mov     x2, #BOOT_MEMORY_BLOCK_BASE
-    add     x2, x2, #BOOT_MEMORY_BLOCK_LOW
+    add     x4, x0, #TABLE_OF_BLOCKS
+    orr     x2, x4, #BOOT_TABLE
     stp     x1, x2, [x0]
+
+    ldr     x1, =_start_physical
+    lsr     x1, x1, #GIB_SHIFT
+    add     x1, x24, x1, lsl #GIB_SHIFT
+    orr     x1, x1, x3
+    mov     x2, #ENTRIES
+plan_blocks:
+    str     x1, [x4], #8
+    add     x1, x1, #(1 << BLOCK_SHIFT)
+    subs    x2, x2, #1
+    b.ne    plan_blocks
     dsb     sy
 
 use_boot_table:
@@ -102,8 +130,9 @@ use_boot_table:
     msr     mair_el1, x1
     ldr     x1, =(TCR_39_BIT_4K | TCR_CACHED_WALKS)
     msr     tcr_el1, x1
-    msr     ttbr0_el1, x0
     msr     ttbr1_el1, x0
+    add     x0, x0, #TABLE_OF_THIS_PLACE
+    msr     ttbr0_el1, x0
     isb
     tlbi    vmalle1
     ic      iallu
@@ -123,6 +152,7 @@ at_kernel_address:
     isb
     mov     x0, x19
     lsr     x1, x20, #2
+    mov     x2, x24
     mov     x29, xzr
     mov     x30, xzr
     br      x22
@@ -130,4 +160,4 @@ at_kernel_address:
 .section .bss.boot_table, "aw", @nobits
 .balign 4096
 boot_table:
-    .skip   4096
+    .skip   3 * 4096

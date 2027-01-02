@@ -5,6 +5,7 @@ ENTRY(_start)
 SECTIONS
 {
     . = LOADER_START;
+    __loader_start = .;
 
     .text : { *(.text.boot) *(.text .text.*) }
     .rodata : { *(.rodata .rodata.*) }

@@ -1,4 +1,6 @@
-use choscormobile_kcore::device_tree::{HEADER_BYTES, core_addresses, find_property, has_part};
+use choscormobile_kcore::device_tree::{
+    HEADER_BYTES, core_addresses, find_property, has_part, memory, taken_memory,
+};
 use choscormobile_kcore::random::{Generator, SEED_BYTES, chacha20_block};
 
 #[test]
@@ -81,16 +83,25 @@ fn example_tree() -> Vec<u8> {
 }
 
 fn tree_of(structure: &[u8], names: &[u8]) -> Vec<u8> {
-    let names_start = HEADER_BYTES + structure.len();
+    const LISTED_FIRST: [u64; 4] = [0x4000_0400, 0x20, 0, 0];
+    let structure_start = HEADER_BYTES + size_of_val(&LISTED_FIRST);
+    let names_start = structure_start + structure.len();
     let total = names_start + names.len();
     let mut tree = vec![0; HEADER_BYTES];
-    for (position, value) in [0xD00D_FEED, total, HEADER_BYTES, names_start]
-        .into_iter()
-        .enumerate()
+    for (position, value) in [
+        0xD00D_FEED,
+        total,
+        structure_start,
+        names_start,
+        HEADER_BYTES,
+    ]
+    .into_iter()
+    .enumerate()
     {
         let bytes = u32::try_from(value).unwrap().to_be_bytes();
         tree[position * 4..][..4].copy_from_slice(&bytes);
     }
+    tree.extend(LISTED_FIRST.iter().flat_map(|word| word.to_be_bytes()));
     tree.extend(structure);
     tree.extend(names);
     tree
@@ -120,6 +131,22 @@ fn phone_tree() -> Vec<u8> {
         structure.extend(end);
     }
     structure.extend(end);
+    let pairs = |pairs: &[u64]| {
+        pairs
+            .iter()
+            .flat_map(|word| word.to_be_bytes())
+            .collect::<Vec<_>>()
+    };
+    structure.extend(begin(b"memory@40000000"));
+    structure.extend(property(
+        0,
+        &pairs(&[0x4000_0000, 0x1000, 0x1_0000_0000, 0x2000]),
+    ));
+    structure.extend(end);
+    structure.extend(begin(b"reserved-memory"));
+    structure.extend(begin(b"firmware@40000800"));
+    structure.extend(property(0, &pairs(&[0x4000_0800, 0x100])));
+    structure.extend([end, end].concat());
     structure.extend(begin(b"soc"));
     structure.extend(begin(b"interrupts"));
     structure.extend(property(4, b"maker,chip\0arm,gic-v3\0"));
@@ -135,6 +162,18 @@ fn cores_and_parts_are_read_from_a_phone_with_nested_parts() {
     assert!(has_part(&tree, b"arm,gic-v3") && has_part(&tree, b"maker,chip"));
     assert!(!has_part(&tree, b"arm,gic") && !has_part(&tree, b"gic-v3"));
     assert_eq!(core_addresses(&example_tree()).count(), 0);
+}
+
+#[test]
+fn memory_and_its_taken_parts_are_read_from_a_phone() {
+    let tree = phone_tree();
+    let found: Vec<_> = memory(&tree).collect();
+    assert_eq!(
+        found,
+        [0x4000_0000..0x4000_1000, 0x1_0000_0000..0x1_0000_2000]
+    );
+    let taken: Vec<_> = taken_memory(&tree).collect();
+    assert_eq!(taken, [0x4000_0800..0x4000_0900, 0x4000_0400..0x4000_0420]);
 }
 
 #[test]
@@ -158,6 +197,7 @@ fn damaged_trees_never_crash_or_point_outside() {
             damaged[position] = value;
             assert!(core_addresses(&damaged).count() <= whole_phone.len());
             let _ = has_part(&damaged, b"arm,gic-v3");
+            assert!(memory(&damaged).chain(taken_memory(&damaged)).count() <= whole_phone.len());
         }
     }
     let tree = example_tree();
