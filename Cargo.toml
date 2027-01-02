@@ -21,6 +21,7 @@ members = [
     "notice",
     "package",
     "page",
+    "script",
     "settings",
     "shell",
     "signature",
@@ -55,6 +56,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.choscormobile-kcore]
+opt-level = 2
+
+[profile.dev.package.choscormobile-script]
 opt-level = 2
 
 [profile.dev.package.choscormobile-math]
