@@ -1,6 +1,9 @@
 .equ EL2, 2 << 2
 .equ HCR_EL1_IS_64_BIT, 1 << 31
 .equ CNTHCTL_EL1_MAY_USE_TIMERS, 0b11
+.equ ID_INTERRUPT_REGISTERS, 24
+.equ ICC_SRE_EL1_MAY_USE_REGISTERS, 0b1001
+.equ SMALLEST_CACHE_LINE_SHIFT, 16
 .equ SPSR_EL1_MASKED, 0x3c5
 .equ SCTLR_RESERVED_ONES, 0x30c50830
 .equ SCTLR_MMU_AND_CACHES_ON, (1 << 0) | (1 << 2) | (1 << 12)
@@ -23,6 +26,7 @@ _start:
 
 .global _start_other_core
 _start_other_core:
+    mov     x19, x0
     mov     x21, x0
     ldr     x22, =other_core_main
     adr     x23, use_boot_table
@@ -37,6 +41,15 @@ drop_to_el1:
     mov     x0, #CNTHCTL_EL1_MAY_USE_TIMERS
     msr     cnthctl_el2, x0
     msr     cntvoff_el2, xzr
+    mrs     x0, id_aa64pfr0_el1
+    ubfx    x0, x0, #ID_INTERRUPT_REGISTERS, #4
+    cbz     x0, leave_el2
+    mrs     x0, S3_4_C12_C9_5
+    mov     x1, #ICC_SRE_EL1_MAY_USE_REGISTERS
+    orr     x0, x0, x1
+    msr     S3_4_C12_C9_5, x0
+    isb
+leave_el2:
     mov     x0, #SPSR_EL1_MASKED
     msr     spsr_el2, x0
     adr     x0, at_el1
@@ -54,6 +67,18 @@ clear_memory:
     add     x0, x0, :lo12:__bss_start
     adrp    x1, __bss_end
     add     x1, x1, :lo12:__bss_end
+    mrs     x2, ctr_el0
+    ubfx    x2, x2, #SMALLEST_CACHE_LINE_SHIFT, #4
+    mov     x3, #4
+    lsl     x2, x3, x2
+    sub     x3, x2, #1
+    bic     x3, x0, x3
+empty_caches:
+    dc      civac, x3
+    add     x3, x3, x2
+    cmp     x3, x1
+    b.lo    empty_caches
+    dsb     sy
 clear_bss:
     cmp     x0, x1
     b.hs    build_boot_table

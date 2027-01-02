@@ -1,5 +1,5 @@
 use crate::board::{
-    DEVICE_PAGES, DEVICE_TREE, FRAME_POOL_END, FRAME_POOL_FRAMES, FRAME_POOL_START,
+    DEVICE_MEMORY, DEVICE_TREE, FRAME_POOL_END, FRAME_POOL_FRAMES, FRAME_POOL_START,
     KERNEL_HAS_OWN_TABLES, MOST_DEVICE_TREE_BYTES, SHARED_MEMORY_END, SHARED_MEMORY_START,
 };
 use crate::lock::MOST_CORES;
@@ -208,12 +208,8 @@ pub fn build_kernel_tables() {
         DEVICE_TREE + MOST_DEVICE_TREE_BYTES as u64,
         KernelAccess::ReadWrite,
     );
-    for page in DEVICE_PAGES {
-        builder.map_range(
-            page.address(),
-            page.address() + PAGE_SIZE,
-            KernelAccess::Device,
-        );
+    for (start, bytes) in DEVICE_MEMORY {
+        builder.map_range(start, start + bytes, KernelAccess::Device);
     }
     if KERNEL_HAS_OWN_TABLES {
         builder.root = table_outside();
@@ -239,7 +235,7 @@ pub fn assert_processes_cannot_see_the_kernel() {
         .filter(|address| !(start..end).contains(address));
     let others = [FRAME_POOL_START, SHARED_MEMORY_START, DEVICE_TREE]
         .into_iter()
-        .chain(DEVICE_PAGES.map(PhysicalPage::address))
+        .chain(DEVICE_MEMORY.map(|(start, _)| start))
         .map(|physical| kernel_address(physical).cast_const());
     assert!(!image.chain(others).any(is_visible));
     assert!(is_visible_with(kernel_root(), addr_of!(__image_start)));

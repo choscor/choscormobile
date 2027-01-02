@@ -172,6 +172,7 @@ SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
 CORES=${CORES:-2}
 PROCESSOR=${PROCESSOR:-cortex-a76}
+MACHINE=${MACHINE:-}
 KEEPS_DISK=0
 STORE_KILLS=5
 MOST_SAVES_BEFORE_KILL=150
@@ -458,7 +459,7 @@ emulate() {
     [ "$KEEPS_DISK" = 1 ] || create_disk
     [ -f "$COUNTER" ] || create_counter "$COUNTER"
     exec qemu-system-aarch64 -global virtio-mmio.force-legacy=false \
-        -machine virt,memory-backend=ram -cpu "$PROCESSOR" -smp "$CORES" -m "${RAM_MIB}M" \
+        -machine "virt,memory-backend=ram$MACHINE" -cpu "$PROCESSOR" -smp "$CORES" -m "${RAM_MIB}M" \
         -object "memory-backend-file,id=ram,size=${RAM_MIB}M,mem-path=$DIRTY_RAM,share=off" \
         -drive "file=$COUNTER,if=pflash,unit=1,format=raw" \
         -drive "file=$DISK,if=none,id=disk,format=raw" -device virtio-blk-device,drive=disk \
@@ -499,7 +500,9 @@ stale_translations_are_cleared() {
 }
 
 history_is_replaced() {
-    grep -Eq '^OBJD-T: ([0-9a-f]{8})*01000014|: +14000001 ' "$1"
+    awk '/^OBJD-T: .*01000014$|: +14000001 / { jumped = NR }
+        /^OBJD-T: 000400f1c1ffff54|: +f1000400 / && jumped && NR - jumped < 7 { found = 1 }
+        END { exit !found }' "$1"
 }
 
 processors_test() {
@@ -509,6 +512,11 @@ processors_test() {
     PROCESSOR=cortex-a53 boot_logged target/processor-test.log -smp 4 -d in_asm -D "$INSTRUCTIONS_RUN"
     ! history_is_replaced "$INSTRUCTIONS_RUN" ||
         die 'the kernel replaces a history that a simple processor does not have'
+    for machine in gic-version=3 gic-version=3,virtualization=on; do
+        say "Starting with $machine, as newer phones have it"
+        MACHINE=,$machine boot_logged target/machine-test.log -smp 4
+        grep -q 'cores : 4' target/machine-test.log || die "not every core started with $machine"
+    done
     PROCESSOR=cortex-a57 run_until_off target/processor-test.log || true
     grep -q "apps could learn what the kernel knows on this processor" target/processor-test.log ||
         die 'the kernel started on a processor where it cannot protect itself'

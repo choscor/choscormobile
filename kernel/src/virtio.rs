@@ -1,4 +1,5 @@
-use crate::board::{self, DEVICE_SLOT_BYTES, DEVICE_SLOTS, FIRST_DEVICE_SLOT};
+use crate::board::{DEVICE_SLOT_BYTES, DEVICE_SLOTS, FIRST_DEVICE_SLOT};
+use crate::interrupts;
 use crate::memory::kernel_register;
 use core::arch::asm;
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -115,7 +116,7 @@ impl Device {
         }
         write(slot, STATUS, agreed | DRIVER_READY);
         self.0.store(slot, Ordering::Relaxed);
-        board::enable_device_interrupt(slot);
+        interrupts::enable_device(slot);
         true
     }
 

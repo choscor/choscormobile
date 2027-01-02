@@ -1,4 +1,4 @@
-use choscormobile_kcore::device_tree::{HEADER_BYTES, find_property};
+use choscormobile_kcore::device_tree::{HEADER_BYTES, core_addresses, find_property, has_part};
 use choscormobile_kcore::random::{Generator, SEED_BYTES, chacha20_block};
 
 #[test]
@@ -77,6 +77,10 @@ fn example_tree() -> Vec<u8> {
     }
     word(2);
     word(9);
+    tree_of(&structure, names)
+}
+
+fn tree_of(structure: &[u8], names: &[u8]) -> Vec<u8> {
     let names_start = HEADER_BYTES + structure.len();
     let total = names_start + names.len();
     let mut tree = vec![0; HEADER_BYTES];
@@ -92,6 +96,47 @@ fn example_tree() -> Vec<u8> {
     tree
 }
 
+fn phone_tree() -> Vec<u8> {
+    let names = b"reg\0compatible\0";
+    let mut structure = Vec::new();
+    let begin = |name: &[u8]| [&1_u32.to_be_bytes()[..], name, &[0; 4][name.len() % 4..]].concat();
+    let property = |name: u32, value: &[u8]| {
+        let length = u32::try_from(value.len()).unwrap();
+        let padding = &[0; 3][..(4 - value.len() % 4) % 4];
+        let words = [3, length, name].map(u32::to_be_bytes).concat();
+        [&words[..], value, padding].concat()
+    };
+    let end = 2_u32.to_be_bytes();
+    structure.extend(begin(b""));
+    structure.extend(begin(b"cpus"));
+    for (name, address) in [
+        (b"cpu@0", &[0, 0, 0, 0][..]),
+        (b"cpu@1", &[0, 0, 1, 0]),
+        (b"cpu@2", &[0, 0, 0, 1, 0, 0, 7, 2]),
+        (b"cache", &[0, 0, 0, 9]),
+    ] {
+        structure.extend(begin(name));
+        structure.extend(property(0, address));
+        structure.extend(end);
+    }
+    structure.extend(end);
+    structure.extend(begin(b"soc"));
+    structure.extend(begin(b"interrupts"));
+    structure.extend(property(4, b"maker,chip\0arm,gic-v3\0"));
+    structure.extend([end, end, end, 9_u32.to_be_bytes()].concat());
+    tree_of(&structure, names)
+}
+
+#[test]
+fn cores_and_parts_are_read_from_a_phone_with_nested_parts() {
+    let tree = phone_tree();
+    let cores: Vec<_> = core_addresses(&tree).collect();
+    assert_eq!(cores, [0, 0x100, 0x1_0000_0702]);
+    assert!(has_part(&tree, b"arm,gic-v3") && has_part(&tree, b"maker,chip"));
+    assert!(!has_part(&tree, b"arm,gic") && !has_part(&tree, b"gic-v3"));
+    assert_eq!(core_addresses(&example_tree()).count(), 0);
+}
+
 #[test]
 fn a_property_is_found_in_its_own_node_only() {
     let tree = example_tree();
@@ -103,6 +148,18 @@ fn a_property_is_found_in_its_own_node_only() {
 
 #[test]
 fn damaged_trees_never_crash_or_point_outside() {
+    let whole_phone = phone_tree();
+    for length in 0..whole_phone.len() {
+        let _ = core_addresses(&whole_phone[..length]).count();
+    }
+    for position in 0..whole_phone.len() {
+        for value in [0, 1, 2, 3, 4, 0x7F, 0x80, 0xFF] {
+            let mut damaged = whole_phone.clone();
+            damaged[position] = value;
+            assert!(core_addresses(&damaged).count() <= whole_phone.len());
+            let _ = has_part(&damaged, b"arm,gic-v3");
+        }
+    }
     let tree = example_tree();
     for length in 0..tree.len() {
         let _ = find_property(&tree[..length], b"chosen", b"rng-seed");

@@ -19,6 +19,7 @@ const TIMER_ENABLED: u64 = 1;
 const TIME_SLICES_PER_SECOND: u64 = 100;
 const ADDRESS_SPACE_SHIFT: u32 = 48;
 const CACHE_LINE: usize = 16;
+const CORE_ADDRESS_MASK: u64 = 0xFF_00FF_FFFF;
 const CORE_NUMBER: usize = 0xFF;
 const HISTORY_ROUNDS_SHIFT: u32 = 8;
 
@@ -112,10 +113,10 @@ pub fn at_most(value: u64, most: u64) -> u64 {
     bounded
 }
 
-pub fn core_started_by_firmware() -> u64 {
+pub fn core_address() -> u64 {
     let affinity: u64;
     unsafe { asm!("mrs {}, mpidr_el1", out(reg) affinity, options(nomem, nostack)) };
-    affinity & 0xFF
+    affinity & CORE_ADDRESS_MASK
 }
 
 pub fn finish_writes() {
@@ -150,8 +151,8 @@ pub fn end_of_time_slice() -> u64 {
 pub fn interrupt_at(ticks: u64) {
     unsafe {
         asm!(
-            "msr cntp_cval_el0, {ticks}",
-            "msr cntp_ctl_el0, {enabled}",
+            "msr cntv_cval_el0, {ticks}",
+            "msr cntv_ctl_el0, {enabled}",
             "isb",
             ticks = in(reg) ticks,
             enabled = in(reg) TIMER_ENABLED,
