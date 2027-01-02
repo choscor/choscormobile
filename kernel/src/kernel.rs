@@ -24,11 +24,12 @@ use choscormobile_kcore::budgets::{Budgets, Limits};
 use choscormobile_kcore::capability::{Badge, Capability, EndpointId, ProcessId};
 use choscormobile_kcore::cores::Cores;
 use choscormobile_kcore::frames::{FrameError, FramePool};
+use choscormobile_kcore::guarded::Guarded;
 use choscormobile_kcore::paging::{
     MapError, PAGE_BYTES, PAGE_SIZE, PhysicalPage, UserAccess, UserPage, map_user,
 };
 use choscormobile_kcore::random::Generator;
-use choscormobile_kcore::system::{Activity, Delivery, Message, Status, System};
+use choscormobile_kcore::system::{Activity, Delivery, Message, Status};
 use choscormobile_kcore::waits::{NEVER, Waits};
 use core::fmt::{self, Write as _};
 use core::mem::size_of;
@@ -120,7 +121,9 @@ impl fmt::Display for StopReason {
 
 pub type Frames = FramePool<FRAME_POOL_FRAMES, PROCESSES>;
 
-pub type Rights = System<PROCESSES, ENDPOINTS, SLOTS>;
+pub type Rights = Guarded<PROCESSES, ENDPOINTS, SLOTS>;
+const _: () = assert!(PROCESSES <= 256 && ENDPOINTS <= 256 && SLOTS <= 256);
+const RIGHT_MOMENT: &str = "the kernel changes a process only when the rules allow it";
 
 pub struct Kernel {
     system: Rights,
@@ -151,7 +154,7 @@ pub struct Kernel {
 impl Kernel {
     pub const fn new(frames: &'static mut Frames) -> Self {
         Self {
-            system: System::new(),
+            system: Rights::new(),
             frames,
             contexts: [Context::EMPTY; PROCESSES],
             vectors: [VectorRegisters::EMPTY; PROCESSES],
@@ -241,7 +244,7 @@ impl Kernel {
                 .set_quota(process, entry.guaranteed, entry.quota)
                 .expect("the memory covers every guarantee");
             if entry.starts_stopped {
-                self.system.stop(process);
+                self.system.stop(process).expect(RIGHT_MOMENT);
             } else {
                 self.load_program(process, entry.argument);
             }
@@ -385,7 +388,7 @@ impl Kernel {
         }
     }
 
-    const fn next_to_run(&self) -> Option<ProcessId> {
+    fn next_to_run(&self) -> Option<ProcessId> {
         self.system
             .next_to_run_after(self.current, &self.budgets.urgencies, self.cores.taken())
     }
@@ -486,12 +489,14 @@ impl Kernel {
         }
     }
 
-    const fn wake(&mut self, process: ProcessId, reason: Status) {
-        self.system.stop_receiving(process, reason);
-        self.system.resume(process, reason);
+    fn wake(&mut self, process: ProcessId, reason: Status) {
+        self.system
+            .stop_receiving(process, reason)
+            .expect(RIGHT_MOMENT);
+        self.system.resume(process, reason).expect(RIGHT_MOMENT);
     }
 
-    const fn notify(&mut self, endpoint: EndpointId) -> Option<ProcessId> {
+    fn notify(&mut self, endpoint: EndpointId) -> Option<ProcessId> {
         let receiver = self.system.endpoints[endpoint.index()].receiver;
         let woken = self.waits.notify(endpoint, receiver);
         if let Some(process) = woken {
@@ -507,14 +512,18 @@ impl Kernel {
         if self.take_notice(process, slot) {
             return Some(Status::Notified);
         }
-        self.system.pause(process);
+        self.system.pause(process).expect(RIGHT_MOMENT);
         self.waits.wait_for(process, endpoint);
         self.note_deadline(process, deadline);
         None
     }
 
     fn create_send_right(&mut self, owner: ProcessId, slot: u64, badge: Badge) -> Delivery {
-        match self.system.create_send_right(owner, slot, badge) {
+        match self
+            .system
+            .create_send_right(owner, slot, badge)
+            .expect(RIGHT_MOMENT)
+        {
             Ok(right) => Delivery {
                 right,
                 ..Delivery::status_only(Status::Completed)
@@ -594,7 +603,7 @@ impl Kernel {
         };
         match number {
             Some(KernelCall::Call) => {
-                self.system.call(caller, slot, parcel);
+                self.system.call(caller, slot, parcel).expect(RIGHT_MOMENT);
                 match self.system.processes[caller.index()].activity {
                     Activity::AwaitingReply { server } => Some(server),
                     _ => None,
@@ -605,23 +614,25 @@ impl Kernel {
                     context.deliver(Delivery::status_only(Status::Notified));
                     return None;
                 }
-                self.system.receive(caller, slot);
+                self.system.receive(caller, slot).expect(RIGHT_MOMENT);
                 self.note_deadline(caller, context.deadline());
                 None
             }
             Some(KernelCall::Reply) => {
-                let status = self.system.reply(caller, parcel);
+                let status = self.system.reply(caller, parcel).expect(RIGHT_MOMENT);
                 context.deliver(Delivery::status_only(status));
                 None
             }
             Some(KernelCall::ReplyAndReceive) => {
                 let client = self.system.processes[caller.index()].owes_reply_to;
                 if self.take_notice(caller, slot) {
-                    self.system.reply(caller, parcel);
+                    self.system.reply(caller, parcel).expect(RIGHT_MOMENT);
                     context.deliver(Delivery::status_only(Status::Notified));
                     return None;
                 }
-                self.system.reply_and_receive(caller, slot, parcel);
+                self.system
+                    .reply_and_receive(caller, slot, parcel)
+                    .expect(RIGHT_MOMENT);
                 self.note_deadline(caller, context.deadline());
                 client
             }
@@ -631,7 +642,7 @@ impl Kernel {
             }
             Some(KernelCall::Exit) => self.stop_current(StopReason::Finished),
             Some(KernelCall::WaitForStop) => {
-                self.system.wait_for_stop(caller, slot);
+                self.system.wait_for_stop(caller, slot).expect(RIGHT_MOMENT);
                 None
             }
             Some(KernelCall::WaitForNotice) => {
@@ -679,7 +690,7 @@ impl Kernel {
                 }
                 Status::Denied
             }
-            KernelCall::DropRight => self.system.drop_right(caller, slot),
+            KernelCall::DropRight => self.system.drop_right(caller, slot).expect(RIGHT_MOMENT),
             KernelCall::Restart => self.restart(caller, slot, message.0[0]),
             KernelCall::Stop => self.stop_supervised(caller, slot),
             KernelCall::IsStopped => match self.system.may_restart(caller, slot) {
@@ -716,7 +727,8 @@ impl Kernel {
         match self.system.may_restart(supervisor, slot) {
             Ok(process) => {
                 self.system
-                    .restart(process, MANIFEST[process.index()].granted);
+                    .restart(process, MANIFEST[process.index()].granted)
+                    .expect(RIGHT_MOMENT);
                 self.load_program(process, argument);
                 Status::Completed
             }
@@ -763,7 +775,7 @@ impl Kernel {
         self.user_roots[stopped.index()] = None;
         self.contexts[stopped.index()] = Context::EMPTY;
         self.waits.stop_waiting(stopped);
-        self.system.stop(stopped);
+        self.system.stop(stopped).expect(RIGHT_MOMENT);
         self.frames.release_all(stopped);
         debug_assert!(self.frames.is_consistent());
         self.has_user_tables = false;

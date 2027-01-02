@@ -171,7 +171,7 @@ trusted() {
     done < <(sources "kernel/*.s" "$CORE/*.s")
     [ ! -d third_party/luau ] || line ASSUMED 'the C++ Luau engine: its flaws stay inside one app only if process isolation holds'
     line ASSUMED 'processor, firmware, Rust compiler, Verus, Kani and their solvers'
-    line ASSUMED 'the kernel runs messaging steps only for a running process, as their PROVED conditions require'
+    line ASSUMED 'the kernel picks the right messaging step for each kernel call, and the process that made it'
     line NONE 'no result from a real phone'
 }
 

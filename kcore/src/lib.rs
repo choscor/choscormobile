@@ -8,6 +8,7 @@ pub mod capability;
 pub mod cores;
 pub mod device_tree;
 pub mod frames;
+pub mod guarded;
 pub mod guessing;
 pub mod invariants;
 pub mod paging;
