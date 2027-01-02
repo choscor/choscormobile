@@ -14,6 +14,7 @@ members = [
     "kernel",
     "loader",
     "luau",
+    "math",
     "modem",
     "netbox",
     "netcard",
@@ -51,6 +52,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.choscormobile-kcore]
+opt-level = 2
+
+[profile.dev.package.choscormobile-math]
 opt-level = 2
 
 [profile.dev.package.choscormobile-shell]
