@@ -12,6 +12,7 @@ area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp, 
 template, title, source, track, [hidden]:not([hidden=until-found i]), input[type=hidden i],
 dialog:not([open]), audio:not([controls]) { display: none }
 @media (scripting: enabled) { noscript { display: none } }
+input[type=hidden i] { display: none !important }
 embed[hidden] { display: inline; height: 0; width: 0 }
 slot { display: contents }
 body { margin: 8px }

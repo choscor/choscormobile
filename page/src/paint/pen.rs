@@ -2,8 +2,8 @@ use alloc::vec::Vec;
 
 use choscormobile_math as math;
 use choscormobile_ui::{
-    Finish, Glyph, Mark, Path, Pattern, Picture, PixelRect, Point as Dot, Rect, Rgba, SceneClip,
-    Shape, Size,
+    Finish, Glyph, Mark, Matrix, Path, Pattern, Picture, PixelRect, Point as Dot, Rect, Rgba,
+    SceneClip, Shape, Size,
 };
 
 use crate::layout::Point;
@@ -11,7 +11,7 @@ use crate::layout::Point;
 const FARTHEST: f64 = 1_000_000.0;
 const LARGEST_LAYER: i32 = 4096;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Area {
     pub at: Point,
     pub size: (f32, f32),
@@ -75,6 +75,25 @@ pub fn faded(color: Rgba, share: f32) -> Rgba {
         alpha: u8::try_from(alpha).unwrap_or(u8::MAX),
         ..color
     }
+}
+
+fn seen(back: &Matrix, area: PixelRect) -> Option<PixelRect> {
+    let bounds = back.inverse()?.bounds(Rect {
+        origin: Dot {
+            x: to_f32(area.left),
+            y: to_f32(area.top),
+        },
+        size: Size {
+            width: to_f32(area.width()),
+            height: to_f32(area.height()),
+        },
+    })?;
+    Some(PixelRect {
+        left: whole(bounds.origin.x),
+        top: whole(bounds.origin.y),
+        right: whole(bounds.origin.x + bounds.size.width),
+        bottom: whole(bounds.origin.y + bounds.size.height),
+    })
 }
 
 impl Pen {
@@ -262,7 +281,7 @@ impl Pen {
 
     pub fn close(&mut self, start: usize, finish: Finish, limit: Limit, opacity: f32) {
         let inked = self.inked(start);
-        if inked.is_empty() {
+        if inked.is_empty() || opacity <= 0.0 {
             self.marks.truncate(start);
             return;
         }
@@ -277,14 +296,24 @@ impl Pen {
             self.marks.truncate(start);
             return;
         }
-        let visible = if finish.bend.is_some() {
-            limit.area
-        } else {
-            area.intersect(limit.area)
+        let visible = match &finish.bend {
+            Some(bend) => {
+                seen(bend, area).map_or(limit.area, |seen| seen.shrink(-1).intersect(limit.area))
+            }
+            None => area.intersect(limit.area),
         };
+        if visible.is_empty() {
+            self.marks.truncate(start);
+            return;
+        }
         let mark = &mut self.marks[start];
-        mark.area = area;
         mark.visible = visible;
+        if finish.bend.is_some() {
+            mark.area = area;
+        } else {
+            mark.shape = Shape::Open { reach: more };
+            mark.visible = area;
+        }
         self.marks.push(Mark {
             shape: Shape::Close(finish),
             area,

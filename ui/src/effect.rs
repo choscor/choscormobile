@@ -234,34 +234,46 @@ fn smooth(pixels: &mut [u32], step: usize, line: &mut [u32], radius: i32, keeps_
         *kept = *pixel;
     }
     let radius = index(radius);
-    let whole = u32::try_from(radius * 2 + 1).unwrap_or(u32::MAX);
-    let mut sums = [0_u32; 4];
+    let whole = u64::try_from(radius * 2 + 1).unwrap_or(u64::MAX);
+    let mut sums = [0_u64; 2];
     let mut count = 0;
     for kept in line.iter().take(radius) {
         add(&mut sums, *kept);
         count += 1;
     }
+    let (mut share, mut inverse) = (whole, INVERSE.div_ceil(whole));
     for (place, pixel) in pixels.iter_mut().step_by(step).take(length).enumerate() {
         if let Some(next) = line.get(place + radius) {
             add(&mut sums, *next);
             count += 1;
         }
         if let Some(last) = place.checked_sub(radius + 1) {
-            for (sum, part) in sums.iter_mut().zip(line[last].to_be_bytes()) {
-                *sum -= u32::from(part);
-            }
+            let last = lanes(line[last]);
+            sums = [sums[0] - last[0], sums[1] - last[1]];
             count -= 1;
         }
-        let share = if keeps_edges { count } else { whole };
-        let parts = sums.map(|sum| ((sum + share / 2) / share).to_le_bytes()[0]);
-        *pixel = u32::from_be_bytes(parts);
+        if keeps_edges && count != share {
+            (share, inverse) = (count, INVERSE.div_ceil(count));
+        }
+        let part = |sum: u64| (((sum & 0xFFFF_FFFF) + share / 2) * inverse) >> INVERSE.ilog2();
+        let pair = |sums: u64| part(sums >> 32) << 16 | part(sums);
+        let found = pair(sums[0]) << 8 | pair(sums[1]);
+        *pixel = u32::try_from(found).unwrap_or(u32::MAX);
     }
 }
 
-fn add(sums: &mut [u32; 4], pixel: u32) {
-    for (sum, part) in sums.iter_mut().zip(pixel.to_be_bytes()) {
-        *sum += u32::from(part);
-    }
+const INVERSE: u64 = 1 << 40;
+
+fn lanes(pixel: u32) -> [u64; 2] {
+    let pixel = u64::from(pixel);
+    let pair = |pixel: u64| (pixel >> 16 & 0xFF) << 32 | pixel & 0xFF;
+    [pair(pixel >> 8), pair(pixel)]
+}
+
+fn add(sums: &mut [u64; 2], pixel: u32) {
+    let [first, second] = lanes(pixel);
+    sums[0] += first;
+    sums[1] += second;
 }
 
 fn plain(alpha: u8, color: [u8; 3]) -> Rgb {

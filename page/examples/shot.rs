@@ -2,9 +2,9 @@ use std::process::Command;
 use std::time::Instant;
 use std::{env, fs};
 
-use choscormobile_page::css::conditions::Surroundings;
-use choscormobile_page::page::Page;
-use choscormobile_ui::{Canvas, PixelRect, Point};
+use choscormobile_page::page::Kind;
+use choscormobile_page::tab::{Tab, Wish};
+use choscormobile_ui::Canvas;
 
 fn fetch(address: &str) -> Option<Vec<u8>> {
     if let Some(path) = address.strip_prefix("file://") {
@@ -19,59 +19,79 @@ fn fetch(address: &str) -> Option<Vec<u8>> {
     (found.status.success() && !found.stdout.is_empty()).then_some(found.stdout)
 }
 
+fn settled(tab: &mut Tab, canvas: &mut Canvas) -> Vec<Wish> {
+    let mut left = Vec::new();
+    for _ in 0..8 {
+        tab.draw(canvas);
+        let mut is_done = true;
+        for wish in tab.wishes() {
+            if let Wish::Fetch { kind, address } = wish {
+                let data = fetch(&address);
+                let size = data.as_ref().map_or(0, Vec::len);
+                println!("{kind:?} {size} {address:.100}");
+                tab.give(kind, &address, data.as_deref());
+                is_done = false;
+            } else {
+                left.push(wish);
+            }
+        }
+        if is_done {
+            break;
+        }
+    }
+    left
+}
+
+fn save(canvas: &Canvas, out: &str) {
+    let size = canvas.bounds();
+    let mut data = format!("P6 {} {} 255\n", size.width(), size.height()).into_bytes();
+    for pixel in canvas.pixels() {
+        data.extend_from_slice(&pixel.to_be_bytes()[1..]);
+    }
+    fs::write(out, data).unwrap();
+}
+
 fn main() {
     let mut args = env::args().skip(1);
     let address = args.next().expect("an address");
     let out = args.next().expect("a file for the picture");
     let height = args.next().map_or(640, |height| height.parse().unwrap());
-    let around = Surroundings::default();
+    let size = (720, height * 2);
+    let mut canvas = Canvas::new(size.0, size.1);
     let text = fetch(&address).expect("a page");
     let start = Instant::now();
-    let mut page = Page::new(&address, &String::from_utf8_lossy(&text), around);
+    let mut tab = Tab::open(&address, &text, None, size, 2.0, false);
     println!("read {} bytes in {:?}", text.len(), start.elapsed());
-    let mut drawn = page.arrange();
-    for _ in 0..6 {
-        let wants = page.wants();
-        if wants.is_empty() {
-            break;
-        }
-        for (kind, address) in wants {
-            let data = fetch(&address);
-            let size = data.as_ref().map_or(0, Vec::len);
-            page.give(kind, &address, data.as_deref());
-            println!(
-                "{kind:?} {size} {}",
-                address.chars().take(100).collect::<String>()
-            );
-        }
-        let start = Instant::now();
-        drawn = page.arrange();
-        println!("arranged in {:?}", start.elapsed());
-    }
-    println!(
-        "{} boxes, {:?} points",
-        drawn.tree.boxes.len(),
-        drawn.root.reach
-    );
-    let size = (720, height * 2);
+    println!("{:?}", settled(&mut tab, &mut canvas));
     let start = Instant::now();
-    let scene = page.paint_tall(&drawn, Point { x: 0.0, y: 0.0 }, height as f32);
-    let mut canvas = Canvas::new(size.0, size.1);
-    let whole = PixelRect {
-        left: 0,
-        top: 0,
-        right: size.0,
-        bottom: size.1,
-    };
-    canvas.paint(&scene, page.fonts.setter(), 2.0, whole);
-    println!(
-        "painted {} marks in {:?}",
-        scene.marks.len(),
-        start.elapsed()
-    );
-    let mut data = format!("P6 {} {} 255\n", size.0, size.1).into_bytes();
-    for pixel in canvas.pixels() {
-        data.extend_from_slice(&pixel.to_be_bytes()[1..]);
+    tab.give(Kind::Picture, "", None);
+    tab.draw(&mut canvas);
+    println!("arranged and painted in {:?}", start.elapsed());
+    for step in args {
+        let start = Instant::now();
+        let (name, rest) = step.split_once(':').unwrap_or((&step, ""));
+        match name {
+            "tap" => {
+                let (x, y) = rest.split_once(',').expect("a point");
+                let [x, y] = [x, y].map(|part| part.parse::<f32>().unwrap() * 2.0);
+                let at = (x, y);
+                tab.press(at, 0);
+                tab.lift(1);
+            }
+            "drag" => {
+                tab.press((180.0, 1000.0), 0);
+                tab.drag((180.0, 1000.0 - rest.parse::<f32>().unwrap() * 2.0), 1000);
+                tab.lift(2000);
+            }
+            "write" => tab.write(rest),
+            "enter" => tab.enter(),
+            "choose" => tab.choose(rest.parse().unwrap()),
+            _ => panic!("tap:x,y, drag:y, write:text, enter or choose:n"),
+        }
+        tab.draw(&mut canvas);
+        println!("{step} took {:?}", start.elapsed());
+        println!("{:?}", settled(&mut tab, &mut canvas));
     }
-    fs::write(out, data).unwrap();
+    println!("{}", tab.title());
+    save(&canvas, &out);
 }

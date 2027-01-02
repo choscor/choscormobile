@@ -131,6 +131,23 @@ impl Canvas {
         }
     }
 
+    pub fn slide(&mut self, rows: i32) {
+        let wide = index(self.size.width());
+        let whole = self.pixels.len();
+        let moved = (index(rows.abs()) * wide).min(whole);
+        if rows > 0 {
+            self.pixels.copy_within(moved.., 0);
+        } else {
+            self.pixels.copy_within(..whole - moved, moved);
+        }
+    }
+
+    pub fn take(&mut self, other: &Self) {
+        if self.pixels.len() == other.pixels.len() {
+            self.pixels.copy_from_slice(&other.pixels);
+        }
+    }
+
     fn pane(area: PixelRect) -> Self {
         Self::holding(area, blank(area))
     }
