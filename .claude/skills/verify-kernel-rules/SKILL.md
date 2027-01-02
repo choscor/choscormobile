@@ -13,6 +13,7 @@ Rules live in `kcore`, which allows no unsafe code. If `kcore` is missing from y
 | Verus proofs of memory ownership | `kcore/src/ownership.rs`, and the `ensures` in `kcore/src/frames.rs` |
 | Kani proofs, for page tables and the small case of memory ownership | `kcore/src/proofs.rs` |
 | Verus proofs of the messaging design, for any number of processes | `proofs/messaging.rs` |
+| The only way for the kernel to change messages and rights, proved to refuse a step at the wrong moment | `kcore/src/guarded.rs` |
 | Verus proofs that the messaging code follows that design | `kcore/src/system.rs`, `kcore/src/queue.rs`, with their meaning in `kcore/src/model.rs` |
 | Verus proofs of deadlines and notices | `kcore/src/waits.rs` |
 | Every state of a small system | `kcore/tests/every_*_state.rs` |
@@ -22,7 +23,7 @@ For each changed operation:
 1. Write the rule before the code, as an invariant or as a comparison of the state before and after.
 2. Add the operation to the steps taken in `kcore/tests/every_*_state.rs`. A new kernel call missing there is untested.
 3. For memory ownership, give the function in `kcore/src/frames.rs` an `ensures` and prove it with the lemmas in `kcore/src/ownership.rs`. For deadlines and notices, do the same in `kcore/src/waits.rs`. For page tables, add a Kani proof named after the rule in plain words. Start from any valid state, not from a new system. Add a `kani::cover!` for each outcome that matters. Don't use Kani for messages and processes: Kani 0.69.0 misreads arrays of processes at an unknown index, so `every_valid_state.rs` is the check there.
-4. For messages, rights and process states, make the same change in `proofs/messaging.rs`, with a lemma that the system stays valid. Then give the function in `kcore/src/system.rs` an `ensures` that its result equals that step, and say there what gets delivered and which processes stay unchanged.
+4. For messages, rights and process states, make the same change in `proofs/messaging.rs`, with a lemma that the system stays valid. Then give the function in `kcore/src/system.rs` an `ensures` that its result equals that step, give it a function in `kcore/src/guarded.rs` that checks its `requires` while the kernel runs, and say there what gets delivered and which processes stay unchanged.
 5. Run the tests, and the proofs you touched:
    ```sh
    cargo test --release --locked --manifest-path kcore/Cargo.toml --target host-tuple
@@ -31,7 +32,7 @@ For each changed operation:
    ```
 6. Use `plant-a-fault` once with each command you ran, on the line that enforces the rule in the file that command checks: `kcore/src` for tests, Kani and the Verus code proofs, `proofs` for the design.
 
-**Pass:** every command exits with 0, each proof is listed as `DESIGN` or `PROVED`, or as `BOUNDED` with all covers reached, and every trial says `CAUGHT`. For messages say "the messaging code is proved to follow the design, if the kernel calls it for a running process, and it is tested in every valid state of a small system".
+**Pass:** every command exits with 0, each proof is listed as `DESIGN` or `PROVED`, or as `BOUNDED` with all covers reached, and every trial says `CAUGHT`. For messages say "the messaging code is proved to follow the design and to refuse a step at the wrong moment, and it is tested in every valid state of a small system".
 
 When a proof fails:
 

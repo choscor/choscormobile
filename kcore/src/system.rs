@@ -435,7 +435,7 @@ impl<const PROCESSES: usize, const ENDPOINTS: usize, const SLOTS: usize>
         ensures
             are_known == all_known(granted@, PROCESSES as nat, ENDPOINTS as nat),
     ))]
-    const fn names_only_known_objects(granted: &[Capability]) -> bool {
+    pub const fn names_only_known_objects(granted: &[Capability]) -> bool {
         let mut slot = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(
             invariant
