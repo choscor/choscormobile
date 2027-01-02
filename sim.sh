@@ -152,6 +152,7 @@ RESULTS=target/metrics.tsv
 PREVIOUS=target/metrics-previous.tsv
 BOOT_TIMEOUT_SECONDS=30
 SECONDS_TO_RAID=3
+STATUS_BAR=180,5
 SECONDS_TO_FREEZE=12
 SECONDS_TO_DRAW_A_FAILURE=3
 FAILURE_CONTROL=target/failure-control.log
@@ -180,7 +181,7 @@ SECONDS_STILL_LIT=20
 BYTES_OF_HEADER=15
 BOARD='qemu-virt cortex-a76'
 TIMED_BOOTS=${TIMED_BOOTS:-100}
-PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test settings_test intruder_test raider_test hoarder_test speaker_test online_test)
+PHONE_TESTS=(install_test dark_test app_test idle_test pick_test photo_test text_test alarm_test widget_test settings_test intruder_test raider_test turncoat_test hoarder_test speaker_test online_test)
 SHARE=${SHARE:-0}
 SHARES=${SHARES:-1}
 CORES=${CORES:-2}
@@ -1683,6 +1684,52 @@ meet_raiders() {
     wait_for_count $((number + 2)) '^texts: ' "$log"
     echo 'the phone opened with its passcode again' >>"$log"
     echo '{"execute":"quit"}'
+}
+
+meet_turncoats() {
+    local log=$1 touches=0 name
+    wait_for_phone "$log"
+    choose_passcode
+    wait_for_home "$APP_PICTURE"
+    tap "$FIRST_APP"
+    wait_for_picture "$APP_PICTURE" "$NEW_APP_PICTURE"
+    for name in modem texts netbox tlsbox; do
+        for _ in $(seq "$BOOT_TIMEOUT_SECONDS"); do
+            ! grep "stopped $name \|PANIC" "$log" >/dev/null || break
+            tap "$STATUS_BAR"
+            sleep 1
+        done
+    done
+    for _ in $(seq "$APP_TAPS"); do tap "$BUTTON"; done
+    wait_for_picture "$APP_PICTURE" "$EXPECTED_APP_PICTURE"
+    press_button
+    wait_for_picture "$APP_PICTURE" "$BLACK_PICTURE" "$BYTES_OF_HEADER"
+    press_button
+    for _ in $(seq $((BOOT_TIMEOUT_SECONDS * 5))); do
+        take_picture "$APP_PICTURE"
+        sleep 0.2
+        cmp -s -i "$BYTES_OF_HEADER" "$APP_PICTURE" "$BLACK_PICTURE" || break
+    done
+    sleep "$SECONDS_TO_SETTLE"
+    enter "${PASSCODE[@]}"
+    wait_for_picture "$APP_PICTURE" "$EXPECTED_APP_PICTURE"
+    echo '{"execute":"quit"}'
+}
+
+turncoat_test() {
+    local log=target/turncoat-test.log name
+    build_with_app turncoat
+    draw_expected
+    run_phone "$log" meet_turncoats
+    ! grep 'PANIC' "$log" || die "the kernel stopped while hostile services ran, see $log"
+    ! grep 'stopped' "$log" | grep -v 'stopped \(modem\|texts\|netbox\|tlsbox\) ' ||
+        die "a service that was taken over harmed another part of the phone, see $log"
+    for name in modem texts netbox tlsbox; do
+        grep "stopped $name .*finished" "$log" >/dev/null || die "the hostile $name did not finish its attacks, see $log"
+    done
+    cmp -i "$BYTES_ABOVE_APP" "$APP_PICTURE" "$EXPECTED_APP_PICTURE" ||
+        die "the open app did not come back after the attack, see $APP_PICTURE"
+    say 'Takeover test passed: with hostile programs in place of the modem, text, network and encryption services, the open app went on, and the phone locked and opened again'
 }
 
 raider_test() {

@@ -3,11 +3,12 @@
 
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_user::dice::Dice;
+use choscormobile_user::hostile::{WORDS_PER_PAGE, fill_window, message};
 use choscormobile_user::kernel::{
     Received, Slot, call, call_with_right, drop_right, exit, random_words, receive, receive_until,
     reply,
 };
-use choscormobile_user::layout::{PAGE_SIZE, STORE_WINDOW, WINDOW_OF_INTERNET};
+use choscormobile_user::layout::{STORE_WINDOW, WINDOW_OF_INTERNET};
 use choscormobile_user::shared::Shared;
 use choscormobile_user::shell::{
     CLOSE, Event, GO_HOME, MAKE_ROOM, Permission, ShellService, Ticket, ask_to_connect,
@@ -21,7 +22,6 @@ const SHELL: Slot = Slot(1);
 const OWN_REQUESTS: Slot = Slot(2);
 const KEEPER: Slot = Slot(3);
 const INTERNET: Slot = Slot(4);
-const REQUESTS: u64 = 48;
 const WORDS_TO_REMEMBER: usize = 32;
 const PLACE_OF_TICKET: usize = WORDS_TO_REMEMBER - 1;
 const PLACE_OF_PASS: usize = PLACE_OF_TICKET - 1;
@@ -30,23 +30,9 @@ const SERVICES: usize = 5;
 const FIRST_CLAIMED: usize = 3;
 const REQUESTS_BETWEEN_REPORTS: u64 = 10_000;
 const REQUESTS_BETWEEN_PASSES: u64 = 500;
-const WORDS_TO_CHANGE: u64 = 24;
-const WORDS_PER_PAGE: u64 = PAGE_SIZE as u64 / 8;
 const WINDOWS: [(usize, u64); 2] = [
     (STORE_WINDOW, 16 * WORDS_PER_PAGE),
     (WINDOW_OF_INTERNET, 4 * WORDS_PER_PAGE),
-];
-const LIMITS: [u64; 10] = [
-    u64::MAX,
-    1 << 63,
-    1 << 32,
-    u32::MAX as u64,
-    1 << 31,
-    1 << 20,
-    PAGE_SIZE as u64,
-    0xFFFF,
-    0xFF,
-    0x7F,
 ];
 
 choscormobile_user::program!(main);
@@ -177,47 +163,11 @@ impl Raider {
     }
 }
 
-fn message(dice: &mut Dice, known: &[u64]) -> Message {
-    let request = if dice.is_one_in(30) {
-        word(dice, known)
-    } else {
-        dice.below(REQUESTS)
-    };
-    Message([
-        request,
-        word(dice, known),
-        word(dice, known),
-        word(dice, known),
-    ])
-}
-
-fn word(dice: &mut Dice, known: &[u64]) -> u64 {
-    match dice.below(10) {
-        0 => dice.word(),
-        1 => dice.pick(&LIMITS).wrapping_add(dice.below(3)),
-        2 => dice.below(1 << 16),
-        3 => dice.below(64) << 32 | dice.below(64),
-        4 => dice.pick(known) ^ (1 << dice.below(64)),
-        5 | 6 => dice.pick(known),
-        _ => dice.below(12),
-    }
-}
-
 fn fill_windows(dice: &mut Dice, known: &[u64]) {
     if dice.is_one_in(4) {
         Shared::new(WINDOW_OF_INTERNET, NO_SUCH_HOST.len()).store(0, NO_SUCH_HOST);
-        return;
-    }
-    let (window, words) = dice.pick(&WINDOWS);
-    let window = window as *mut u64;
-    let first = if dice.is_one_in(2) {
-        0
     } else {
-        dice.below(words)
-    };
-    for place in first..words.min(first + WORDS_TO_CHANGE) {
-        let word = word(dice, known);
-        let place = usize::try_from(place).unwrap_or(0);
-        unsafe { window.wrapping_add(place).write_volatile(word) };
+        let window = dice.pick(&WINDOWS);
+        fill_window(dice, known, window);
     }
 }
