@@ -46,7 +46,7 @@ pub struct Target {
     pub reach: Reach,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Addresses {
     pub v4: Option<Ipv4Addr>,
     pub v6: Option<Ipv6Addr>,

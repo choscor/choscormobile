@@ -3,6 +3,7 @@
 extern crate alloc;
 
 mod access;
+mod addresses;
 mod board;
 mod catalog;
 mod change;
@@ -12,6 +13,7 @@ mod live;
 mod name;
 
 pub use access::{Access, Permission};
+pub use addresses::describe_addresses;
 pub use board::{Board, MOST_PLACED};
 pub use catalog::{App, Catalog, FIRST_INSTALLED, MOST_INSTALLED, Offer, Placed, Refusal, Spot};
 pub use change::{Shelf, Stopped};

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 use choscormobile_app::{Access, Failure, Internet, Line, Received};
 
@@ -10,6 +11,8 @@ pub struct SimulatedInternet {
     lines: BTreeMap<u32, Open>,
     last_line: u32,
     pub asked: Vec<(String, String)>,
+    pub v4: Option<Ipv4Addr>,
+    pub v6: Option<Ipv6Addr>,
 }
 
 struct Open {
@@ -26,6 +29,14 @@ pub struct ForApp<'a> {
 }
 
 impl SimulatedInternet {
+    #[must_use]
+    pub fn at(address: Ipv4Addr) -> Self {
+        Self {
+            v4: Some(address),
+            ..Self::default()
+        }
+    }
+
     pub fn serve(&mut self, host: &str, answer: &[u8]) {
         self.servers.insert(host.to_owned(), answer.to_vec());
     }

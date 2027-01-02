@@ -205,7 +205,8 @@ screen and who gets each touch:
   time. An app can only ask while it is in front, and not while it picks something for another app.
   The keeper remembers the answer in the encrypted storage and forgets it when the app is removed.
   `ui.settings.storage()` tells Settings the answer for each app in `internet`, and
-  `ui.settings.allowInternet(id, isAllowed)` changes it there, at once for an open app too.
+  `ui.settings.allowInternet(id, isAllowed)` changes it there, at once for an open app too. Its
+  `addresses` are the `v4` and `v6` address of the phone, or nil. Only Settings can read them.
 - For each app that may connect, the keeper makes a random pass, which the app shows with every
   request to the encryption. Locking the phone, closing the app or taking the permission back ends the
   pass and every connection made with it. An app that starts later in the same place needs a pass of its own.

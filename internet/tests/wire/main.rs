@@ -1,11 +1,13 @@
 use choscormobile_internet::connection::{End, Read};
-use choscormobile_internet::internet::Reach;
+use choscormobile_internet::internet::{Addresses, Reach};
 use choscormobile_internet::lines::{Problem, State};
 use choscormobile_internet::places::Ticket;
 use choscormobile_internet::wire::{
-    LONGEST_HOST, MOST_BYTES_AT_ONCE, Request, count_from_words, count_to_words, opened_from_words,
-    opened_to_words, read_from_words, read_to_words, state_from_words, state_to_words,
+    LONGEST_HOST, MOST_BYTES_AT_ONCE, Request, addresses_from_words, addresses_to_words,
+    count_from_words, count_to_words, opened_from_words, opened_to_words, read_from_words,
+    read_to_words, state_from_words, state_to_words,
 };
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 const ENDS: [End; 6] = [
     End::Finished,
@@ -98,4 +100,17 @@ fn requests_beyond_a_limit_are_refused() {
     }
     assert_eq!(read_from_words([1, too_many, 0, 0]), None);
     assert_eq!(state_from_words([3, 7, 0, 0]), None);
+}
+
+#[test]
+fn addresses_arrive_as_they_were_sent() {
+    let edges = [0, 1, u32::MAX].map(Ipv4Addr::from).map(Some);
+    let wide = [0, 1, 1 << 64, u128::MAX].map(Ipv6Addr::from).map(Some);
+    for v4 in edges.into_iter().chain([None]) {
+        for v6 in wide.into_iter().chain([None]) {
+            let sent = Addresses { v4, v6 };
+            assert_eq!(addresses_from_words(addresses_to_words(sent)), sent);
+        }
+    }
+    assert_eq!(addresses_from_words([0; 3]), Addresses::default());
 }

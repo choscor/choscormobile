@@ -5,6 +5,7 @@ use choscormobile_internet::connection;
 use choscormobile_internet::internet::Reach;
 use choscormobile_internet::lines::{self, Problem, Wanted};
 use choscormobile_internet::places::Ticket;
+use choscormobile_internet::wire::addresses_to_words;
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_netbox::{LONGEST_SLEEP, NetworkService, now, ticks_at};
 use choscormobile_tls::channel::Trust;
@@ -110,8 +111,10 @@ impl Desk {
         let Manager::Keeper(reach) = self.manager else {
             return;
         };
+        let addresses = NetworkService::new(NETWORK).addresses();
+        let addresses = addresses_to_words(addresses.unwrap_or_default());
         let mut passes = [NO_PASS; MOST_PLACES];
-        if !read_passes(KEEPER, &mut passes) {
+        if !read_passes(KEEPER, addresses, &mut passes) {
             return;
         }
         for (place, pass) in passes.into_iter().enumerate() {

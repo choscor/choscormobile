@@ -8,8 +8,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 use choscormobile_catalog::{
     Access, App, Board, Catalog, Connections, Live, Offer, Permission as Decided, Refusal, Shelf,
-    Spot, Stopped, free_file_name,
+    Spot, Stopped, describe_addresses, free_file_name,
 };
+use choscormobile_internet::internet::Addresses;
+use choscormobile_internet::wire::addresses_from_words;
 use choscormobile_kcore::system::{Message, Status};
 use choscormobile_package::{
     About, Extent, MOST_LIVE_BYTES, MOST_WIDGET_SET_BYTES, SIGNED_BYTES, Widget, split_sized,
@@ -76,6 +78,7 @@ struct Keeper {
     texts_tickets: [Option<Ticket>; APPS],
     owners: [Option<(Ticket, u32)>; APPS],
     access: Access<APPS>,
+    addresses: Addresses,
     board: Board,
     live: Live,
     about_apps: String,
@@ -95,6 +98,7 @@ fn main(_: u64) {
         texts_tickets: [None; APPS],
         owners: [None; APPS],
         access: Access::LOCKED,
+        addresses: Addresses::default(),
         board: Board::default(),
         live: Live::default(),
         about_apps: String::new(),
@@ -203,7 +207,9 @@ impl Keeper {
 
     fn answer(&mut self, request: &Received) {
         if request.badge == INTERNET {
-            reply(passes_from(&self.access.passes(), request.message.0[0]));
+            let [first, addresses @ ..] = request.message.0;
+            self.addresses = addresses_from_words(addresses);
+            reply(passes_from(&self.access.passes(), first));
             return;
         }
         if wants_texts(request.message.0) {
@@ -347,7 +353,9 @@ impl Keeper {
         };
         let unknown = Connections::default();
         let connections = self.access.connections().unwrap_or(&unknown);
-        Some(self.catalog.describe_space(space, used, connections))
+        let Addresses { v4, v6 } = self.addresses;
+        let about = self.catalog.describe_space(space, used, connections);
+        Some(about + &describe_addresses(v4, v6))
     }
 
     fn claimed(&mut self, request: &Received) -> Option<(u8, u32)> {

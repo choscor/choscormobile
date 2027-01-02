@@ -1,7 +1,8 @@
 use crate::connection::{End, Read};
-use crate::internet::Reach;
+use crate::internet::{Addresses, Reach};
 use crate::lines::{Problem, State};
 use crate::places::Ticket;
+use core::net::{Ipv4Addr, Ipv6Addr};
 
 pub const MOST_BYTES_AT_ONCE: usize = 16 << 10;
 pub const LONGEST_HOST: usize = 253;
@@ -25,6 +26,9 @@ const OPENING: u64 = 1;
 const IS_OPEN: u64 = 2;
 const FAILED: u64 = 3;
 
+const HAS_V4: u64 = 1 << 32;
+const HAS_V6: u64 = 1 << 33;
+
 pub const PROBLEMS: [Problem; 7] = [
     Problem::NoSuchName,
     Problem::NoNameServer,
@@ -44,6 +48,26 @@ const ENDS: [End; 6] = [
 ];
 
 pub type Words = [u64; 4];
+pub type AddressWords = [u64; 3];
+
+#[must_use]
+#[expect(clippy::cast_possible_truncation)]
+pub fn addresses_to_words(Addresses { v4, v6 }: Addresses) -> AddressWords {
+    let known = v4.map_or(0, |_| HAS_V4) | v6.map_or(0, |_| HAS_V6);
+    let v4 = v4.map_or(0, u32::from);
+    let v6 = v6.map_or(0, u128::from);
+    [known | u64::from(v4), (v6 >> u64::BITS) as u64, v6 as u64]
+}
+
+#[must_use]
+#[expect(clippy::cast_possible_truncation)]
+pub fn addresses_from_words([v4, first, second]: AddressWords) -> Addresses {
+    let v6 = u128::from(first) << u64::BITS | u128::from(second);
+    Addresses {
+        v4: (v4 & HAS_V4 != 0).then(|| Ipv4Addr::from(v4 as u32)),
+        v6: (v4 & HAS_V6 != 0).then(|| Ipv6Addr::from(v6)),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request {

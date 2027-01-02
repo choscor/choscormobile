@@ -99,7 +99,7 @@ fn freeze(console: &mut Console) {
         let _ = writeln!(console, "FAILED an app got a pass without permission");
     }
     let mut passes = [NO_PASS; APPS];
-    read_passes(KEEPER, &mut passes);
+    read_passes(KEEPER, [u64::MAX; 3], &mut passes);
     if passes != [NO_PASS; APPS] {
         let _ = writeln!(console, "FAILED an app read the passes of others");
     }
