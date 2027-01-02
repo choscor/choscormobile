@@ -1,4 +1,5 @@
 mod forms;
+mod frames;
 pub(crate) mod reading;
 
 use alloc::boxed::Box;
@@ -14,12 +15,14 @@ use crate::css::conditions::Surroundings;
 use crate::css::kinds::Overflow;
 use crate::css::selectors::input_kind;
 use crate::dom::{Document, Element, NodeId};
+use crate::family::Family;
 use crate::layout::{Fragment, Piece, Point, hides};
 use crate::page::{Drawn, Kind, Page};
 use crate::paint::{Hit, Scrolls};
 use crate::scripts::{Action, Stage, Start, Touching, has_scripts};
 pub use crate::scripts::{Answer, Question};
 
+use frames::{Aim, Frame, Held, Manner};
 pub use reading::read;
 
 const SCRIPT_BYTES: usize = 32 << 20;
@@ -67,6 +70,20 @@ pub enum Wish {
         options: Vec<String>,
         chosen: usize,
     },
+    Leave(Box<Self>),
+    Load {
+        frame: u32,
+        speaker: u32,
+        is_opaque: bool,
+        address: String,
+        sending: Option<(String, Vec<u8>)>,
+    },
+    Inside {
+        document: u32,
+        speaker: u32,
+        is_opaque: bool,
+        wish: Box<Self>,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -87,6 +104,7 @@ pub struct Opening<'a> {
     pub stored: [&'a [u8]; 2],
     pub most_bytes: usize,
     pub most_steps: u64,
+    pub family: Option<&'a Family>,
 }
 
 impl Default for Opening<'_> {
@@ -108,6 +126,7 @@ impl Default for Opening<'_> {
             stored: [b"", b""],
             most_bytes: SCRIPT_BYTES,
             most_steps: SCRIPT_STEPS,
+            family: None,
         }
     }
 }
@@ -164,6 +183,11 @@ pub struct Tab {
     least_wide: f32,
     returns_to: f32,
     has_moved_inside: bool,
+    manner: Manner,
+    frames: Vec<Frame>,
+    frames_at: Option<u64>,
+    held: Option<Held>,
+    typing_in: Option<u32>,
 }
 
 #[expect(clippy::cast_precision_loss)]
@@ -211,12 +235,14 @@ impl Tab {
             unix,
             ..
         } = opening;
+        let family = opening.family.cloned().unwrap_or_default();
+        let is_frame = family.depth > 0;
         let text = read(opening.file, opening.charset);
         let density = scale;
         let mut view = (pixels(size.0) / scale, pixels(size.1) / scale);
         let mut scale = scale;
         let mut document = crate::html::parse(&text, true);
-        let runs_scripts = has_scripts(&document);
+        let runs_scripts = family.freedom.runs_scripts && has_scripts(&document);
         if !runs_scripts && text.contains("<noscript") {
             document = crate::html::parse(&text, false);
         }
@@ -227,7 +253,7 @@ impl Tab {
             runs_scripts,
             ..Surroundings::default()
         };
-        let least_wide = if is_made_for_phones(&document) {
+        let least_wide = if is_frame || is_made_for_phones(&document) {
             0.0
         } else {
             WIDE_PAGE
@@ -257,8 +283,10 @@ impl Tab {
             Box::new(Stage::new(&text, blank, start))
         });
         let fragment = address.split_once('#').map(|(_, fragment)| fragment);
+        let mut page = Page::of(address, document, around);
+        page.join(family);
         let mut tab = Self {
-            page: Page::of(address, document, around),
+            page,
             address: String::from(address),
             scale,
             view,
@@ -284,6 +312,17 @@ impl Tab {
             least_wide,
             returns_to: 0.0,
             has_moved_inside: false,
+            manner: Manner {
+                is_dark,
+                language: opening.language.into(),
+                zone_minutes: opening.zone_minutes,
+                seed: opening.seed,
+                secret: opening.secret,
+            },
+            frames: Vec::new(),
+            frames_at: None,
+            held: None,
+            typing_in: None,
         };
         tab.with_stage(Stage::proceed);
         tab
@@ -415,15 +454,6 @@ impl Tab {
         (!name.is_empty()).then(|| has("id").or_else(|| has("name")))?
     }
 
-    fn top(&self, id: NodeId) -> Option<f32> {
-        let shown = self.shown.as_ref()?;
-        let boxes = &shown.drawn.tree.boxes;
-        let at = placed(&shown.drawn.root, (0.0, 0.0), &|fragment| {
-            boxes[fragment.id].source == Some(id)
-        });
-        at.map(|(_, top)| top)
-    }
-
     fn reveal(&mut self, id: NodeId) {
         if let Some(top) = self.top(id) {
             self.move_to(None, (self.scroll.0, top));
@@ -468,6 +498,10 @@ impl Tab {
             self.with_stage(Stage::watch);
             self.arrange_once();
         }
+        self.arrange_frames();
+        if self.page.family.depth == 0 {
+            self.exchange();
+        }
     }
 
     fn arrange_once(&mut self) {
@@ -481,6 +515,7 @@ impl Tab {
         } else if self.stage.is_some() {
             self.seeks = fragment;
         }
+        self.watch_frames();
         let drawn = self.page.drawn();
         for (kind, address) in self.page.wants() {
             self.wishes.push(Wish::Fetch { kind, address });
@@ -520,9 +555,16 @@ impl Tab {
             self.framed = self.time;
         }
         self.with_stage(|stage, now| stage.tick(now, is_frame));
+        self.tick_frames();
     }
 
     pub fn wakes_in(&mut self) -> Option<u64> {
+        let frames = self.frames_wake_in();
+        let own = self.own_wake_in();
+        frames.into_iter().chain(own).min()
+    }
+
+    fn own_wake_in(&mut self) -> Option<u64> {
         let stage = self.stage.as_mut()?;
         let now = milliseconds(self.time) + self.ahead;
         let waits = stage.next_wake(now);
@@ -596,9 +638,12 @@ impl Tab {
                 let element = self.page.document.element(id);
                 let target = element.and_then(|element| element.attribute("href"));
                 let target = target.map(String::from);
-                self.follow(&target.unwrap_or_default());
+                let aim = self.aim(id);
+                self.follow(&target.unwrap_or_default(), &aim);
             }
             Action::Open(address) => self.wishes.push(Wish::Open(address)),
+            Action::Leave(address) => self.leave_for(Wish::Open(address), &Aim::Outside),
+            Action::Navigate(id, address) => self.go_elsewhere(id, address),
             Action::Submit(form, button) => self.send(form, button),
             Action::Focus(id) if self.is_tapping => {
                 self.page.situation.shows_focus = true;
@@ -649,6 +694,7 @@ impl Tab {
 
     pub fn draw(&mut self, out: &mut Canvas) -> bool {
         self.arrange();
+        self.draw_frames();
         let Some(mut shown) = self.shown.take() else {
             return false;
         };
@@ -768,7 +814,11 @@ impl Tab {
             speed: (0.0, 0.0),
         });
         self.time = now;
-        if !was_gliding {
+        if !was_gliding && self.press_frame(at) {
+            if let Some(finger) = &mut self.finger {
+                finger.is_blocked = true;
+            }
+        } else if !was_gliding {
             self.tell(Touching::Starts, at, at);
         }
     }
@@ -785,6 +835,9 @@ impl Tab {
     pub fn drag(&mut self, at: Point, now: u64) {
         let at = self.inside(at);
         self.time = now;
+        if self.drag_frame(at) {
+            return;
+        }
         if let Some(finger) = &self.finger {
             self.tell(Touching::Moves, at, finger.start);
         }
@@ -818,6 +871,9 @@ impl Tab {
 
     pub fn lift(&mut self, now: u64) {
         self.time = now;
+        if self.lift_frame() {
+            return;
+        }
         if let Some(finger) = &self.finger {
             self.tell(Touching::Ends, finger.last, finger.start);
         }
@@ -856,17 +912,19 @@ impl Tab {
     }
 
     pub fn leave(&mut self) {
+        self.leave_frame();
         if let Some(finger) = self.finger.take() {
             self.tell(Touching::Breaks, finger.last, finger.start);
         }
     }
 
     #[must_use]
-    pub const fn is_gliding(&self) -> bool {
-        self.glide.is_some()
+    pub fn is_gliding(&self) -> bool {
+        self.glide.is_some() || self.has_gliding_frame()
     }
 
     pub fn glide(&mut self, now: u64) {
+        self.glide_frames(now);
         let Some(mut glide) = self.glide.take() else {
             return;
         };
@@ -891,6 +949,12 @@ impl Tab {
                 .map(move |across| (at.0 + across, at.1 + down))
         });
         let live = places.find_map(|place| self.live(place));
+        self.is_tapping = true;
+        self.tap_on(live, at);
+        self.is_tapping = false;
+    }
+
+    fn tap_on(&mut self, live: Option<NodeId>, at: Point) {
         if self.stage.is_none() {
             match live {
                 Some(id) => self.use_element(id),
@@ -898,10 +962,15 @@ impl Tab {
             }
             return;
         }
-        let Some(id) = live.or_else(|| self.touched(at).next()) else {
+        let touched = live.or_else(|| self.touched(at).next());
+        let touched = touched.or_else(|| {
+            let document = &self.page.document;
+            let mut all = document.children(Document::ROOT);
+            all.find(|id| document.element(*id).is_some())
+        });
+        let Some(id) = touched else {
             return;
         };
-        self.is_tapping = true;
         if live.is_none() || live != self.page.situation.focused {
             self.unfocus();
         }
@@ -911,7 +980,6 @@ impl Tab {
         {
             self.finish_tap(live);
         }
-        self.is_tapping = false;
     }
 
     fn finish_tap(&mut self, id: NodeId) {
@@ -937,7 +1005,8 @@ impl Tab {
         }
         if element.is("a") || element.is("area") {
             self.unfocus();
-            self.follow(element.attribute("href").unwrap_or_default());
+            let aim = self.aim(id);
+            self.follow(element.attribute("href").unwrap_or_default(), &aim);
         } else if element.is("summary") {
             self.unfold(id);
         } else if element.is("label") {
@@ -971,13 +1040,13 @@ impl Tab {
         }
     }
 
-    fn follow(&mut self, target: &str) {
+    fn follow(&mut self, target: &str, aim: &Aim) {
         let Some(address) = address::join(&self.page.address, target) else {
             return;
         };
         let (place, fragment) = address.split_once('#').unwrap_or((&address, ""));
         let here = self.address.split('#').next().unwrap_or_default();
-        if place == here && address.contains('#') {
+        if *aim == Aim::Own && place == here && address.contains('#') {
             if self.stage.is_some() {
                 self.with_stage(|stage, _| stage.move_inside(&address));
                 return;
@@ -990,7 +1059,7 @@ impl Tab {
             return;
         }
         if !address.starts_with("javascript:") {
-            self.wishes.push(Wish::Open(address));
+            self.leave_for(Wish::Open(address), aim);
         }
     }
 

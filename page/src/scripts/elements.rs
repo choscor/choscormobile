@@ -464,11 +464,6 @@ pub static REL: &[Native] = &[method("get relList", 0, |e, c| {
     Ok(Value::Object(list))
 })];
 
-pub static FRAME: &[Native] = &[
-    method("get contentWindow", 0, |_, _| Ok(Value::Null)),
-    method("get contentDocument", 0, |_, _| Ok(Value::Null)),
-];
-
 pub static MEDIA: &[Native] = &[
     method("play", 0, |e, _| {
         let promise = e.new_promise();

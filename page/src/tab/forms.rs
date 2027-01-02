@@ -48,6 +48,7 @@ impl Tab {
         if let Wish::Type { text, .. } = &wish {
             self.typing = Some((id, text.clone()));
         }
+        self.typing_in = None;
         self.wishes.push(wish);
     }
 
@@ -64,6 +65,15 @@ impl Tab {
     }
 
     pub fn stop_typing(&mut self) {
+        if let Some(tab) = self.typing_child() {
+            tab.stop_typing();
+            self.typing_in = None;
+            return;
+        }
+        self.stop_typing_here();
+    }
+
+    fn stop_typing_here(&mut self) {
         self.typing = None;
         if self.stage.is_some() {
             self.with_stage(|stage, now| stage.focus(None, now));
@@ -73,9 +83,18 @@ impl Tab {
     }
 
     pub(super) fn unfocus(&mut self) {
+        if let Some(tab) = self.typing_child() {
+            tab.unfocus();
+            self.typing_in = None;
+            self.wishes.push(Wish::StopTyping);
+        }
+        self.unfocus_here();
+    }
+
+    pub(super) fn unfocus_here(&mut self) {
         if self.page.situation.focused.is_some() {
             self.hide_typing();
-            self.stop_typing();
+            self.stop_typing_here();
         }
     }
 
@@ -86,6 +105,10 @@ impl Tab {
     }
 
     pub fn write(&mut self, text: &str) {
+        if let Some(tab) = self.typing_child() {
+            tab.write(text);
+            return;
+        }
         let Some(id) = self.page.situation.focused else {
             return;
         };
@@ -107,6 +130,10 @@ impl Tab {
     }
 
     pub fn enter(&mut self) {
+        if let Some(tab) = self.typing_child() {
+            tab.enter();
+            return;
+        }
         let Some(id) = self.page.situation.focused else {
             return;
         };
@@ -131,10 +158,15 @@ impl Tab {
         let options: Vec<String> = options.map(|id| forms::words(document, id)).collect();
         let chosen = self.page.picked(id).unwrap_or(0);
         self.choosing = Some(id);
+        self.typing_in = None;
         self.wishes.push(Wish::Choose { options, chosen });
     }
 
     pub fn choose(&mut self, place: usize) {
+        if let Some(tab) = self.typing_child() {
+            tab.choose(place);
+            return;
+        }
         if let Some(id) = self.choosing.take() {
             self.page.pick(id, Some(place));
             self.page.touch();
@@ -167,6 +199,10 @@ impl Tab {
     }
 
     pub(super) fn send(&mut self, form: NodeId, button: NodeId) {
+        if !self.page.family.freedom.sends_forms {
+            return;
+        }
+        let aim = self.aim(form);
         let wish = match self.page.sending(form, button, &self.address) {
             Some(Sending::Open(address)) => Wish::Open(address),
             Some(Sending::Send {
@@ -180,6 +216,6 @@ impl Tab {
             },
             None => return,
         };
-        self.wishes.push(wish);
+        self.leave_for(wish, &aim);
     }
 }

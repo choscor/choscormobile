@@ -121,6 +121,22 @@ impl Hit {
     }
 
     #[must_use]
+    pub fn share(&self, (x, y): Point) -> Point {
+        let [first, second, _, last] = self.corners;
+        let across = (second.0 - first.0, second.1 - first.1);
+        let down = (last.0 - first.0, last.1 - first.1);
+        let by = (x - first.0, y - first.1);
+        let whole = across.0 * down.1 - across.1 * down.0;
+        if whole == 0.0 {
+            return (0.0, 0.0);
+        }
+        (
+            (by.0 * down.1 - by.1 * down.0) / whole,
+            (across.0 * by.1 - across.1 * by.0) / whole,
+        )
+    }
+
+    #[must_use]
     pub fn holds(&self, (x, y): Point, scale: f32) -> bool {
         let pixel = (pen::whole(x * scale), pen::whole(y * scale));
         let limit = self.limit;

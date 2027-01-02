@@ -287,8 +287,8 @@ pub static CLONE: &[Native] = &[method("structuredClone", 1, |e, c| {
     copy(e, value, options).map(|(value, _)| value)
 })];
 
-const PEER: usize = 0;
-const IS_CLOSED: usize = 1;
+pub const PEER: usize = 0;
+pub const IS_CLOSED: usize = 1;
 
 pub fn new_channel(engine: &mut Engine) -> Value {
     let one = held(
@@ -330,6 +330,8 @@ pub static PORT: &[Native] = &[
         {
             let none = super::string(e, "");
             post(e, peer, c, [none, Value::Null])?;
+        } else if let Value::Number(far) = inside(e, port, PEER) {
+            super::relatives::post_far(e, choscormobile_script::numbers::to_u32(far), c)?;
         }
         Ok(Value::Undefined)
     }),

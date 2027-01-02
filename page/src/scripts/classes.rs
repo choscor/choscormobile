@@ -90,7 +90,7 @@ classes! {
     HTMLPictureElement < HTMLElement "picture" "" &[], [];
     HTMLSourceElement < HTMLElement "source" "@src type srcset sizes media #width #height" &[], [];
     HTMLImageElement < HTMLElement "img" "alt @src srcset sizes ~crossOrigin useMap ?isMap referrerPolicy decoding loading fetchPriority name @lowsrc align #hspace #vspace @longDesc border" &[], [places::IMAGE];
-    HTMLIFrameElement < HTMLElement "iframe" "@src srcdoc name allow ?allowFullscreen width height referrerPolicy loading align scrolling frameBorder" &[], [elements::FRAME];
+    HTMLIFrameElement < HTMLElement "iframe" "@src srcdoc name allow ?allowFullscreen width height referrerPolicy loading align scrolling frameBorder" &[], [super::relatives::FRAME];
     HTMLEmbedElement < HTMLElement "embed" "@src type width height align name" &[], [];
     HTMLObjectElement < HTMLElement "object" "@data type name useMap width height align" &[], [];
     HTMLParamElement < HTMLElement "param" "name value type valueType" &[], [];
@@ -204,6 +204,8 @@ classes! {
     ReadableStreamDefaultReader "" "" &[], [streams::STREAM_READER];
     ReadableStreamDefaultController "" "" &[], [streams::STREAM_CONTROLLER];
     MessageChannel "" "port1:null port2:null" &[], [];
+    WindowProxy "" "" &[], [super::relatives::WINDOW];
+    LocationProxy "" "" &[], [super::relatives::LOCATION];
     MessagePort < EventTarget "" "" &[], [copies::PORT];
     IntersectionObserver "" "" &[], [watchers::WATCHER, watchers::SIGHTS];
     IntersectionObserverEntry "" "boundingClientRect:null intersectionRect:null rootBounds:null intersectionRatio:0 isIntersecting target:null time:0" &[], [];

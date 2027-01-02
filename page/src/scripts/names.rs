@@ -109,7 +109,10 @@ fn get(engine: &mut Engine, object: ObjectRef, name: Atom) -> Option<Value> {
             let value = window::stored(engine, object, &text)?;
             Some(string(engine, &value))
         }
-        Sort::Window => by_name(engine, &text, false),
+        Sort::Window => match name.index() {
+            Some(place) => super::relatives::at(engine, place as usize),
+            None => by_name(engine, &text, false),
+        },
         Sort::HTMLDocument => {
             if is_inherited(engine, object, name) {
                 return None;
@@ -122,8 +125,9 @@ fn get(engine: &mut Engine, object: ObjectRef, name: Atom) -> Option<Value> {
 
 #[derive(Default)]
 pub struct Names {
-    of_window: BTreeMap<Rc<str>, NodeId>,
-    of_document: BTreeMap<Rc<str>, NodeId>,
+    window: BTreeMap<Rc<str>, NodeId>,
+    frames: BTreeMap<Rc<str>, NodeId>,
+    document: BTreeMap<Rc<str>, NodeId>,
 }
 
 impl Names {
@@ -141,13 +145,13 @@ impl Names {
                 }
                 let shared = ["form", "img", "embed", "object"];
                 if is_id || is_one(&shared) {
-                    names.of_window.entry(Rc::clone(&held.value)).or_insert(id);
+                    names.window.entry(Rc::clone(&held.value)).or_insert(id);
+                }
+                if !is_id && element.is("iframe") {
+                    names.frames.entry(Rc::clone(&held.value)).or_insert(id);
                 }
                 if is_one(&["object"]) || !is_id && (is_one(&shared) || is_one(&["iframe"])) {
-                    names
-                        .of_document
-                        .entry(Rc::clone(&held.value))
-                        .or_insert(id);
+                    names.document.entry(Rc::clone(&held.value)).or_insert(id);
                 }
             }
         }
@@ -164,10 +168,13 @@ fn by_name(engine: &mut Engine, name: &str, is_document: bool) -> Option<Value> 
         *names = Some((now, Names::of(&page.document)));
     }
     let (_, known) = names.as_ref()?;
+    if !is_document && let Some(frame) = known.frames.get(name).copied() {
+        return Some(super::relatives::window_in(engine, frame));
+    }
     let known = if is_document {
-        &known.of_document
+        &known.document
     } else {
-        &known.of_window
+        &known.window
     };
     let found = known.get(name).copied();
     if !is_known {

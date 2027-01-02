@@ -627,7 +627,7 @@ pub fn added(engine: &mut Engine, parent: NodeId, new: &[NodeId]) -> Done<()> {
             };
             match &*element.name {
                 "script" if !world.done_scripts.contains(&at) => scripts.push(at),
-                "link" | "iframe" => others.push(at),
+                "link" => others.push(at),
                 _ => {}
             }
         }
@@ -656,9 +656,6 @@ fn expect_load(engine: &mut Engine, id: NodeId) {
     };
     let address = if element.is("img") {
         page.ask_for(id)
-    } else if element.is("iframe") {
-        timers::later(engine, id, "load");
-        return;
     } else {
         sheet_address(page, id).inspect(|address| page.ask_sheet(address))
     };
@@ -692,13 +689,12 @@ pub fn attribute_changed(engine: &mut Engine, id: NodeId, name: &str, is_same: b
     };
     let is_picture = element.is("img") && matches!(name, "src" | "srcset");
     let is_sheet = element.is("link") && matches!(name, "href" | "rel" | "as");
-    let is_frame = element.is("iframe") && matches!(name, "src" | "srcdoc");
     let is_script = &*element.name == "script" && name == "src";
     if is_picture
         && element
             .attribute("src")
             .is_some_and(|source| !source.is_empty())
-        || (is_sheet || is_frame) && !is_same && !is_disconnected(engine, id)
+        || is_sheet && !is_same && !is_disconnected(engine, id)
     {
         expect_load(engine, id);
     } else if is_script && !is_disconnected(engine, id) {
@@ -876,6 +872,8 @@ impl Stage {
             selection: None,
             customs: super::customs::Customs::default(),
             slots: super::shadows::Slots::default(),
+            relatives: BTreeMap::new(),
+            far_ports: BTreeMap::new(),
             silenced: BTreeSet::new(),
             boards: BTreeMap::new(),
             tracks: BTreeMap::new(),
@@ -996,6 +994,22 @@ impl Stage {
             finish_task(engine)?;
             settle(engine)
         });
+    }
+
+    pub fn is_complete(&mut self) -> bool {
+        self.is_over || world(&mut self.engine).loader.has_told_load
+    }
+
+    pub fn frame_loaded(&mut self, frame: NodeId, now: f64) {
+        self.act(now, |engine| {
+            events::fire_at(engine, frame, "load", false)?;
+            finish_task(engine)?;
+            settle(engine)
+        });
+    }
+
+    pub fn receive(&mut self, mail: &crate::family::Mail, now: f64) {
+        self.act(now, |engine| super::relatives::receive(engine, mail));
     }
 
     pub fn watches(&mut self) -> bool {

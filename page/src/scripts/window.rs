@@ -37,12 +37,17 @@ pub static WINDOW: &[Native] = &[
     method("get window", 0, own),
     method("get self", 0, own),
     method("get frames", 0, own),
-    method("get top", 0, own),
-    method("get parent", 0, own),
+    method("get top", 0, |e, _| {
+        Ok(super::relatives::window_of(e, crate::family::TOP))
+    }),
+    method("get parent", 0, |e, _| Ok(super::relatives::parent(e))),
     method("get opener", 0, |_, _| Ok(Value::Null)),
     method("get event", 0, |e, _| Ok(world(e).event)),
     method("get frameElement", 0, |_, _| Ok(Value::Null)),
-    method("get length", 0, |_, _| Ok(Value::Number(0.0))),
+    method("get length", 0, |e, _| {
+        let count = page(e).frames().len();
+        Ok(Value::Number(numbers::from_usize(count)))
+    }),
     method("get closed", 0, |_, _| Ok(Value::Bool(false))),
     method("get customElements", 0, |e, _| {
         let global = e.global;
@@ -70,7 +75,7 @@ pub static WINDOW: &[Native] = &[
     method("scrollTo", 0, |e, c| scroll(e, c, false)),
     method("scrollBy", 0, |e, c| scroll(e, c, true)),
     method("get origin", 0, |e, _| {
-        let origin = Parts::of(&world(e).address).origin();
+        let origin = page(e).origin();
         Ok(string(e, &origin))
     }),
     method("get isSecureContext", 0, |e, _| {
@@ -146,12 +151,19 @@ pub static WINDOW: &[Native] = &[
     method("open", 0, |e, c| {
         if c.count > 0 {
             let target = text_argument(e, c, 0)?;
-            go(e, &target)?;
+            if page(e).family.depth > 0 {
+                let base = page(e).address.clone();
+                let address = join(&base, &target);
+                let leaving = address.map(Action::Leave);
+                world(e).actions.extend(leaving);
+            } else {
+                go(e, &target)?;
+            }
         }
         Ok(Value::Null)
     }),
     method("postMessage", 1, |e, c| {
-        let origin = Parts::of(&world(e).address).origin();
+        let origin = page(e).origin();
         let origin = string(e, &origin);
         let window = e.global;
         super::copies::post(e, window, c, [origin, Value::Object(window)])?;

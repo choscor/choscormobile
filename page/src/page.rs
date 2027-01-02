@@ -15,6 +15,7 @@ use crate::css::sheet::{self, Sheet};
 use crate::css::tokens::Cursor;
 use crate::digest;
 use crate::dom::{Document, Element, NodeId, Space};
+use crate::family::Family;
 use crate::fonts::Fonts;
 use crate::html;
 use crate::layout::tree::{Builder, Natural, Tree};
@@ -48,6 +49,7 @@ enum Resource {
 pub struct Page {
     pub address: String,
     own_address: String,
+    pub family: Family,
     pub document: Document,
     pub situation: Situation,
     pub fonts: Fonts,
@@ -83,6 +85,7 @@ impl Page {
         let mut page = Self {
             address: String::from(address),
             own_address: String::from(address),
+            family: Family::default(),
             document,
             situation: Situation::default(),
             fonts: Fonts::new(around.density),
@@ -103,15 +106,26 @@ impl Page {
         page
     }
 
+    pub fn join(&mut self, family: Family) {
+        self.family = family;
+        self.rebase();
+    }
+
+    #[must_use]
+    pub fn own_address(&self) -> &str {
+        &self.own_address
+    }
+
     pub fn rebase(&mut self) {
+        let own = self.family.base.as_ref().unwrap_or(&self.own_address);
         let found = self.document.descendants(Document::ROOT).find_map(|id| {
             let element = self
                 .document
                 .element(id)
                 .filter(|element| element.is("base"))?;
-            address::join(&self.own_address, element.attribute("href")?)
+            address::join(own, element.attribute("href")?)
         });
-        self.address = found.unwrap_or_else(|| self.own_address.clone());
+        self.address = found.unwrap_or_else(|| own.clone());
     }
 
     pub fn moved(&mut self, address: &str) {
@@ -399,7 +413,7 @@ impl Page {
     #[must_use]
     pub fn is_waiting(&self) -> bool {
         let mut all = self.resources.values();
-        all.any(|resource| matches!(resource, Resource::Asked(_)))
+        self.family.is_waiting || all.any(|resource| matches!(resource, Resource::Asked(_)))
     }
 
     #[must_use]
@@ -512,6 +526,7 @@ impl Page {
         for held in [&mut situation.target, &mut situation.focused] {
             *held = held.filter(|id| is_alive(*id));
         }
+        self.family.forget(is_alive);
         self.inline.retain(|id, _| is_alive(*id));
         self.rules.retain(|id, _| is_alive(*id));
         self.containers.retain(|id, _| is_alive(*id));

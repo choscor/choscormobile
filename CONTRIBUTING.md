@@ -945,7 +945,7 @@ What this leaves open:
 | `tls/` | Encrypted connections: TLS 1.3 from outside libraries behind a small layer of our own, with a limit on memory and a fixed list of authorities. Also the lines of each app, kept apart, and the permission to have them |
 | `tlsbox/` | The encryption's process, between apps and the network service: apps see only readable bytes, the network service only encrypted ones. It controls no device or process. Also the client's side, and the checks that `./sim.sh internet` runs |
 | `web/` | Web requests for apps: writes the question, reads the answer with a limit on every size, and follows moves. It knows nothing of the network, and runs inside the app's own process, without unsafe code |
-| `page/` | Web pages: reads HTML, CSS, SVG and fonts, lays them out and draws them, follows touches, links and forms, and gives scripts the page to change. Without unsafe code or outside crates |
+| `page/` | Web pages: reads HTML, CSS, SVG and fonts, lays them out and draws them, follows touches, links, forms and frames, and gives scripts the page to change. Without unsafe code or outside crates |
 | `script/` | JavaScript for web pages: reads it, turns it into small steps and runs them, with a limit on steps, memory and depth. It writes numbers and dates in 11 languages, and in others like in English. It makes no machine code, and gives a page no clock, no files and no network by itself. Without unsafe code or outside crates |
 | `unpack/` | Unpacks gzip, zlib and Brotli with a limit on the size |
 | `webdesk/` | The orders that an app gives about its web page, and how they and the picture cross to the process that draws it. Without unsafe code |
