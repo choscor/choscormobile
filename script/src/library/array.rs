@@ -84,7 +84,12 @@ static STATICS: &[Native] = &[
         Ok(Value::Object(result))
     }),
     method("fromAsync", 1, |engine, call| {
-        let work = engine.new_function("async function", "values, work, self", FROM_ASYNC)?;
+        let work = engine.new_function(
+            "async function",
+            "anonymous",
+            "values, work, self",
+            FROM_ASYNC,
+        )?;
         let values = engine.arguments(call, 0);
         engine.call(work, call.this, &values)
     }),

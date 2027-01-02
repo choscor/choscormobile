@@ -308,8 +308,11 @@ fn offset_parent(engine: &mut Engine, id: NodeId) -> Option<NodeId> {
     }
     let drawn = drawn(engine);
     let held = document(engine);
-    let mut up = held.up(id).skip(1);
+    let mut up = held.shown_up(id).skip(1);
     up.find(|at| {
+        if held.told(*at, id) != *at {
+            return false;
+        }
         let element = held.element(*at);
         let is_cell = |name: &str| element.is_some_and(|element| element.is(name));
         is_cell("body")
@@ -357,7 +360,7 @@ pub fn inset(engine: &mut Engine, id: NodeId, name: &str, style: &Style) -> Opti
 fn places_above(engine: &mut Engine, id: NodeId) -> Option<Place> {
     let drawn = drawn(engine);
     let held = document(engine);
-    let holder = held.up(id).skip(1).find(|at| {
+    let holder = held.shown_up(id).skip(1).find(|at| {
         drawn
             .styles
             .of(*at)
@@ -782,7 +785,7 @@ pub fn under(engine: &mut Engine, point: Point) -> Vec<NodeId> {
         let id = if held.element(place.id).is_some() {
             Some(place.id)
         } else {
-            held.parent(place.id)
+            held.outward(place.id)
         };
         if let Some(id) = id
             && holds

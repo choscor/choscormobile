@@ -16,6 +16,7 @@ pub mod page;
 pub mod paint;
 mod paths;
 pub mod scripts;
+pub mod shadow;
 pub mod style;
 pub mod svg;
 pub mod tab;

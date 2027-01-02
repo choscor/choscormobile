@@ -173,6 +173,11 @@ pub static EVENT: &[Native] = &[
         }
         let path = inside(e, event, PATH);
         let path = e.list_from(path)?;
+        let hearer = wrapped(e, inside(e, event, CURRENT));
+        let path = path
+            .into_iter()
+            .filter(|one| wrapped(e, *one).is_none_or(|id| is_open_to(document(e), id, hearer)));
+        let path = path.collect();
         Ok(e.array(path))
     }),
     method("initEvent", 1, |e, c| {
@@ -510,7 +515,7 @@ pub fn attribute_changed(engine: &mut Engine, id: NodeId, name: &str) {
 
 fn is_inert(engine: &mut Engine, id: NodeId) -> bool {
     let document = document(engine);
-    let root = document.root_of(id);
+    let root = document.top_of(id);
     if root == Document::ROOT || root == id {
         return false;
     }
@@ -563,7 +568,7 @@ fn ready_handler(engine: &mut Engine, target: ObjectRef, name: &str) -> Done<()>
     } else {
         "event"
     };
-    match engine.new_function("function", parameters, &source) {
+    match engine.new_function("function", "anonymous", parameters, &source) {
         Ok(work) => listen(engine, target, name, work, HANDLER, Value::Undefined),
         Err(thrown) => {
             super::world(engine).silenced.insert((id, name.into()));
@@ -714,8 +719,8 @@ pub fn new(
     (bubbles, cancelable): (bool, bool),
     given: &[(&str, Value)],
 ) -> ObjectRef {
+    let is_composed = sort.is_a(Sort::UIEvent) || name == "input";
     let name = string(engine, name);
-    let is_composed = sort.is_a(Sort::UIEvent);
     let mut values = core(engine, name, [bubbles, cancelable, is_composed]);
     values[TRUSTED] = Value::Bool(true);
     if let Ok(more) = fields::read(engine, sort, Value::Undefined) {
@@ -741,33 +746,93 @@ pub fn fire_at(engine: &mut Engine, id: NodeId, name: &str, bubbles: bool) -> Do
     fire(engine, target, name, bubbles)
 }
 
-fn path_of(engine: &mut Engine, target: ObjectRef, name: &str) -> Vec<ObjectRef> {
-    let mut path = Vec::from([target]);
+fn is_open_to(document: &Document, id: NodeId, hearer: Option<NodeId>) -> bool {
+    let mut at = id;
+    loop {
+        let root = document.root_of(at);
+        let Some(shadow) = document.shadows.get(&root) else {
+            return true;
+        };
+        let is_inside = hearer.is_some_and(|hearer| document.is_deep_within(hearer, root));
+        if !shadow.is_open && !is_inside {
+            return false;
+        }
+        at = shadow.host;
+    }
+}
+
+struct Stop {
+    object: ObjectRef,
+    target: NodeId,
+    related: Option<NodeId>,
+}
+
+fn path_of(
+    engine: &mut Engine,
+    target: ObjectRef,
+    name: &str,
+    is_composed: bool,
+    related: Option<NodeId>,
+) -> Vec<Stop> {
     let Some(id) = wrapped(engine, Value::Object(target)) else {
-        return path;
+        return Vec::from([Stop {
+            object: target,
+            target: Document::ROOT,
+            related,
+        }]);
     };
     let attribute = format!("on{name}");
     let world = world(engine);
     let document = &world.page.document;
-    let mut last = id;
+    let has_shadows = !document.shadows.is_empty();
+    let first_root = document.root_of(id);
     let mut above = Vec::new();
-    for at in document.up(id).skip(1) {
+    let mut next = Some(id);
+    let mut last = id;
+    while let Some(at) = next {
+        let (mut aim, mut other) = (id, related);
+        if has_shadows {
+            aim = document.told(id, at);
+            other = related.map(|related| document.told(related, at));
+            if at != id && at == aim && other == Some(aim) {
+                last = id;
+                break;
+            }
+        }
         last = at;
         let has_attribute = document
             .element(at)
             .is_some_and(|element| element.attribute(&attribute).is_some());
         let is_known = matches!(world.wrappers.get(at.index()), Some(Some(_)));
-        if has_attribute || is_known {
-            above.push(at);
+        if at == id || has_attribute || is_known {
+            above.push((at, aim, other));
         }
+        next = match document.slot_of(at) {
+            Some(slot) => Some(slot),
+            None => document.parent(at).or_else(|| {
+                let host = document.host_of(at);
+                host.filter(|_| is_composed || at != first_root)
+            }),
+        };
     }
-    for at in above {
-        if let Value::Object(wrapper) = wrap(engine, at) {
-            path.push(wrapper);
+    let mut path = Vec::new();
+    for (at, target, related) in above {
+        if let Value::Object(object) = wrap(engine, at) {
+            path.push(Stop {
+                object,
+                target,
+                related,
+            });
         }
     }
     if last == Document::ROOT && name != "load" {
-        path.push(engine.global);
+        let object = engine.global;
+        let document = super::document(engine);
+        path.push(Stop {
+            object,
+            target: document.told(id, Document::ROOT),
+            related: related.map(|related| document.told(related, Document::ROOT)),
+        });
     }
     path
 }
@@ -776,8 +841,10 @@ pub fn dispatch(engine: &mut Engine, target: ObjectRef, event: ObjectRef) -> Don
     let name = inside(engine, event, TYPE);
     let name = super::text_of(engine, name)?;
     engine.keep(&[Value::Object(target), Value::Object(event)]);
-    let path = path_of(engine, target, &name);
-    let values: Vec<Value> = path.iter().map(|object| Value::Object(*object)).collect();
+    let is_composed = inside(engine, event, COMPOSED) == Value::Bool(true);
+    let related = wrapped(engine, field(engine, event, "relatedTarget"));
+    let path = path_of(engine, target, &name, is_composed, related);
+    let values: Vec<Value> = path.iter().map(|stop| Value::Object(stop.object)).collect();
     engine.keep(&values);
     let values = engine.array(values);
     set_inside(engine, event, PATH, values);
@@ -790,17 +857,60 @@ pub fn dispatch(engine: &mut Engine, target: ObjectRef, event: ObjectRef) -> Don
     set_inside(engine, event, CURRENT, Value::Null);
     set_inside(engine, event, PATH, Value::Undefined);
     result?;
+    if !document(engine).shadows.is_empty()
+        && let Some(stop) = path.last()
+    {
+        aim(engine, event, stop);
+        let held = document(engine);
+        if held.host_of(held.root_of(stop.target)).is_some() {
+            set_inside(engine, event, AIM, Value::Null);
+            let sort = sort_of(engine, event);
+            let place = sort.and_then(|sort| fields::place_of(sort, "relatedTarget"));
+            if let Some(place) = place {
+                set_inside(engine, event, place, Value::Null);
+            }
+        }
+    }
     Ok(inside(engine, event, PREVENTED) != Value::Bool(true))
 }
 
-fn pass(engine: &mut Engine, path: &[ObjectRef], event: ObjectRef, name: &str) -> Done<()> {
-    let bubbles = inside(engine, event, BUBBLES) == Value::Bool(true);
-    for (place, object) in path.iter().enumerate().rev() {
-        call_listeners(engine, *object, event, name, (place, true))?;
+fn aim(engine: &mut Engine, event: ObjectRef, stop: &Stop) {
+    let known = inside(engine, event, AIM);
+    if wrapped(engine, known).is_none() {
+        return;
     }
-    for (place, object) in path.iter().enumerate() {
-        if place == 0 || bubbles {
-            call_listeners(engine, *object, event, name, (place, false))?;
+    let target = wrap(engine, stop.target);
+    set_inside(engine, event, AIM, target);
+    let sort = sort_of(engine, event);
+    let place = sort.and_then(|sort| fields::place_of(sort, "relatedTarget"));
+    if let (Some(place), Some(related)) = (place, stop.related) {
+        let related = wrap(engine, related);
+        set_inside(engine, event, place, related);
+    }
+}
+
+fn pass(engine: &mut Engine, path: &[Stop], event: ObjectRef, name: &str) -> Done<()> {
+    let bubbles = inside(engine, event, BUBBLES) == Value::Bool(true);
+    let has_shadows = !document(engine).shadows.is_empty();
+    let is_aim: Vec<bool> = path
+        .iter()
+        .enumerate()
+        .map(|(place, stop)| {
+            place == 0 || wrapped(engine, Value::Object(stop.object)) == Some(stop.target)
+        })
+        .collect();
+    for (stop, is_aim) in path.iter().zip(&is_aim).rev() {
+        if has_shadows {
+            aim(engine, event, stop);
+        }
+        call_listeners(engine, stop.object, event, name, (*is_aim, true))?;
+    }
+    for (stop, is_aim) in path.iter().zip(&is_aim) {
+        if *is_aim || bubbles {
+            if has_shadows {
+                aim(engine, event, stop);
+            }
+            call_listeners(engine, stop.object, event, name, (*is_aim, false))?;
         }
     }
     Ok(())
@@ -811,7 +921,7 @@ fn call_listeners(
     object: ObjectRef,
     event: ObjectRef,
     name: &str,
-    (place, is_capturing): (usize, bool),
+    (is_aim, is_capturing): (bool, bool),
 ) -> Done<()> {
     if state(engine, event) & STOPPED != 0 {
         return Ok(());
@@ -824,8 +934,8 @@ fn call_listeners(
     if list.is_empty() {
         return Ok(());
     }
-    let phase = match (place, is_capturing) {
-        (0, _) => 2.0,
+    let phase = match (is_aim, is_capturing) {
+        (true, _) => 2.0,
         (_, true) => 1.0,
         _ => 3.0,
     };

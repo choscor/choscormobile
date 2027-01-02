@@ -79,8 +79,9 @@ fn run(case: &Case, has_scripts: bool) -> String {
         name,
         attributes: Vec::new(),
         contents: None,
+        shadow: None,
     }));
-    let (document, fragment) = parse_fragment(document, context, data, has_scripts);
+    let (document, fragment) = parse_fragment(document, context, data, (has_scripts, false));
     outline(&document, fragment)
 }
 

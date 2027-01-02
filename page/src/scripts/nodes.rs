@@ -7,9 +7,9 @@ use choscormobile_script::{Call, Done, Engine, Native, method};
 use super::classes::Sort;
 use super::collections::{self, Filter};
 use super::{
-    Key, bool_argument, create, document, fail, inside, maybe_string, maybe_wrap, node_argument,
-    node_or_null, observers, same_object, set_inside, stage, string, text_argument, text_of,
-    this_held, this_node, world, wrap, wrapped,
+    Key, bool_argument, create, customs, document, fail, inside, maybe_string, maybe_wrap,
+    node_argument, node_or_null, observers, option, same_object, set_inside, shadows, stage,
+    string, text_argument, text_of, this_held, this_node, world, wrap, wrapped,
 };
 use crate::dom::{Content, Document, NodeId};
 
@@ -118,7 +118,13 @@ pub static NODE: &[Native] = &[
     }),
     method("getRootNode", 0, |e, c| {
         let id = this_node(e, c)?;
-        let root = document(e).root_of(id);
+        let options = e.argument(c, 0);
+        let is_deep = option(e, options, "composed")?;
+        let root = if e.is_true(is_deep) {
+            document(e).top_of(id)
+        } else {
+            document(e).root_of(id)
+        };
         Ok(wrap(e, root))
     }),
     method("hasChildNodes", 0, |e, c| {
@@ -159,7 +165,16 @@ pub static NODE: &[Native] = &[
     }),
     method("cloneNode", 0, |e, c| {
         let id = this_node(e, c)?;
+        let held = document(e);
+        let root = held.root_of(id);
+        if held.shadows.contains_key(&id) {
+            let text = "A shadow root can't be copied";
+            return Err(fail(e, "NotSupportedError", text));
+        }
+        let is_asleep = root != Document::ROOT && held.is_contents(root);
+        world(e).customs.is_asleep = is_asleep;
         let copy = copy(e, id, bool_argument(e, c, 0));
+        world(e).customs.is_asleep = false;
         Ok(wrap(e, copy))
     }),
     method("contains", 1, |e, c| {
@@ -640,12 +655,20 @@ fn space_of(document: &Document, id: NodeId) -> Option<&'static str> {
     ))
 }
 
+fn base_moved(engine: &mut Engine, nodes: &[NodeId]) {
+    let document = document(engine);
+    let is_base = |id: &NodeId| document.element(*id).is_some_and(|it| it.is("base"));
+    if nodes.iter().any(is_base) {
+        super::page(engine).rebase();
+    }
+}
+
 pub fn is_connected(document: &Document, id: NodeId) -> bool {
-    document.root_of(id) == Document::ROOT
+    document.top_of(id) == Document::ROOT
 }
 
 pub fn document_of(document: &Document, id: NodeId) -> NodeId {
-    let root = document.root_of(id);
+    let root = document.top_of(id);
     if matches!(document.node(root).content, Content::Document) {
         root
     } else {
@@ -721,7 +744,7 @@ pub fn check(
     let found = if !matches!(
         document.node(parent).content,
         Content::Document | Content::Fragment | Content::Element(_)
-    ) || document.is_within(parent, child)
+    ) || document.is_deep_within(parent, child)
     {
         problem("The new child contains the parent, or the parent can't have children")
     } else if before.is_some_and(|before| document.parent(before) != Some(parent)) {
@@ -833,6 +856,7 @@ pub fn put(engine: &mut Engine, parent: NodeId, child: NodeId, before: Option<No
     } else {
         before
     };
+    let homes = [child, parent].map(|id| document_of(document(engine), id));
     let is_fragment = matches!(document(engine).node(child).content, Content::Fragment);
     let new: Vec<NodeId> = if is_fragment {
         let children: Vec<NodeId> = document(engine).children(child).collect();
@@ -844,6 +868,7 @@ pub fn put(engine: &mut Engine, parent: NodeId, child: NodeId, before: Option<No
         remove(engine, child);
         Vec::from([child])
     };
+    customs::adopted(engine, &new, homes);
     let document = document(engine);
     let previous = match before {
         Some(before) => document.node(before).previous,
@@ -855,6 +880,8 @@ pub fn put(engine: &mut Engine, parent: NodeId, child: NodeId, before: Option<No
     if new.is_empty() {
         return Ok(());
     }
+    base_moved(engine, &new);
+    shadows::shifted(engine, parent, &new);
     observers::children(engine, parent, &new, &[], (previous, before));
     stage::added(engine, parent, &new)
 }
@@ -866,7 +893,13 @@ pub fn remove(engine: &mut Engine, id: NodeId) {
     let Some(parent) = node.parent else {
         return;
     };
+    let was_connected = is_connected(document, id);
     document.detach(id);
+    if was_connected {
+        customs::left(engine, &[id]);
+    }
+    base_moved(engine, &[id]);
+    shadows::shifted(engine, parent, &[id]);
     observers::children(engine, parent, &[], &[id], (previous, next));
     let world = world(engine);
     let situation = &mut world.page.situation;
@@ -883,9 +916,15 @@ pub fn clear(engine: &mut Engine, id: NodeId) {
     if children.is_empty() {
         return;
     }
+    let was_connected = is_connected(document(engine), id);
     for child in &children {
         document(engine).detach(*child);
     }
+    if was_connected {
+        customs::left(engine, &children);
+    }
+    base_moved(engine, &children);
+    shadows::shifted(engine, id, &children);
     observers::children(engine, id, &[], &children, (None, None));
 }
 
@@ -904,7 +943,7 @@ fn replace(engine: &mut Engine, parent: NodeId, new: NodeId, old: NodeId) -> Don
         let is_wrong = !matches!(
             document.node(parent).content,
             Content::Document | Content::Fragment | Content::Element(_)
-        ) || document.is_within(parent, new);
+        ) || document.is_deep_within(parent, new);
         let name = if is_wrong {
             "HierarchyRequestError"
         } else {
@@ -937,10 +976,15 @@ pub fn copy(engine: &mut Engine, id: NodeId, is_deep: bool) -> NodeId {
     let world = world(engine);
     let document = &mut world.page.document;
     let mut content = document.node(id).content.clone();
-    let contents = match &mut content {
-        Content::Element(element) => element.contents.take(),
-        _ => None,
+    let (contents, shadow) = match &mut content {
+        Content::Element(element) => (element.contents.take(), element.shadow.take()),
+        _ => (None, None),
     };
+    let shadow = shadow.and_then(|root| {
+        let shadow = document.shadows.get(&root);
+        let shadow = shadow.filter(|shadow| shadow.is_clonable);
+        Some((root, shadow?.clone()))
+    });
     let new = create(engine, content);
     let world = super::world(engine);
     let situation = &mut world.page.situation;
@@ -963,14 +1007,26 @@ pub fn copy(engine: &mut Engine, id: NodeId, is_deep: bool) -> NodeId {
             element.contents = Some(inner);
         }
     }
-    if is_deep {
-        let children: Vec<NodeId> = super::document(engine).children(id).collect();
-        for child in children {
-            let child = copy(engine, child, true);
-            super::document(engine).append(new, child);
+    if let Some((root, mut shadow)) = shadow {
+        shadow.host = new;
+        shadow.chosen.clear();
+        if let Some(to) = super::document(engine).attach(shadow) {
+            copy_children(engine, root, to);
         }
     }
+    customs::copied(engine, id, new);
+    if is_deep {
+        copy_children(engine, id, new);
+    }
     new
+}
+
+fn copy_children(engine: &mut Engine, from: NodeId, to: NodeId) {
+    let children: Vec<NodeId> = document(engine).children(from).collect();
+    for child in children {
+        let child = copy(engine, child, true);
+        document(engine).append(to, child);
+    }
 }
 
 fn are_equal(document: &Document, one: NodeId, two: NodeId) -> bool {

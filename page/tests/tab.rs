@@ -563,6 +563,160 @@ fn scripts_are_told_when_parts_come_into_view_or_change_size() {
     assert_eq!(says(&mut trial, "log.sort().join()"), "60,true");
 }
 
+#[test]
+fn a_shadow_tree_keeps_its_styles_and_parts_to_itself() {
+    let mut trial = page(
+        "<style>p{color:rgb(1,1,1)} b{color:rgb(2,2,2)} #host::part(top){color:rgb(3,3,3)}</style>
+        <div id=host><b>given</b><i slot=end>last</i></div><p id=outer>out</p>
+        <div id=ready><template shadowrootmode=open><em>written</em></template></div>
+        <div id=shut></div><script>
+        const root = host.attachShadow({ mode: 'open' });
+        root.innerHTML = `<style>:host{display:block;color:rgb(9,9,9)} button{display:block;width:100px;height:40px} p{color:rgb(4,4,4)}
+            ::slotted(b){color:rgb(5,5,5)} ::slotted(i){color:rgb(6,6,6)}</style>
+            <button id=inner part=top>Tap</button><p>in</p><slot></slot><slot name=end>none</slot>`;
+        const hidden = shut.attachShadow({ mode: 'closed' });
+        hidden.innerHTML = '<p>closed</p>';
+        const color = (part) => getComputedStyle(part).color.match(/\\d+/)[0];
+        const log = [];
+        root.addEventListener('click', (event) => log.push('in ' + event.target.id));
+        document.addEventListener('click', (event) =>
+            log.push('out ' + event.target.id + ' ' + event.composedPath()[0].id));
+        root.addEventListener('slotchange', (event) => log.push('slot ' + event.target.name));
+        const fails = (run) => { try { run() } catch (error) { return error.name } };</script>",
+    );
+    let steps = [
+        ("color(outer) + color(root.querySelector('p'))", "14"),
+        ("color(root.querySelector('button'))", "3"),
+        ("color(host)", "9"),
+        ("color(host.querySelector('b'))", "2"),
+        ("color(host.querySelector('i'))", "6"),
+        ("document.querySelectorAll('p').length", "1"),
+        (
+            "ready.shadowRoot.textContent + ready.childNodes.length",
+            "written0",
+        ),
+        ("String(shut.shadowRoot)", "null"),
+        ("host.querySelector('i').assignedSlot.name", "end"),
+        ("root.querySelector('p').getRootNode() === root", "true"),
+        (
+            "fails(() => host.attachShadow({ mode: 'open' }))",
+            "NotSupportedError",
+        ),
+        (
+            "fails(() => document.createElement('a').attachShadow({ mode: 'open' }))",
+            "NotSupportedError",
+        ),
+        ("log.length = 0", "0"),
+    ];
+    for (source, wanted) in steps {
+        assert_eq!(says(&mut trial, source), wanted, "{source}");
+    }
+    trial.tap((50.0, 20.0));
+    assert_eq!(
+        says(&mut trial, "log.splice(0).join()"),
+        "in inner,out host inner"
+    );
+    says(&mut trial, "host.querySelector('i').slot = ''");
+    assert_eq!(says(&mut trial, "log.sort().join()"), "slot ,slot end");
+    says(
+        &mut trial,
+        "shut.addEventListener('click', (event) => log.push(event.composedPath()[0].id));
+        log.length = 0; hidden.querySelector('p').dispatchEvent(new Event('click', { bubbles: true, composed: true }))",
+    );
+    assert_eq!(says(&mut trial, "log[0]"), "shut");
+}
+
+#[test]
+fn pages_make_their_own_elements() {
+    let mut trial = page(
+        "<my-part id=early size=1></my-part><script>
+        const log = [];
+        class Part extends HTMLElement {
+            static observedAttributes = ['size'];
+            constructor() { super(); log.push('made'); }
+            connectedCallback() { log.push('in'); }
+            disconnectedCallback() { log.push('out'); }
+            attributeChangedCallback(name, old, now) { log.push(`${name} ${old} ${now}`); }
+        }
+        const said = () => log.splice(0).join();
+        const fails = (run) => { try { run() } catch (error) { return error.name } };</script>",
+    );
+    let steps = [
+        ("early.matches(':defined')", "false"),
+        (
+            "customElements.define('my-part', Part); said()",
+            "made,size null 1,in",
+        ),
+        ("early instanceof Part && early.matches(':defined')", "true"),
+        ("early.setAttribute('size', 2); said()", "size 1 2"),
+        ("early.setAttribute('color', 2); said()", ""),
+        (
+            "const late = document.createElement('my-part'); said()",
+            "made",
+        ),
+        (
+            "document.body.append(late); late.remove(); said()",
+            "in,out",
+        ),
+        (
+            "document.body.insertAdjacentHTML('beforeend', '<my-part size=3>'); said()",
+            "made,size null 3,in",
+        ),
+        ("new Part().localName", "my-part"),
+        (
+            "fails(() => customElements.define('my-part', class extends HTMLElement {}))",
+            "NotSupportedError",
+        ),
+        (
+            "fails(() => customElements.define('part', class extends HTMLElement {}))",
+            "SyntaxError",
+        ),
+        (
+            "fails(() => new (class extends HTMLElement {}))",
+            "TypeError",
+        ),
+    ];
+    for (source, wanted) in steps {
+        assert_eq!(says(&mut trial, source), wanted, "{source}");
+    }
+    says(
+        &mut trial,
+        "customElements.define('my-nest', class extends HTMLElement {
+            connectedCallback() { this.append(document.createElement('my-nest')); } });
+        document.body.append(document.createElement('my-nest'))",
+    );
+    trial.tab.draw(&mut trial.canvas);
+    assert_eq!(
+        says(&mut trial, "early.localName"),
+        "my-part",
+        "nesting ends"
+    );
+}
+
+#[test]
+fn modules_are_looked_up_from_where_the_script_was_written() {
+    let mut trial = page(
+        "<base href=one/><script type=module>
+        document.querySelector('base').href = '/two/';
+        eval(\"import('./a.js')\");
+        Function(\"import('./b.js')\")();
+        document.querySelector('base').remove();
+        d.onclick();</script><div id=d onclick=\"import('./c.js')\"></div>",
+    );
+    let asked: Vec<String> = trial
+        .tab
+        .wishes()
+        .into_iter()
+        .filter_map(|wish| match wish {
+            Wish::Fetch { address, .. } => Some(address.to_string()),
+            _ => None,
+        })
+        .collect();
+    let folder = "https://example.test/a/";
+    let wanted = ["one/a.js", "one/b.js", "c.js"].map(|name| format!("{folder}{name}"));
+    assert_eq!(asked, wanted);
+}
+
 const GREEN: &[u8] = b"<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'>\
     <rect width='9' height='9' fill='#0f0'/></svg>";
 

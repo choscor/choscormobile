@@ -5,6 +5,7 @@ use core::mem::take;
 use super::foreign::{attribute_space, leaves_foreign, math_attribute, svg_attribute, svg_tag};
 use super::tokens::{Doctype, Mode as Reading, Tag, Token, Tokens, is_space};
 use crate::dom::{Attribute, AttributeSpace, Content, Document, Element, NodeId, Space};
+use crate::shadow::Shadow;
 
 mod body;
 mod other;
@@ -91,6 +92,7 @@ pub struct Parser {
     fosters: bool,
     skips_line: bool,
     has_scripts: bool,
+    allows_shadows: bool,
     script: Option<NodeId>,
     is_finished: bool,
 }
@@ -108,9 +110,10 @@ pub fn parse_fragment(
     document: Document,
     context: NodeId,
     text: &str,
-    has_scripts: bool,
+    (has_scripts, allows_shadows): (bool, bool),
 ) -> (Document, NodeId) {
     let mut parser = Parser::new(has_scripts);
+    parser.allows_shadows = allows_shadows;
     parser.document = document;
     parser.mode = Mode::InBody;
     let fragment = parser.document.create(Content::Fragment);
@@ -166,6 +169,7 @@ impl Parser {
             fosters: false,
             skips_line: false,
             has_scripts,
+            allows_shadows: true,
             script: None,
             is_finished: false,
         }
@@ -352,6 +356,7 @@ impl Parser {
             name,
             attributes,
             contents,
+            shadow: None,
         }))
     }
 
@@ -411,6 +416,42 @@ impl Parser {
     fn inside(&self, node: NodeId) -> NodeId {
         let element = self.document.element(node);
         element.and_then(|element| element.contents).unwrap_or(node)
+    }
+
+    fn open_shadow(&mut self, tag: &Tag) -> bool {
+        let value = |wanted: &str| {
+            let mut attributes = tag.attributes.iter();
+            let found = attributes.find(|(name, _)| *name == *wanted);
+            found.map(|(_, value)| value.to_ascii_lowercase())
+        };
+        let is_open = match value("shadowrootmode").as_deref() {
+            Some("open") => true,
+            Some("closed") => false,
+            _ => return false,
+        };
+        let Some(host) = self.current().filter(|_| self.open.len() > 1) else {
+            return false;
+        };
+        if !self.allows_shadows || !self.document.element(host).is_some_and(Shadow::fits) {
+            return false;
+        }
+        let shadow = Shadow {
+            is_manual: value("shadowrootslotassignment").as_deref() == Some("manual"),
+            delegates_focus: value("shadowrootdelegatesfocus").is_some(),
+            is_clonable: value("shadowrootclonable").is_some(),
+            is_serializable: value("shadowrootserializable").is_some(),
+            is_declared: true,
+            ..Shadow::new(host, is_open)
+        };
+        let Some(root) = self.document.attach(shadow) else {
+            return false;
+        };
+        let holder = self.element_for(tag, Space::Html);
+        if let Some(element) = self.document.element_mut(holder) {
+            element.contents = Some(root);
+        }
+        self.open.push(holder);
+        true
     }
 
     fn insert(&mut self, tag: &Tag) -> NodeId {

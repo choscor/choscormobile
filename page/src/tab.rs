@@ -705,7 +705,8 @@ impl Tab {
 
     fn up(&self, id: NodeId) -> impl Iterator<Item = (NodeId, &Element)> {
         let document = &self.page.document;
-        core::iter::successors(Some(id), |at| document.parent(*at))
+        document
+            .shown_up(id)
             .filter_map(|id| Some((id, document.element(id)?)))
     }
 

@@ -202,6 +202,8 @@ pub struct Engine {
     pub load_module: Option<LoadModule>,
     pub wait_module: Option<WaitModule>,
     pub naming: Option<Naming>,
+    pub has_errands: bool,
+    pub run_errands: Option<fn(&mut Self) -> Done<()>>,
 }
 
 #[derive(Clone, Copy)]
@@ -274,6 +276,8 @@ impl Engine {
             load_module: None,
             wait_module: None,
             naming: None,
+            has_errands: false,
+            run_errands: None,
         };
         crate::library::prepare(&mut engine);
         engine.heap.atoms.fix();
@@ -372,9 +376,14 @@ impl Engine {
         Ok(())
     }
 
-    pub fn new_function(&mut self, start: &str, parameters: &str, body: &str) -> Done<Value> {
-        let name = "anonymous";
-        let source = alloc::format!("({start} {name}({parameters}\n) {{\n{body}\n}})");
+    pub fn new_function(
+        &mut self,
+        start: &str,
+        name: &str,
+        parameters: &str,
+        body: &str,
+    ) -> Done<Value> {
+        let source = alloc::format!("({start} anonymous({parameters}\n) {{\n{body}\n}})");
         self.heap.atoms.is_pinning = true;
         let parsed = crate::parser::script(&source, &mut self.heap.atoms);
         self.heap.atoms.is_pinning = false;
@@ -513,6 +522,13 @@ impl Engine {
             Value::Text(text) => Ok(text),
             _ => self.to_text(value),
         }
+    }
+
+    #[must_use]
+    pub fn caller_name(&self) -> String {
+        self.frames
+            .last()
+            .map_or_else(|| "anonymous".into(), |frame| frame.code.text.name.clone())
     }
 
     pub fn current_kind(&self) -> Option<CodeKind> {

@@ -20,7 +20,7 @@ use crate::html;
 use crate::layout::tree::{Builder, Natural, Tree};
 use crate::layout::{Fragment, Layouter, Piece, Point};
 use crate::paint::{Painted, Painter, Scrolls, Shown};
-use crate::style::{Container, Origin, Rules, Styler, Styles, Worn, plain_sheet};
+use crate::style::{Container, Origin, Rules, Styler, Styles, Wardrobe, Worn, plain_sheet};
 use crate::svg::{Drawing, Sprite, linked};
 use crate::woff;
 
@@ -151,10 +151,8 @@ impl Page {
 
     #[must_use]
     pub fn is_intact(&self, address: &str, data: &[u8]) -> bool {
-        let mut elements = self
-            .document
-            .descendants(Document::ROOT)
-            .filter_map(|id| self.document.element(id));
+        let ids = self.document.deep(Document::ROOT);
+        let mut elements = ids.iter().filter_map(|id| self.document.element(*id));
         elements.all(|element| {
             let Some(wanted) = element.attribute("integrity") else {
                 return true;
@@ -244,25 +242,63 @@ impl Page {
 
     fn worn(&mut self) -> Vec<Worn> {
         let mut out = alloc::vec![plain_sheet()];
-        let ids: Vec<NodeId> = self.document.descendants(Document::ROOT).collect();
+        self.wear_in(Document::ROOT, &mut out);
+        for id in self.adopted.clone() {
+            self.wear_own(id, "", &mut out);
+        }
+        out
+    }
+
+    fn shadow_rules(&mut self) -> BTreeMap<NodeId, Rc<Rules>> {
+        let mut known: Vec<(Vec<Worn>, Rc<Rules>)> = Vec::new();
+        let mut found = BTreeMap::new();
+        let shadows = self.document.shadows.iter();
+        let shadows: Vec<(NodeId, Vec<NodeId>)> = shadows
+            .filter(|(root, _)| self.document.top_of(**root) == Document::ROOT)
+            .map(|(root, shadow)| (*root, shadow.sheets.clone()))
+            .collect();
+        for (root, sheets) in shadows {
+            let mut worn = Vec::new();
+            self.wear_in(root, &mut worn);
+            for id in sheets {
+                self.wear_own(id, "", &mut worn);
+            }
+            let same = known.iter().find(|(other, _)| {
+                other.len() == worn.len()
+                    && other.iter().zip(&worn).all(|(one, two)| {
+                        Rc::ptr_eq(&one.sheet, &two.sheet)
+                            && one.media == two.media
+                            && one.layer == two.layer
+                    })
+            });
+            let rules = if let Some((_, rules)) = same {
+                Rc::clone(rules)
+            } else {
+                let rules = Rc::new(Rules::new(&worn, &self.around));
+                known.push((worn, Rc::clone(&rules)));
+                rules
+            };
+            found.insert(root, rules);
+        }
+        found
+    }
+
+    fn wear_in(&mut self, root: NodeId, out: &mut Vec<Worn>) {
+        let ids: Vec<NodeId> = self.document.descendants(root).collect();
         for id in ids {
             let Some(element) = self.document.element(id) else {
                 continue;
             };
             let media = String::from(element.attribute("media").unwrap_or_default());
             if &*element.name == "style" {
-                self.wear_own(id, &media, &mut out);
+                self.wear_own(id, &media, out);
             } else if is_sheet(element)
                 && let Some(target) = element.attribute("href")
                 && let Some(target) = address::join(&self.address, target)
             {
-                self.sheet_at(&target, &media, None, DEEPEST_IMPORT, &mut out);
+                self.sheet_at(&target, &media, None, DEEPEST_IMPORT, out);
             }
         }
-        for id in self.adopted.clone() {
-            self.wear_own(id, "", &mut out);
-        }
-        out
     }
 
     fn wear_own(&mut self, id: NodeId, media: &str, out: &mut Vec<Worn>) {
@@ -270,8 +306,11 @@ impl Page {
         let sheet = match self.inline.get(&id) {
             Some((known, sheet)) if *known == text => Rc::clone(sheet),
             _ => {
-                let sheet = Sheet::read(&address::rooted(&text, &self.address));
-                let sheet = Rc::new(sheet);
+                let mut known = self.inline.values();
+                let sheet = match known.find(|(known, _)| *known == text) {
+                    Some((_, sheet)) => Rc::clone(sheet),
+                    None => Rc::new(Sheet::read(&address::rooted(&text, &self.address))),
+                };
                 self.inline.insert(id, (text, Rc::clone(&sheet)));
                 sheet
             }
@@ -326,8 +365,9 @@ impl Page {
     }
 
     pub fn is_waiting_for_sheets(&mut self) -> bool {
-        let ids = self.document.descendants(Document::ROOT);
+        let ids = self.document.deep(Document::ROOT);
         let addresses: Vec<String> = ids
+            .into_iter()
             .filter_map(|id| {
                 let element = self.document.element(id).filter(|held| is_sheet(held))?;
                 let media = element.attribute("media").unwrap_or_default();
@@ -467,6 +507,8 @@ impl Page {
         situation.sources.retain(|id, _| is_alive(*id));
         situation.problems.retain(|id, _| is_alive(*id));
         situation.modal.retain(|id| is_alive(*id));
+        situation.defined.retain(|id| is_alive(*id));
+        situation.states.retain(|id, _| is_alive(*id));
         for held in [&mut situation.target, &mut situation.focused] {
             *held = held.filter(|id| is_alive(*id));
         }
@@ -502,7 +544,7 @@ impl Page {
 
     fn sources(&mut self) {
         let mut found = Vec::new();
-        for id in self.document.descendants(Document::ROOT) {
+        for id in self.document.deep(Document::ROOT) {
             let Some(element) = self.document.element(id) else {
                 continue;
             };
@@ -700,7 +742,9 @@ impl Page {
         let worn = self.worn();
         self.faces(&worn);
         self.sources();
-        let rules = Rules::new(&worn, &self.around);
+        let shadows = self.shadow_rules();
+        let main = Rules::new(&worn, &self.around);
+        let rules = Wardrobe { main, shadows };
         let mut drawn = self.pass(&rules);
         let containers = sizes(&drawn);
         let has_changed = containers.len() != self.containers.len()
@@ -716,7 +760,7 @@ impl Page {
         drawn
     }
 
-    fn pass(&self, rules: &Rules) -> Drawn {
+    fn pass(&self, rules: &Wardrobe) -> Drawn {
         let found = Styler::new(
             &self.document,
             rules,

@@ -7,7 +7,7 @@ use choscormobile_page::css::selectors::Situation;
 use choscormobile_page::css::sheet::Sheet;
 use choscormobile_page::dom::{Document, NodeId};
 use choscormobile_page::html;
-use choscormobile_page::style::{Origin, Rules, Styler, Worn, plain_sheet};
+use choscormobile_page::style::{Origin, Rules, Styler, Wardrobe, Worn, plain_sheet};
 
 fn main() {
     let mut args = env::args().skip(1);
@@ -39,7 +39,11 @@ fn main() {
     let situation = Situation::default();
     let containers = BTreeMap::new();
     let start = Instant::now();
-    let styler = Styler::new(&document, &rules, &situation, around, &containers);
+    let wardrobe = Wardrobe {
+        main: rules,
+        ..Wardrobe::default()
+    };
+    let styler = Styler::new(&document, &wardrobe, &situation, around, &containers);
     let styles = styler.all();
     println!("styles {:?}", start.elapsed());
     let show = |id: NodeId| {

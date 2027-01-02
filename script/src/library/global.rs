@@ -21,7 +21,8 @@ static METHODS: &[Native] = &[
             return Ok(value);
         };
         let text = engine.plain_text(text);
-        engine.script("eval", &text)
+        let name = engine.caller_name();
+        engine.script(&name, &text)
     }),
     method("isFinite", 1, |engine, call| {
         let value = engine.argument(call, 0);

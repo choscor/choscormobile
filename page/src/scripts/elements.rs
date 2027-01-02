@@ -15,7 +15,7 @@ use super::{
 };
 use crate::css::selectors::{List, Matcher, Reader};
 use crate::css::tokens::Cursor;
-use crate::dom::{Attribute, AttributeSpace, Content, Element, NodeId, Space};
+use crate::dom::{Attribute, AttributeSpace, Content, Document, Element, NodeId, Space};
 
 pub const HTML_ADDRESS: &str = "http://www.w3.org/1999/xhtml";
 const SVG_ADDRESS: &str = "http://www.w3.org/2000/svg";
@@ -45,6 +45,17 @@ pub static ELEMENT: &[Native] = &[
         Ok(string(e, space))
     }),
     method("get classList", 0, |e, c| tokens(e, c, "class")),
+    method("get part", 0, |e, c| {
+        this_node(e, c)?;
+        let name = string(e, "part");
+        Ok(Value::Object(collections::tokens(e, c.this, name)))
+    }),
+    method("set part", 1, |e, c| {
+        let id = this_node(e, c)?;
+        let text = text_argument(e, c, 0)?;
+        set(e, id, "part", Some(&text))?;
+        Ok(Value::Undefined)
+    }),
     method("set classList", 1, |e, c| {
         let id = this_node(e, c)?;
         let text = text_argument(e, c, 0)?;
@@ -239,14 +250,7 @@ pub static ELEMENT: &[Native] = &[
         let text = markup::inner(document(e), id);
         Ok(string(e, &text))
     }),
-    method("setHTMLUnsafe", 1, |e, c| {
-        let id = this_node(e, c)?;
-        let text = text_argument(e, c, 0)?;
-        let fragment = markup::fragment(e, id, &text, false);
-        nodes::clear(e, id);
-        nodes::put(e, id, fragment, None)?;
-        Ok(Value::Undefined)
-    }),
+    method("setHTMLUnsafe", 1, super::shadows::by_text),
     method("insertAdjacentHTML", 2, |e, c| {
         let id = this_node(e, c)?;
         let (place, text) = (text_argument(e, c, 0)?, text_argument(e, c, 1)?);
@@ -289,7 +293,6 @@ pub static ELEMENT: &[Native] = &[
         insert_at(e, id, &place, node)?;
         Ok(Value::Undefined)
     }),
-    method("get shadowRoot", 0, |_, _| Ok(Value::Null)),
     method("setPointerCapture", 1, |_, _| Ok(Value::Undefined)),
     method("releasePointerCapture", 1, |_, _| Ok(Value::Undefined)),
     method("hasPointerCapture", 1, |_, _| Ok(Value::Bool(false))),
@@ -297,6 +300,7 @@ pub static ELEMENT: &[Native] = &[
 ];
 
 pub static HTML: &[Native] = &[
+    method("attachInternals", 0, super::customs::attach_internals),
     method("get style", 0, super::styles::of_element),
     method("set style", 1, |e, c| {
         let id = this_node(e, c)?;
@@ -566,11 +570,6 @@ pub static TEMPLATE: &[Native] = &[method("get content", 0, |e, c| {
     Ok(maybe_wrap(e, contents))
 })];
 
-pub static SLOT: &[Native] = &[
-    method("assignedNodes", 0, |e, _| Ok(e.array(Vec::new()))),
-    method("assignedElements", 0, |e, _| Ok(e.array(Vec::new()))),
-];
-
 pub static ATTRIBUTE: &[Native] = &[
     method("get name", 0, |e, c| attribute_part(e, c, 1)),
     method("get nodeName", 0, |e, c| attribute_part(e, c, 1)),
@@ -698,11 +697,48 @@ pub fn close_dialog(engine: &mut Engine, id: NodeId) -> Done<()> {
 
 fn focus(engine: &mut Engine, call: &Call) -> Done<Value> {
     let id = this_node(engine, call)?;
-    if nodes::is_connected(document(engine), id) {
+    let held = document(engine);
+    let delegated = held.shadow_of(id).filter(|root| {
+        let shadow = held.shadows.get(root);
+        shadow.is_some_and(|shadow| shadow.delegates_focus)
+    });
+    let inner = match delegated {
+        Some(root) => {
+            let focused = page(engine).situation.focused;
+            let held = document(engine);
+            if focused.is_some_and(|focused| held.is_deep_within(focused, id)) {
+                return Ok(Value::Undefined);
+            }
+            let all = held.deep(root).into_iter();
+            all.into_iter().find(|id| can_focus(held, *id))
+        }
+        None => Some(id).filter(|id| can_focus(held, *id)),
+    };
+    if let Some(id) = inner
+        && nodes::is_connected(document(engine), id)
+    {
         set_focus(engine, Some(id))?;
         world(engine).actions.push(Action::Focus(id));
     }
     Ok(Value::Undefined)
+}
+
+fn can_focus(document: &Document, id: NodeId) -> bool {
+    const CONTROLS: [&str; 4] = ["input", "textarea", "select", "button"];
+    document.element(id).is_some_and(|element| {
+        let has = |name| element.attribute(name).is_some();
+        let is_link = (element.is("a") || element.is("area")) && has("href");
+        let is_control = CONTROLS.iter().any(|name| element.is(name));
+        let is_edited = element.attribute("contenteditable");
+        is_link
+            || is_control && !has("disabled")
+            || has("tabindex")
+            || is_edited.is_some_and(|value| !value.eq_ignore_ascii_case("false"))
+            || ["summary", "iframe", "dialog"]
+                .iter()
+                .any(|name| element.is(name))
+            || (element.is("video") || element.is("audio")) && has("controls")
+    })
 }
 
 fn blur(engine: &mut Engine, call: &Call) -> Done<Value> {
@@ -829,6 +865,7 @@ pub fn make(engine: &mut Engine, name: &str, space: Space) -> NodeId {
             name,
             attributes: Vec::new(),
             contents,
+            shadow: None,
         }),
     );
     if is_script {
@@ -939,6 +976,8 @@ fn change(
         page(engine).rebase();
     }
     super::boards::resized(engine, id, &name);
+    super::shadows::renamed(engine, id, &name);
+    super::customs::attribute(engine, id, &name, old.as_deref(), value);
     observers::attribute(engine, id, &name, old.as_deref());
     events::attribute_changed(engine, id, &name);
     stage::attribute_changed(engine, id, &name, is_same)
@@ -967,10 +1006,7 @@ pub fn selectors(engine: &mut Engine, text: &str) -> Done<List> {
 
 fn matches(engine: &mut Engine, list: &List, id: NodeId, scope: NodeId) -> bool {
     let page = page(engine);
-    let matcher = Matcher {
-        document: &page.document,
-        situation: &page.situation,
-    };
+    let matcher = Matcher::new(&page.document, &page.situation);
     page.document.element(id).is_some()
         && list.iter().any(|selector| {
             selector.pseudo.is_none() && matcher.matches_from(selector, id, Some(scope))
@@ -980,10 +1016,7 @@ fn matches(engine: &mut Engine, list: &List, id: NodeId, scope: NodeId) -> bool 
 pub fn select(engine: &mut Engine, within: NodeId, text: &str, is_one: bool) -> Done<Vec<NodeId>> {
     let list = selectors(engine, text)?;
     let page = page(engine);
-    let matcher = Matcher {
-        document: &page.document,
-        situation: &page.situation,
-    };
+    let matcher = Matcher::new(&page.document, &page.situation);
     let scope = page.document.element(within).map(|_| within);
     let found = page.document.descendants(within).filter(|id| {
         page.document.element(*id).is_some()

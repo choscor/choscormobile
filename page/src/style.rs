@@ -30,6 +30,7 @@ const DIGIT: f32 = 0.6;
 const CAPITAL: f32 = 0.7;
 const NORMAL_LINE: f32 = 1.2;
 const INLINE: u32 = u32::MAX;
+const OWN: i16 = 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Origin {
@@ -62,9 +63,26 @@ pub struct Rules {
     by_class: BTreeMap<String, Vec<usize>>,
     by_name: BTreeMap<Rc<str>, Vec<usize>>,
     rest: Vec<usize>,
+    hosts: Vec<usize>,
+    slotted: Vec<usize>,
+    pieces: Vec<usize>,
+    plain: usize,
     pub keyframes: BTreeMap<Rc<str>, Rc<[Keyframe]>>,
     pub faces: Vec<Face>,
     pub has_containers: bool,
+}
+
+#[derive(Default)]
+pub struct Wardrobe {
+    pub main: Rules,
+    pub shadows: BTreeMap<NodeId, Rc<Rules>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Spot {
+    rank: i16,
+    home: Option<NodeId>,
+    place: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -92,6 +110,7 @@ struct Found<'r> {
     declarations: &'r Rc<[Declaration]>,
     origin: Origin,
     layer: u32,
+    rank: i16,
     weight: Weight,
     order: usize,
 }
@@ -168,6 +187,7 @@ impl Rules {
                 });
                 rules.has_containers |= has_container(gates.as_ref());
                 for selector in 0..rule.selectors.len() {
+                    rules.plain += usize::from(sheet.origin == Origin::Browser);
                     rules.add(Entry {
                         selectors: Rc::clone(&rule.selectors),
                         index: selector,
@@ -188,6 +208,27 @@ impl Rules {
 
     fn add(&mut self, entry: Entry) {
         let place = self.entries.len();
+        let special = entry.selector().parts.iter().find(|part| {
+            matches!(
+                part,
+                Part::Join(_)
+                    | Part::Host(_)
+                    | Part::Around(_)
+                    | Part::Slotted(_)
+                    | Part::Piece(..)
+            )
+        });
+        let list = match special {
+            Some(Part::Host(_) | Part::Around(_)) => Some(&mut self.hosts),
+            Some(Part::Slotted(_)) => Some(&mut self.slotted),
+            Some(Part::Piece(..)) => Some(&mut self.pieces),
+            _ => None,
+        };
+        if let Some(list) = list {
+            list.push(place);
+            self.entries.push(entry);
+            return;
+        }
         let (mut id, mut class, mut name) = (None, None, None);
         for part in &entry.selector().parts {
             match part {
@@ -229,6 +270,17 @@ impl Rules {
         found.dedup();
         found
     }
+}
+
+fn exported(pieces: &[String], sent: &str) -> Vec<String> {
+    let pairs = sent.split(',').map(|pair| {
+        let (inner, outer) = pair.split_once(':').unwrap_or((pair, pair));
+        (inner.trim(), outer.trim())
+    });
+    pairs
+        .filter(|(inner, _)| pieces.iter().any(|piece| *piece == *inner))
+        .map(|(_, outer)| String::from(outer))
+        .collect()
 }
 
 impl Entry {
@@ -278,11 +330,11 @@ impl Styles {
     }
 }
 
-type Shared = BTreeMap<(usize, Vec<usize>), (Rc<Style>, Rc<Style>)>;
+type Shared = BTreeMap<(usize, Vec<Spot>), (Rc<Style>, Rc<Style>)>;
 
 pub struct Styler<'s> {
     pub document: &'s Document,
-    pub rules: &'s Rules,
+    pub rules: &'s Wardrobe,
     pub situation: &'s Situation,
     pub around: Surroundings,
     pub containers: &'s BTreeMap<NodeId, Container>,
@@ -294,7 +346,7 @@ impl<'s> Styler<'s> {
     #[must_use]
     pub fn new(
         document: &'s Document,
-        rules: &'s Rules,
+        rules: &'s Wardrobe,
         situation: &'s Situation,
         around: Surroundings,
         containers: &'s BTreeMap<NodeId, Container>,
@@ -316,11 +368,11 @@ impl<'s> Styler<'s> {
             nodes: alloc::vec![None; self.document.len()],
             ..Styles::default()
         };
-        for id in self.document.descendants(Document::ROOT) {
+        for id in self.document.flat(Document::ROOT) {
             let Some(element) = self.document.element(id) else {
                 continue;
             };
-            let parent = self.document.parent(id);
+            let parent = self.document.flat_parent(id);
             let above = parent.and_then(|parent| styles.of(parent)).cloned();
             let is_root = parent == Some(Document::ROOT);
             let parent = match above {
@@ -346,7 +398,7 @@ impl<'s> Styler<'s> {
         styles: &Styles,
     ) -> Option<Rc<Style>> {
         let element = self.document.element(id)?;
-        let above = self.document.parent(id);
+        let above = self.document.flat_parent(id);
         let known = above.and_then(|above| styles.of(above));
         let is_home =
             parent.is_none_or(|parent| known.is_some_and(|known| Rc::ptr_eq(known, parent)));
@@ -359,17 +411,108 @@ impl<'s> Styler<'s> {
         Some(self.one(id, element, &parent, styles.root_font, &mut pseudo))
     }
 
-    fn matched(&self, id: NodeId, element: &Element) -> Vec<(usize, Option<Pseudo>)> {
-        let matcher = Matcher {
-            document: self.document,
-            situation: self.situation,
-        };
+    fn rules_in(&self, home: Option<NodeId>) -> Option<&Rules> {
+        match home {
+            Some(root) => self.rules.shadows.get(&root).map(|rules| &**rules),
+            None => Some(&self.rules.main),
+        }
+    }
+
+    fn entry(&self, spot: Spot) -> Option<&Entry> {
+        self.rules_in(spot.home)?.entries.get(spot.place)
+    }
+
+    fn home_of(&self, id: NodeId) -> Option<NodeId> {
+        if self.document.shadows.is_empty() {
+            return None;
+        }
+        let root = self.document.root_of(id);
+        self.document.host_of(root).map(|_| root)
+    }
+
+    fn matched(&self, id: NodeId, element: &Element) -> Vec<(Spot, Option<Pseudo>)> {
+        let matcher = Matcher::new(self.document, self.situation);
         let mut found = Vec::new();
-        for place in self.rules.candidates(element) {
-            let entry = &self.rules.entries[place];
-            let selector = entry.selector();
-            if matcher.matches(selector, id) && self.passes(entry.gates.as_ref(), id, selector) {
-                found.push((place, selector.pseudo));
+        let mut keep = |home, rank, matcher: &Matcher<'_>, places: &[usize]| {
+            let Some(rules) = self.rules_in(home) else {
+                return;
+            };
+            for place in places.iter().copied() {
+                let entry = &rules.entries[place];
+                let selector = entry.selector();
+                if matcher.matches(selector, id) && self.passes(entry.gates.as_ref(), id, selector)
+                {
+                    found.push((Spot { rank, home, place }, selector.pseudo));
+                }
+            }
+        };
+        let home = self.home_of(id);
+        let mut plain = self.rules.main.candidates(element);
+        if home.is_some() {
+            plain.retain(|place| *place < self.rules.main.plain);
+        }
+        keep(None, OWN, &matcher, &plain);
+        if self.document.shadows.is_empty() {
+            return found;
+        }
+        if let Some(root) = home
+            && let Some(rules) = self.rules_in(home)
+        {
+            let host = self.document.host_of(root);
+            keep(
+                home,
+                OWN,
+                &Matcher { host, ..matcher },
+                &rules.candidates(element),
+            );
+        }
+        if let Some(root) = element.shadow
+            && let Some(rules) = self.rules_in(Some(root))
+        {
+            let host = Some(id);
+            keep(Some(root), 0, &Matcher { host, ..matcher }, &rules.hosts);
+        }
+        let mut rank = OWN - 1;
+        let mut slot = self.document.slot_of(id);
+        while let Some(through) = slot {
+            let root = self.document.root_of(through);
+            if let Some(rules) = self.rules_in(Some(root)) {
+                let host = self.document.host_of(root);
+                let inside = Matcher {
+                    host,
+                    through: slot,
+                    ..matcher
+                };
+                keep(Some(root), rank, &inside, &rules.slotted);
+            }
+            rank -= 1;
+            slot = self.document.slot_of(through);
+        }
+        if let (Some(root), Some(names)) = (home, element.attribute("part")) {
+            let mut pieces: Vec<String> =
+                names.split_ascii_whitespace().map(String::from).collect();
+            let (mut root, mut rank) = (root, OWN + 1);
+            while let Some(host) = self.document.host_of(root)
+                && !pieces.is_empty()
+            {
+                let home = self.home_of(host);
+                if let Some(rules) = self.rules_in(home) {
+                    let outside = Matcher {
+                        host: home.and_then(|home| self.document.host_of(home)),
+                        through: Some(host),
+                        pieces: &pieces,
+                        ..matcher
+                    };
+                    keep(home, rank, &outside, &rules.pieces);
+                }
+                let sent = self.document.element(host);
+                let sent = sent.and_then(|host| host.attribute("exportparts"));
+                pieces = exported(&pieces, sent.unwrap_or_default());
+                let Some(home) = home else {
+                    break;
+                };
+                root = home;
+                rank += 1;
             }
         }
         found
@@ -384,12 +527,14 @@ impl<'s> Styler<'s> {
     }
 
     fn in_container(&self, id: NodeId, name: Option<&str>, query: &str) -> bool {
-        let found =
-            core::iter::successors(self.document.parent(id), |at| self.document.parent(*at))
-                .filter_map(|at| self.containers.get(&at))
-                .find(|container| {
-                    name.is_none_or(|name| container.names.iter().any(|known| **known == *name))
-                });
+        let found = self
+            .document
+            .shown_up(id)
+            .skip(1)
+            .filter_map(|at| self.containers.get(&at))
+            .find(|container| {
+                name.is_none_or(|name| container.names.iter().any(|known| **known == *name))
+            });
         found.is_some_and(|container| {
             conditions::container(
                 Cursor::new(query),
@@ -406,10 +551,7 @@ impl<'s> Styler<'s> {
     }
 
     fn in_scope(&self, id: NodeId, start: &List, end: Option<&List>, selector: &Selector) -> bool {
-        let matcher = Matcher {
-            document: self.document,
-            situation: self.situation,
-        };
+        let matcher = Matcher::new(self.document, self.situation);
         let mut is_ended = false;
         for at in core::iter::successors(Some(id), |at| self.document.parent(*at)) {
             is_ended |= end.is_some_and(|end| matcher.any(end, at));
@@ -443,7 +585,7 @@ impl<'s> Styler<'s> {
         pseudo: &mut BTreeMap<(NodeId, Pseudo), Rc<Style>>,
     ) -> Rc<Style> {
         let matched = self.matched(id, element);
-        let own: Vec<usize> = matched
+        let own: Vec<Spot> = matched
             .iter()
             .filter(|(_, pseudo)| pseudo.is_none())
             .map(|(place, _)| *place)
@@ -477,7 +619,7 @@ impl<'s> Styler<'s> {
             if pseudo.contains_key(&(id, kind)) {
                 continue;
             }
-            let places: Vec<usize> = matched
+            let places: Vec<Spot> = matched
                 .iter()
                 .filter(|(_, other)| *other == Some(kind))
                 .map(|(place, _)| *place)
@@ -490,7 +632,7 @@ impl<'s> Styler<'s> {
 
     fn dress(
         &self,
-        places: &[usize],
+        places: &[Spot],
         extra: &[(&Rc<[Declaration]>, Origin)],
         parent: &Rc<Style>,
         root_font: f32,
@@ -498,25 +640,30 @@ impl<'s> Styler<'s> {
     ) -> Style {
         let mut found: Vec<Found<'_>> = places
             .iter()
-            .map(|place| {
-                let entry = &self.rules.entries[*place];
-                Found {
+            .filter_map(|spot| {
+                let entry = self.entry(*spot)?;
+                Some(Found {
                     declarations: &entry.declarations,
                     origin: entry.origin,
                     layer: entry.layer,
+                    rank: spot.rank,
                     weight: entry.selector().weight,
-                    order: *place,
-                }
+                    order: spot.place,
+                })
             })
             .collect();
         found.extend(extra.iter().map(|(declarations, origin)| Found {
             declarations,
             origin: *origin,
             layer: INLINE,
+            rank: OWN,
             weight: Weight::default(),
             order: 0,
         }));
-        found.sort_by_key(|found| (found.origin, found.layer, found.weight, found.order));
+        found.sort_by_key(|found| {
+            let order = (found.weight, found.order);
+            (found.origin, found.rank, found.layer, order)
+        });
         let items = Self::ordered(&found, parent);
         self.worn(&items, parent, root_font, is_root)
     }
@@ -528,15 +675,20 @@ impl<'s> Styler<'s> {
             let plain = plain.filter(|declaration| !declaration.is_important);
             ranked.extend(plain.map(|declaration| (declaration, found)));
         }
-        let mut groups: Vec<(Origin, u32)> = found
+        let mut groups: Vec<(Origin, i16, u32)> = found
             .iter()
-            .map(|found| (found.origin, found.layer))
+            .map(|found| (found.origin, found.rank, found.layer))
             .collect();
         groups.dedup();
+        let strength = |(origin, rank, layer): &(Origin, i16, u32)| {
+            let is_inline = *layer == INLINE;
+            (*origin, *rank, if is_inline { 0 } else { *layer + 1 })
+        };
+        groups.sort_by_key(strength);
         for group in groups.iter().rev() {
             let same = found
                 .iter()
-                .filter(|found| (found.origin, found.layer) == *group);
+                .filter(|found| (found.origin, found.rank, found.layer) == *group);
             for found in same {
                 let strong = found.declarations.iter();
                 let strong = strong.filter(|declaration| declaration.is_important);

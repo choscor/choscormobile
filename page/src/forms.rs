@@ -7,6 +7,7 @@ use crate::address;
 use crate::css::selectors::{Matcher, input_kind};
 use crate::dom::{Document, Element, NodeId};
 use crate::page::Page;
+use crate::shadow::is_custom_name;
 
 const SPLIT: &str = "----ChoscorMobileForm7d1f0c5a9e";
 
@@ -108,7 +109,9 @@ pub fn form_of(document: &Document, id: NodeId) -> Option<NodeId> {
 pub fn controls(document: &Document, form: NodeId) -> Vec<NodeId> {
     let all = document.descendants(document.root_of(form));
     all.filter(|id| {
-        is_one_of(document.element(*id), &CONTROLS) && form_of(document, *id) == Some(form)
+        let element = document.element(*id);
+        let is_custom = element.is_some_and(|element| is_custom_name(&element.name));
+        (is_custom || is_one_of(element, &CONTROLS)) && form_of(document, *id) == Some(form)
     })
     .collect()
 }
@@ -145,10 +148,7 @@ pub fn submits(document: &Document, id: NodeId) -> bool {
 impl Page {
     #[must_use]
     pub const fn matcher(&self) -> Matcher<'_> {
-        Matcher {
-            document: &self.document,
-            situation: &self.situation,
-        }
+        Matcher::new(&self.document, &self.situation)
     }
 
     #[must_use]
@@ -258,6 +258,11 @@ impl Page {
                 continue;
             }
             let name = String::from(name);
+            if is_custom_name(&element.name) {
+                let value = self.situation.values.get(&id).cloned();
+                entries.extend(value.map(|value| (name, value)));
+                continue;
+            }
             if element.is("select") {
                 let options = options(&self.document, id);
                 let is_many = element.attribute("multiple").is_some();
